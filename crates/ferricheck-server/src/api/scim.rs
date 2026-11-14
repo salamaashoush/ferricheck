@@ -1124,7 +1124,7 @@ async fn resync(tx: &mut Transaction<'_, Postgres>, org: Uuid, users: &[Uuid]) -
     }
   }
   if !seen.is_empty() {
-    crate::events::publish(&mut **tx, org, None, "access.updated", json!({ "userIds": seen })).await?;
+    crate::events::publish(&mut **tx, org, None, "access.updated", json!({ "users": seen.len() })).await?;
   }
   Ok(())
 }

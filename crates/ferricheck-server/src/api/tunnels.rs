@@ -784,7 +784,7 @@ async fn update(
     access.org_id,
     Some(tunnel.project_id),
     "tunnel.updated",
-    json!({ "tunnelId": id, "change": "allowlist", "name": updated.name, "allowlist": updated.allowlist }),
+    json!({ "tunnelId": id, "change": "allowlist" }),
   )
   .await?;
   tx.commit().await?;

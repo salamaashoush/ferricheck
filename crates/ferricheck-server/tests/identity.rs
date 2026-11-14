@@ -1156,6 +1156,47 @@ async fn a_group_sync_demotion_narrows_an_open_event_stream(pool: PgPool) {
   assert!(!more.contains(&theirs), "the project the demotion took leaked: {more}");
 }
 
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_group_of_five_hundred_syncs_in_one_change(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  let base = format!("/api/v1/orgs/{org}");
+  let token = app
+    .post(&format!("{base}/scim-tokens"), &owner, json!({ "name": "Okta" }))
+    .await
+    .body["secret"]
+    .as_str()
+    .unwrap()
+    .to_owned();
+  let people: Vec<Uuid> = sqlx::query_scalar(
+    "WITH made AS (
+       INSERT INTO users (email, name)
+       SELECT 'salama+' || n || '@example.com', 'Salama ' || n FROM generate_series(1, 500) n RETURNING id
+     )
+     INSERT INTO memberships (org_id, user_id, role)
+     SELECT o.id, made.id, 'member' FROM made, organizations o WHERE o.slug = $1
+     RETURNING user_id",
+  )
+  .bind(&org)
+  .fetch_all(&app.state.db)
+  .await
+  .unwrap();
+  let members: Vec<Value> = people.iter().map(|id| json!({ "value": id })).collect();
+  let (status, group) = scim(
+    &app,
+    Method::POST,
+    "/scim/v2/Groups",
+    &token,
+    Some(
+      json!({ "schemas": ["urn:ietf:params:scim:schemas:core:2.0:Group"], "displayName": "everyone",
+                 "members": members }),
+    ),
+  )
+  .await;
+  assert_eq!(status, StatusCode::CREATED, "{group}");
+  assert_eq!(group["members"].as_array().map(Vec::len), Some(500));
+}
+
 /// Whether the event stream ends within ten seconds, well before its
 /// periodic recheck would end it.
 async fn ends(body: &mut Body) -> bool {

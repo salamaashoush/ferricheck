@@ -227,6 +227,12 @@ impl Tunnels {
     }
   }
 
+  /// Whether any connection of `tunnel` is held here.
+  #[must_use]
+  pub fn holds(&self, tunnel: Uuid) -> bool {
+    self.agents.lock().contains_key(&tunnel)
+  }
+
   /// Tells every connection of `tunnel` held here what it may reach now.
   pub fn configure(&self, tunnel: Uuid, message: &AgentMessage) {
     for agent in self.agents.lock().get(&tunnel).into_iter().flatten() {
@@ -618,7 +624,7 @@ impl Wire for Axum {
 }
 
 /// What changed about a tunnel, as `tunnel.updated` says.
-fn on_event(state: &AppState, event: &crate::events::Event) {
+async fn on_event(state: &AppState, event: &crate::events::Event) {
   if event.kind != "tunnel.updated" {
     return;
   }
@@ -627,17 +633,24 @@ fn on_event(state: &AppState, event: &crate::events::Event) {
   };
   state.tunnels.forget(tunnel);
   match event.data["change"].as_str() {
-    Some("allowlist") => {
-      let allowlist: Vec<String> = serde_json::from_value(event.data["allowlist"].clone()).unwrap_or_default();
-      let name = event.data["name"].as_str().unwrap_or_default().to_owned();
-      state.tunnels.configure(
-        tunnel,
-        &AgentMessage::Config {
+    // The allowlist is read rather than carried: at its longest it would
+    // not fit in a notification.
+    Some("allowlist") if state.tunnels.holds(tunnel) => {
+      let row = sqlx::query!("SELECT name, allowlist FROM tunnels WHERE id = $1", tunnel)
+        .fetch_optional(&state.db)
+        .await;
+      match row {
+        Ok(Some(row)) => state.tunnels.configure(
           tunnel,
-          name,
-          allowlist,
-        },
-      );
+          &AgentMessage::Config {
+            tunnel,
+            name: row.name,
+            allowlist: row.allowlist,
+          },
+        ),
+        Ok(None) => {},
+        Err(error) => tracing::warn!(%tunnel, %error, "could not read a tunnel's allowlist for its agents"),
+      }
     },
     // Its project was archived or deleted: agents dial again until it is
     // back.
@@ -703,7 +716,7 @@ pub async fn run_replica(state: AppState) {
   loop {
     tokio::select! {
       event = events.recv() => match event {
-        Ok(event) => on_event(&state, &event),
+        Ok(event) => on_event(&state, &event).await,
         Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => state.tunnels.forget_all(),
         Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
       },

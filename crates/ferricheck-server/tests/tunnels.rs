@@ -338,6 +338,35 @@ async fn tunnels_are_made_changed_rotated_and_deleted(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn the_longest_allowlist_is_saved(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let acme = org(&app, "salama@example.com", "Acme").await;
+  let (id, _) = tunnel(&app, &acme, "office", json!(["localhost:3000"])).await;
+  // Every entry a 253 character name, as many as a list holds.
+  let longest: Vec<String> = (0..ferricheck_core::tunnel::MAX_ENTRIES)
+    .map(|n| {
+      format!(
+        "h{n:02}{}.{}.{}.{}:443",
+        "a".repeat(60),
+        "b".repeat(63),
+        "c".repeat(63),
+        "d".repeat(61)
+      )
+    })
+    .collect();
+  let changed = app
+    .request(
+      Method::PATCH,
+      &format!("{}/{id}", tunnels_path(&acme)),
+      Some(&acme.cookie),
+      Some(json!({ "allowlist": longest })),
+    )
+    .await;
+  assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
+  assert_eq!(changed.body["allowlist"], json!(longest));
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn keys_need_tunnels_write_and_runs_open_their_own(pool: PgPool) {
   let app = TestApp::new(pool);
   let acme = org(&app, "salama@example.com", "Acme").await;

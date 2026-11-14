@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT FROM unnest($2::uuid[]) AS r,\n       pg_notify($1, json_build_object('runner', r, 'job', '00000000-0000-0000-0000-000000000000'::uuid)::text)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7fc2811bae7cb90d09189a944e00233c7fd89b15099ab4a9aefa485bf23bda6b"
+}
