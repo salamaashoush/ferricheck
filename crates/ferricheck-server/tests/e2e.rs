@@ -145,7 +145,7 @@ async fn checks_run_open_incidents_and_alert(_: PgPoolOptions, connect: PgConnec
     let id = check.body["id"].as_str().unwrap().to_owned();
 
     let shutdown = CancellationToken::new();
-    let runner = tokio::spawn(ferricheck_runner::run(
+    let runner = tokio::spawn(common::run_runner(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
         location_key: Some(runner_key),
@@ -321,7 +321,7 @@ async fn checks_of_a_binary_body_record_their_runs(_: PgPoolOptions, connect: Pg
     let id = check.body["id"].as_str().unwrap().to_owned();
 
     let shutdown = CancellationToken::new();
-    let runner = tokio::spawn(ferricheck_runner::run(
+    let runner = tokio::spawn(common::run_runner(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
         location_key: Some(runner_key),
@@ -508,7 +508,7 @@ async fn browser_checks_run_through_ferridriver(_: PgPoolOptions, connect: PgCon
     assert_eq!(secret.status, StatusCode::CREATED, "{}", secret.body);
 
     let shutdown = CancellationToken::new();
-    let runner = tokio::spawn(ferricheck_runner::run(
+    let runner = tokio::spawn(common::run_runner(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
         location_key: Some(runner_key),
@@ -798,7 +798,7 @@ async fn plain_scripts_run_as_checks_with_the_check_api(_: PgPoolOptions, connec
     }
 
     let shutdown = CancellationToken::new();
-    let runner = tokio::spawn(ferricheck_runner::run(
+    let runner = tokio::spawn(common::run_runner(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
         location_key: Some(runner_key),
@@ -1068,7 +1068,7 @@ async fn browser_checks_run_on_a_throttled_network(_: PgPoolOptions, connect: Pg
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
     let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let shutdown = CancellationToken::new();
-    let runner = tokio::spawn(ferricheck_runner::run(
+    let runner = tokio::spawn(common::run_runner(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
         location_key: Some(runner_key),
@@ -1156,7 +1156,7 @@ async fn browser_checks_carry_the_trace_to_their_trace_hosts(_: PgPoolOptions, c
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
     let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let shutdown = CancellationToken::new();
-    let runner = tokio::spawn(ferricheck_runner::run(
+    let runner = tokio::spawn(common::run_runner(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
         location_key: Some(runner_key),
@@ -1262,7 +1262,7 @@ async fn browser_checks_record_each_test_and_its_attempts(_: PgPoolOptions, conn
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
     let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let shutdown = CancellationToken::new();
-    let runner = tokio::spawn(ferricheck_runner::run(
+    let runner = tokio::spawn(common::run_runner(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
         location_key: Some(runner_key),
@@ -1484,7 +1484,7 @@ async fn drafts_explore_write_and_try_a_check(_: PgPoolOptions, connect: PgConne
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
     let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let shutdown = CancellationToken::new();
-    let runner = tokio::spawn(ferricheck_runner::run(
+    let runner = tokio::spawn(common::run_runner(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
         location_key: Some(runner_key),
@@ -1687,7 +1687,7 @@ async fn an_incident_is_diagnosed_once_and_a_silenced_one_never(_: PgPoolOptions
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
     let (location, token) = app.location(&cookie, &org).await;
     let shutdown = CancellationToken::new();
-    let runner = tokio::spawn(ferricheck_runner::run(
+    let runner = tokio::spawn(common::run_runner(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
         location_key: None,
@@ -1830,7 +1830,7 @@ async fn performance_checks_measure_web_vitals(_: PgPoolOptions, connect: PgConn
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
     let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let shutdown = CancellationToken::new();
-    let runner = tokio::spawn(ferricheck_runner::run(
+    let runner = tokio::spawn(common::run_runner(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
         location_key: Some(runner_key),
@@ -1949,7 +1949,7 @@ async fn accessibility_checks_judge_axe_violations(_: PgPoolOptions, connect: Pg
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
     let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let shutdown = CancellationToken::new();
-    let runner = tokio::spawn(ferricheck_runner::run(
+    let runner = tokio::spawn(common::run_runner(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
         location_key: Some(runner_key),
@@ -2463,7 +2463,7 @@ async fn multistep_and_ssl_checks_run_on_a_runner(_: PgPoolOptions, connect: PgC
     let project = app.project(&cookie, &org).await;
     let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let shutdown = CancellationToken::new();
-    let runner = tokio::spawn(ferricheck_runner::run(
+    let runner = tokio::spawn(common::run_runner(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
         location_key: Some(runner_key),
@@ -2624,7 +2624,7 @@ async fn variables_reach_checks_in_clear_while_secrets_stay_redacted(_: PgPoolOp
     .await;
 
     let shutdown = CancellationToken::new();
-    let runner = tokio::spawn(ferricheck_runner::run(
+    let runner = tokio::spawn(common::run_runner(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
         location_key: Some(runner_key),
@@ -2968,7 +2968,7 @@ async fn recordings_relay_a_browser_across_replicas_and_become_checks(_: PgPoolO
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
     let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let shutdown = CancellationToken::new();
-    let runner = tokio::spawn(ferricheck_runner::run(
+    let runner = tokio::spawn(common::run_runner(
       RunnerConfig {
         url: format!("http://{first}").parse().unwrap(),
         location_key: Some(runner_key),
@@ -3238,7 +3238,7 @@ async fn a_viewer_s_input_reaches_the_page_while_its_frames_back_up(_: PgPoolOpt
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
     let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let shutdown = CancellationToken::new();
-    let runner = tokio::spawn(ferricheck_runner::run(
+    let runner = tokio::spawn(common::run_runner(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
         location_key: Some(runner_key),
@@ -4324,7 +4324,7 @@ async fn recordings_end_when_idle_or_cancelled(_: PgPoolOptions, connect: PgConn
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
     let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let shutdown = CancellationToken::new();
-    let runner = tokio::spawn(ferricheck_runner::run(
+    let runner = tokio::spawn(common::run_runner(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
         location_key: Some(runner_key),
@@ -4447,7 +4447,7 @@ async fn a_running_check_stops_as_soon_as_it_is_taken_away(_: PgPoolOptions, con
 
     // One slot, so nothing else runs until the slow check gives it back.
     let shutdown = CancellationToken::new();
-    let runner = tokio::spawn(ferricheck_runner::run(
+    let runner = tokio::spawn(common::run_runner(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
         location_key: Some(runner_key),
@@ -4752,7 +4752,7 @@ async fn sessions_relay_cdp_and_mcp_across_replicas(_: PgPoolOptions, connect: P
       .await;
     let key = key.body["token"].as_str().unwrap().to_owned();
     let shutdown = CancellationToken::new();
-    let runner = tokio::spawn(ferricheck_runner::run(
+    let runner = tokio::spawn(common::run_runner(
       RunnerConfig {
         url: format!("http://{first}").parse().unwrap(),
         location_key: Some(runner_key),
@@ -5015,7 +5015,7 @@ async fn sessions_end_when_unused_or_at_their_limit(_: PgPoolOptions, connect: P
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
     let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let shutdown = CancellationToken::new();
-    let runner = tokio::spawn(ferricheck_runner::run(
+    let runner = tokio::spawn(common::run_runner(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
         location_key: Some(runner_key),
@@ -5115,7 +5115,7 @@ async fn a_session_outlives_its_tunnel_s_agent_going(_: PgPoolOptions, connect: 
     let shutdown = CancellationToken::new();
     let first_agent = CancellationToken::new();
     let agent = start_agent(plane, "office", &tunnel_token, vec![entry.clone()], &first_agent).await;
-    let runner = tokio::spawn(ferricheck_runner::run(
+    let runner = tokio::spawn(common::run_runner(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
         location_key: Some(runner_key),
@@ -5325,7 +5325,7 @@ async fn browser_checks_reach_private_hosts_only_through_their_tunnel(_: PgPoolO
       &shutdown,
     )
     .await;
-    let runner = tokio::spawn(ferricheck_runner::run(
+    let runner = tokio::spawn(common::run_runner(
       RunnerConfig {
         url: format!("http://{second}").parse().unwrap(),
         location_key: Some(runner_key),
@@ -5463,7 +5463,7 @@ async fn a_check_through_a_tunnel_with_no_agent_is_not_judged(_: PgPoolOptions, 
     let first_agent = CancellationToken::new();
     let agent = start_agent(plane, "office", &key, vec![entry.clone()], &first_agent).await;
     let shutdown = CancellationToken::new();
-    let runner = tokio::spawn(ferricheck_runner::run(
+    let runner = tokio::spawn(common::run_runner(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
         location_key: Some(runner_key),
@@ -5707,7 +5707,7 @@ async fn sessions_reach_private_hosts_through_their_tunnel(_: PgPoolOptions, con
       new_tunnel(&app, &cookie, &org, &project, "office", std::slice::from_ref(&entry)).await;
     let shutdown = CancellationToken::new();
     let agent = start_agent(plane, "office", &tunnel_token, vec![entry], &shutdown).await;
-    let runner = tokio::spawn(ferricheck_runner::run(
+    let runner = tokio::spawn(common::run_runner(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
         location_key: Some(runner_key),
@@ -6127,7 +6127,7 @@ async fn sandboxed_pool(
   };
   let shutdown = shutdown.clone();
   let runner = tokio::spawn(async move {
-    let ran = ferricheck_runner::run(config, shutdown).await;
+    let ran = common::run_runner(config, shutdown).await;
     let _ = tokio::fs::remove_dir_all(&work_dir).await;
     ran
   });
@@ -6598,7 +6598,7 @@ fn visual_runner(
   key: String,
   shutdown: &CancellationToken,
 ) -> tokio::task::JoinHandle<anyhow::Result<()>> {
-  tokio::spawn(ferricheck_runner::run(
+  tokio::spawn(common::run_runner(
     RunnerConfig {
       url: format!("http://{plane}").parse().unwrap(),
       location_key: Some(key),
@@ -7063,7 +7063,7 @@ async fn monitors_keep_their_schedule_while_the_browser_slot_is_busy(_: PgPoolOp
     assert_eq!(busy.status, StatusCode::CREATED, "{}", busy.body);
 
     let shutdown = CancellationToken::new();
-    let runner = tokio::spawn(ferricheck_runner::run(
+    let runner = tokio::spawn(common::run_runner(
       RunnerConfig {
         url: format!("http://{link}").parse().unwrap(),
         location_key: Some(runner_key),
@@ -7230,7 +7230,7 @@ async fn no_browser_outlives_its_session(_: PgPoolOptions, connect: PgConnectOpt
     let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let work_dir = std::env::temp_dir().join(format!("ferricheck-sessions-{}", uuid::Uuid::now_v7()));
     let shutdown = CancellationToken::new();
-    let runner = tokio::spawn(ferricheck_runner::run(
+    let runner = tokio::spawn(common::run_runner(
       RunnerConfig {
         url: format!("http://{}", balancer.address).parse().unwrap(),
         location_key: Some(runner_key),
@@ -7350,7 +7350,7 @@ fn labelled_runner(
   work_dir: &std::path::Path,
   shutdown: CancellationToken,
 ) -> tokio::task::JoinHandle<anyhow::Result<()>> {
-  tokio::spawn(ferricheck_runner::run(
+  tokio::spawn(common::run_runner(
     RunnerConfig {
       url: format!("http://{plane}").parse().unwrap(),
       location_key: Some(key.to_owned()),
@@ -7478,7 +7478,7 @@ async fn every_runner_process_with_a_key_is_a_runner_of_its_own(_: PgPoolOptions
     // A runner added with its own token still takes work.
     let site = target(Arc::new(AtomicBool::new(true))).await;
     let shutdown = CancellationToken::new();
-    let by_hand = tokio::spawn(ferricheck_runner::run(
+    let by_hand = tokio::spawn(common::run_runner(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
         location_key: None,
@@ -7761,7 +7761,7 @@ async fn an_archived_projects_checks_do_not_run(_: PgPoolOptions, connect: PgCon
       .await
       .unwrap();
     let shutdown = CancellationToken::new();
-    let runner = tokio::spawn(ferricheck_runner::run(
+    let runner = tokio::spawn(common::run_runner(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
         location_key: Some(runner_key),
@@ -7841,7 +7841,7 @@ fn session_runner_with(
   shutdown: &CancellationToken,
   sessions: ferricheck_runner::session::SessionConfig,
 ) -> tokio::task::JoinHandle<anyhow::Result<()>> {
-  tokio::spawn(ferricheck_runner::run(
+  tokio::spawn(common::run_runner(
     RunnerConfig {
       url: format!("http://{plane}").parse().unwrap(),
       location_key: Some(key),

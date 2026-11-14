@@ -43,9 +43,37 @@ pub const PROJECT: &str = "web";
 /// runner joining with a location key keeps its identity there, so two
 /// sharing one would be one runner.
 pub fn runner_dir() -> std::path::PathBuf {
-  let dir = std::env::temp_dir().join(format!("ferricheck-runner-{}", uuid::Uuid::now_v7()));
+  let dir = std::env::temp_dir().join(format!("{RUNNER_DIR}{}", uuid::Uuid::now_v7()));
   std::fs::create_dir_all(&dir).unwrap();
   dir
+}
+
+const RUNNER_DIR: &str = "ferricheck-runner-";
+
+/// A runner process's work, until it ends or the test drops it; then the
+/// work directory `runner_dir` made for it goes too.
+pub async fn run_runner(
+  config: ferricheck_runner::RunnerConfig,
+  shutdown: tokio_util::sync::CancellationToken,
+) -> anyhow::Result<()> {
+  let _dir = config.work_dir.clone().map(RunnerDir);
+  ferricheck_runner::run(config, shutdown).await
+}
+
+struct RunnerDir(std::path::PathBuf);
+
+impl Drop for RunnerDir {
+  fn drop(&mut self) {
+    let made_here = self.0.parent() == Some(std::env::temp_dir().as_path())
+      && self
+        .0
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.starts_with(RUNNER_DIR));
+    if made_here {
+      let _ = std::fs::remove_dir_all(&self.0);
+    }
+  }
 }
 
 /// `rest` under the organization `org`, inside its first project when it is

@@ -593,7 +593,7 @@ async fn runs_carry_traces_and_provenance_and_the_runner_reports_health(pool: Pg
     probe.local_addr().unwrap()
   };
   let shutdown = CancellationToken::new();
-  let runner = tokio::spawn(ferricheck_runner::run(
+  let runner = tokio::spawn(common::run_runner(
     RunnerConfig {
       url: format!("http://{plane}").parse().unwrap(),
       location_key: Some(runner_key),
@@ -874,4 +874,35 @@ async fn responses_carry_the_security_headers(pool: PgPool) {
   });
   let response = secure.request(Method::GET, "/healthz", None, None).await;
   assert_eq!(response.headers["strict-transport-security"], "max-age=31536000");
+}
+
+#[tokio::test]
+async fn a_test_runner_takes_its_work_directory_with_it() {
+  let dir = common::runner_dir();
+  let shutdown = CancellationToken::new();
+  let runner = tokio::spawn(common::run_runner(
+    RunnerConfig {
+      url: "http://127.0.0.1:9".parse().unwrap(),
+      location_key: Some("fcl_nobody".to_owned()),
+      token: None,
+      name: Some("runner-1".to_owned()),
+      concurrency: 1,
+      browsers: 0,
+      ferridriver: "ferridriver".into(),
+      work_dir: Some(dir.clone()),
+      allow_private_targets: true,
+      ca_file: None,
+      listen: None,
+      labels: Vec::new(),
+      egress_proxy: false,
+      sessions: ferricheck_runner::session::SessionConfig::default(),
+      sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
+    },
+    shutdown.clone(),
+  ));
+  tokio::time::sleep(Duration::from_millis(300)).await;
+  assert!(dir.exists());
+  shutdown.cancel();
+  let _ = runner.await;
+  assert!(!dir.exists(), "{} was left behind", dir.display());
 }

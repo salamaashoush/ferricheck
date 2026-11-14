@@ -99,7 +99,7 @@ impl Stack {
       .unwrap();
     let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let shutdown = CancellationToken::new();
-    let runner = tokio::spawn(ferricheck_runner::run(
+    let runner = tokio::spawn(common::run_runner(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
         location_key: Some(runner_key),
