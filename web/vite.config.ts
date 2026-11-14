@@ -55,6 +55,9 @@ export default defineConfig(({ command }) => ({
       // The image runs the server on Bun, and a WebSocket needs the server
       // adapter of the runtime that serves it.
       preset: "bun",
+      // Only server options: it answers no request itself, so each goes on to
+      // the routes below and the app's renderer.
+      serverEntry: "./src/server/listener.ts",
       // The API proxy is fetch-based and cannot carry a WebSocket, so the
       // built server relays session sockets itself, outside /api. Only there:
       // in development the dev server's proxy above carries them, and a

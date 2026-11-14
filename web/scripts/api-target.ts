@@ -7,11 +7,17 @@ import type { AddressInfo } from "node:net";
 // Proves the built server takes its control plane from FERRICHECK_API_URL
 // when it starts, not when it was built: it starts the build in .output
 // against a stand-in control plane on a port chosen now, and checks that the
-// proxy and server rendering both reach it, and that a server told nothing
+// proxy and server rendering both reach it, that the proxy holds a request
+// open as long as the control plane does, and that a server told nothing
 // refuses to start.
 //   bun run build && bun scripts/api-target.ts
 
 const output = new URL("../.output/server/index.mjs", import.meta.url).pathname;
+
+// Well past Bun's default idle timeout of 10 seconds, which its timer can
+// overrun by a few seconds, as the CLI's 25-second long polls are: the
+// control plane answers nothing until then.
+const HELD_MS = 20_000;
 
 type Seen = { method: string; url: string; accept?: string; cookie?: string };
 
@@ -26,6 +32,12 @@ async function standIn() {
     });
     if (request.url === "/api/v1/redirect") {
       response.writeHead(303, { location: "/elsewhere", "set-cookie": "fc=1; Path=/" }).end();
+      return;
+    }
+    if (request.url?.startsWith("/api/v1/held")) {
+      setTimeout(() => {
+        response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ held: true }));
+      }, HELD_MS);
       return;
     }
     response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ from: "stand-in" }));
@@ -111,6 +123,11 @@ async function followsTarget() {
         `${path} did not reach the control plane`,
       );
     }
+
+    const held = await fetch(`${base}/api/v1/held?waitSeconds=25`).catch((error: unknown) => error);
+    assert.ok(held instanceof Response, `a request held open past 10 seconds was cut: ${String(held)}`);
+    assert.equal(held.status, 200);
+    assert.deepEqual(await held.json(), { held: true });
 
     const before = api.seen.length;
     const escape = await fetch(`${base}/api/..%2finternal/v1/tunnels/link`);
