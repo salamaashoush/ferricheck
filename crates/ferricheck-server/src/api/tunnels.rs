@@ -1514,6 +1514,12 @@ pub async fn traffic(state: &AppState, tunnel: Option<Uuid>, query: &TrafficQuer
     limit: query.limit,
   };
   let limit = cursor.limit();
+  // The page and its totals read one snapshot, so a stream recorded in
+  // between cannot count in one and be missing from the other.
+  let mut tx = state.db.begin().await?;
+  sqlx::query!("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+    .execute(&mut *tx)
+    .await?;
   let rows = sqlx::query_as!(
     TunnelStream,
     r#"SELECT s.id, s.tunnel_id, s.job_id, s.job_kind, s.check_id, c.name AS "check_name?", s.suite_run_id,
@@ -1535,7 +1541,7 @@ pub async fn traffic(state: &AppState, tunnel: Option<Uuid>, query: &TrafficQuer
     query.job,
     limit + 1,
   )
-  .fetch_all(&state.db)
+  .fetch_all(&mut *tx)
   .await?;
   let page = Page::from_overfetch(rows, limit, |row| row.id);
   let by_outcome = sqlx::query!(
@@ -1554,8 +1560,9 @@ pub async fn traffic(state: &AppState, tunnel: Option<Uuid>, query: &TrafficQuer
     query.since,
     query.job,
   )
-  .fetch_all(&state.db)
+  .fetch_all(&mut *tx)
   .await?;
+  tx.commit().await?;
   let mut totals = TrafficTotals::default();
   for row in by_outcome {
     totals.connections += row.connections;

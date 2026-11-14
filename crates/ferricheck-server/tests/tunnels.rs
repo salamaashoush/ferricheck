@@ -1152,3 +1152,44 @@ async fn the_offline_alert_fires_once_with_checks_and_recovers(_: PgPoolOptions,
   })
   .await;
 }
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn traffic_lists_and_totals_one_snapshot(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let acme = org(&app, "salama@example.com", "Acme").await;
+  let (id, _) = tunnel(&app, &acme, "office", json!(["*.corp.example.com:443"])).await;
+  let tunnel: Uuid = id.parse().unwrap();
+  let db = app.state.db.clone();
+  let writer = tokio::spawn(async move {
+    for n in 0..1500 {
+      sqlx::query(
+        "INSERT INTO tunnel_streams (tunnel_id, job_id, job_kind, host, port, outcome, streams, bytes_up, bytes_down,
+                                     duration_ms, max_duration_ms, first_at, last_at)
+         VALUES ($1, $2, 'trial', 'api.internal', $3, 'ok', 1, 10, 10, 1, 1, now(), now())",
+      )
+      .bind(tunnel)
+      .bind(Uuid::now_v7())
+      .bind(n)
+      .execute(&db)
+      .await
+      .unwrap();
+    }
+  });
+  let query = ferricheck_server::api::tunnels::TrafficQuery {
+    limit: Some(200),
+    ..Default::default()
+  };
+  let mut compared = 0;
+  while !writer.is_finished() {
+    let read = ferricheck_server::api::tunnels::traffic(&app.state, Some(tunnel), &query)
+      .await
+      .unwrap();
+    if read.next_cursor.is_none() {
+      let listed: i64 = read.items.iter().map(|item| i64::from(item.streams)).sum();
+      assert_eq!(listed, read.totals.connections, "the page and its totals disagree");
+      compared += 1;
+    }
+  }
+  writer.await.unwrap();
+  assert!(compared > 10, "only {compared} reads while the writer ran");
+}
