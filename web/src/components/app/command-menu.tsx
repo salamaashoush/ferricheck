@@ -1,34 +1,62 @@
-import { useNavigate } from "@tanstack/react-router";
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { useNavigate, useParams } from "@tanstack/react-router";
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+  useSuspenseQuery,
+} from "@tanstack/react-query";
+import { useTheme } from "next-themes";
+import { toast } from "sonner";
 import { createContext, useContext, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import {
+  ArrowRight,
   BellRing,
   BookOpen,
   Bot,
   CalendarDays,
   CircleAlert,
+  CircleCheck,
+  FlaskConical,
+  Link2,
   FolderPlus,
   ListChecks,
   MapPin,
   Megaphone,
+  MonitorPlay,
+  Moon,
+  Pause,
+  Play,
+  Plus,
   Search,
+  Sun,
+  Zap,
 } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
+import type { Check } from "#/api/queries";
 import {
+  browserSessionsQuery,
   channelsQuery,
+  checkQuery,
   checksQuery,
+  incidentQuery,
   incidentsQuery,
   locationsQuery,
   orgQuery,
   projectsQuery,
+  resolveQuery,
   keys,
   schedulesQuery,
   setupQuery,
   statusPagesQuery,
+  suitesQuery,
 } from "#/api/queries";
+import { useCheckActions } from "#/components/app/check-actions";
 import { useConnectAgent } from "#/components/app/connect-agent";
+import { useThemePreference } from "#/components/app/theme";
 import { searchDocs } from "#/components/app/docs/search";
 import { ACTIVE, incidentRef } from "#/lib/incidents";
 import { recentProjects, sectionIcon } from "#/components/app/nav";
@@ -45,7 +73,9 @@ import {
 import { Button } from "#/components/ui/button";
 import { Kbd } from "#/components/ui/kbd";
 import { SidebarMenuButton } from "#/components/ui/sidebar";
-import { useGateRights } from "#/hooks/use-rights";
+import { useAction } from "#/hooks/use-action";
+import { useGateRights, useRights } from "#/hooks/use-rights";
+import { kindLabel, sessionTitle } from "#/lib/browser-sessions";
 import { FOOT, SIDEBAR, allowed, entryLabel, entryPath, settingsPath, tabPath, tabsAt } from "#/lib/navigation";
 
 /** ⌘K on a Mac, Ctrl K elsewhere; known only once the page runs in the browser. */
@@ -96,8 +126,80 @@ export function FindIconButton() {
   );
 }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PASTED: { kind: Schemas["ObjectKind"]; label: string }[] = [
+  { kind: "run", label: "Run" },
+  { kind: "session", label: "Session" },
+  { kind: "incident", label: "Incident" },
+];
+
+/** Run now and Pause or Resume for the check the page shows. */
+function CheckActions({ org, check, close }: { org: string; check: Check; close: () => void }) {
+  const { runNow, toggle } = useCheckActions(org, check);
+  return (
+    <>
+      <CommandItem
+        value={`Run ${check.name} now`}
+        onSelect={() => {
+          close();
+          runNow.mutate(undefined);
+        }}
+      >
+        <Zap />
+        Run {check.name} now
+      </CommandItem>
+      <CommandItem
+        value={`${check.enabled ? "Pause" : "Resume"} ${check.name}`}
+        onSelect={() => {
+          close();
+          toggle.mutate(undefined);
+        }}
+      >
+        {check.enabled ? <Pause /> : <Play />}
+        {check.enabled ? "Pause" : "Resume"} {check.name}
+      </CommandItem>
+    </>
+  );
+}
+
+/** Acknowledge for the open incident the page shows. */
+function IncidentActions({
+  org,
+  incident,
+  close,
+}: {
+  org: string;
+  incident: Pick<Schemas["Incident"], "id" | "number" | "status" | "title" | "projectSlug">;
+  close: () => void;
+}) {
+  const acknowledge = useAction(
+    () =>
+      unwrap(
+        api.POST("/api/v1/orgs/{org}/projects/{project}/incidents/{id}/acknowledge", {
+          params: { path: { org, project: incident.projectSlug, id: incident.id } },
+        }),
+      ),
+    { success: `${incidentRef(incident)} acknowledged`, invalidates: [keys.incidents(org)] },
+  );
+  if (incident.status !== "open") return null;
+  return (
+    <CommandItem
+      value={`Acknowledge ${incidentRef(incident)} ${incident.title}`}
+      onSelect={() => {
+        close();
+        acknowledge.mutate(undefined);
+      }}
+    >
+      <CircleCheck />
+      Acknowledge {incidentRef(incident)}
+    </CommandItem>
+  );
+}
+
 /**
- * Find (⌘K or Ctrl K): the checks of the level the page is at, the
+ * Find (⌘K or Ctrl K): actions on the page's check or incident and
+ * app-wide ones, the object a pasted id names, suites and live sessions,
+ * the checks of the level the page is at, the
  * projects (an archived one only when searched for), Connect an agent,
  * the locations, status pages, alert channels and on-call schedules, every
  * section and each of its tabs, and the settings the caller may read, from
@@ -123,6 +225,34 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
   const channels = useQuery({ ...channelsQuery(org), enabled: open && organization.can.includes("alerts.read") });
   const schedules = useQuery({ ...schedulesQuery(org), enabled: open && organization.can.includes("alerts.read") });
   const setup = useQuery({ ...setupQuery(org, slug ?? ""), enabled: open && Boolean(slug) });
+  const here = useParams({ strict: false }) as { checkId?: string; incidentId?: string };
+  const currentCheck = useQuery({
+    ...checkQuery(org, slug ?? "", here.checkId ?? ""),
+    enabled: open && Boolean(slug && here.checkId),
+  });
+  const currentIncident = useQuery({
+    ...incidentQuery(org, slug ?? "", here.incidentId ?? ""),
+    enabled: open && Boolean(slug && here.incidentId),
+  });
+  const suites = useQuery({ ...suitesQuery(org, slug ?? null, {}), enabled: open });
+  const sessions = useInfiniteQuery({
+    ...browserSessionsQuery(org, slug ?? null, { status: "live" }),
+    enabled: open,
+  });
+  const liveSessions = sessions.data?.pages[0]?.items ?? [];
+  const pasted = query.trim();
+  const resolved = useQueries({
+    queries: PASTED.map(({ kind }) => ({
+      ...resolveQuery(org, kind, pasted),
+      enabled: open && UUID.test(pasted),
+      retry: false,
+    })),
+  });
+  const { resolvedTheme } = useTheme();
+  const { setTheme } = useThemePreference();
+  const can = useRights(org);
+  const canEdit = slug ? can.project(slug, "checks.edit") : false;
+  const canRun = slug ? can.project(slug, "sessions.run") : false;
   const queryClient = useQueryClient();
   const reopenGuide = useMutation({
     mutationFn: async () => {
@@ -164,8 +294,12 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [setOpen]);
-  const go = (to: string, search?: Record<string, unknown>) => {
+  const close = () => {
     setOpen(false);
+    setQuery("");
+  };
+  const go = (to: string, search?: Record<string, unknown>) => {
+    close();
     void navigate({ to, search });
   };
   const recent = new Set(recentProjects(projects).map((p) => p.id));
@@ -187,6 +321,93 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
         <CommandInput placeholder="Find a check, project, location or page…" value={query} onValueChange={setQuery} />
         <CommandList>
           <CommandEmpty>Nothing matches.</CommandEmpty>
+          {UUID.test(pasted) && resolved.some((found) => found.data) && (
+            <CommandGroup heading="Go to" forceMount>
+              {resolved.map((found, index) =>
+                found.data ? (
+                  <CommandItem
+                    key={PASTED[index]!.kind}
+                    value={`${PASTED[index]!.label} ${pasted}`}
+                    forceMount
+                    onSelect={() => go(`/${org}/go/${PASTED[index]!.kind}/${pasted}`)}
+                  >
+                    <ArrowRight />
+                    <span className="flex-1">Open {PASTED[index]!.label.toLowerCase()}</span>
+                    <span className="truncate font-mono type-meta text-faint">{pasted}</span>
+                  </CommandItem>
+                ) : null,
+              )}
+            </CommandGroup>
+          )}
+          <CommandGroup heading="Actions">
+            {currentCheck.data && <CheckActions org={org} check={currentCheck.data} close={close} />}
+            {currentIncident.data && <IncidentActions org={org} incident={currentIncident.data} close={close} />}
+            {slug && canEdit && (
+              <CommandItem value="New check" onSelect={() => go(`/${org}/${slug}/checks/new`)}>
+                <Plus />
+                New check
+              </CommandItem>
+            )}
+            {slug && canRun && (
+              <CommandItem
+                value="New session browser"
+                onSelect={() => go(`/${org}/${slug}/sessions`, { create: true })}
+              >
+                <MonitorPlay />
+                New session…
+              </CommandItem>
+            )}
+            <CommandItem
+              value="Switch theme dark light"
+              onSelect={() => {
+                close();
+                setTheme(resolvedTheme === "dark" ? "light" : "dark");
+              }}
+            >
+              {resolvedTheme === "dark" ? <Sun /> : <Moon />}
+              Switch to {resolvedTheme === "dark" ? "light" : "dark"} theme
+            </CommandItem>
+            <CommandItem
+              value="Copy link to this page"
+              onSelect={() => {
+                close();
+                void navigator.clipboard.writeText(window.location.href).then(() => toast.success("Link copied"));
+              }}
+            >
+              <Link2 />
+              Copy link to this page
+            </CommandItem>
+          </CommandGroup>
+          {suites.data && suites.data.length > 0 && (
+            <CommandGroup heading="Suites">
+              {suites.data.map((suite) => (
+                <CommandItem
+                  key={suite.id}
+                  value={`Suite ${suite.name} ${suite.projectSlug}`}
+                  onSelect={() => go(`/${org}/${suite.projectSlug}/suites/${suite.id}`)}
+                >
+                  <FlaskConical />
+                  <span className="flex-1 truncate">{suite.name}</span>
+                  {!project && <span className="type-meta text-faint">{names.get(suite.projectSlug)}</span>}
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          )}
+          {liveSessions.length > 0 && (
+            <CommandGroup heading="Live sessions">
+              {liveSessions.map((session) => (
+                <CommandItem
+                  key={session.id}
+                  value={`Session ${sessionTitle(session)} ${session.id}`}
+                  onSelect={() => go(`/${org}/${session.projectSlug}/sessions/${session.id}`)}
+                >
+                  <MonitorPlay />
+                  <span className="flex-1 truncate">{sessionTitle(session)}</span>
+                  <span className="type-meta text-faint">{kindLabel(session)}</span>
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          )}
           {checks.data && checks.data.length > 0 && (
             <CommandGroup heading={project ? `Checks in ${project.name}` : "Checks"}>
               {checks.data.map((check) => (
@@ -222,7 +443,7 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
               <CommandItem
                 value={`Set up ${project.name} setup guide get started`}
                 onSelect={() => {
-                  setOpen(false);
+                  close();
                   reopenGuide.mutate(undefined);
                 }}
               >
@@ -235,7 +456,7 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
             <CommandItem
               value="Connect an agent MCP Claude Code Cursor VS Code CLI"
               onSelect={() => {
-                setOpen(false);
+                close();
                 connectAgent();
               }}
             >
@@ -388,7 +609,7 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
                   value={`docs ${hit.path}`}
                   forceMount
                   onSelect={() => {
-                    setOpen(false);
+                    close();
                     const [to, hash] = hit.path.split("#");
                     void navigate({ to: to as "/docs", hash });
                   }}
