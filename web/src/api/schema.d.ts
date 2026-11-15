@@ -226,6 +226,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/saml/{org}/acs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Receive a SAML response
+         * @description Where the identity provider posts its response. It is kept with the sign-in it answers, and the browser is sent on to finish it.
+         */
+        post: operations["auth_saml_acs"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/saml/{org}/metadata": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The service provider's metadata
+         * @description The organization as a SAML service provider: its entity ID, which is this address, and its assertion consumer service.
+         */
+        get: operations["auth_saml_metadata"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/signup": {
         parameters: {
             query?: never;
@@ -277,6 +317,26 @@ export interface paths {
          * @description Finds the identity provider for an address by its domain.
          */
         post: operations["auth_sso_discover"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/sso/saml/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Finish a SAML sign-in
+         * @description Verifies the response the identity provider posted, in the browser that started the sign-in, and starts the session.
+         */
+        get: operations["auth_saml_finish"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -6567,6 +6627,11 @@ export interface components {
             nodeCount: number;
             nodes: components["schemas"]["AccessibilityNode"][];
         };
+        AcsForm: {
+            /** @description The provider's response, base64. */
+            SAMLResponse: string;
+            RelayState?: string | null;
+        };
         AgentClients: {
             /**
              * @description Hosts serving Client ID Metadata Documents, such as `claude.ai`: any
@@ -8250,9 +8315,13 @@ export interface components {
             lastUsedAt?: string | null;
         };
         ConnectionInput: {
-            /** @description The issuer URL; its `/.well-known/openid-configuration` must name it. */
-            issuer: string;
-            clientId: string;
+            protocol?: components["schemas"]["SsoProtocol"];
+            /**
+             * @description OIDC: the issuer URL; its `/.well-known/openid-configuration`
+             *     must name it.
+             */
+            issuer?: string | null;
+            clientId?: string | null;
             /** @description Required the first time; left out, the stored secret stays. */
             clientSecret?: string | null;
             enabled?: boolean;
@@ -8260,6 +8329,19 @@ export interface components {
             jit?: boolean;
             defaultRole?: components["schemas"]["Role"];
             groupsClaim?: string | null;
+            /**
+             * @description SAML: where the provider's metadata is served, read now and on every
+             *     save.
+             */
+            samlMetadataUrl?: string | null;
+            /** @description SAML: the provider's metadata itself, uploaded instead of a URL. */
+            samlMetadataXml?: string | null;
+            /**
+             * @description SAML: the attribute holding the address; the subject's name ID when
+             *     none.
+             */
+            samlEmailAttribute?: string | null;
+            samlNameAttribute?: string | null;
         };
         /**
          * @description Where the browser goes next: back to the client, or for a device
@@ -14782,6 +14864,13 @@ export interface components {
          * @enum {string}
          */
         RunnerStatus: "never_connected" | "online" | "paused" | "draining" | "disconnected" | "lost" | "removed";
+        SamlServiceProvider: {
+            entityId: string;
+            /** @description The assertion consumer service, HTTP-POST. */
+            acsUrl: string;
+            /** @description The service provider's metadata, which most providers import. */
+            metadataUrl: string;
+        };
         SaveSecret: {
             /** @description The project secret's name; the recording's when absent. */
             name?: string | null;
@@ -15353,8 +15442,18 @@ export interface components {
             tls?: components["schemas"]["TlsOptions"];
         };
         SsoConnection: {
-            issuer: string;
-            clientId: string;
+            protocol: components["schemas"]["SsoProtocol"];
+            /** @description The OIDC issuer, or the SAML provider's entity ID. */
+            issuer?: string | null;
+            clientId?: string | null;
+            /** @description Where the SAML provider's metadata is read from, when it is. */
+            samlMetadataUrl?: string | null;
+            /**
+             * @description The assertion attribute holding the address; the subject's name ID
+             *     when none.
+             */
+            samlEmailAttribute?: string | null;
+            samlNameAttribute?: string | null;
             enabled: boolean;
             /**
              * @description Members whose address is in a verified domain sign in only through the
@@ -15371,10 +15470,20 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
         };
+        /**
+         * @description How an organization's provider signs people in.
+         * @enum {string}
+         */
+        SsoProtocol: "oidc" | "saml";
         SsoSettings: {
             connection?: components["schemas"]["SsoConnection"] | null;
             /** @description The redirect URI to register with the provider. */
             callbackUrl: string;
+            /**
+             * @description The organization as a SAML service provider, for its identity
+             *     provider's admin.
+             */
+            saml: components["schemas"]["SamlServiceProvider"];
         };
         /** @description Who started a session and with what. */
         StartedBy: {
@@ -18643,6 +18752,178 @@ export interface operations {
             };
         };
     };
+    auth_saml_acs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/x-www-form-urlencoded": components["schemas"]["AcsForm"];
+            };
+        };
+        responses: {
+            /** @description On to finish the sign-in */
+            303: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The change conflicts with the resource as it is now. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    auth_saml_metadata: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description SAML 2.0 metadata */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/samlmetadata+xml": unknown;
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     auth_signup: {
         parameters: {
             query?: never;
@@ -18863,6 +19144,71 @@ export interface operations {
             };
             /** @description The input is not valid; `field` names the part at fault. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    auth_saml_finish: {
+        parameters: {
+            query: {
+                code: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Into the app, signed in */
+            303: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

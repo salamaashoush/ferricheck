@@ -110,6 +110,13 @@ const SEALED: &[Sealed] = &[
     column: "ciphertext",
     purpose: Purpose::BrowserProfile,
   },
+  Sealed {
+    table: "saml_sp_keys",
+    from: "saml_sp_keys t",
+    org: "t.org_id",
+    column: "private_key",
+    purpose: Purpose::SamlSpKey,
+  },
 ];
 
 /// Rows per batch, each batch its own transaction.

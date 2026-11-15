@@ -19,6 +19,8 @@ export const operatorUrl = `http://127.0.0.1:${Number(mailPort) + 4}`;
 /** The Stripe the control plane bills through (`scripts/fake-stripe.ts`). */
 export const stripeUrl = `http://127.0.0.1:${Number(mailPort) + 5}`;
 export const STRIPE_WEBHOOK_SECRET = "whsec_e2e";
+/** A real SAML identity provider, Keycloak in a container, its admin `admin` and `admin`. */
+export const keycloakUrl = `http://127.0.0.1:${Number(mailPort) + 6}`;
 /** The web app, the origin every spec drives and every cookie belongs to. */
 export const webUrl = `http://localhost:${webPort}`;
 /**

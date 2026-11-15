@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE sso_connections SET enabled = $2, require_sso = $3, jit = $4, default_role = $5, groups_claim = $6,\n            updated_at = now()\n     WHERE org_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bool",
+        "Bool",
+        "Bool",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a85cff183e998f6a7fc982bcba7b88dcdcdc010ffbd2ea1ec523bf0c49335b7e"
+}

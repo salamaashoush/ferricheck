@@ -194,6 +194,13 @@ async fn sweep_credentials(state: &AppState, failed: &mut Vec<&'static str>) {
   );
   step(
     failed,
+    "SAML replay marks",
+    sqlx::query!("DELETE FROM saml_replay WHERE expires_at < now()")
+      .execute(&state.db)
+      .await,
+  );
+  step(
+    failed,
     "MFA challenges",
     sqlx::query!("DELETE FROM mfa_challenges WHERE expires_at < now()")
       .execute(&state.db)

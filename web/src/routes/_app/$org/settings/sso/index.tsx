@@ -119,8 +119,8 @@ function Provider() {
               label={connection.enabled ? "Signing members in" : "Off"}
             />
           </Detail>
-          <Detail label="Issuer">
-            <span className="font-mono type-meta" title={connection.issuer}>
+          <Detail label={connection.protocol === "saml" ? "SAML provider" : "Issuer"}>
+            <span className="font-mono type-meta" title={connection.issuer ?? undefined}>
               {connection.issuer}
             </span>
           </Detail>

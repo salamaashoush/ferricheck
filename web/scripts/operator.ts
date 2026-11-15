@@ -12,17 +12,26 @@ import { SQL } from "bun";
 // can wait hours of: finished jobs on the control plane's public pool,
 // which the meter counts like any other.
 //   POST /browser-time {"org": "<slug>", "seconds": 5400}
+// And it proves a domain an organization claims, as its DNS record would.
+//   POST /domain {"org": "<slug>", "domain": "acme.example"}
 
 const [port] = process.argv.slice(2).map(Number);
 if (!port) throw new Error("usage: bun scripts/operator.ts <port>");
 const database = process.env.DATABASE_URL ? new SQL(process.env.DATABASE_URL) : undefined;
 
-type Request = { org: string; plan?: string; seconds?: number };
+type Request = { org: string; plan?: string; seconds?: number; domain?: string };
 
-async function act(path: string, { org, plan, seconds }: Request, sql: SQL): Promise<number> {
+async function act(path: string, { org, plan, seconds, domain }: Request, sql: SQL): Promise<number> {
   if (path === "/plan") {
     const rows = await sql`UPDATE organizations SET assigned_plan = ${plan === "free" ? null : (plan ?? null)}
                            WHERE slug = ${org}`;
+    return rows.count === 1 ? 204 : 404;
+  }
+  if (path === "/domain" && domain) {
+    // Stands in for the DNS TXT record that proves a domain, which no
+    // spec can publish.
+    const rows = await sql`INSERT INTO org_domains (org_id, domain, token, verified_at)
+                           SELECT id, ${domain}, 'e2e', now() FROM organizations WHERE slug = ${org}`;
     return rows.count === 1 ? 204 : 404;
   }
   if (path === "/browser-time") {

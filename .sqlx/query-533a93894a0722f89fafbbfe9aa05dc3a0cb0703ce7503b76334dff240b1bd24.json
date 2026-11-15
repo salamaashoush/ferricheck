@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM saml_replay WHERE expires_at < now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "533a93894a0722f89fafbbfe9aa05dc3a0cb0703ce7503b76334dff240b1bd24"
+}

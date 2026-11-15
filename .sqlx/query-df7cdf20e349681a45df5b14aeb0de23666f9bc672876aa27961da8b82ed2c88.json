@@ -1,0 +1,88 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT saml_metadata, saml_email_attribute, saml_name_attribute, jit, default_role, groups_claim\n     FROM sso_connections WHERE org_id = $1 AND enabled AND protocol = 'saml'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "saml_metadata",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sso_connections",
+            "name": "saml_metadata"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "saml_email_attribute",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sso_connections",
+            "name": "saml_email_attribute"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "saml_name_attribute",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sso_connections",
+            "name": "saml_name_attribute"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "jit",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "sso_connections",
+            "name": "jit"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "default_role",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sso_connections",
+            "name": "default_role"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "groups_claim",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sso_connections",
+            "name": "groups_claim"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "df7cdf20e349681a45df5b14aeb0de23666f9bc672876aa27961da8b82ed2c88"
+}

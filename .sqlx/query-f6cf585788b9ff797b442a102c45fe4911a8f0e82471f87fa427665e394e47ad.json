@@ -1,0 +1,100 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE sso_logins l SET used_at = now()\n       FROM organizations o\n       WHERE l.finish_hash = $1 AND l.used_at IS NULL AND l.expires_at > now() AND o.id = l.org_id\n       RETURNING l.org_id, o.slug, l.browser_hash, l.redirect, l.saml_request_id AS \"request_id!\",\n                 l.saml_response AS \"response!\", l.saml_relay_state AS \"relay_state!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "org_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "sso_logins",
+            "name": "org_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "slug",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "slug"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "browser_hash",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "sso_logins",
+            "name": "browser_hash"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "redirect",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sso_logins",
+            "name": "redirect"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "request_id!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sso_logins",
+            "name": "saml_request_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "response!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sso_logins",
+            "name": "saml_response"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "relay_state!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sso_logins",
+            "name": "saml_relay_state"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "f6cf585788b9ff797b442a102c45fe4911a8f0e82471f87fa427665e394e47ad"
+}

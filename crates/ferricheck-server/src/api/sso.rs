@@ -1,4 +1,5 @@
-//! Single sign-on through an organization's own `OpenID Connect` provider.
+//! Single sign-on through an organization's own identity provider, over
+//! `OpenID Connect` or SAML 2.0 (`crate::saml`).
 //!
 //! An organization proves it owns an email domain with a DNS TXT record;
 //! only a proven domain routes sign-in to its provider, accepts identities
@@ -8,7 +9,11 @@
 //!
 //! A sign-in in flight lives in `sso_logins`: single use, ten minutes, and
 //! bound to the browser that started it by a value only that browser's
-//! cookie holds. The nonce and PKCE verifier stay on the server.
+//! cookie holds. The nonce and PKCE verifier stay on the server. A SAML
+//! provider posts its response across sites, which carries no cookie, so
+//! the ACS keeps the response on the sign-in's row and sends the browser
+//! on to a same-site finish that does carry it, and only there is the
+//! response verified and the session started.
 
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -60,17 +65,92 @@ pub fn router() -> OpenApiRouter<AppState> {
     .routes(routes!(sso_discover))
     .routes(routes!(sso_start))
     .routes(routes!(sso_callback))
+    .routes(routes!(saml_metadata))
+    .routes(routes!(saml_acs))
+    .routes(routes!(saml_finish))
+}
+
+fn saml_place(state: &AppState, org: &str) -> crate::saml::SpPlace {
+  crate::saml::SpPlace::of(&state.config.public_url, org)
+}
+
+/// The organization's service provider with its signing key, made the
+/// first time it is asked for. Two replicas making one at once keep the
+/// first stored.
+async fn signing_place(state: &AppState, org: Uuid, slug: &str) -> ApiResult<crate::saml::SpPlace> {
+  let place = saml_place(state, slug);
+  let stored = sqlx::query!(
+    "SELECT private_key, certificate FROM saml_sp_keys WHERE org_id = $1",
+    org
+  )
+  .fetch_optional(&state.db)
+  .await?;
+  let stored = if let Some(row) = stored {
+    (row.private_key, row.certificate)
+  } else {
+    let entity = place.entity_id.clone();
+    let key = tokio::task::spawn_blocking(move || crate::saml::SpKey::generate(&entity))
+      .await
+      .map_err(anyhow::Error::from)??;
+    let sealed = state
+      .keys
+      .seal(org, crate::crypto::Purpose::SamlSpKey, key.private_key.as_bytes())
+      .await?;
+    sqlx::query!(
+      "INSERT INTO saml_sp_keys (org_id, private_key, certificate) VALUES ($1, $2, $3) ON CONFLICT (org_id) DO NOTHING",
+      org,
+      sealed,
+      key.certificate,
+    )
+    .execute(&state.db)
+    .await?;
+    let row = sqlx::query!(
+      "SELECT private_key, certificate FROM saml_sp_keys WHERE org_id = $1",
+      org
+    )
+    .fetch_one(&state.db)
+    .await?;
+    (row.private_key, row.certificate)
+  };
+  let private_key = String::from_utf8(
+    state
+      .keys
+      .open(org, crate::crypto::Purpose::SamlSpKey, &stored.0)
+      .await?,
+  )
+  .map_err(anyhow::Error::from)?;
+  Ok(place.signing_with(crate::saml::SpKey {
+    private_key,
+    certificate: stored.1,
+  }))
 }
 
 fn callback_url(state: &AppState) -> String {
   state.config.link("/api/v1/auth/sso/callback")
 }
 
+/// How an organization's provider signs people in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum SsoProtocol {
+  #[default]
+  Oidc,
+  Saml,
+}
+
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SsoConnection {
-  pub issuer: String,
-  pub client_id: String,
+  pub protocol: SsoProtocol,
+  /// The OIDC issuer, or the SAML provider's entity ID.
+  pub issuer: Option<String>,
+  pub client_id: Option<String>,
+  /// Where the SAML provider's metadata is read from, when it is.
+  pub saml_metadata_url: Option<String>,
+  /// The assertion attribute holding the address; the subject's name ID
+  /// when none.
+  pub saml_email_attribute: Option<String>,
+  pub saml_name_attribute: Option<String>,
   pub enabled: bool,
   /// Members whose address is in a verified domain sign in only through the
   /// provider; the organization's owners keep their password as a way back
@@ -91,6 +171,32 @@ pub struct SsoSettings {
   pub connection: Option<SsoConnection>,
   /// The redirect URI to register with the provider.
   pub callback_url: String,
+  /// The organization as a SAML service provider, for its identity
+  /// provider's admin.
+  pub saml: SamlServiceProvider,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SamlServiceProvider {
+  pub entity_id: String,
+  /// The assertion consumer service, HTTP-POST.
+  pub acs_url: String,
+  /// The service provider's metadata, which most providers import.
+  pub metadata_url: String,
+}
+
+fn settings(state: &AppState, slug: &str, connection: Option<SsoConnection>) -> SsoSettings {
+  let place = saml_place(state, slug);
+  SsoSettings {
+    connection,
+    callback_url: callback_url(state),
+    saml: SamlServiceProvider {
+      metadata_url: place.entity_id.clone(),
+      entity_id: place.entity_id,
+      acs_url: place.acs_url,
+    },
+  }
 }
 
 /// Get the single sign-on connection.
@@ -98,31 +204,56 @@ pub struct SsoSettings {
   responses((status = 200, body = SsoSettings)))]
 async fn get_connection(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<SsoSettings>> {
   access.require(OrgAction::SsoManage)?;
-  Ok(Json(SsoSettings {
-    connection: load_connection(&state, access.org_id).await?,
-    callback_url: callback_url(&state),
-  }))
+  Ok(Json(settings(
+    &state,
+    &access.slug,
+    load_connection(&state, access.org_id).await?,
+  )))
 }
 
 async fn load_connection(state: &AppState, org: Uuid) -> ApiResult<Option<SsoConnection>> {
   Ok(
-    sqlx::query_as!(
-      SsoConnection,
-      "SELECT issuer, client_id, enabled, require_sso, jit, default_role, groups_claim, updated_at
-       FROM sso_connections WHERE org_id = $1",
+    sqlx::query!(
+      r#"SELECT protocol, coalesce(issuer, saml_idp_entity_id) AS issuer, client_id, saml_metadata_url,
+                saml_email_attribute, saml_name_attribute, enabled, require_sso, jit, default_role, groups_claim,
+                updated_at
+         FROM sso_connections WHERE org_id = $1"#,
       org
     )
     .fetch_optional(&state.db)
-    .await?,
+    .await?
+    .map(|row| SsoConnection {
+      protocol: if row.protocol == "saml" {
+        SsoProtocol::Saml
+      } else {
+        SsoProtocol::Oidc
+      },
+      issuer: row.issuer,
+      client_id: row.client_id,
+      saml_metadata_url: row.saml_metadata_url,
+      saml_email_attribute: row.saml_email_attribute,
+      saml_name_attribute: row.saml_name_attribute,
+      enabled: row.enabled,
+      require_sso: row.require_sso,
+      jit: row.jit,
+      default_role: row.default_role,
+      groups_claim: row.groups_claim,
+      updated_at: row.updated_at,
+    }),
   )
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionInput {
-  /// The issuer URL; its `/.well-known/openid-configuration` must name it.
-  pub issuer: String,
-  pub client_id: String,
+  #[serde(default)]
+  pub protocol: SsoProtocol,
+  /// OIDC: the issuer URL; its `/.well-known/openid-configuration`
+  /// must name it.
+  #[serde(default)]
+  pub issuer: Option<String>,
+  #[serde(default)]
+  pub client_id: Option<String>,
   /// Required the first time; left out, the stored secret stays.
   pub client_secret: Option<String>,
   #[serde(default)]
@@ -134,6 +265,19 @@ pub struct ConnectionInput {
   #[serde(default = "member")]
   pub default_role: Role,
   pub groups_claim: Option<String>,
+  /// SAML: where the provider's metadata is served, read now and on every
+  /// save.
+  #[serde(default)]
+  pub saml_metadata_url: Option<String>,
+  /// SAML: the provider's metadata itself, uploaded instead of a URL.
+  #[serde(default)]
+  pub saml_metadata_xml: Option<String>,
+  /// SAML: the attribute holding the address; the subject's name ID when
+  /// none.
+  #[serde(default)]
+  pub saml_email_attribute: Option<String>,
+  #[serde(default)]
+  pub saml_name_attribute: Option<String>,
 }
 
 const fn yes() -> bool {
@@ -156,8 +300,6 @@ async fn put_connection(
   Json(input): Json<ConnectionInput>,
 ) -> ApiResult<Json<SsoSettings>> {
   access.require(OrgAction::SsoManage)?;
-  let issuer = valid_issuer(&state, &input.issuer)?;
-  let client_id = required("clientId", &input.client_id, 256)?;
   if input.default_role == Role::Owner {
     return Err(ApiError::invalid("defaultRole", "the default role is admin at most"));
   }
@@ -171,31 +313,19 @@ async fn put_connection(
   if groups_claim.len() > 100 {
     return Err(ApiError::invalid("groupsClaim", "at most 100 characters"));
   }
-  let secret = client_secret(&state, access.org_id, input.client_secret.as_deref()).await?;
   if input.require_sso {
     can_require(&state, access.org_id, input.enabled).await?;
   }
-  if input.enabled {
-    Provider::discover(
-      &state.egress,
-      &issuer,
-      client_id.clone(),
-      secret.clone(),
-      callback_url(&state),
-    )
-    .await
-    .map_err(|error| ApiError::invalid("issuer", error.to_string()))?;
-  }
   let mut tx = state.db.begin().await?;
+  let target = match input.protocol {
+    SsoProtocol::Oidc => put_oidc(&state, &access, &input, &mut tx).await?,
+    SsoProtocol::Saml => put_saml(&state, &access, &input, &mut tx).await?,
+  };
   sqlx::query!(
-    "INSERT INTO sso_connections (org_id, issuer, client_id, client_secret, enabled, require_sso, jit, default_role, groups_claim)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-     ON CONFLICT (org_id) DO UPDATE SET issuer = $2, client_id = $3, client_secret = $4, enabled = $5, require_sso = $6,
-       jit = $7, default_role = $8, groups_claim = $9, updated_at = now()",
+    "UPDATE sso_connections SET enabled = $2, require_sso = $3, jit = $4, default_role = $5, groups_claim = $6,
+            updated_at = now()
+     WHERE org_id = $1",
     access.org_id,
-    issuer,
-    client_id,
-    state.keys.seal(access.org_id, crate::crypto::Purpose::SsoClientSecret, secret.as_bytes()).await?,
     input.enabled,
     input.require_sso,
     input.jit,
@@ -208,15 +338,177 @@ async fn put_connection(
     &mut *tx,
     &access,
     "sso.updated",
-    &issuer,
-    json!({ "enabled": input.enabled, "requireSso": input.require_sso, "jit": input.jit, "defaultRole": input.default_role }),
+    &target,
+    json!({ "protocol": input.protocol, "enabled": input.enabled, "requireSso": input.require_sso, "jit": input.jit,
+            "defaultRole": input.default_role }),
   )
   .await?;
   tx.commit().await?;
-  Ok(Json(SsoSettings {
-    connection: load_connection(&state, access.org_id).await?,
-    callback_url: callback_url(&state),
-  }))
+  Ok(Json(settings(
+    &state,
+    &access.slug,
+    load_connection(&state, access.org_id).await?,
+  )))
+}
+
+/// Stores an OIDC provider, reading its discovery document first
+/// when it is turned on, so a typo fails here rather than at sign-in.
+async fn put_oidc(
+  state: &AppState,
+  access: &OrgAccess,
+  input: &ConnectionInput,
+  tx: &mut Transaction<'_, Postgres>,
+) -> ApiResult<String> {
+  let issuer = valid_issuer(state, input.issuer.as_deref().unwrap_or_default())?;
+  let client_id = required("clientId", input.client_id.as_deref().unwrap_or_default(), 256)?;
+  let secret = client_secret(state, access.org_id, input.client_secret.as_deref()).await?;
+  if input.enabled {
+    Provider::discover(
+      &state.egress,
+      &issuer,
+      client_id.clone(),
+      secret.clone(),
+      callback_url(state),
+    )
+    .await
+    .map_err(|error| ApiError::invalid("issuer", error.to_string()))?;
+  }
+  sqlx::query!(
+    "INSERT INTO sso_connections (org_id, protocol, issuer, client_id, client_secret)
+     VALUES ($1, 'oidc', $2, $3, $4)
+     ON CONFLICT (org_id) DO UPDATE SET protocol = 'oidc', issuer = $2, client_id = $3, client_secret = $4,
+       saml_metadata_url = NULL, saml_metadata = NULL, saml_idp_entity_id = NULL, saml_email_attribute = NULL,
+       saml_name_attribute = NULL",
+    access.org_id,
+    issuer,
+    client_id,
+    state
+      .keys
+      .seal(
+        access.org_id,
+        crate::crypto::Purpose::SsoClientSecret,
+        secret.as_bytes()
+      )
+      .await?,
+  )
+  .execute(&mut **tx)
+  .await?;
+  Ok(issuer)
+}
+
+/// The SAML provider's metadata: read from its URL through the egress
+/// client, else as uploaded, else as stored.
+async fn saml_metadata_of(state: &AppState, org: Uuid, input: &ConnectionInput) -> ApiResult<(Option<String>, String)> {
+  let url = input
+    .saml_metadata_url
+    .as_deref()
+    .map(str::trim)
+    .filter(|url| !url.is_empty());
+  let uploaded = input
+    .saml_metadata_xml
+    .as_deref()
+    .map(str::trim)
+    .filter(|xml| !xml.is_empty());
+  if let Some(url) = url {
+    let parsed = url::Url::parse(url).map_err(|e| ApiError::invalid("samlMetadataUrl", format!("not a URL: {e}")))?;
+    if parsed.scheme() != "https" && !state.config.allow_private_egress {
+      return Err(ApiError::invalid("samlMetadataUrl", "the metadata URL must be https"));
+    }
+    crate::egress::check_url(url, state.config.allow_private_egress)
+      .map_err(|e| ApiError::invalid("samlMetadataUrl", e))?;
+    let response = state
+      .egress
+      .get(url)
+      .timeout(std::time::Duration::from_secs(10))
+      .send()
+      .await
+      .map_err(|e| ApiError::invalid("samlMetadataUrl", format!("could not read the metadata: {e}")))?;
+    if !response.status().is_success() {
+      return Err(ApiError::invalid(
+        "samlMetadataUrl",
+        format!("the metadata URL answered {}", response.status()),
+      ));
+    }
+    let bytes = response
+      .bytes()
+      .await
+      .map_err(|e| ApiError::invalid("samlMetadataUrl", format!("could not read the metadata: {e}")))?;
+    if bytes.len() > crate::saml::MAX_METADATA {
+      return Err(ApiError::invalid(
+        "samlMetadataUrl",
+        "the metadata is larger than 512 KiB",
+      ));
+    }
+    let xml = String::from_utf8(bytes.to_vec())
+      .map_err(|_| ApiError::invalid("samlMetadataUrl", "the metadata is not UTF-8 text"))?;
+    return Ok((Some(url.to_owned()), xml));
+  }
+  if let Some(xml) = uploaded {
+    if xml.len() > crate::saml::MAX_METADATA {
+      return Err(ApiError::invalid(
+        "samlMetadataXml",
+        "the metadata is larger than 512 KiB",
+      ));
+    }
+    return Ok((None, xml.to_owned()));
+  }
+  sqlx::query!(
+    "SELECT saml_metadata_url, saml_metadata FROM sso_connections WHERE org_id = $1 AND protocol = 'saml'",
+    org
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .and_then(|row| row.saml_metadata.map(|xml| (row.saml_metadata_url, xml)))
+  .ok_or_else(|| {
+    ApiError::invalid(
+      "samlMetadataUrl",
+      "give the provider's metadata URL, or upload its metadata",
+    )
+  })
+}
+
+fn attribute_name(field: &'static str, given: Option<&str>) -> ApiResult<Option<String>> {
+  match given.map(str::trim).filter(|name| !name.is_empty()) {
+    Some(name) if name.len() > 200 => Err(ApiError::invalid(field, "at most 200 characters")),
+    Some(name) => Ok(Some(name.to_owned())),
+    None => Ok(None),
+  }
+}
+
+/// Stores a SAML provider by its metadata, which must name an identity
+/// provider with a signing certificate.
+async fn put_saml(
+  state: &AppState,
+  access: &OrgAccess,
+  input: &ConnectionInput,
+  tx: &mut Transaction<'_, Postgres>,
+) -> ApiResult<String> {
+  let (url, xml) = saml_metadata_of(state, access.org_id, input).await?;
+  let field = if url.is_some() {
+    "samlMetadataUrl"
+  } else {
+    "samlMetadataXml"
+  };
+  let idp = crate::saml::Idp::read(&xml)
+    .map_err(|error| ApiError::invalid(field, format!("not identity provider metadata: {error}")))?;
+  let entity = idp.entity_id().to_owned();
+  sqlx::query!(
+    "INSERT INTO sso_connections (org_id, protocol, saml_metadata_url, saml_metadata, saml_idp_entity_id,
+                                  saml_email_attribute, saml_name_attribute)
+     VALUES ($1, 'saml', $2, $3, $4, $5, $6)
+     ON CONFLICT (org_id) DO UPDATE SET protocol = 'saml', saml_metadata_url = $2, saml_metadata = $3,
+       saml_idp_entity_id = $4, saml_email_attribute = $5, saml_name_attribute = $6, issuer = NULL,
+       client_id = NULL, client_secret = NULL",
+    access.org_id,
+    url,
+    xml,
+    entity,
+    attribute_name("samlEmailAttribute", input.saml_email_attribute.as_deref())?,
+    attribute_name("samlNameAttribute", input.saml_name_attribute.as_deref())?,
+  )
+  .execute(&mut **tx)
+  .await?;
+  Ok(entity)
 }
 
 /// An https issuer on a public address; plain http and private addresses
@@ -242,6 +534,7 @@ async fn client_secret(state: &AppState, org: Uuid, given: Option<&str>) -> ApiR
   let stored = sqlx::query_scalar!("SELECT client_secret FROM sso_connections WHERE org_id = $1", org)
     .fetch_optional(&state.db)
     .await?
+    .flatten()
     .ok_or_else(|| ApiError::invalid("clientSecret", "the client secret is required"))?;
   Ok(
     String::from_utf8(
@@ -671,30 +964,75 @@ async fn sso_start(
   }
 }
 
+/// A value only the browser that started a sign-in holds, and the cookie
+/// carrying it.
+fn browser_binding(state: &AppState) -> (String, Cookie<'static>) {
+  let browser = {
+    let bytes: [u8; 32] = rand::rng().random();
+    URL_SAFE_NO_PAD.encode(bytes)
+  };
+  // Lax, so it comes back on the provider's top-level redirect, and on
+  // the redirect the SAML ACS answers with.
+  let cookie = Cookie::build((BROWSER_COOKIE, browser.clone()))
+    .http_only(true)
+    .secure(state.config.cookie_secure())
+    .same_site(SameSite::Lax)
+    .path(COOKIE_PATH)
+    .max_age(time::Duration::seconds(i64::from(LOGIN_SECONDS)))
+    .build();
+  (browser, cookie)
+}
+
+fn random_token() -> String {
+  let bytes: [u8; 32] = rand::rng().random();
+  URL_SAFE_NO_PAD.encode(bytes)
+}
+
 async fn begin(state: &AppState, org: &str, query: &StartQuery) -> ApiResult<(Cookie<'static>, String)> {
   let connection = sqlx::query!(
-    "SELECT s.org_id, s.issuer, s.client_id, s.client_secret FROM sso_connections s
+    "SELECT s.org_id, s.protocol, s.issuer, s.client_id, s.client_secret, s.saml_metadata FROM sso_connections s
      JOIN organizations o ON o.id = s.org_id WHERE o.slug = $1 AND s.enabled",
     org
   )
   .fetch_optional(&state.db)
   .await?
   .ok_or(ApiError::NotFound("single sign-on for this organization"))?;
+  if connection.protocol == "saml" {
+    let idp = crate::saml::Idp::read(connection.saml_metadata.as_deref().unwrap_or_default())
+      .map_err(|error| ApiError::Internal(anyhow::anyhow!("the provider's metadata no longer reads: {error}")))?;
+    let relay = random_token();
+    let started = crate::saml::start(&signing_place(state, connection.org_id, org).await?, &idp, &relay)
+      .map_err(|error| ApiError::Internal(anyhow::anyhow!("could not start a SAML sign-in: {error}")))?;
+    let (browser, cookie) = browser_binding(state);
+    sqlx::query!(
+      "INSERT INTO sso_logins (org_id, state_hash, browser_hash, nonce, verifier, redirect, expires_at, saml_request_id)
+       VALUES ($1, $2, $3, '', '', $4, now() + make_interval(secs => $5), $6)",
+      connection.org_id,
+      hash_token(&relay),
+      hash_token(&browser),
+      safe_redirect(query.redirect.as_deref()),
+      f64::from(LOGIN_SECONDS),
+      started.request_id,
+    )
+    .execute(&state.db)
+    .await?;
+    return Ok((cookie, started.url));
+  }
   let secret = String::from_utf8(
     state
       .keys
       .open(
         connection.org_id,
         crate::crypto::Purpose::SsoClientSecret,
-        &connection.client_secret,
+        connection.client_secret.as_deref().unwrap_or_default(),
       )
       .await?,
   )
   .map_err(anyhow::Error::from)?;
   let provider = Provider::discover(
     &state.egress,
-    &connection.issuer,
-    connection.client_id,
+    connection.issuer.as_deref().unwrap_or_default(),
+    connection.client_id.unwrap_or_default(),
     secret,
     callback_url(state),
   )
@@ -703,10 +1041,7 @@ async fn begin(state: &AppState, org: &str, query: &StartQuery) -> ApiResult<(Co
   let started = provider
     .start(query.email.as_deref())
     .map_err(|error| ApiError::Internal(error.into()))?;
-  let browser = {
-    let bytes: [u8; 32] = rand::rng().random();
-    URL_SAFE_NO_PAD.encode(bytes)
-  };
+  let (browser, cookie) = browser_binding(state);
   sqlx::query!(
     "INSERT INTO sso_logins (org_id, state_hash, browser_hash, nonce, verifier, redirect, expires_at)
      VALUES ($1, $2, $3, $4, $5, $6, now() + make_interval(secs => $7))",
@@ -720,14 +1055,6 @@ async fn begin(state: &AppState, org: &str, query: &StartQuery) -> ApiResult<(Co
   )
   .execute(&state.db)
   .await?;
-  // Lax, so it comes back on the provider's top-level redirect.
-  let cookie = Cookie::build((BROWSER_COOKIE, browser))
-    .http_only(true)
-    .secure(state.config.cookie_secure())
-    .same_site(SameSite::Lax)
-    .path(COOKIE_PATH)
-    .max_age(time::Duration::seconds(i64::from(LOGIN_SECONDS)))
-    .build();
   Ok((cookie, started.url))
 }
 
@@ -817,7 +1144,7 @@ async fn finish(
     .ok_or_else(|| ApiError::BadRequest("the identity provider sent no code".to_owned()))?;
   let connection = sqlx::query!(
     "SELECT issuer, client_id, client_secret, jit, default_role, groups_claim FROM sso_connections
-     WHERE org_id = $1 AND enabled",
+     WHERE org_id = $1 AND enabled AND protocol = 'oidc'",
     login.org_id
   )
   .fetch_optional(&state.db)
@@ -829,15 +1156,15 @@ async fn finish(
       .open(
         login.org_id,
         crate::crypto::Purpose::SsoClientSecret,
-        &connection.client_secret,
+        connection.client_secret.as_deref().unwrap_or_default(),
       )
       .await?,
   )
   .map_err(anyhow::Error::from)?;
   let provider = Provider::discover(
     &state.egress,
-    &connection.issuer,
-    connection.client_id,
+    connection.issuer.as_deref().unwrap_or_default(),
+    connection.client_id.unwrap_or_default(),
     secret,
     callback_url(state),
   )
@@ -866,6 +1193,219 @@ async fn finish(
     mcp: None,
   };
   let user = account_for(state, login.org_id, jit, &identity, &client).await?;
+  let session = start_session(
+    state,
+    user,
+    user_agent,
+    ip,
+    SessionMethod::Sso,
+    Some(login.org_id),
+    false,
+  )
+  .await?;
+  Ok((session, login.redirect))
+}
+
+/// The service provider's metadata.
+///
+/// The organization as a SAML service provider: its entity ID, which is
+/// this address, and its assertion consumer service.
+#[utoipa::path(get, path = "/api/v1/auth/saml/{org}/metadata", tag = "auth", params(("org" = String, Path)),
+  responses((status = 200, description = "SAML 2.0 metadata", content_type = "application/samlmetadata+xml")))]
+async fn saml_metadata(State(state): State<AppState>, Path(org): Path<String>) -> ApiResult<Response> {
+  let id = sqlx::query_scalar!(
+    "SELECT id FROM organizations WHERE slug = $1 AND deletion_requested_at IS NULL",
+    org
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .ok_or(ApiError::NotFound("organization"))?;
+  let xml = signing_place(&state, id, &org)
+    .await?
+    .metadata()
+    .map_err(|error| ApiError::Internal(anyhow::anyhow!("{error}")))?;
+  Ok(
+    (
+      [(axum::http::header::CONTENT_TYPE, "application/samlmetadata+xml")],
+      xml,
+    )
+      .into_response(),
+  )
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct AcsForm {
+  /// The provider's response, base64.
+  #[serde(rename = "SAMLResponse")]
+  pub saml_response: String,
+  #[serde(rename = "RelayState", default)]
+  pub relay_state: Option<String>,
+}
+
+/// Receive a SAML response.
+///
+/// Where the identity provider posts its response. It is kept with the
+/// sign-in it answers, and the browser is sent on to finish it.
+#[utoipa::path(post, path = "/api/v1/auth/saml/{org}/acs", tag = "auth", params(("org" = String, Path)),
+  request_body(content = AcsForm, content_type = "application/x-www-form-urlencoded"),
+  responses((status = 303, description = "On to finish the sign-in")))]
+async fn saml_acs(
+  State(state): State<AppState>,
+  Path(org): Path<String>,
+  jar: CookieJar,
+  axum::extract::Form(form): axum::extract::Form<AcsForm>,
+) -> Response {
+  let kept = async {
+    let relay = form
+      .relay_state
+      .as_deref()
+      .ok_or_else(|| ApiError::BadRequest("the identity provider sent no RelayState; start again".to_owned()))?;
+    if form.saml_response.len() > 2 * crate::saml::MAX_METADATA {
+      return Err(ApiError::BadRequest("the SAML response is too large".to_owned()));
+    }
+    let code = random_token();
+    let kept = sqlx::query_scalar!(
+      "UPDATE sso_logins l SET saml_response = $3, finish_hash = $4, saml_relay_state = $1
+       FROM organizations o
+       WHERE l.state_hash = $5 AND o.slug = $2 AND o.id = l.org_id AND l.saml_request_id IS NOT NULL
+         AND l.saml_response IS NULL AND l.used_at IS NULL AND l.expires_at > now()
+       RETURNING l.id",
+      relay,
+      org,
+      form.saml_response,
+      hash_token(&code),
+      hash_token(relay),
+    )
+    .fetch_optional(&state.db)
+    .await?;
+    kept.ok_or_else(|| ApiError::BadRequest("the sign-in expired or was already used; start again".to_owned()))?;
+    Ok(code)
+  }
+  .await;
+  match kept {
+    Ok(code) => (
+      [(
+        LOCATION,
+        state.config.link(&format!("/api/v1/auth/sso/saml/finish?code={code}")),
+      )],
+      StatusCode::SEE_OTHER,
+    )
+      .into_response(),
+    Err(error) => to_login(&state, jar, error),
+  }
+}
+
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct FinishQuery {
+  pub code: String,
+}
+
+/// Finish a SAML sign-in.
+///
+/// Verifies the response the identity provider posted, in the browser
+/// that started the sign-in, and starts the session.
+#[utoipa::path(get, path = "/api/v1/auth/sso/saml/finish", tag = "auth", params(FinishQuery),
+  responses((status = 303, description = "Into the app, signed in")))]
+async fn saml_finish(
+  State(state): State<AppState>,
+  Query(query): Query<FinishQuery>,
+  ip: ClientIp,
+  headers: axum::http::HeaderMap,
+  jar: CookieJar,
+) -> Response {
+  let user_agent = headers.get(USER_AGENT).and_then(|v| v.to_str().ok()).map(str::to_owned);
+  let result = finish_saml(&state, &query.code, &jar, ip, user_agent).await;
+  let jar = jar.remove(Cookie::build(BROWSER_COOKIE).path(COOKIE_PATH));
+  match result {
+    Ok((session, redirect)) => (
+      jar.add(session_cookie(&state, session)),
+      [(LOCATION, state.config.link(&redirect))],
+      StatusCode::SEE_OTHER,
+    )
+      .into_response(),
+    Err(error) => to_login(&state, jar, error),
+  }
+}
+
+async fn finish_saml(
+  state: &AppState,
+  code: &str,
+  jar: &CookieJar,
+  ip: ClientIp,
+  user_agent: Option<String>,
+) -> ApiResult<(String, String)> {
+  let expired = || ApiError::BadRequest("the sign-in expired or was already used; start again".to_owned());
+  let login = sqlx::query!(
+    r#"UPDATE sso_logins l SET used_at = now()
+       FROM organizations o
+       WHERE l.finish_hash = $1 AND l.used_at IS NULL AND l.expires_at > now() AND o.id = l.org_id
+       RETURNING l.org_id, o.slug, l.browser_hash, l.redirect, l.saml_request_id AS "request_id!",
+                 l.saml_response AS "response!", l.saml_relay_state AS "relay_state!""#,
+    hash_token(code),
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .ok_or_else(expired)?;
+  let browser = jar.get(BROWSER_COOKIE).map(|cookie| hash_token(cookie.value()));
+  if browser.as_deref() != Some(login.browser_hash.as_slice()) {
+    return Err(ApiError::BadRequest(
+      "the sign-in was started in another browser; start again here".to_owned(),
+    ));
+  }
+  let connection = sqlx::query!(
+    "SELECT saml_metadata, saml_email_attribute, saml_name_attribute, jit, default_role, groups_claim
+     FROM sso_connections WHERE org_id = $1 AND enabled AND protocol = 'saml'",
+    login.org_id
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .ok_or_else(|| ApiError::BadRequest("single sign-on is off for this organization".to_owned()))?;
+  let idp = crate::saml::Idp::read(connection.saml_metadata.as_deref().unwrap_or_default())
+    .map_err(|error| ApiError::Internal(anyhow::anyhow!("the provider's metadata no longer reads: {error}")))?;
+  let accepted = crate::saml::finish(
+    &signing_place(state, login.org_id, &login.slug).await?,
+    &idp,
+    (&login.request_id, &login.relay_state),
+    &login.response,
+    &crate::saml::Mapping {
+      email: connection.saml_email_attribute.as_deref(),
+      name: connection.saml_name_attribute.as_deref(),
+      groups: &connection.groups_claim,
+    },
+    std::time::SystemTime::now(),
+  )
+  .map_err(|error| {
+    tracing::warn!(%error, org = %login.org_id, "a SAML sign-in failed verification");
+    ApiError::BadRequest(format!("the identity provider's response was refused: {error}"))
+  })?;
+  for (kind, value, expires_at) in &accepted.seen {
+    let fresh = sqlx::query_scalar!(
+      "INSERT INTO saml_replay (org_id, kind, value, expires_at) VALUES ($1, $2, $3, $4)
+       ON CONFLICT DO NOTHING RETURNING value",
+      login.org_id,
+      kind,
+      value,
+      DateTime::<Utc>::from(*expires_at),
+    )
+    .fetch_optional(&state.db)
+    .await?;
+    if fresh.is_none() {
+      return Err(ApiError::BadRequest(
+        "that SAML response was already used; start again".to_owned(),
+      ));
+    }
+  }
+  let jit = Jit {
+    enabled: connection.jit,
+    role: connection.default_role.parse()?,
+  };
+  let client = Client {
+    ip: ip.0,
+    user_agent: user_agent.clone(),
+    mcp: None,
+  };
+  let user = account_for(state, login.org_id, jit, &accepted.identity, &client).await?;
   let session = start_session(
     state,
     user,

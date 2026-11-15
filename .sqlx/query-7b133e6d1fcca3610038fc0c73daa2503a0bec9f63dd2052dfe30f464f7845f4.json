@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT saml_metadata_url, saml_metadata FROM sso_connections WHERE org_id = $1 AND protocol = 'saml'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "saml_metadata_url",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sso_connections",
+            "name": "saml_metadata_url"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "saml_metadata",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sso_connections",
+            "name": "saml_metadata"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "7b133e6d1fcca3610038fc0c73daa2503a0bec9f63dd2052dfe30f464f7845f4"
+}

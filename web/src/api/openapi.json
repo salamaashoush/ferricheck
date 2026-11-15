@@ -1156,6 +1156,211 @@
         "x-ferricheck-internal": true
       }
     },
+    "/api/v1/auth/saml/{org}/acs": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Receive a SAML response",
+        "description": "Where the identity provider posts its response. It is kept with the sign-in it answers, and the browser is sent on to finish it.",
+        "operationId": "auth_saml_acs",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/AcsForm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "303": {
+            "description": "On to finish the sign-in"
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "x-ferricheck-internal": true
+      }
+    },
+    "/api/v1/auth/saml/{org}/metadata": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "The service provider's metadata",
+        "description": "The organization as a SAML service provider: its entity ID, which is this address, and its assertion consumer service.",
+        "operationId": "auth_saml_metadata",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "SAML 2.0 metadata",
+            "content": {
+              "application/samlmetadata+xml": {}
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "x-ferricheck-internal": true
+      }
+    },
     "/api/v1/auth/signup": {
       "post": {
         "tags": [
@@ -1430,6 +1635,82 @@
           },
           "422": {
             "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "x-ferricheck-internal": true
+      }
+    },
+    "/api/v1/auth/sso/saml/finish": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Finish a SAML sign-in",
+        "description": "Verifies the response the identity provider posted, in the browser that started the sign-in, and starts the session.",
+        "operationId": "auth_saml_finish",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "Into the app, signed in"
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
             "content": {
               "application/json": {
                 "schema": {
@@ -53727,6 +54008,24 @@
           }
         }
       },
+      "AcsForm": {
+        "type": "object",
+        "required": [
+          "SAMLResponse"
+        ],
+        "properties": {
+          "SAMLResponse": {
+            "type": "string",
+            "description": "The provider's response, base64."
+          },
+          "RelayState": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "AgentClients": {
         "type": "object",
         "required": [
@@ -58665,17 +58964,22 @@
       },
       "ConnectionInput": {
         "type": "object",
-        "required": [
-          "issuer",
-          "clientId"
-        ],
         "properties": {
+          "protocol": {
+            "$ref": "#/components/schemas/SsoProtocol"
+          },
           "issuer": {
-            "type": "string",
-            "description": "The issuer URL; its `/.well-known/openid-configuration` must name it."
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "OIDC: the issuer URL; its `/.well-known/openid-configuration`\nmust name it."
           },
           "clientId": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "clientSecret": {
             "type": [
@@ -58697,6 +59001,33 @@
             "$ref": "#/components/schemas/Role"
           },
           "groupsClaim": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "samlMetadataUrl": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "SAML: where the provider's metadata is served, read now and on every\nsave."
+          },
+          "samlMetadataXml": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "SAML: the provider's metadata itself, uploaded instead of a URL."
+          },
+          "samlEmailAttribute": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "SAML: the attribute holding the address; the subject's name ID when\nnone."
+          },
+          "samlNameAttribute": {
             "type": [
               "string",
               "null"
@@ -76340,6 +76671,27 @@
           "removed"
         ]
       },
+      "SamlServiceProvider": {
+        "type": "object",
+        "required": [
+          "entityId",
+          "acsUrl",
+          "metadataUrl"
+        ],
+        "properties": {
+          "entityId": {
+            "type": "string"
+          },
+          "acsUrl": {
+            "type": "string",
+            "description": "The assertion consumer service, HTTP-POST."
+          },
+          "metadataUrl": {
+            "type": "string",
+            "description": "The service provider's metadata, which most providers import."
+          }
+        }
+      },
       "SaveSecret": {
         "type": "object",
         "properties": {
@@ -77830,8 +78182,7 @@
       "SsoConnection": {
         "type": "object",
         "required": [
-          "issuer",
-          "clientId",
+          "protocol",
           "enabled",
           "requireSso",
           "jit",
@@ -77840,11 +78191,41 @@
           "updatedAt"
         ],
         "properties": {
+          "protocol": {
+            "$ref": "#/components/schemas/SsoProtocol"
+          },
           "issuer": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The OIDC issuer, or the SAML provider's entity ID."
           },
           "clientId": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "samlMetadataUrl": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the SAML provider's metadata is read from, when it is."
+          },
+          "samlEmailAttribute": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The assertion attribute holding the address; the subject's name ID\nwhen none."
+          },
+          "samlNameAttribute": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "enabled": {
             "type": "boolean"
@@ -77871,10 +78252,19 @@
           }
         }
       },
+      "SsoProtocol": {
+        "type": "string",
+        "description": "How an organization's provider signs people in.",
+        "enum": [
+          "oidc",
+          "saml"
+        ]
+      },
       "SsoSettings": {
         "type": "object",
         "required": [
-          "callbackUrl"
+          "callbackUrl",
+          "saml"
         ],
         "properties": {
           "connection": {
@@ -77890,6 +78280,10 @@
           "callbackUrl": {
             "type": "string",
             "description": "The redirect URI to register with the provider."
+          },
+          "saml": {
+            "$ref": "#/components/schemas/SamlServiceProvider",
+            "description": "The organization as a SAML service provider, for its identity\nprovider's admin."
           }
         }
       },

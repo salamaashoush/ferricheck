@@ -3,6 +3,7 @@ import {
   apiPort,
   apiUrl,
   databaseUrl,
+  keycloakUrl,
   mailPort,
   mailUrl,
   modelUrl,
@@ -62,6 +63,16 @@ export default {
         reuseExistingServer: true,
         timeout: 30000,
         env: { DATABASE_URL: databaseUrl ?? "" },
+      },
+      {
+        // A real SAML identity provider for single sign-on. `--rm` and the
+        // runner stopping this command take the container with it.
+        name: "keycloak",
+        command: `docker run --rm --name ferricheck-e2e-keycloak-${Number(mailPort) + 6} -p 127.0.0.1:${Number(mailPort) + 6}:8080 -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin quay.io/keycloak/keycloak:26.4 start-dev`,
+        cwd: "..",
+        url: `${keycloakUrl}/realms/master`,
+        reuseExistingServer: true,
+        timeout: 300000,
       },
       {
         // Started before the control plane, which reads its plans' prices here.

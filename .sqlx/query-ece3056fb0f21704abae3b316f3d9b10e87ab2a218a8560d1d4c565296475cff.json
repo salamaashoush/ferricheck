@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO saml_sp_keys (org_id, private_key, certificate) VALUES ($1, $2, $3) ON CONFLICT (org_id) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ece3056fb0f21704abae3b316f3d9b10e87ab2a218a8560d1d4c565296475cff"
+}

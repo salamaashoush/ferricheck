@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE sso_logins l SET saml_response = $3, finish_hash = $4, saml_relay_state = $1\n       FROM organizations o\n       WHERE l.state_hash = $5 AND o.slug = $2 AND o.id = l.org_id AND l.saml_request_id IS NOT NULL\n         AND l.saml_response IS NULL AND l.used_at IS NULL AND l.expires_at > now()\n       RETURNING l.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "sso_logins",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Bytea",
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "68668ecc06d0e146ddabf2a369bd4bd3cbc2d7c13dde7fd14bbff131a413be90"
+}

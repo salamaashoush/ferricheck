@@ -71,6 +71,7 @@ rustc-hash = "2"
 object_store = { version = "0.14", features = ["aws"] }
 # The HTTP client is ours (the egress-checked one), so its own reqwest stays out.
 openidconnect = { version = "4", default-features = false, features = ["accept-string-booleans"] }
+saml-rs = { version = "0.8", default-features = false, features = ["crypto-rustcrypto"] }
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 p256 = { version = "0.14", default-features = false, features = ["ecdh", "ecdsa", "std"] }
 rand = "0.10"

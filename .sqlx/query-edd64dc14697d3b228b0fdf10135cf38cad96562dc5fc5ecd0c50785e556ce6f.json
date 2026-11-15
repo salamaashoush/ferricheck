@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT s.org_id, s.issuer, s.client_id, s.client_secret FROM sso_connections s\n     JOIN organizations o ON o.id = s.org_id WHERE o.slug = $1 AND s.enabled",
+  "query": "SELECT s.org_id, s.protocol, s.issuer, s.client_id, s.client_secret, s.saml_metadata FROM sso_connections s\n     JOIN organizations o ON o.id = s.org_id WHERE o.slug = $1 AND s.enabled",
   "describe": {
     "columns": [
       {
@@ -16,6 +16,17 @@
       },
       {
         "ordinal": 1,
+        "name": "protocol",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sso_connections",
+            "name": "protocol"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
         "name": "issuer",
         "type_info": "Text",
         "origin": {
@@ -26,7 +37,7 @@
         }
       },
       {
-        "ordinal": 2,
+        "ordinal": 3,
         "name": "client_id",
         "type_info": "Text",
         "origin": {
@@ -37,13 +48,24 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "client_secret",
         "type_info": "Bytea",
         "origin": {
           "Table": {
             "table": "sso_connections",
             "name": "client_secret"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "saml_metadata",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sso_connections",
+            "name": "saml_metadata"
           }
         }
       }
@@ -56,9 +78,11 @@
     "nullable": [
       false,
       false,
-      false,
-      false
+      true,
+      true,
+      true,
+      true
     ]
   },
-  "hash": "75720533632f3641bc0b4a964d2a13859647f5848f984efba94099c68a008ecd"
+  "hash": "edd64dc14697d3b228b0fdf10135cf38cad96562dc5fc5ecd0c50785e556ce6f"
 }

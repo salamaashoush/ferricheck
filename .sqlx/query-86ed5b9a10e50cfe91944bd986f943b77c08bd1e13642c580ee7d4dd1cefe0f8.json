@@ -1,21 +1,27 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT issuer, client_id, enabled, require_sso, jit, default_role, groups_claim, updated_at\n       FROM sso_connections WHERE org_id = $1",
+  "query": "SELECT protocol, coalesce(issuer, saml_idp_entity_id) AS issuer, client_id, saml_metadata_url,\n                saml_email_attribute, saml_name_attribute, enabled, require_sso, jit, default_role, groups_claim,\n                updated_at\n         FROM sso_connections WHERE org_id = $1",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "issuer",
+        "name": "protocol",
         "type_info": "Text",
         "origin": {
           "Table": {
             "table": "sso_connections",
-            "name": "issuer"
+            "name": "protocol"
           }
         }
       },
       {
         "ordinal": 1,
+        "name": "issuer",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
         "name": "client_id",
         "type_info": "Text",
         "origin": {
@@ -26,7 +32,40 @@
         }
       },
       {
-        "ordinal": 2,
+        "ordinal": 3,
+        "name": "saml_metadata_url",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sso_connections",
+            "name": "saml_metadata_url"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "saml_email_attribute",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sso_connections",
+            "name": "saml_email_attribute"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "saml_name_attribute",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sso_connections",
+            "name": "saml_name_attribute"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
         "name": "enabled",
         "type_info": "Bool",
         "origin": {
@@ -37,7 +76,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 7,
         "name": "require_sso",
         "type_info": "Bool",
         "origin": {
@@ -48,7 +87,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 8,
         "name": "jit",
         "type_info": "Bool",
         "origin": {
@@ -59,7 +98,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 9,
         "name": "default_role",
         "type_info": "Text",
         "origin": {
@@ -70,7 +109,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 10,
         "name": "groups_claim",
         "type_info": "Text",
         "origin": {
@@ -81,7 +120,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 11,
         "name": "updated_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -99,7 +138,11 @@
     },
     "nullable": [
       false,
-      false,
+      null,
+      true,
+      true,
+      true,
+      true,
       false,
       false,
       false,
@@ -108,5 +151,5 @@
       false
     ]
   },
-  "hash": "737c646e34544978943b7168435e57fab6698978a3b19d4e013dafc99fc4ded9"
+  "hash": "86ed5b9a10e50cfe91944bd986f943b77c08bd1e13642c580ee7d4dd1cefe0f8"
 }

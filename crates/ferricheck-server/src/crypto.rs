@@ -65,6 +65,7 @@ pub enum Purpose {
   RecordedSecret,
   Mail,
   BrowserProfile,
+  SamlSpKey,
 }
 
 impl Purpose {
@@ -90,6 +91,7 @@ impl Purpose {
       Self::RecordedSecret => "recorded_secret",
       Self::Mail => "mail",
       Self::BrowserProfile => "browser_profile",
+      Self::SamlSpKey => "saml_sp_key",
     }
   }
 }

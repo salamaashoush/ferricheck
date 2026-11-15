@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT issuer, client_id, client_secret, jit, default_role, groups_claim FROM sso_connections\n     WHERE org_id = $1 AND enabled",
+  "query": "SELECT issuer, client_id, client_secret, jit, default_role, groups_claim FROM sso_connections\n     WHERE org_id = $1 AND enabled AND protocol = 'oidc'",
   "describe": {
     "columns": [
       {
@@ -76,13 +76,13 @@
       ]
     },
     "nullable": [
-      false,
-      false,
-      false,
+      true,
+      true,
+      true,
       false,
       false,
       false
     ]
   },
-  "hash": "afefe70ea5bd340882781c76b5f24dcec6a188abf280399df082f08260c119aa"
+  "hash": "cd80cdd941face375dc5dede7a8ff6ca675a7c970bb8d531fd82c7a0636c6982"
 }

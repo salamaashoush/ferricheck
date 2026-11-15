@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO sso_connections (org_id, protocol, issuer, client_id, client_secret)\n     VALUES ($1, 'oidc', $2, $3, $4)\n     ON CONFLICT (org_id) DO UPDATE SET protocol = 'oidc', issuer = $2, client_id = $3, client_secret = $4,\n       saml_metadata_url = NULL, saml_metadata = NULL, saml_idp_entity_id = NULL, saml_email_attribute = NULL,\n       saml_name_attribute = NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "576c666581662a283af8a0dd43e7ffd9ef5d556a2694b278d330b1d874d500ea"
+}

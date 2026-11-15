@@ -36,6 +36,9 @@ are reused; otherwise `ferridriver.config.ts` starts them.
   on the next port, so a spec can follow a link that only an email carries.
   A control plane that was already running sends its email elsewhere, so
   specs that read mail need the stack the config starts.
+- The SAML spec signs in through Keycloak, which the config runs in Docker
+  on the mail port plus six (`quay.io/keycloak/keycloak:26.4`, admin
+  `admin`/`admin`), so the full run needs Docker.
 - `FERRICHECK_E2E_DATABASE_URL` names the database a control plane started
   for the run uses. Specs sign up accounts and run checks, so without it,
   and with no control plane already answering, the run stops before writing

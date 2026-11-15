@@ -253,7 +253,7 @@ window, even by two replicas at once. A challenge takes five wrong codes,
 and an account ten in an hour through any challenge or session, which a
 new challenge does not reset.
 
-Single sign-on is OpenID Connect per organization, through the
+Single sign-on is per organization, OpenID Connect through the
 `openidconnect` crate (`oidc.rs`): discovery, authorization code with PKCE
 S256, `state` and `nonce`, ID token verification against the provider's key
 set (asymmetric algorithms only), the access token hash when present. Every
@@ -279,6 +279,29 @@ is a membership naming the group, which applies on every request to
 whoever the provider last said is in it. "Require SSO" refuses
 password and social sign-in for addresses in the domains, except for the
 organization's owners, who keep a way back in.
+
+An organization's provider can instead be SAML 2.0 (`saml.rs`, through
+the pure-Rust `saml-rs`, with the HTTP-Redirect binding out and HTTP-POST
+back). Each organization is a service provider of its own: its entity ID
+is its metadata's URL (`/api/v1/auth/saml/{org}/metadata`) and its ACS is
+`/api/v1/auth/saml/{org}/acs`, so no provider can answer for another
+organization. Its RSA key (`saml_sp_keys`, sealed with the organization's
+data key) is made the first time either is asked for and signs every
+AuthnRequest. The identity provider's metadata is read from its URL
+through the egress client, or uploaded, and kept; only the signing
+certificates in it are trusted, never one a response carries. An
+assertion must be signed itself, pass the library's wrapping checks, name
+the organization's entity ID as its audience and its ACS as recipient,
+answer the AuthnRequest this sign-in stored in `sso_logins`, and sit in its
+time bounds with five minutes of skew; IdP-initiated sign-in is refused. The
+provider's POST is cross-site, so the browser's SameSite cookie does not
+ride on it: the ACS only stores the response against the sign-in its
+RelayState names and redirects to `/api/v1/auth/sso/saml/finish` with a
+single-use code, where the cookie does arrive and the response is verified.
+Message and assertion IDs go into `saml_replay` until they expire, so none
+is accepted twice by any replica. The address is the NameID unless an
+attribute is named, and groups come from the attribute the groups claim
+names; from there a SAML sign-in is the same as an OpenID Connect one.
 
 An invitation is a row holding the SHA-256 hash of a token that only its
 email carries, good for seven days, and only the account with that address
@@ -308,7 +331,8 @@ Secrets are encrypted with AES-256-GCM in two layers (`crypto.rs`). Each
 organization has a data key of its own (`org_keys`), wrapped by the
 operator key `FERRICHECK_SECRET_KEY`; it seals the organization's secret
 variables and their versions, browser files, alert channel settings, OTLP
-headers, its SSO client secret and a test's own values. What belongs to no
+headers, its SSO client secret, its SAML service provider key and a test's
+own values. What belongs to no
 organization (TOTP secrets, short-lived tokens) is sealed by the operator
 key directly. Every sealed value starts with its format and key id, and is
 authenticated with its purpose (and organization), so a value copied into

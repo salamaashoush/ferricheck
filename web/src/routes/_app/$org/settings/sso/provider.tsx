@@ -17,8 +17,11 @@ import { Button } from "#/components/ui/button";
 import { Field, FieldLabel } from "#/components/ui/field";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Spinner } from "#/components/ui/spinner";
+import { RadioCards } from "#/components/app/radio-cards";
+import { Textarea } from "#/components/ui/textarea";
 
 type Role = Schemas["Role"];
+type Protocol = Schemas["SsoProtocol"];
 
 export const Route = createFileRoute("/_app/$org/settings/sso/provider")({
   loader: async ({ context, params }) => {
@@ -31,6 +34,11 @@ export const Route = createFileRoute("/_app/$org/settings/sso/provider")({
 });
 
 type ProviderValues = {
+  protocol: Protocol;
+  samlMetadataUrl: string;
+  samlMetadataXml: string;
+  samlEmailAttribute: string;
+  samlNameAttribute: string;
   issuer: string;
   clientId: string;
   clientSecret: string;
@@ -64,7 +72,12 @@ function ProviderForm() {
   const [error, setError] = useState<string>();
   const saved = useRef(false);
   const defaultValues: ProviderValues = {
-    issuer: connection?.issuer ?? "",
+    protocol: connection?.protocol ?? "oidc",
+    samlMetadataUrl: connection?.samlMetadataUrl ?? "",
+    samlMetadataXml: "",
+    samlEmailAttribute: connection?.samlEmailAttribute ?? "",
+    samlNameAttribute: connection?.samlNameAttribute ?? "",
+    issuer: connection?.protocol === "oidc" ? (connection.issuer ?? "") : "",
     clientId: connection?.clientId ?? "",
     clientSecret: "",
     enabled: connection?.enabled ?? true,
@@ -80,9 +93,14 @@ function ProviderForm() {
     validators: {
       onSubmit: ({ value }) => {
         const fields: Partial<Record<keyof ProviderValues, string>> = {};
-        if (!value.issuer.trim()) fields.issuer = "The issuer URL from your provider.";
-        if (!value.clientId.trim()) fields.clientId = "The client ID of the app you registered.";
-        if (!connection && !value.clientSecret) fields.clientSecret = "The client secret of that app.";
+        if (value.protocol === "oidc") {
+          if (!value.issuer.trim()) fields.issuer = "The issuer URL from your provider.";
+          if (!value.clientId.trim()) fields.clientId = "The client ID of the app you registered.";
+          if (connection?.protocol !== "oidc" && !value.clientSecret)
+            fields.clientSecret = "The client secret of that app.";
+        } else if (!value.samlMetadataUrl.trim() && !value.samlMetadataXml.trim() && connection?.protocol !== "saml") {
+          fields.samlMetadataUrl = "Your provider's metadata URL, or upload its metadata below.";
+        }
         return Object.keys(fields).length > 0 ? { fields } : undefined;
       },
     },
@@ -93,9 +111,19 @@ function ProviderForm() {
           api.PUT("/api/v1/orgs/{org}/sso", {
             params: { path: { org } },
             body: {
-              issuer: value.issuer.trim(),
-              clientId: value.clientId.trim(),
-              clientSecret: value.clientSecret || undefined,
+              protocol: value.protocol,
+              ...(value.protocol === "oidc"
+                ? {
+                    issuer: value.issuer.trim(),
+                    clientId: value.clientId.trim(),
+                    clientSecret: value.clientSecret || undefined,
+                  }
+                : {
+                    samlMetadataUrl: value.samlMetadataUrl.trim() || undefined,
+                    samlMetadataXml: value.samlMetadataXml.trim() || undefined,
+                    samlEmailAttribute: value.samlEmailAttribute.trim() || undefined,
+                    samlNameAttribute: value.samlNameAttribute.trim() || undefined,
+                  }),
               enabled: value.enabled,
               requireSso: value.requireSso,
               jit: value.jit,
@@ -120,7 +148,7 @@ function ProviderForm() {
     <>
       <PageHeader
         title="Identity provider"
-        description="Any OpenID Connect provider: Okta, Microsoft Entra ID, Google Workspace and others."
+        description="Any OpenID Connect or SAML 2.0 provider: Okta, Microsoft Entra ID, Google Workspace, ADFS, Keycloak and others."
         meta={
           connection
             ? [
@@ -148,43 +176,127 @@ function ProviderForm() {
             {error}
           </InlineAlert>
         )}
-        <FormSection
-          title="Connection"
-          description="Register an app with your provider, then copy its issuer and credentials here."
-        >
-          <div className="flex flex-col gap-1.5">
-            <span className="font-medium">Redirect URI</span>
-            <CodeBlock code={settings.callbackUrl} wrap label="Copy redirect URI" />
-            <p className="text-muted-foreground">Register it with your provider as the app&apos;s sign-in redirect.</p>
-          </div>
-          <form.AppField name="issuer">
+        <FormSection title="Protocol" description="How your provider signs people in to ferricheck.">
+          <form.Field name="protocol">
             {(field) => (
-              <field.TextField
-                label="Issuer URL"
-                placeholder="https://acme.okta.com"
-                autoComplete="off"
-                description="Its /.well-known/openid-configuration is read when you save."
+              <RadioCards
+                legend="Protocol"
+                name="sso-protocol"
+                columns={2}
+                value={field.state.value}
+                onValueChange={field.handleChange}
+                options={[
+                  {
+                    value: "oidc",
+                    title: "OpenID Connect",
+                    description: "An app with an issuer, client ID and secret.",
+                  },
+                  { value: "saml", title: "SAML 2.0", description: "Signed assertions, set up from metadata." },
+                ]}
               />
             )}
-          </form.AppField>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <form.AppField name="clientId">
-              {(field) => <field.TextField label="Client ID" autoComplete="off" />}
-            </form.AppField>
-            <form.AppField name="clientSecret">
+          </form.Field>
+        </FormSection>
+        {values.protocol === "saml" ? (
+          <FormSection
+            title="Connection"
+            description="Add ferricheck to your provider as a SAML application, then give its metadata here. Assertions must be signed."
+          >
+            <div className="flex flex-col gap-1.5">
+              <span className="font-medium">Service provider metadata</span>
+              <CodeBlock code={settings.saml.metadataUrl} wrap label="Copy metadata URL" />
+              <p className="text-muted-foreground">Most providers import it. It is also the entity ID.</p>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <span className="font-medium">Assertion consumer service (HTTP-POST)</span>
+              <CodeBlock code={settings.saml.acsUrl} wrap label="Copy ACS URL" />
+            </div>
+            <form.AppField name="samlMetadataUrl">
               {(field) => (
-                <field.PasswordField
-                  label="Client secret"
-                  autoComplete="new-password"
-                  placeholder={connection ? "Stored; leave blank to keep" : undefined}
+                <field.TextField
+                  label="Provider metadata URL"
+                  placeholder="https://idp.example.com/metadata"
+                  autoComplete="off"
+                  description="Read when you save. Or leave it empty and paste the metadata below."
                 />
               )}
             </form.AppField>
-          </div>
-        </FormSection>
+            <form.Field name="samlMetadataXml">
+              {(field) => (
+                <Field>
+                  <FieldLabel htmlFor="saml-metadata">Provider metadata</FieldLabel>
+                  <Textarea
+                    id="saml-metadata"
+                    rows={5}
+                    className="font-mono type-meta"
+                    placeholder={
+                      connection?.protocol === "saml"
+                        ? "Stored; paste new metadata to replace it"
+                        : "<EntityDescriptor …"
+                    }
+                    value={field.state.value}
+                    onChange={(event) => field.handleChange(event.target.value)}
+                  />
+                </Field>
+              )}
+            </form.Field>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <form.AppField name="samlEmailAttribute">
+                {(field) => (
+                  <field.TextField
+                    label="Email attribute"
+                    placeholder="email"
+                    autoComplete="off"
+                    description="Empty: the NameID is the address."
+                  />
+                )}
+              </form.AppField>
+              <form.AppField name="samlNameAttribute">
+                {(field) => <field.TextField label="Name attribute" placeholder="displayName" autoComplete="off" />}
+              </form.AppField>
+            </div>
+          </FormSection>
+        ) : (
+          <FormSection
+            title="Connection"
+            description="Register an app with your provider, then copy its issuer and credentials here."
+          >
+            <div className="flex flex-col gap-1.5">
+              <span className="font-medium">Redirect URI</span>
+              <CodeBlock code={settings.callbackUrl} wrap label="Copy redirect URI" />
+              <p className="text-muted-foreground">
+                Register it with your provider as the app&apos;s sign-in redirect.
+              </p>
+            </div>
+            <form.AppField name="issuer">
+              {(field) => (
+                <field.TextField
+                  label="Issuer URL"
+                  placeholder="https://acme.okta.com"
+                  autoComplete="off"
+                  description="Its /.well-known/openid-configuration is read when you save."
+                />
+              )}
+            </form.AppField>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <form.AppField name="clientId">
+                {(field) => <field.TextField label="Client ID" autoComplete="off" />}
+              </form.AppField>
+              <form.AppField name="clientSecret">
+                {(field) => (
+                  <field.PasswordField
+                    label="Client secret"
+                    autoComplete="new-password"
+                    placeholder={connection?.protocol === "oidc" ? "Stored; leave blank to keep" : undefined}
+                  />
+                )}
+              </form.AppField>
+            </div>
+          </FormSection>
+        )}
         <FormSection
           title="Roles"
-          description="The role new people join in, and the claim that lists their groups for Group roles."
+          description="The role new people join in, and the claim or attribute that lists their groups for Group roles."
         >
           <div className="grid gap-4 sm:grid-cols-2">
             <form.Field name="defaultRole">
@@ -206,7 +318,13 @@ function ProviderForm() {
               )}
             </form.Field>
             <form.AppField name="groupsClaim">
-              {(field) => <field.TextField label="Groups claim" placeholder="groups" autoComplete="off" />}
+              {(field) => (
+                <field.TextField
+                  label={values.protocol === "saml" ? "Groups attribute" : "Groups claim"}
+                  placeholder="groups"
+                  autoComplete="off"
+                />
+              )}
             </form.AppField>
           </div>
         </FormSection>

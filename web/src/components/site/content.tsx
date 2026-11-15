@@ -884,7 +884,7 @@ ferricheck tunnel --name office`;
         {
           name: "Sign-in",
           value:
-            "Email and password with two-factor, GitHub and Google sign-in, OpenID Connect single sign-on and SCIM.",
+            "Email and password with two-factor, GitHub and Google sign-in, single sign-on over OpenID Connect or SAML 2.0, and SCIM.",
         },
         {
           name: "AI features",
