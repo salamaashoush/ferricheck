@@ -4496,11 +4496,18 @@ fn on_replica(url: &str, replica: SocketAddr) -> String {
 /// A session waited for until it is no longer queued or starting.
 async fn settled(app: &TestApp, org: &str, id: &str, auth: &str) -> Value {
   let path = format!("/api/v1/orgs/{org}/projects/web/sessions/{id}?waitSeconds=25");
-  eventually("the session to start", || async {
+  let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+  loop {
     let session = app.get(&path, auth).await.body;
-    (!matches!(session["status"].as_str(), Some("queued" | "starting"))).then_some(session)
-  })
-  .await
+    if !matches!(session["status"].as_str(), Some("queued" | "starting")) {
+      return session;
+    }
+    assert!(
+      tokio::time::Instant::now() < deadline,
+      "timed out waiting for the session to start: {session}"
+    );
+    tokio::time::sleep(Duration::from_millis(100)).await;
+  }
 }
 
 /// A session waited for until it has ended.

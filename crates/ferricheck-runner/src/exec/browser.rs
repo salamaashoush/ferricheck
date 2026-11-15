@@ -535,6 +535,11 @@ pub(crate) fn command(ctx: &Context, dir: &Path, secrets: &Secrets) -> Ferridriv
   let mut command = Ferridriver::new(&ctx.ferridriver, dir);
   command.sandbox.clone_from(&ctx.sandbox);
   command.env("NO_COLOR", "1").env("FERRIDRIVER_NO_INHERIT", "1");
+  // Release Firefox takes ferridriver's dummy remote-settings server only
+  // with this set; without it Firefox asks Mozilla's through the job's
+  // proxy before the BiDi session exists, and the proxy's 407 can hold the
+  // session's start for a minute.
+  command.env("MOZ_REMOTE_SETTINGS_DEVTOOLS", "1");
   // What the browser itself needs to start; nothing else of the runner's.
   // A sandbox's image supplies its own.
   if ctx.sandbox.is_none() {
