@@ -104,4 +104,16 @@ test("the estimator turns checks and session hours into minutes and a cost on ea
   await expect(estimated(page, "free")).toContainText("Includes 60 browser minutes");
   await expect(estimated(page, "pro")).toContainText("$29.00");
   await expect(estimated(page, "pro")).toContainText("Lowest for this");
+
+  // More browser checks than Team holds: the plan sold by agreement holds
+  // them, and its row says how to get it.
+  await checks.focus();
+  await page.keyboard.press("End");
+  await expect(estimated(page, "team")).toContainText("Holds 50 browser checks");
+  await expect(estimated(page, "enterprise")).toContainText("Holds this");
+  await expect(estimated(page, "enterprise").getByRole("link", { name: "Talk to us" })).toHaveAttribute(
+    "href",
+    "mailto:sales@example.com",
+  );
+  await expect(page.getByText("Lowest for this")).toHaveCount(0);
 });

@@ -309,10 +309,12 @@ function Estimator({ catalogue }: { catalogue: PlanCatalogue }) {
     (estimate.checks * estimate.locations * (MONTH_MINUTES / (estimate.interval / 60)) * estimate.seconds) / 60 +
       estimate.sessionHours * 60,
   );
-  const offered = catalogue.plans.filter((plan) => !plan.assigned);
-  const fits = offered.filter((plan) => holdsAtMost(plan, estimate, minutes) === null);
+  const fits = catalogue.plans.filter((plan) => holdsAtMost(plan, estimate, minutes) === null);
   const cost = (plan: PlanEntry) => (plan.price ? plan.price.baseMinor + overageMinor(plan.price, minutes) : 0);
-  const best = [...fits].sort((a, b) => cost(a) - cost(b))[0];
+  // A plan sold by agreement has no price to rank by: it is the answer only
+  // when what was entered is more than every priced plan holds.
+  const best =
+    fits.filter((plan) => !plan.assigned).sort((a, b) => cost(a) - cost(b))[0] ?? fits.find((plan) => plan.assigned);
   return (
     <Section labelledBy="estimate">
       <SectionHeading id="estimate" eyebrow="Estimate" title="Work out a month.">
@@ -379,7 +381,7 @@ function Estimator({ catalogue }: { catalogue: PlanCatalogue }) {
             </p>
           </div>
           <ul className="flex flex-col overflow-hidden rounded-xl border bg-background">
-            {offered.map((plan) => {
+            {catalogue.plans.map((plan) => {
               const held = holdsAtMost(plan, estimate, minutes);
               const chosen = plan.id === best?.id;
               return (
@@ -397,7 +399,7 @@ function Estimator({ catalogue }: { catalogue: PlanCatalogue }) {
                       {plan.name}
                       {chosen && (
                         <span className="rounded-full bg-primary px-2 py-0.5 text-xs font-medium text-primary-foreground">
-                          Lowest for this
+                          {plan.assigned ? "Holds this" : "Lowest for this"}
                         </span>
                       )}
                     </span>
@@ -410,11 +412,24 @@ function Estimator({ catalogue }: { catalogue: PlanCatalogue }) {
                             : "Within its limits")}
                     </span>
                   </div>
-                  {catalogue.billing && !held && (
-                    <span className="shrink-0 font-mono text-lg tabular-nums">
-                      {amount(cost(plan), plan.price?.currency ?? "usd")}
-                    </span>
-                  )}
+                  {plan.assigned
+                    ? !held &&
+                      (catalogue.contact ? (
+                        <a
+                          href={catalogue.contact}
+                          className="shrink-0 text-sm font-medium underline underline-offset-4"
+                        >
+                          Talk to us
+                        </a>
+                      ) : (
+                        <span className="shrink-0 text-sm text-muted-foreground">By agreement</span>
+                      ))
+                    : catalogue.billing &&
+                      !held && (
+                        <span className="shrink-0 font-mono text-lg tabular-nums">
+                          {amount(cost(plan), plan.price?.currency ?? "usd")}
+                        </span>
+                      )}
                 </li>
               );
             })}
