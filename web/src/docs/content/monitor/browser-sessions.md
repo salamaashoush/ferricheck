@@ -15,14 +15,17 @@ for someone elsewhere to drive. It offers one endpoint, its kind:
 
 A session runs Chromium unless it asks for `firefox` or `webkit`
 (`browser` in the API, `--browser` on `ferricheck session open`, `browser`
-on the MCP tool, **Browser** in the dialog for an MCP session). A Firefox or
-WebKit session is an `mcp` session: ferridriver's tools drive it like a
-Chromium one, the live view shows and drives its page, and its replay keeps
-the frames. Only Chromium serves the Chrome DevTools Protocol, so a `cdp`
-session, a recording and an AI draft run Chromium, and storage states and
-profiles load into Chromium sessions. A session goes to a runner at the
-location that has the browser it asks for; the job image carries all
-three.
+on the MCP tool, **Browser** in the dialog). A Firefox or WebKit session is
+a live view, a recording or an `mcp` session, and does what a Chromium one
+does: ferridriver's tools drive it, the live view shows its tabs, switches
+between them, drives the page shown and offers a dropdown's options, a
+recording records what is done there, it starts from a storage state or a
+profile and saves its sign-in, it leaves through a proxy or a tunnel, and its
+replay keeps the frames, the pages, their console and their requests. A
+`cdp` session runs Chromium, the engine that serves the Chrome DevTools
+Protocol, and so does an AI draft. A phone's device opens on Chromium or
+WebKit. A session goes to a runner at the location that has the browser it
+asks for; the job image carries all three.
 
 Each session holds one of the runner's browser slots
 (`FERRICHECK_RUNNER_BROWSERS`) while it is open. It is wanted now or not at

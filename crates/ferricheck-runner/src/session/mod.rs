@@ -15,9 +15,9 @@
 
 mod bridge;
 mod cdp;
+mod engine;
 mod evidence;
 mod ferridriver;
-mod mcp_view;
 mod scripts;
 mod served;
 
@@ -128,11 +128,28 @@ async fn run(
     Ok(served) => served,
     Err(error) => return (failed(format!("{error:#}")), None),
   };
+  // Firefox and WebKit are watched, and their state loaded and read, with
+  // scripts through what launched them.
+  let mut link = None;
+  if task.browser != BrowserName::Chromium {
+    match engine_link(&served, &local).await {
+      Ok(opened) => link = Some(opened),
+      Err(error) => return (failed(format!("{error:#}")), Some(served)),
+    }
+  }
   // The state's values sign the page in, so they are redacted from the
   // replay as a check's are from its run.
   let mut redacted = Vec::new();
   if let Some(state) = &task.storage_state {
-    if let Err(error) = scripts::set_state(ctx, job, &served.inside_url, state).await {
+    let set = match &mut link {
+      Some(link) => link
+        .run(engine::SET_STATE, serde_json::json!([state]))
+        .await
+        .map(|_| ())
+        .map_err(|error| anyhow::anyhow!("could not start from the browser file: {error:#}")),
+      None => scripts::set_state(ctx, job, &served.inside_url, state).await,
+    };
+    if let Err(error) = set {
       return (failed(format!("{error:#}")), Some(served));
     }
     redacted = ferricheck_core::browser::storage_state_values(&state.to_string());
@@ -153,23 +170,30 @@ async fn run(
     None => None,
   };
   let gateway = task.socket_url.as_deref().and_then(|url| url::Url::parse(url).ok());
-  let state = StateReader {
+  let reader = StateReader {
     ctx: ctx.clone(),
     plane: plane.clone(),
     job,
-    browser: served.inside_url.clone(),
+    browser: Reach::Cdp(served.inside_url.clone()),
   };
-  let mut outcome = match live(&served, task, &local, recorder.as_ref(), state).await {
-    Ok(live) => match drive(plane, job, live, local, gateway).await {
-      Ok(outcome) => outcome,
-      Err(error) => failed(format!("{error:#}")),
+  let mut state = None;
+  let mut outcome = match live(&served, task, &local, recorder.as_ref(), (reader, link)).await {
+    Ok(live) => {
+      state.clone_from(&live.state);
+      match drive(plane, job, live, local, gateway).await {
+        Ok(outcome) => outcome,
+        Err(error) => failed(format!("{error:#}")),
+      }
     },
     Err(error) => failed(format!("{error:#}")),
   };
   // Read while the browser is still open; a discarded session writes
   // nothing back.
-  if task.save_profile && task.browser == BrowserName::Chromium && outcome.end != SessionEnd::Cancelled {
-    match scripts::get_state(ctx, job, &served.inside_url).await {
+  if task.save_profile
+    && outcome.end != SessionEnd::Cancelled
+    && let Some(state) = state
+  {
+    match state.get().await {
       Ok(state) => outcome.profile_state = Some(state),
       Err(error) => outcome.profile_error = Some(format!("{error:#}")),
     }
@@ -182,17 +206,34 @@ async fn run(
   (outcome, Some(served))
 }
 
+/// Where a Firefox or `WebKit` session's scripts run: the session host of a
+/// live view session, or the MCP server every client of an MCP session
+/// reaches.
+async fn engine_link(served: &served::Served, local: &reqwest::Client) -> anyhow::Result<engine::Link> {
+  if let Some(host) = &served.host {
+    return Ok(engine::Link::Host(host.connect().await?));
+  }
+  match served.endpoint() {
+    Some(bridge::Endpoint::Mcp { url, token }) => engine::Link::mcp(&url, &token, local).await,
+    _ => anyhow::bail!("the session's browser has nothing to watch it through"),
+  }
+}
+
 /// The live view over a served browser: the runner's own `DevTools`
 /// connection watching the page opened last, input through it (or, for a
 /// recording, through the recorder's session), and for a draft, the look at
-/// its page.
+/// its page. A Firefox or `WebKit` browser is watched and driven with
+/// scripts over `link` instead, a recording's input played by them too.
 async fn live(
   served: &served::Served,
   task: &SessionTask,
   local: &reqwest::Client,
   recorder: Option<&evidence::Recorder>,
-  state: StateReader,
+  (state, link): (StateReader, Option<engine::Link>),
 ) -> anyhow::Result<Live> {
+  if let Some(link) = link {
+    return watch_engine(served, task, recorder, (state, link)).await;
+  }
   let (frames_tx, frames) = watch::channel(None);
   let (pages_tx, pages) = watch::channel(PageList::default());
   let (watched_tx, watched) = oneshot::channel();
@@ -201,30 +242,7 @@ async fn live(
   let notices = updates_tx.clone();
   // A recording's page is the recorder's to open, so its spec starts with it.
   let url = task.url.as_deref().filter(|_| !task.recorder);
-  if task.browser != BrowserName::Chromium {
-    let Some(bridge::Endpoint::Mcp { url: mcp_url, token }) = served.endpoint() else {
-      anyhow::bail!("a {} session has no MCP server to watch through", task.browser.as_str());
-    };
-    let input = mcp_view::watch(
-      (&mcp_url, &token),
-      local,
-      (frames_tx, pages_tx),
-      (url, recorder.map(evidence::Recorder::tap)),
-      watched_tx,
-    )
-    .await?;
-    let mut live = Live::new(
-      task,
-      (frames, pages),
-      history,
-      (notices, updates),
-      Driver { input, session: None },
-      Some(watched),
-      served.endpoint(),
-    );
-    live.mark = recorder.map(evidence::Recorder::marker);
-    return Ok(live);
-  }
+  let typed = ferridriver::Typed::new(recorder.map(evidence::Recorder::redactor));
   let input = cdp::watch(
     &served.cdp_url,
     local,
@@ -245,8 +263,7 @@ async fn live(
     watched_tx,
   )
   .await?;
-  let typed = ferridriver::Typed::new(recorder.map(evidence::Recorder::redactor));
-  let (session, done) = match &served.recorder {
+  let (session, done) = match &served.host {
     Some(host) => {
       let (done_tx, done) = oneshot::channel();
       let controls = host
@@ -259,7 +276,7 @@ async fn live(
   let explored = match (task.explore, task.url.clone()) {
     (true, Some(url)) => {
       let (explored_tx, explored) = oneshot::channel();
-      let (ctx, job, browser) = (state.ctx.clone(), state.job, state.browser.clone());
+      let (ctx, job, browser) = (state.ctx.clone(), state.job, served.inside_url.clone());
       tokio::spawn(async move {
         let _ = explored_tx.send(scripts::explore(&ctx, job, &browser, &url).await);
       });
@@ -272,7 +289,11 @@ async fn live(
     (frames, pages),
     history,
     (notices, updates),
-    Driver { input, session },
+    Driver {
+      input,
+      session,
+      scripted: false,
+    },
     Some(done),
     served.endpoint(),
   );
@@ -283,23 +304,95 @@ async fn live(
   Ok(live)
 }
 
+/// The live view over a Firefox or `WebKit` browser, watched and driven
+/// with scripts over `link`, a recording's input played by them too.
+async fn watch_engine(
+  served: &served::Served,
+  task: &SessionTask,
+  recorder: Option<&evidence::Recorder>,
+  (mut state, link): (StateReader, engine::Link),
+) -> anyhow::Result<Live> {
+  let (frames_tx, frames) = watch::channel(None);
+  let (pages_tx, pages) = watch::channel(PageList::default());
+  let (watched_tx, watched) = oneshot::channel();
+  let history = Shared::default();
+  let (updates_tx, updates) = mpsc::unbounded_channel::<(u64, RunnerEvent)>();
+  let notices = updates_tx.clone();
+  let typed = ferridriver::Typed::new(recorder.map(evidence::Recorder::redactor));
+  let (input, scripts) = engine::watch(
+    link,
+    (frames_tx, pages_tx),
+    engine::Watching {
+      // A recording's page is the recorder's to open.
+      url: task.url.as_deref().filter(|_| !task.recorder),
+      tap: recorder.map(evidence::Recorder::tap),
+      observer: recorder.map(evidence::Recorder::observer),
+    },
+    watched_tx,
+  )
+  .await?;
+  let (session, done) = match &served.host {
+    Some(host) if task.recorder => {
+      let (done_tx, done) = oneshot::channel();
+      let controls = host
+        .record(task, (history.clone(), typed.clone()), updates_tx, done_tx)
+        .await?;
+      (Some(controls), done)
+    },
+    _ => (None, watched),
+  };
+  state.browser = Reach::Engine(scripts);
+  let mut live = Live::new(
+    task,
+    (frames, pages),
+    history,
+    (notices, updates),
+    Driver {
+      input,
+      session,
+      scripted: true,
+    },
+    Some(done),
+    served.endpoint(),
+  );
+  live.typed = Some(typed);
+  live.mark = recorder.map(evidence::Recorder::marker);
+  live.state = Some(state);
+  Ok(live)
+}
+
+/// How the runner reaches the browser to read its storage state: a
+/// `DevTools` endpoint as the session's processes reach it, or the live
+/// view's scripts.
+#[derive(Clone)]
+enum Reach {
+  Cdp(String),
+  Engine(engine::Scripts),
+}
+
 /// What reads the browser's storage state when the control plane asks.
 #[derive(Clone)]
 struct StateReader {
   ctx: Context,
   plane: ControlPlane,
   job: Uuid,
-  /// The browser, as the session's processes reach it.
-  browser: String,
+  browser: Reach,
 }
 
 impl StateReader {
+  async fn get(&self) -> anyhow::Result<serde_json::Value> {
+    match &self.browser {
+      Reach::Cdp(browser) => scripts::get_state(&self.ctx, self.job, browser).await,
+      Reach::Engine(scripts) => scripts.run(engine::GET_STATE, serde_json::json!([])).await,
+    }
+  }
+
   /// Reads the state for `request` and hands it to the control plane, off
   /// the session's loop: the script takes a moment.
   fn read(&self, request: Uuid) {
     let reader = self.clone();
     tokio::spawn(async move {
-      let saved = match scripts::get_state(&reader.ctx, reader.job, &reader.browser).await {
+      let saved = match reader.get().await {
         Ok(state) => SavedState {
           request,
           state: Some(state),
@@ -465,19 +558,32 @@ type Shared = Arc<Mutex<History>>;
 
 /// How a person's input reaches the page: through the browser's `DevTools`
 /// Protocol on the page being watched, or for a recording through the
-/// recorder's session, which records it.
+/// recorder's session, which records it. On Firefox and `WebKit` the live
+/// view's scripts play the input on the tab shown, a recording's too, and
+/// the recorder takes its controls alone.
 struct Driver {
   input: cdp::Input,
   session: Option<ferridriver::Connection>,
+  scripted: bool,
 }
 
 impl Driver {
   /// `shown` is the tab the live view shows: the person's input is for it,
   /// whichever page the recorder last drove.
   async fn dispatch(&mut self, command: &RecorderCommand, shown: Option<&str>) -> anyhow::Result<()> {
+    let input = matches!(
+      command,
+      RecorderCommand::MouseMove { .. }
+        | RecorderCommand::MouseDown { .. }
+        | RecorderCommand::MouseUp { .. }
+        | RecorderCommand::MouseWheel { .. }
+        | RecorderCommand::KeyDown { .. }
+        | RecorderCommand::KeyUp { .. }
+        | RecorderCommand::InsertText { .. }
+    );
     match &mut self.session {
-      Some(connection) => connection.dispatch(command, shown).await,
-      None => self.input.dispatch(command.clone()).await,
+      Some(connection) if !(self.scripted && input) => connection.dispatch(command, shown).await,
+      _ => self.input.dispatch(command.clone()).await,
     }
   }
 }

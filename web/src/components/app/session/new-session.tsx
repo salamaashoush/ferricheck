@@ -46,7 +46,7 @@ export const PRESETS: RadioCardOption<Preset>[] = [
 /** A proxy as the API takes one: scheme, host and port, nothing else. */
 const PROXY = /^(http|socks5):\/\/[^/@\s]+:\d+\/?$/;
 
-/** The browsers an MCP session runs; the other modes are Chromium's. */
+/** The engines a session runs; a CDP session's is Chromium, the one engine serving that protocol. */
 const BROWSERS = [
   { value: "chromium", label: "Chromium" },
   { value: "firefox", label: "Firefox" },
@@ -135,11 +135,6 @@ export function NewSessionDialog({
           message: "Start from a browser file or a profile, not both",
           path: ["profile"],
         })
-        .refine(
-          (value) =>
-            value.preset !== "mcp" || value.browser === "chromium" || !(value.profile.trim() || value.browserFile),
-          { message: "Firefox and WebKit sessions start without a sign-in", path: ["browser"] },
-        )
         .refine((value) => value.preset !== "recording" || URL.canParse(value.url), {
           message: "Enter the page to record from",
           path: ["url"],
@@ -157,7 +152,7 @@ export function NewSessionDialog({
           body: {
             locationId: value.locationId,
             kind: value.preset === "recording" ? "ferridriver" : value.preset,
-            browser: value.preset === "mcp" ? value.browser : "chromium",
+            browser: value.preset === "cdp" ? "chromium" : value.browser,
             recorder: recording,
             name: value.name.trim() || null,
             url: value.url.trim() || null,
@@ -249,7 +244,7 @@ export function NewSessionDialog({
         </form.Field>
         <form.Subscribe selector={(state) => state.values.preset}>
           {(chosen) =>
-            chosen === "mcp" && (
+            chosen !== "cdp" && (
               <form.Field name="browser">
                 {(field) => (
                   <Field>
@@ -266,7 +261,7 @@ export function NewSessionDialog({
                         ))}
                       </SelectContent>
                     </Select>
-                    <FieldDescription>The engine the agent drives.</FieldDescription>
+                    <FieldDescription>The engine the session runs.</FieldDescription>
                     {field.state.meta.errors.length > 0 && (
                       <FieldError errors={field.state.meta.errors as Array<{ message?: string } | undefined>} />
                     )}

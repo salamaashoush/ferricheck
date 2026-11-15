@@ -11,15 +11,22 @@ export const isOpen = (session: BrowserSession) => OPEN.has(session.status);
 /** Whether the reader may do `action` with the session now, as the API says. */
 export const may = (session: BrowserSession, action: SessionAction) => session.can.includes(action);
 
-/** What a session offers, in a word a person reads. */
+const ENGINES: Partial<Record<BrowserSession["browser"], string>> = { firefox: "Firefox", webkit: "WebKit" };
+
+/** What a session offers, in a word a person reads, and the engine when it is not Chromium. */
 export function kindLabel(session: BrowserSession): string {
+  const engine = ENGINES[session.browser];
+  return engine ? `${offers(session)} on ${engine}` : offers(session);
+}
+
+function offers(session: BrowserSession): string {
   if (session.draft) return "AI draft";
   if (session.recorder) return "Recording";
   switch (session.kind) {
     case "cdp":
       return "CDP";
     case "mcp":
-      return session.browser === "firefox" ? "MCP on Firefox" : session.browser === "webkit" ? "MCP on WebKit" : "MCP";
+      return "MCP";
     default:
       return "Live view";
   }

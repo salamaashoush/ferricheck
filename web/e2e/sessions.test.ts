@@ -384,3 +384,19 @@ test("a session opened on a profile holds it until it ends, and the profile is r
   await page.getByRole("dialog").getByRole("button", { name: "Create profile" }).click();
   await expect(table.getByRole("row").filter({ hasText: "agent" })).toBeVisible();
 });
+
+test("a live view session runs WebKit, shows its page and says which engine it is", async ({ page }) => {
+  const org = await signUp(page, "Engines");
+  const target = new URL("/login", page.url()).href;
+  await open(page, `/${org}/web/sessions`);
+  await page.getByRole("button", { name: "New session" }).first().click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Start URL").fill(target);
+  await dialog.getByRole("combobox", { name: "Browser" }).click();
+  await page.getByRole("option", { name: "WebKit" }).click();
+  const id = await openFromDialog(page);
+  await expect(page.getByRole("application", { name: /The session's page/ })).toBeVisible({ timeout: 60000 });
+  await expect(page.getByText("Waiting for the first frame…")).toHaveCount(0, { timeout: 60000 });
+  await expect(page.getByText("Live view on WebKit").first()).toBeVisible();
+  await page.request.post(`/api/v1/orgs/${org}/projects/web/sessions/${id}/end`, { headers: origin(page) });
+});

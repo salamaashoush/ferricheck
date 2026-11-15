@@ -1,6 +1,8 @@
-//! A recording's recorder: a ferridriver session host connected to the
-//! session's served browser, listening on loopback, whose recorder writes
-//! the steps a person takes in the live view. The steps go up as they are
+//! A ferridriver session host listening on loopback: a recording's
+//! recorder, connected to the session's served browser, whose recorder
+//! writes the steps a person takes in the live view; or, for a Firefox or
+//! `WebKit` live view session, the host that launched the browser itself,
+//! which the live view drives with scripts. The steps go up as they are
 //! recorded and the spec is reported at the end.
 //!
 //! ferridriver's session socket answers a connection's commands in order
@@ -64,9 +66,17 @@ struct Descriptor {
   pid: u32,
 }
 
-/// The recorder's ferridriver config: the page it opens takes the
-/// session's viewport, as a check's would.
-fn host_config(task: &SessionTask) -> serde_json::Value {
+/// What the session host binds: the served browser at a `DevTools`
+/// endpoint, as the session's own processes reach it, or a browser of the
+/// task's engine it launches itself.
+pub(crate) enum Bind<'a> {
+  Connect(&'a str),
+  Launch,
+}
+
+/// The host's ferridriver config: the page it opens takes the session's
+/// viewport, as a check's would.
+pub(super) fn host_config(task: &SessionTask) -> serde_json::Value {
   let mut browser = json!({ "headless": true });
   if let Some(viewport) = task.viewport {
     browser["viewport"] = json!({ "width": viewport.width, "height": viewport.height });
@@ -108,14 +118,13 @@ impl Session {
     command
   }
 
-  /// Opens a session host on the browser at `browser`, a `DevTools`
-  /// endpoint as the session's own processes reach it.
+  /// Opens a session host on the browser `bind` names.
   pub(crate) async fn open(
     ctx: &Context,
     job: Uuid,
     task: &SessionTask,
     registry: &Path,
-    browser: &str,
+    bind: Bind<'_>,
   ) -> anyhow::Result<Self> {
     let dir = job_dir(ctx, job);
     let registry = registry.to_path_buf();
@@ -140,13 +149,24 @@ impl Session {
       "--config",
       "recorder.json",
       "--no-inherit",
-      "--connect",
-      browser,
       "--host",
       "127.0.0.1",
       "--port",
       "0",
     ]);
+    match bind {
+      Bind::Connect(browser) => {
+        open.args(["--connect", browser]);
+      },
+      Bind::Launch => {
+        open.args(["--browser", task.browser.as_str()]);
+        // Every context leaves through the job's proxy; the variable keeps
+        // its credentials off the command line and out of the config file.
+        if let Some(egress) = &ctx.egress {
+          open.env("FERRIDRIVER_MCP__BROWSER__PROXY", egress.context_proxy().to_string());
+        }
+      },
+    }
     session.tie = open.tie()?;
     let opened = run_child(open, STARTUP, MAX_LOG)
       .await
@@ -176,7 +196,7 @@ impl Session {
     Ok(session)
   }
 
-  async fn connect(&self) -> anyhow::Result<Connection> {
+  pub(crate) async fn connect(&self) -> anyhow::Result<Connection> {
     Connection::open(&self.address, &self.token).await
   }
 
@@ -385,7 +405,18 @@ impl Connection {
     }
   }
 
-  /// Carries out one of the recorder's controls.
+  /// Runs `code` with `args` against the bound browser's default context,
+  /// as `page`, `context` and `request` see it, and answers its value.
+  pub(crate) async fn run(&mut self, code: &str, args: serde_json::Value) -> anyhow::Result<serde_json::Value> {
+    let reply = tokio::time::timeout(COMMAND_TIMEOUT, self.call("run", json!({ "code": code, "args": args })))
+      .await
+      .map_err(|_| anyhow::anyhow!("the browser did not answer in time"))??;
+    if !reply.ok {
+      anyhow::bail!("{}", reply.error.unwrap_or_else(|| "the script failed".to_owned()));
+    }
+    super::engine::script_value(&serde_json::from_str(&reply.text)?)
+  }
+
   /// Carries out `command` on the page `page` names (a target id), the
   /// tab the live view shows, or else the context's active page.
   pub(crate) async fn dispatch(&mut self, command: &RecorderCommand, page: Option<&str>) -> anyhow::Result<()> {

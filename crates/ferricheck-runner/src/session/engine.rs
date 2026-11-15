@@ -1,0 +1,801 @@
+//! The live view of a Firefox or `WebKit` session. Neither browser serves
+//! the `DevTools` Protocol the Chromium live view watches with, so the view
+//! drives the browser with scripts, through whatever launched it: the
+//! session's ferridriver MCP server, which every client of an MCP session
+//! reaches as well, or the ferridriver session host of a live view session.
+//! It screenshots the tab shown while someone watches or a replay is kept,
+//! lists the tabs, plays the person's input on the tab shown, offers a
+//! dropdown's options, and reads what the pages logged and requested for
+//! the replay. Every value a script needs is bound as an argument rather
+//! than written into it.
+
+use std::time::Duration;
+
+use base64::Engine as _;
+use ferricheck_core::Viewport;
+use ferricheck_core::recording::{PageList, PageTab, Picker, RecorderCommand};
+use ferricheck_core::session::encode_tagged_frame;
+use serde_json::{Value, json};
+use tokio::sync::{mpsc, oneshot, watch};
+
+use super::cdp::{Input, Request};
+use super::evidence::{FrameTap, Observer, Tab};
+
+/// How often the tab shown is screenshot while it is watched.
+const FRAME_INTERVAL: Duration = Duration::from_millis(400);
+/// How often the tabs, and for a replay what their pages logged, are read.
+const TABS_INTERVAL: Duration = Duration::from_secs(1);
+/// How long one call to the MCP server may take; a screenshot or a script
+/// that takes longer is given up and the next tried.
+const CALL_TIMEOUT: Duration = Duration::from_secs(20);
+/// Calls failing in a row, the browser unreachable, before it is taken to
+/// be gone.
+const GONE_AFTER: u32 = 10;
+const QUALITY: u8 = 60;
+
+/// Loads a storage state into the default context, before any page opens.
+pub(crate) const SET_STATE: &str = "await context.setStorageState(args[0]);
+return true;";
+/// The default context's storage state: cookies and local storage.
+pub(crate) const GET_STATE: &str = "return await context.storageState();";
+
+const OPEN: &str = "await page.goto(args[0], { waitUntil: 'commit' });
+return true;";
+
+const TABS: &str = "return await Promise.all(context.pages().map(async (tab) => ({
+  url: tab.url(),
+  title: await tab.title().catch(() => ''),
+})));";
+
+const FRAME: &str = "const tab = context.pages()[args[0]] ?? page;
+return Buffer.from(await tab.screenshot({ type: 'jpeg', quality: args[1] })).toString('base64');";
+
+/// The person's input as a script plays it on the tab shown: the kind, its
+/// arguments and the tab.
+const INPUT: &str = "const [kind, a, index] = args;
+const tab = context.pages()[index] ?? page;
+if (kind === 'down' || kind === 'up' || kind === 'move' || kind === 'wheel') await tab.mouse.move(a.x, a.y);
+if (kind === 'down') await tab.mouse.down({ button: a.button, clickCount: a.clickCount });
+if (kind === 'up') await tab.mouse.up({ button: a.button, clickCount: a.clickCount });
+if (kind === 'wheel') await tab.mouse.wheel(a.dx, a.dy);
+if (kind === 'keydown') await tab.keyboard.down(a.key);
+if (kind === 'keyup') await tab.keyboard.up(a.key);
+if (kind === 'text') await tab.keyboard.insertText(a.text);
+return true;";
+
+/// The dropdown at a point of the tab shown, looking into the frame at the
+/// point as the browser's hit test would, and with an option's index,
+/// chooses that option as choosing it in the browser's list would. A frame
+/// is found among its parent's by where its element is.
+const PICK: &str = "const [index, x, y, choice] = args;
+const tab = context.pages()[index] ?? page;
+let frame = tab.mainFrame();
+let point = [x, y];
+let origin = [0, 0];
+for (let depth = 0; depth < 8; depth++) {
+  const hit = await frame.evaluate(([x, y, choice]) => {
+    let element = document.elementFromPoint(x, y);
+    if (element instanceof HTMLIFrameElement || element instanceof HTMLFrameElement) {
+      const box = element.getBoundingClientRect();
+      const style = getComputedStyle(element);
+      return {
+        frame: true,
+        left: box.left,
+        top: box.top,
+        x: box.left + element.clientLeft + parseFloat(style.paddingLeft),
+        y: box.top + element.clientTop + parseFloat(style.paddingTop),
+      };
+    }
+    if (element instanceof HTMLOptionElement || element instanceof HTMLOptGroupElement) element = element.closest('select');
+    if (!(element instanceof HTMLSelectElement) || element.disabled || element.multiple || element.size > 1) return null;
+    if (choice !== null) {
+      const option = element.options[choice];
+      if (!option || option.disabled) return { chosen: false };
+      element.selectedIndex = choice;
+      element.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+      element.dispatchEvent(new Event('change', { bubbles: true }));
+      return { chosen: true };
+    }
+    element.focus();
+    const box = element.getBoundingClientRect();
+    const options = [...element.options].map((option) => ({
+      label: option.label || option.text,
+      selected: option.selected,
+      disabled: option.disabled || (option.parentElement instanceof HTMLOptGroupElement && option.parentElement.disabled),
+    }));
+    return { options, x: box.left, y: box.top, width: box.width, height: box.height };
+  }, [point[0], point[1], choice]);
+  if (!hit || !hit.frame) {
+    if (hit && hit.options) {
+      hit.x += origin[0];
+      hit.y += origin[1];
+    }
+    return hit;
+  }
+  let inner = null;
+  for (const child of frame.childFrames()) {
+    const element = await child.frameElement();
+    const box = element && (await element.boundingBox());
+    if (box && Math.abs(box.x - (origin[0] + hit.left)) < 1 && Math.abs(box.y - (origin[1] + hit.top)) < 1) {
+      inner = child;
+      break;
+    }
+  }
+  if (!inner) return null;
+  point = [point[0] - hit.x, point[1] - hit.y];
+  origin = [origin[0] + hit.x, origin[1] + hit.y];
+  frame = inner;
+}
+return null;";
+
+/// What every tab logged and requested since the last read. Each list a
+/// page keeps (its console, its uncaught errors, its requests) is read from
+/// after the last item seen, which the cursor names by its place and its
+/// key; a request not finished at a read is read again at the next.
+const LOGS: &str = "const before = args[0] ?? { pages: [], pending: [] };
+const tick = () => new Promise((done) => setTimeout(done, 0));
+const after = (list, seen, key) => {
+  if (!seen) return list;
+  if (seen.n > 0 && seen.n <= list.length && key(list[seen.n - 1]) === seen.key) return list.slice(seen.n);
+  for (let i = list.length - 1; i >= 0; i--) if (key(list[i]) === seen.key) return list.slice(i + 1);
+  return list;
+};
+const mark = (list, key) => (list.length ? { n: list.length, key: key(list[list.length - 1]) } : null);
+const said = (m) => JSON.stringify([m.type(), m.text(), m.location(), m.timestamp()]);
+const threw = (e) => String((e && e.stack) || e);
+const asked = (r) => JSON.stringify([r.method(), r.url(), r.timing().start_time]);
+const read = async (r, index) => {
+  const response = await Promise.race([r.response().catch(() => null), tick().then(() => undefined)]);
+  const failure = r.failure();
+  const headers = response ? response.headers() : {};
+  return {
+    page: index,
+    key: asked(r),
+    method: r.method(),
+    url: r.url(),
+    start: r.timing().start_time,
+    status: response ? response.status() : null,
+    failure: failure ? failure.errorText : null,
+    mime: headers['content-type'] ?? null,
+    requestHeaders: r.headers(),
+    responseHeaders: headers,
+    done: response !== undefined || failure !== null,
+  };
+};
+const tabs = context.pages();
+const out = { console: [], requests: [], cursor: { pages: [], pending: [] } };
+for (let index = 0; index < tabs.length; index++) {
+  const tab = tabs[index];
+  const seen = before.pages[index] ?? {};
+  const messages = tab.consoleMessages({ filter: 'all' });
+  for (const m of after(messages, seen.console, said)) {
+    const at = m.location() ?? {};
+    out.console.push({ page: index, level: m.type(), text: m.text(), url: at.url ?? '', line: at.lineNumber ?? 0, at: m.timestamp() });
+  }
+  const errors = tab.pageErrors({ filter: 'all' });
+  for (const e of after(errors, seen.errors, threw)) {
+    out.console.push({ page: index, level: 'error', text: threw(e), url: '', line: 0, at: 0 });
+  }
+  const requests = tab.requests();
+  for (const r of after(requests, seen.requests, asked)) out.requests.push(await read(r, index));
+  out.cursor.pages.push({ console: mark(messages, said), errors: mark(errors, threw), requests: mark(requests, asked) });
+}
+for (const pending of before.pending) {
+  const r = tabs[pending.page]?.requests().find((r) => asked(r) === pending.key);
+  if (r) out.requests.push(await read(r, pending.page));
+}
+out.cursor.pending = out.requests.filter((r) => !r.done).map((r) => ({ page: r.page, key: r.key }));
+return out;";
+
+/// A script's value from its result, `{status, value, error}`.
+pub(crate) fn script_value(result: &Value) -> anyhow::Result<Value> {
+  match result["status"].as_str() {
+    Some("ok") => Ok(result["value"].clone()),
+    _ => anyhow::bail!("{}", result["error"]["message"].as_str().unwrap_or("the script failed")),
+  }
+}
+
+/// An MCP client of the session's server over its streamable HTTP
+/// transport.
+pub(crate) struct Mcp {
+  http: reqwest::Client,
+  url: String,
+  token: String,
+  session: Option<String>,
+  next: u64,
+}
+
+impl Mcp {
+  async fn post(&mut self, body: &Value) -> anyhow::Result<Option<Value>> {
+    let mut request = self
+      .http
+      .post(&self.url)
+      .bearer_auth(&self.token)
+      .header(reqwest::header::ACCEPT, "application/json, text/event-stream")
+      .json(body);
+    if let Some(session) = &self.session {
+      request = request.header("mcp-session-id", session);
+    }
+    let response = tokio::time::timeout(CALL_TIMEOUT, request.send())
+      .await
+      .map_err(|_| anyhow::anyhow!("the MCP server did not answer in time"))??;
+    if let Some(session) = response.headers().get("mcp-session-id").and_then(|v| v.to_str().ok()) {
+      self.session = Some(session.to_owned());
+    }
+    let status = response.status();
+    let text = tokio::time::timeout(CALL_TIMEOUT, response.text())
+      .await
+      .map_err(|_| anyhow::anyhow!("the MCP server did not finish its answer in time"))??;
+    if !status.is_success() {
+      anyhow::bail!(
+        "the MCP server answered {status}: {}",
+        text.chars().take(200).collect::<String>()
+      );
+    }
+    Ok(answer(&text))
+  }
+
+  async fn initialize(&mut self) -> anyhow::Result<()> {
+    self
+      .post(&json!({ "jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {},
+        "clientInfo": { "name": "ferricheck-live-view", "version": env!("CARGO_PKG_VERSION") } } }))
+      .await?;
+    self
+      .post(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))
+      .await?;
+    Ok(())
+  }
+
+  async fn call(&mut self, tool: &str, arguments: Value) -> anyhow::Result<Value> {
+    if self.session.is_none() {
+      self.initialize().await?;
+    }
+    self.next += 1;
+    let id = self.next;
+    let answer = self
+      .post(&json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call",
+                     "params": { "name": tool, "arguments": arguments } }))
+      .await?
+      .ok_or_else(|| anyhow::anyhow!("the MCP server sent no answer to {tool}"))?;
+    if let Some(error) = answer.get("error") {
+      // A server that restarted forgot the session; the next call starts one.
+      self.session = None;
+      anyhow::bail!("{tool}: {}", error["message"].as_str().unwrap_or("failed"));
+    }
+    let result = answer["result"].clone();
+    if result["isError"].as_bool() == Some(true) {
+      anyhow::bail!("{tool}: {}", result["content"][0]["text"].as_str().unwrap_or("failed"));
+    }
+    Ok(result)
+  }
+}
+
+/// Where the live view's scripts run: the MCP server every client of the
+/// session reaches, or the session host of a live view session.
+pub(crate) enum Link {
+  Mcp(Mcp),
+  Host(super::ferridriver::Connection),
+}
+
+impl Link {
+  /// The MCP server at `url`, which wants `token`.
+  pub(crate) async fn mcp(url: &str, token: &str, local: &reqwest::Client) -> anyhow::Result<Self> {
+    let mut client = Mcp {
+      http: local.clone(),
+      url: url.to_owned(),
+      token: token.to_owned(),
+      session: None,
+      next: 0,
+    };
+    client.initialize().await?;
+    Ok(Self::Mcp(client))
+  }
+
+  /// Runs `source` with `args` against the default context and answers its
+  /// value.
+  pub(crate) async fn run(&mut self, source: &str, args: Value) -> anyhow::Result<Value> {
+    match self {
+      Self::Mcp(client) => {
+        let result = client
+          .call("run_script", json!({ "source": source, "args": args }))
+          .await?;
+        script_value(&result["structuredContent"])
+      },
+      Self::Host(connection) => connection.run(source, args).await,
+    }
+  }
+
+  /// The tabs in the order they opened, and the one scripts and the MCP
+  /// server's tools act on: the agent's choice on an MCP server, the tab
+  /// opened last on a session host.
+  async fn tabs(&mut self) -> anyhow::Result<(Vec<(String, String)>, usize)> {
+    if let Self::Mcp(client) = self {
+      let listed = client.call("page", json!({ "action": "list" })).await?;
+      if let Some(tabs) = listed["content"][0]["text"].as_str().and_then(listed_tabs) {
+        return Ok(tabs);
+      }
+    }
+    let value = self.run(TABS, json!([])).await?;
+    let tabs: Vec<(String, String)> = value
+      .as_array()
+      .into_iter()
+      .flatten()
+      .map(|tab| {
+        (
+          tab["url"].as_str().unwrap_or_default().to_owned(),
+          tab["title"].as_str().unwrap_or_default().to_owned(),
+        )
+      })
+      .collect();
+    let active = tabs.len().saturating_sub(1);
+    Ok((tabs, active))
+  }
+
+  /// The tab at `index` as a JPEG: through the MCP server's own screenshot
+  /// tool when it is the tab the server acts on, which no script waits
+  /// behind.
+  async fn frame(&mut self, index: usize, active: bool) -> anyhow::Result<Vec<u8>> {
+    let data = match self {
+      Self::Mcp(client) if active => {
+        let result = client
+          .call("screenshot", json!({ "format": "jpeg", "quality": QUALITY }))
+          .await?;
+        result["content"]
+          .as_array()
+          .and_then(|content| content.iter().find(|block| block["type"] == "image"))
+          .and_then(|block| block["data"].as_str())
+          .map(str::to_owned)
+          .ok_or_else(|| anyhow::anyhow!("the screenshot came back without an image"))?
+      },
+      _ => self
+        .run(FRAME, json!([index, QUALITY]))
+        .await?
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| anyhow::anyhow!("the screenshot came back without an image"))?,
+    };
+    Ok(base64::engine::general_purpose::STANDARD.decode(data)?)
+  }
+}
+
+/// The default context's tabs from the MCP `page` tool's list, and the one
+/// marked active: lines `  Page 0 (active): <url> - <title>` under the
+/// context's `**default**` heading.
+fn listed_tabs(text: &str) -> Option<(Vec<(String, String)>, usize)> {
+  let mut tabs = Vec::new();
+  let mut active = None;
+  let mut inside = false;
+  for line in text.lines() {
+    if let Some(name) = line.strip_prefix("**").and_then(|rest| rest.strip_suffix("**")) {
+      inside = name == "default" || name == "default:default";
+      continue;
+    }
+    let Some(rest) = line.trim_start().strip_prefix("Page ").filter(|_| inside) else {
+      continue;
+    };
+    let (head, shown) = rest.split_once(": ")?;
+    if head.ends_with("(active)") {
+      active = Some(tabs.len());
+    }
+    let (url, title) = shown.split_once(" - ").unwrap_or((shown, ""));
+    tabs.push((url.to_owned(), title.to_owned()));
+  }
+  let active = active.unwrap_or(tabs.len().saturating_sub(1));
+  Some((tabs, active))
+}
+
+/// The JSON-RPC answer in a response: the body itself, or the last `data:`
+/// line of an event stream that holds one.
+fn answer(text: &str) -> Option<Value> {
+  let trimmed = text.trim();
+  if trimmed.starts_with('{') {
+    return serde_json::from_str(trimmed).ok();
+  }
+  trimmed
+    .lines()
+    .filter_map(|line| line.strip_prefix("data:"))
+    .filter_map(|data| serde_json::from_str::<Value>(data.trim()).ok())
+    .rfind(|value| value.get("result").is_some() || value.get("error").is_some())
+}
+
+/// A JPEG's size in pixels, from its start-of-frame segment.
+fn jpeg_size(jpeg: &[u8]) -> Option<Viewport> {
+  let mut at = 2;
+  while at + 9 < jpeg.len() {
+    if jpeg[at] != 0xFF {
+      return None;
+    }
+    let marker = jpeg[at + 1];
+    let length = usize::from(u16::from_be_bytes([jpeg[at + 2], jpeg[at + 3]]));
+    if matches!(marker, 0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF) {
+      let height = u32::from(u16::from_be_bytes([jpeg[at + 5], jpeg[at + 6]]));
+      let width = u32::from(u16::from_be_bytes([jpeg[at + 7], jpeg[at + 8]]));
+      return Some(Viewport { width, height });
+    }
+    at += 2 + length;
+  }
+  None
+}
+
+/// What one input command becomes, or none for one the page takes no part
+/// in. A pointer moving with no button held is not sent: every move would
+/// be a script, and only a drag needs them.
+fn input_of(command: &RecorderCommand, held: &mut bool) -> Option<Value> {
+  let (kind, details) = match command {
+    RecorderCommand::MouseMove { x, y } if *held => ("move", json!({ "x": x, "y": y })),
+    RecorderCommand::MouseDown {
+      x,
+      y,
+      button,
+      click_count,
+    } => {
+      *held = true;
+      (
+        "down",
+        json!({ "x": x, "y": y, "button": button.as_str(), "clickCount": click_count }),
+      )
+    },
+    RecorderCommand::MouseUp {
+      x,
+      y,
+      button,
+      click_count,
+    } => {
+      *held = false;
+      (
+        "up",
+        json!({ "x": x, "y": y, "button": button.as_str(), "clickCount": click_count }),
+      )
+    },
+    RecorderCommand::MouseWheel { x, y, delta_x, delta_y } => {
+      ("wheel", json!({ "x": x, "y": y, "dx": delta_x, "dy": delta_y }))
+    },
+    RecorderCommand::KeyDown { key } => ("keydown", json!({ "key": key })),
+    RecorderCommand::KeyUp { key } => ("keyup", json!({ "key": key })),
+    RecorderCommand::InsertText { text } => ("text", json!({ "text": text })),
+    _ => return None,
+  };
+  Some(json!([kind, details]))
+}
+
+/// A script to run on the live view's link, from elsewhere in the session.
+type Call = (&'static str, Value, oneshot::Sender<anyhow::Result<Value>>);
+
+/// Where the session runs scripts against the browser the live view
+/// watches, in turn with the view's own.
+#[derive(Clone)]
+pub(crate) struct Scripts(mpsc::Sender<Call>);
+
+impl Scripts {
+  pub(crate) async fn run(&self, source: &'static str, args: Value) -> anyhow::Result<Value> {
+    let (answer, answered) = oneshot::channel();
+    self
+      .0
+      .send((source, args, answer))
+      .await
+      .map_err(|_| anyhow::anyhow!("the browser is gone"))?;
+    answered.await.map_err(|_| anyhow::anyhow!("the browser is gone"))?
+  }
+}
+
+/// How the live view watches the browser.
+pub(crate) struct Watching<'a> {
+  /// The page to open first, or none to watch what is there.
+  pub url: Option<&'a str>,
+  /// Where every frame of the tab shown also goes: the replay.
+  pub tap: Option<FrameTap>,
+  /// Where the tabs and what their pages logged go: the replay.
+  pub observer: Option<Observer>,
+}
+
+/// Starts watching the browser behind `link`, opening the page to watch
+/// first when there is one. `done` is told when the browser is gone. The
+/// view runs as long as either handle it answers is held.
+pub(crate) async fn watch(
+  mut link: Link,
+  (frames, pages): (watch::Sender<Option<Vec<u8>>>, watch::Sender<PageList>),
+  watching: Watching<'_>,
+  done: oneshot::Sender<anyhow::Result<()>>,
+) -> anyhow::Result<(Input, Scripts)> {
+  if let Some(url) = watching.url {
+    link
+      .run(OPEN, json!([url]))
+      .await
+      .map_err(|error| anyhow::anyhow!("could not open {url}: {error:#}"))?;
+  }
+  let (requests, received) = mpsc::channel(64);
+  let (scripts, calls) = mpsc::channel(16);
+  let mut view = View {
+    link,
+    frames,
+    pages,
+    tap: watching.tap,
+    observer: watching.observer,
+    tabs: Vec::new(),
+    active: 0,
+    watched: None,
+    viewers: false,
+    held: false,
+    picked: None,
+    cursor: Value::Null,
+    failures: 0,
+  };
+  view.refresh().await;
+  tokio::spawn(view.run(received, calls, done));
+  Ok((Input(requests), Scripts(scripts)))
+}
+
+struct View {
+  link: Link,
+  frames: watch::Sender<Option<Vec<u8>>>,
+  pages: watch::Sender<PageList>,
+  tap: Option<FrameTap>,
+  observer: Option<Observer>,
+  /// Each tab's URL and title, in the order they opened.
+  tabs: Vec<(String, String)>,
+  /// The tab scripts and the MCP server's tools act on.
+  active: usize,
+  /// The tab the live view shows, which follows the one opened last until
+  /// a viewer picks another.
+  watched: Option<usize>,
+  viewers: bool,
+  /// A mouse button is down.
+  held: bool,
+  /// Where the dropdown last offered is: its tab and the point pressed.
+  picked: Option<(usize, f64, f64)>,
+  /// Where the last read of the pages' logs ended.
+  cursor: Value,
+  failures: u32,
+}
+
+impl View {
+  fn shown(&self) -> usize {
+    self.watched.unwrap_or(self.active)
+  }
+
+  async fn run(
+    mut self,
+    mut requests: mpsc::Receiver<Request>,
+    mut calls: mpsc::Receiver<Call>,
+    done: oneshot::Sender<anyhow::Result<()>>,
+  ) {
+    let (mut viewing, mut scripting) = (true, true);
+    let mut frame_tick = tokio::time::interval(FRAME_INTERVAL);
+    frame_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut tabs_tick = tokio::time::interval(TABS_INTERVAL);
+    tabs_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    while viewing || scripting {
+      if self.failures >= GONE_AFTER {
+        let _ = done.send(Err(anyhow::anyhow!("the session's browser stopped answering")));
+        return;
+      }
+      tokio::select! {
+        request = requests.recv(), if viewing => match request {
+          None => viewing = false,
+          Some(request) => self.request(request).await,
+        },
+        call = calls.recv(), if scripting => match call {
+          None => scripting = false,
+          Some((source, args, answer)) => {
+            let _ = answer.send(self.link.run(source, args).await);
+          },
+        },
+        _ = frame_tick.tick(), if viewing && (self.viewers || self.tap.is_some()) => self.capture().await,
+        _ = tabs_tick.tick(), if viewing => {
+          self.refresh().await;
+          self.logs().await;
+        },
+      }
+    }
+  }
+
+  async fn request(&mut self, request: Request) {
+    match request {
+      Request::Dispatch(command, answer) => {
+        let result = match input_of(&command, &mut self.held) {
+          Some(Value::Array(mut input)) => {
+            input.push(json!(self.shown()));
+            self.link.run(INPUT, Value::Array(input)).await.map(|_| ())
+          },
+          _ => Ok(()),
+        };
+        let _ = answer.send(result);
+      },
+      Request::View(width, height) => self.viewers = width > 0 && height > 0,
+      Request::LastFrame(answer) => {
+        self.capture().await;
+        self.refresh().await;
+        self.logs().await;
+        let _ = answer.send(());
+      },
+      Request::Select(id) => {
+        if let Ok(index) = id.parse::<usize>()
+          && index < self.tabs.len()
+        {
+          self.watched = Some(index);
+          self.report();
+          if self.viewers {
+            self.capture().await;
+          }
+        }
+      },
+      Request::PickerAt(x, y, answer) => {
+        let index = self.shown();
+        let picker = match self.link.run(PICK, json!([index, x, y, null])).await {
+          Ok(found) if !found.is_null() => serde_json::from_value::<Picker>(found).ok(),
+          Ok(_) => None,
+          Err(error) => {
+            tracing::debug!(error = %format!("{error:#}"), "could not look for a dropdown");
+            None
+          },
+        };
+        self.picked = picker.as_ref().map(|_| (index, x, y));
+        let _ = answer.send(picker);
+      },
+      Request::Pick(choice) => {
+        if let Some((index, x, y)) = self.picked.take()
+          && let Err(error) = self.link.run(PICK, json!([index, x, y, choice])).await
+        {
+          tracing::debug!(error = %format!("{error:#}"), "could not choose an option");
+        }
+      },
+    }
+  }
+
+  async fn capture(&mut self) {
+    let index = self.shown();
+    match self.link.frame(index, index == self.active).await {
+      Ok(jpeg) => {
+        self.failures = 0;
+        if let Some(viewport) = jpeg_size(&jpeg) {
+          if let Some(tap) = &self.tap {
+            tap(viewport, &jpeg);
+          }
+          self.frames.send_replace(Some(encode_tagged_frame(viewport, &jpeg)));
+        }
+      },
+      Err(error) => {
+        self.failures += 1;
+        tracing::debug!(error = %format!("{error:#}"), "could not screenshot the watched tab");
+      },
+    }
+  }
+
+  /// Reads the tabs. A tab opened since is shown, as the Chromium live view
+  /// follows the page opened last; so is the active one when the tab shown
+  /// closed.
+  async fn refresh(&mut self) {
+    match self.link.tabs().await {
+      Ok((tabs, active)) => {
+        self.failures = 0;
+        let opened = tabs.len() > self.tabs.len() && !self.tabs.is_empty();
+        if opened || self.watched.is_some_and(|watched| watched >= tabs.len()) {
+          self.watched = None;
+        }
+        if let Some(observer) = &self.observer {
+          let read: Vec<Tab<'_>> = tabs.iter().map(|(url, title)| Tab { url, title }).collect();
+          observer.tabs(&read);
+        }
+        self.tabs = tabs;
+        self.active = active;
+        self.report();
+      },
+      Err(error) => {
+        self.failures += 1;
+        tracing::debug!(error = %format!("{error:#}"), "could not read the tabs");
+      },
+    }
+  }
+
+  async fn logs(&mut self) {
+    let Some(observer) = &self.observer else {
+      return;
+    };
+    match self.link.run(LOGS, json!([self.cursor])).await {
+      Ok(mut read) => {
+        observer.logs(&read);
+        self.cursor = read["cursor"].take();
+      },
+      Err(error) => tracing::debug!(error = %format!("{error:#}"), "could not read what the pages logged"),
+    }
+  }
+
+  /// Tells viewers the tabs, when they or the one shown changed.
+  fn report(&self) {
+    let list = PageList {
+      pages: self
+        .tabs
+        .iter()
+        .enumerate()
+        .map(|(index, (url, title))| PageTab {
+          id: index.to_string(),
+          title: title.clone(),
+          url: url.clone(),
+        })
+        .collect(),
+      watched: (!self.tabs.is_empty()).then(|| self.shown().to_string()),
+    };
+    self.pages.send_if_modified(|current| {
+      let changed = *current != list;
+      if changed {
+        *current = list;
+      }
+      changed
+    });
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn reads_an_answer_from_either_transport() {
+    let json = r#"{"jsonrpc":"2.0","id":1,"result":{"ok":true}}"#;
+    assert_eq!(answer(json).unwrap()["result"]["ok"], true);
+    let stream = "data: \nid: 0/0\nretry: 3000\n\ndata: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"n\":2}}\n\n";
+    assert_eq!(answer(stream).unwrap()["result"]["n"], 2);
+    assert!(answer("").is_none());
+  }
+
+  #[test]
+  fn a_jpegs_size_is_its_start_of_frame() {
+    let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04, 0x00, 0x00];
+    jpeg.extend_from_slice(&[0xFF, 0xC0, 0x00, 0x11, 0x08, 0x02, 0x58, 0x03, 0x20, 0x03]);
+    jpeg.extend_from_slice(&[0; 8]);
+    assert_eq!(
+      jpeg_size(&jpeg),
+      Some(Viewport {
+        width: 800,
+        height: 600
+      })
+    );
+    assert_eq!(jpeg_size(&[0xFF, 0xD8, 0x00]), None);
+  }
+
+  #[test]
+  fn only_a_drag_moves_the_pointer() {
+    let mut held = false;
+    assert!(input_of(&RecorderCommand::MouseMove { x: 1.0, y: 1.0 }, &mut held).is_none());
+    let down = RecorderCommand::MouseDown {
+      x: 1.0,
+      y: 2.0,
+      button: ferricheck_core::recording::MouseButton::Left,
+      click_count: 1,
+    };
+    assert_eq!(
+      input_of(&down, &mut held),
+      Some(json!(["down", { "x": 1.0, "y": 2.0, "button": "left", "clickCount": 1 }]))
+    );
+    assert!(input_of(&RecorderCommand::MouseMove { x: 3.0, y: 3.0 }, &mut held).is_some());
+    assert_eq!(
+      input_of(&RecorderCommand::InsertText { text: "hi".to_owned() }, &mut held),
+      Some(json!(["text", { "text": "hi" }]))
+    );
+  }
+
+  #[test]
+  fn the_mcp_servers_tab_list_names_the_default_contexts_tabs() {
+    let text = "### Sessions\n**admin**\n  Page 0 (active): https://admin.example.com/ - Admin\n**default**\n  Page 0: https://shop.example.com/ - Shop - Home\n  Page 1 (active): about:blank - \n";
+    let (tabs, active) = listed_tabs(text).unwrap();
+    assert_eq!(
+      tabs,
+      vec![
+        ("https://shop.example.com/".to_owned(), "Shop - Home".to_owned()),
+        ("about:blank".to_owned(), String::new()),
+      ]
+    );
+    assert_eq!(active, 1);
+  }
+
+  #[test]
+  fn a_scripts_failure_is_its_error() {
+    assert_eq!(
+      script_value(&json!({ "status": "ok", "value": [1] })).unwrap(),
+      json!([1])
+    );
+    let failed = script_value(&json!({ "status": "error", "error": { "message": "no such page" } }));
+    assert_eq!(failed.unwrap_err().to_string(), "no such page");
+  }
+}

@@ -1,7 +1,8 @@
 //! A session's replay, recorded on the runner: frames of the page the live
 //! view watches, at most one per interval unless input came between, and
-//! from a `DevTools` connection of its own the pages every target opened,
-//! their console and their network, without bodies. Everything it keeps is
+//! the pages every target opened, their console and their network, without
+//! bodies: from a `DevTools` connection of its own on Chromium, and on
+//! Firefox and `WebKit` from what the live view's scripts read. Everything it keeps is
 //! redacted: the storage state's values and credential headers. The frames
 //! are stored zips, numbered segments that go up through the job's artifact
 //! routes as they fill, and the rest one gzipped JSON document, which goes
@@ -75,6 +76,14 @@ struct Kept {
   /// Requests under way: their place in `network` and when they began on
   /// the browser's clock.
   requests: HashMap<String, (usize, f64)>,
+  /// The tabs a script last read, in order: each one's page number and
+  /// the URL it showed.
+  tabs: Vec<(u32, String)>,
+  /// Pages numbered from the tabs scripts read.
+  tabs_opened: u32,
+  /// The requests scripts read, by the key the script names each by, and
+  /// their place in `network`.
+  fetched: HashMap<String, usize>,
 }
 
 /// What the zip writer is asked to do.
@@ -289,8 +298,9 @@ impl Recorder {
   /// Starts recording into `dir`, watching every page of the browser at
   /// `endpoint` over a connection of its own and uploading what it kept as
   /// `job`'s artifacts at every checkpoint. `secrets` are the values it
-  /// redacts. Without a `DevTools` endpoint (Firefox and `WebKit`) it keeps
-  /// the frames the live view hands it and no pages, console or network.
+  /// redacts. Without a `DevTools` endpoint (Firefox and `WebKit`) the
+  /// pages, console and network come from the live view, through
+  /// [`Recorder::observer`].
   pub(crate) async fn start(
     endpoint: Option<&str>,
     local: &reqwest::Client,
@@ -421,6 +431,19 @@ impl Recorder {
       let mut secrets = secrets.write();
       *secrets = std::mem::take(&mut *secrets).redacting(name, vec![value.to_owned()]);
     })
+  }
+
+  /// Where a Firefox or `WebKit` live view hands the recorder the tabs and
+  /// what their pages logged and requested.
+  pub(crate) fn observer(&self) -> Observer {
+    Observer {
+      kept: self.kept.clone(),
+      started: self.started,
+      epoch_ms: std::time::SystemTime::from(self.started_at)
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |since| since.as_secs_f64() * 1000.0),
+      secrets: self.secrets.clone(),
+    }
   }
 
   /// What to call when a person's input reached the page: the next frame
@@ -615,6 +638,184 @@ async fn watch(
       }
       return;
     }
+  }
+}
+
+/// What a Firefox or `WebKit` live view read with its scripts goes into
+/// the replay through: the tabs as they stand, and the console messages,
+/// uncaught errors and requests that came since the last read.
+#[derive(Clone)]
+pub(crate) struct Observer {
+  kept: Arc<Mutex<Kept>>,
+  started: Instant,
+  /// When the recording started, in milliseconds since the epoch: the
+  /// clock the pages' timestamps are on.
+  epoch_ms: f64,
+  secrets: Arc<RwLock<Secrets>>,
+}
+
+/// One tab as a script read it.
+pub(crate) struct Tab<'a> {
+  pub url: &'a str,
+  pub title: &'a str,
+}
+
+impl Observer {
+  /// The tabs, in the order they opened. A tab whose URL changed
+  /// navigated; one gone from among them closed; one more at the end
+  /// opened.
+  pub(crate) fn tabs(&self, tabs: &[Tab<'_>]) {
+    let at_ms = ms_since(self.started);
+    let secrets = self.secrets.read();
+    let mut kept = self.kept.lock();
+    let before = std::mem::take(&mut kept.tabs);
+    let mut now: Vec<(u32, String)> = Vec::with_capacity(tabs.len());
+    let mut was = 0;
+    for (at, tab) in tabs.iter().enumerate() {
+      let url = secrets.redact(tab.url);
+      // More tabs stood from here on than stand now, and this one shows
+      // something else: it closed.
+      while was < before.len() && before.len() - was > tabs.len() - at && before[was].1 != url {
+        let page = before[was].0;
+        push_page(
+          &mut kept,
+          PageEvent {
+            at_ms,
+            kind: PageEventKind::Closed,
+            page,
+            url: String::new(),
+            title: None,
+          },
+        );
+        was += 1;
+      }
+      let page = if let Some((page, shown)) = before.get(was) {
+        if *shown != url {
+          navigated(&mut kept, *page, url.clone(), at_ms);
+        }
+        was += 1;
+        *page
+      } else {
+        let page = kept.tabs_opened;
+        kept.tabs_opened += 1;
+        push_page(
+          &mut kept,
+          PageEvent {
+            at_ms,
+            kind: PageEventKind::Opened,
+            page,
+            url: url.clone(),
+            title: None,
+          },
+        );
+        page
+      };
+      if !tab.title.is_empty() && !tab.url.contains(tab.title) {
+        titled(&mut kept, page, Some(tab.url), tab.title, &secrets);
+      }
+      now.push((page, url));
+    }
+    for (page, _) in before.iter().skip(was) {
+      push_page(
+        &mut kept,
+        PageEvent {
+          at_ms,
+          kind: PageEventKind::Closed,
+          page: *page,
+          url: String::new(),
+          title: None,
+        },
+      );
+    }
+    kept.tabs = now;
+  }
+
+  /// What a read of the pages' logs answered: `console` entries (`page`,
+  /// `level`, `text`, `url`, `line`, `at`, the page's timestamp or 0 when
+  /// the engine gives none) and `requests` (`key`, `method`, `url`,
+  /// `start`, `status`, `failure`, `mime`, both sets of headers), a request
+  /// read again under its key once it finished.
+  pub(crate) fn logs(&self, read: &Value) {
+    let at_ms = ms_since(self.started);
+    let since = |at: Option<f64>| {
+      at.filter(|at| *at > 0.0)
+        .and_then(|at| Duration::try_from_secs_f64((at - self.epoch_ms).max(0.0) / 1000.0).ok())
+        .map_or(at_ms, |since| u32::try_from(since.as_millis()).unwrap_or(u32::MAX))
+    };
+    let secrets = self.secrets.read();
+    let mut kept = self.kept.lock();
+    for entry in read["console"].as_array().into_iter().flatten() {
+      if kept.console.len() >= MAX_CONSOLE {
+        break;
+      }
+      let level = match entry["level"].as_str() {
+        Some("warning" | "warn") => "warning",
+        Some("error" | "assert") => "error",
+        Some("debug") => "debug",
+        Some("info") => "info",
+        _ => "log",
+      };
+      let location = entry["url"].as_str().filter(|url| !url.is_empty()).map(|url| {
+        let line = entry["line"].as_u64().unwrap_or(0) + 1;
+        secrets.redact(&format!("{url}:{line}"))
+      });
+      kept.console.push(ConsoleEntry {
+        at_ms: Some(since(entry["at"].as_f64())),
+        source: ConsoleSource::Page,
+        level: level.to_owned(),
+        text: clip_bytes(&secrets.redact(entry["text"].as_str().unwrap_or_default()), MAX_TEXT),
+        location,
+      });
+    }
+    for entry in read["requests"].as_array().into_iter().flatten() {
+      let Some(key) = entry["key"].as_str() else {
+        continue;
+      };
+      let index = match kept.fetched.get(key) {
+        Some(index) => *index,
+        None if kept.network.len() < MAX_REQUESTS => {
+          let index = kept.network.len();
+          kept.network.push(NetworkEntry {
+            id: format!("req-{index}"),
+            method: entry["method"].as_str().unwrap_or("GET").to_owned(),
+            url: entry["url"].as_str().unwrap_or_default().to_owned(),
+            status: 0,
+            failure: None,
+            mime_type: String::new(),
+            size_bytes: None,
+            start_ms: since(entry["start"].as_f64()),
+            duration_ms: 0.0,
+            phases: RequestPhases::default(),
+            protocol: None,
+            server_ip: None,
+            step_id: None,
+            request_headers: headers(&entry["requestHeaders"], &secrets),
+            response_headers: Vec::new(),
+          });
+          kept.fetched.insert(key.to_owned(), index);
+          index
+        },
+        None => continue,
+      };
+      let network = &mut kept.network[index];
+      network.status = u16::try_from(entry["status"].as_u64().unwrap_or(0)).unwrap_or(0);
+      network.failure = entry["failure"].as_str().map(str::to_owned);
+      entry["mime"]
+        .as_str()
+        .unwrap_or_default()
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .clone_into(&mut network.mime_type);
+      network.response_headers = headers(&entry["responseHeaders"], &secrets);
+    }
+  }
+}
+
+fn push_page(kept: &mut Kept, event: PageEvent) {
+  if kept.pages.len() < MAX_PAGES {
+    kept.pages.push(event);
   }
 }
 
@@ -1403,5 +1604,85 @@ mod tests {
       &secrets,
     );
     assert!(kept.lock().sessions.is_empty(), "a closed page is not read at the end");
+  }
+
+  fn observer() -> Observer {
+    Observer {
+      kept: Arc::new(kept()),
+      started: Instant::now(),
+      epoch_ms: 0.0,
+      secrets: Arc::new(RwLock::new(Secrets::new(Vec::new()))),
+    }
+  }
+
+  /// The tabs scripts read become the replay's pages: one more at the end
+  /// opened, one whose URL changed navigated, one gone from among them
+  /// closed, whichever it was.
+  #[test]
+  fn tabs_read_by_scripts_open_navigate_and_close_pages() {
+    let observer = observer();
+    let tab = |url| Tab { url, title: "" };
+    observer.tabs(&[tab("https://shop.example.com/")]);
+    observer.tabs(&[tab("https://shop.example.com/"), tab("https://help.example.com/")]);
+    observer.tabs(&[
+      Tab {
+        url: "https://shop.example.com/cart",
+        title: "Cart",
+      },
+      tab("https://help.example.com/"),
+    ]);
+    observer.tabs(&[tab("https://help.example.com/")]);
+    observer.tabs(&[tab("https://help.example.com/")]);
+    let kept = observer.kept.lock();
+    let pages: Vec<(PageEventKind, u32, &str, Option<&str>)> = kept
+      .pages
+      .iter()
+      .map(|event| (event.kind, event.page, event.url.as_str(), event.title.as_deref()))
+      .collect();
+    assert_eq!(
+      pages,
+      [
+        (PageEventKind::Opened, 0, "https://shop.example.com/", None),
+        (PageEventKind::Opened, 1, "https://help.example.com/", None),
+        (
+          PageEventKind::Navigated,
+          0,
+          "https://shop.example.com/cart",
+          Some("Cart")
+        ),
+        (PageEventKind::Closed, 0, "", None),
+      ]
+    );
+  }
+
+  /// What the pages logged arrives once; a request read before it finished
+  /// is the same entry when read again, its answer filled in.
+  #[test]
+  fn logs_read_by_scripts_keep_messages_and_finish_requests() {
+    let observer = observer();
+    let request = |status: Value, mime: Value| {
+      json!({ "key": "GET https://shop.example.com/api 5", "method": "GET",
+              "url": "https://shop.example.com/api", "start": 5.0, "status": status, "failure": null,
+              "mime": mime, "requestHeaders": { "accept": "*/*" }, "responseHeaders": {} })
+    };
+    observer.logs(&json!({
+      "console": [{ "level": "warning", "text": "cart loaded", "url": "https://shop.example.com/", "line": 0, "at": 0 }],
+      "requests": [request(Value::Null, Value::Null)],
+    }));
+    observer.logs(&json!({
+      "console": [],
+      "requests": [request(json!(200), json!("application/json; charset=utf-8"))],
+    }));
+    let kept = observer.kept.lock();
+    assert_eq!(kept.console.len(), 1);
+    assert_eq!(kept.console[0].level, "warning");
+    assert_eq!(kept.console[0].location.as_deref(), Some("https://shop.example.com/:1"));
+    assert_eq!(kept.network.len(), 1);
+    assert_eq!(kept.network[0].status, 200);
+    assert_eq!(kept.network[0].mime_type, "application/json");
+    assert_eq!(
+      kept.network[0].request_headers,
+      [("accept".to_owned(), "*/*".to_owned())]
+    );
   }
 }

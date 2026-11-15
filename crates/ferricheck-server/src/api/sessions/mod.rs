@@ -938,8 +938,9 @@ pub struct SessionInput {
   #[serde(default)]
   pub kind: SessionKind,
   /// The browser: `chromium` (the default), `firefox` or `webkit`. Firefox
-  /// and `WebKit` sessions are `mcp` sessions: neither speaks the Chrome
-  /// `DevTools` Protocol a `cdp` session hands out.
+  /// and `WebKit` sessions are `mcp` or `ferridriver` sessions: only
+  /// Chromium speaks the Chrome `DevTools` Protocol a `cdp` session hands
+  /// out.
   #[serde(default)]
   pub browser: BrowserName,
   /// Run ferridriver's recorder: what is done in the live view becomes a
@@ -1331,34 +1332,32 @@ struct Checked {
   record: bool,
 }
 
-/// What a Firefox or `WebKit` session can be: ferridriver's MCP server
-/// launches the browser and drives it, so there is no `DevTools` endpoint
-/// to hand out, and nothing else attaches to the browser to load a storage
-/// state or a profile into it before the agent does, or read one back.
+/// What a Firefox or `WebKit` session can be: anything a Chromium one can
+/// but a `cdp` session, since neither serves the `DevTools` Protocol.
 fn engine_allows(new: &NewSession) -> ApiResult<()> {
   let engine = match new.browser {
     BrowserName::Firefox => "Firefox",
     BrowserName::Webkit => "WebKit",
     BrowserName::Chromium => return Ok(()),
   };
-  if new.kind != SessionKind::Mcp {
+  if new.kind == SessionKind::Cdp {
     return Err(ApiError::invalid(
       "browser",
       format!(
-        "a {engine} session is an mcp session: only Chromium serves the DevTools Protocol a cdp session hands out"
+        "a {engine} session is an mcp or live view session: only Chromium serves the DevTools Protocol a cdp session hands out"
       ),
     ));
   }
-  if new.browser_file.as_deref().is_some_and(|name| !name.trim().is_empty()) {
+  let phone = new
+    .device
+    .as_deref()
+    .map(str::trim)
+    .and_then(crate::api::editor::device)
+    .is_some_and(|device| device.is_mobile);
+  if new.browser == BrowserName::Firefox && phone {
     return Err(ApiError::invalid(
-      "browserFile",
-      format!("a {engine} session starts empty; storage states and profiles load into Chromium sessions"),
-    ));
-  }
-  if new.profile.as_deref().is_some_and(|name| !name.trim().is_empty()) {
-    return Err(ApiError::invalid(
-      "profile",
-      format!("a {engine} session starts empty; storage states and profiles load into Chromium sessions"),
+      "device",
+      "Firefox has no phone's mobile viewport to emulate; open this device on Chromium or WebKit",
     ));
   }
   Ok(())

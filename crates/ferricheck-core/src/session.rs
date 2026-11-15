@@ -79,8 +79,8 @@ pub struct SessionTask {
   #[serde(default)]
   pub save_profile: bool,
   /// The engine the browser is. Chromium is served over the `DevTools`
-  /// Protocol; Firefox and `WebKit` are driven by ferridriver's MCP server,
-  /// which launches them itself.
+  /// Protocol; Firefox and `WebKit` are launched by what drives them,
+  /// ferridriver's MCP server or its session host.
   #[serde(default)]
   pub browser: crate::BrowserName,
 }

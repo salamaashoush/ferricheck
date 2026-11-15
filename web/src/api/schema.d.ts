@@ -15279,8 +15279,9 @@ export interface components {
             kind?: components["schemas"]["SessionKind"];
             /**
              * @description The browser: `chromium` (the default), `firefox` or `webkit`. Firefox
-             *     and `WebKit` sessions are `mcp` sessions: neither speaks the Chrome
-             *     `DevTools` Protocol a `cdp` session hands out.
+             *     and `WebKit` sessions are `mcp` or `ferridriver` sessions: only
+             *     Chromium speaks the Chrome `DevTools` Protocol a `cdp` session hands
+             *     out.
              */
             browser?: components["schemas"]["BrowserName"];
             /**

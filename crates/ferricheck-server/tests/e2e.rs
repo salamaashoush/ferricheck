@@ -8476,42 +8476,117 @@ async fn tool_text(mcp: &str, session: &str, id: u64, tool: &str, arguments: Val
     .to_owned()
 }
 
-/// Firefox and `WebKit` sessions are MCP sessions: ferridriver's tools drive
-/// the engine asked for, the live view shows its page at the session's
-/// viewport and types into it, and the replay keeps its frames. A `cdp`
-/// session on either is refused.
+/// The pages an engine's sessions visit, served on every interface: a
+/// field to type in, a page that says who the cookie signs in, one that
+/// signs in, one that logs and fetches, and a dropdown.
+async fn engine_site() -> u16 {
+  let listener = tokio::net::TcpListener::bind("0.0.0.0:0").await.unwrap();
+  let port = listener.local_addr().unwrap().port();
+  let router = Router::new()
+    .route("/", get(|| async { axum::response::Html(TYPING_PAGE) }))
+    .route("/signup", get(|| async { axum::response::Html(SIGNUP_PAGE) }))
+    .route("/who", get(who_is_signed_in))
+    .route(
+      "/login",
+      get(|| async {
+        (
+          [("set-cookie", "sid=agent; Path=/; Max-Age=3600")],
+          axum::response::Html("<!doctype html><title>Signed in</title><p>Welcome</p>"),
+        )
+      }),
+    )
+    .route("/cart", get(|| async { axum::response::Html(LOGGING_PAGE) }))
+    .route("/api/cart", get(|| async { Json(json!({ "items": 2 })) }))
+    .route("/size", get(|| async { axum::response::Html(DROPDOWN_PAGE) }));
+  tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+  port
+}
+
+/// A page titled by who the `sid` cookie signs in, so the tab list says it.
+async fn who_is_signed_in(headers: HeaderMap) -> axum::response::Html<String> {
+  let who = headers
+    .get("cookie")
+    .and_then(|value| value.to_str().ok())
+    .unwrap_or_default()
+    .split(';')
+    .find_map(|pair| pair.trim().strip_prefix("sid=").map(str::to_owned))
+    .unwrap_or_else(|| "nobody".to_owned());
+  axum::response::Html(format!("<!doctype html><title>Signed in as {who}</title>"))
+}
+
+/// A runner hosting two sessions at once through its egress proxy, as a
+/// production runner does.
+fn engine_runner(
+  plane: SocketAddr,
+  key: String,
+  shutdown: &CancellationToken,
+) -> tokio::task::JoinHandle<anyhow::Result<()>> {
+  tokio::spawn(common::run_runner(
+    RunnerConfig {
+      url: format!("http://{plane}").parse().unwrap(),
+      location_key: Some(key),
+      token: None,
+      name: Some("runner-1".to_owned()),
+      concurrency: 2,
+      browsers: 2,
+      ferridriver: ferridriver(),
+      work_dir: Some(common::runner_dir()),
+      allow_private_targets: true,
+      ca_file: None,
+      listen: None,
+      labels: Vec::new(),
+      egress_proxy: true,
+      sessions: ferricheck_runner::session::SessionConfig::default(),
+      sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
+    },
+    shutdown.clone(),
+  ))
+}
+
+/// Firefox and `WebKit` MCP sessions: ferridriver's tools drive the engine
+/// asked for, starting signed in from a browser file; the live view shows
+/// the tab opened last at the session's viewport, lists the tabs, switches
+/// between them, types, and offers a dropdown's options; the state saves
+/// as a browser file; and the replay keeps the frames, the pages, their
+/// console and their requests. A `cdp` session on either is refused, and so
+/// is a phone on Firefox, which has no mobile viewport; `WebKit` is the
+/// phone asked for.
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
-async fn firefox_and_webkit_sessions_are_driven_over_mcp_and_watched(_: PgPoolOptions, connect: PgConnectOptions) {
+async fn firefox_and_webkit_mcp_sessions_are_watched_signed_in_and_replayed(
+  _: PgPoolOptions,
+  connect: PgConnectOptions,
+) {
   common::system(connect, |pool| async move {
     let app = TestApp::with(pool.clone(), |_| {});
     ferricheck_server::engine::spawn_hub(&app.state);
     ferricheck_server::engine::spawn_all(&app.state);
     let plane = serve(app.router.clone()).await;
-    let site = serve(Router::new().route("/", get(|| async { axum::response::Html(TYPING_PAGE) }))).await;
+    let site = SocketAddr::from(([127, 0, 0, 1], engine_site().await));
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
     let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let shutdown = CancellationToken::new();
-    let runner = tokio::spawn(common::run_runner(
-      RunnerConfig {
-        url: format!("http://{plane}").parse().unwrap(),
-        location_key: Some(runner_key),
-        token: None,
-        name: Some("runner-1".to_owned()),
-        concurrency: 2,
-        browsers: 2,
-        ferridriver: ferridriver(),
-        work_dir: Some(common::runner_dir()),
-        allow_private_targets: true,
-        ca_file: None,
-        listen: None,
-        labels: Vec::new(),
-        egress_proxy: true,
-        sessions: ferricheck_runner::session::SessionConfig::default(),
-        sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
-      },
-      shutdown.clone(),
-    ));
+    let runner = engine_runner(plane, runner_key, &shutdown);
+    let state = json!({ "cookies": [{ "name": "sid", "value": "from-file", "domain": "127.0.0.1", "path": "/",
+                                      "expires": -1, "httpOnly": false, "secure": false, "sameSite": "Lax" }],
+                        "origins": [] });
+    let file = app
+      .post(
+        &format!("/api/v1/orgs/{org}/projects/web/browser-files"),
+        &cookie,
+        json!({ "kind": "storage_state", "name": "signed-in", "content": state.to_string() }),
+      )
+      .await;
+    assert_eq!(file.status, StatusCode::CREATED, "{}", file.body);
     let sessions = format!("/api/v1/orgs/{org}/projects/web/sessions");
+    let phone = app
+      .post(
+        &sessions,
+        &cookie,
+        json!({ "locationId": location, "kind": "mcp", "browser": "firefox", "device": "iPhone 15" }),
+      )
+      .await;
+    assert_eq!(phone.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", phone.body);
+    assert_eq!(phone.body["error"]["field"], "device");
     for (browser, agent) in [("firefox", "Firefox/"), ("webkit", "AppleWebKit/")] {
       let refused = app
         .post(
@@ -8528,7 +8603,7 @@ async fn firefox_and_webkit_sessions_are_driven_over_mcp_and_watched(_: PgPoolOp
           &sessions,
           &cookie,
           json!({ "locationId": location, "kind": "mcp", "browser": browser, "url": format!("http://{site}/"),
-                  "viewport": { "width": 800, "height": 600 } }),
+                  "viewport": { "width": 800, "height": 600 }, "browserFile": "signed-in" }),
         )
         .await;
       assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
@@ -8569,7 +8644,11 @@ async fn firefox_and_webkit_sessions_are_driven_over_mcp_and_watched(_: PgPoolOp
       viewer
         .send(json!({ "type": "view", "width": 800, "height": 600 }))
         .await;
-      viewer.until("the page's frames", |viewer| viewer.frames > 0).await;
+      viewer
+        .until("the page's frames and its tab", |viewer| {
+          viewer.frames > 0 && viewer.showing("Typing")
+        })
+        .await;
       assert_eq!(
         viewer.jpeg,
         Some((800, 600)),
@@ -8598,7 +8677,85 @@ async fn firefox_and_webkit_sessions_are_driven_over_mcp_and_watched(_: PgPoolOp
         }
       })
       .await;
+
+      // The agent opens a tab signed in from the file, then the cart: the
+      // live view lists both and shows the one opened last.
+      let opened = tool_text(
+        &mcp,
+        &session,
+        100,
+        "run_script",
+        json!({ "source": "const tab = await context.newPage(); await tab.goto(args[0]); return tab.url();",
+                "args": [format!("http://{site}/who")] }),
+      )
+      .await;
+      assert!(opened.contains("/who"), "{browser}: {opened}");
+      viewer
+        .until("the signed-in tab, shown", |viewer| {
+          viewer.showing("Signed in as from-file") && viewer.tab("Typing").is_some()
+        })
+        .await;
+      tool_text(
+        &mcp,
+        &session,
+        101,
+        "navigate",
+        json!({ "url": format!("http://{site}/cart") }),
+      )
+      .await;
+      viewer
+        .until("the cart", |viewer| viewer.showing("Acme cart"))
+        .await;
+
+      // The viewer switches to the first tab and back.
+      let typing = viewer.tab("Typing").unwrap();
+      viewer.send(json!({ "type": "select_page", "page": typing })).await;
+      viewer.until("the first tab", |viewer| viewer.showing("Typing")).await;
+      let cart = viewer.tab("Acme cart").unwrap();
+      viewer.send(json!({ "type": "select_page", "page": cart })).await;
+      viewer.until("the cart again", |viewer| viewer.showing("Acme cart")).await;
+
+      // A press on a dropdown offers its options; the one picked is chosen.
+      tool_text(
+        &mcp,
+        &session,
+        102,
+        "navigate",
+        json!({ "url": format!("http://{site}/size") }),
+      )
+      .await;
+      viewer
+        .until("the dropdown's page", |viewer| viewer.showing("Size Small"))
+        .await;
+      viewer.click(60.0, 35.0).await;
+      viewer
+        .until("the dropdown's options", |viewer| viewer.picker["options"].is_array())
+        .await;
+      let labels: Vec<&str> = viewer.picker["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|option| option["label"].as_str().unwrap())
+        .collect();
+      assert_eq!(labels, ["Small", "Medium", "Huge", "Large"], "{browser}");
+      assert_eq!(viewer.picker["options"][2]["disabled"], true, "{browser}");
+      assert_eq!(viewer.picker["x"], 20.0, "{browser}: {}", viewer.picker);
+      viewer.send(json!({ "type": "pick", "index": 3 })).await;
+      viewer
+        .until("the option chosen on the page", |viewer| viewer.tab("Size Large").is_some())
+        .await;
       drop(viewer);
+
+      // The state the agent has saves as a browser file.
+      let saved = app
+        .post(
+          &format!("{sessions}/{id}/state"),
+          &cookie,
+          json!({ "name": format!("saved-on-{browser}") }),
+        )
+        .await;
+      assert_eq!(saved.status, StatusCode::CREATED, "{browser}: {}", saved.body);
+      assert_eq!(saved.body["summary"]["cookies"], 1, "{browser}: {}", saved.body);
 
       let ended_now = app.post(&format!("{sessions}/{id}/end"), &cookie, json!({})).await;
       assert_eq!(ended_now.status, StatusCode::OK, "{}", ended_now.body);
@@ -8611,6 +8768,246 @@ async fn firefox_and_webkit_sessions_are_driven_over_mcp_and_watched(_: PgPoolOp
         finished["replay"]["frames"].as_u64().unwrap() >= 1,
         "{browser}: {finished}"
       );
+      let replay = app.get(&format!("{sessions}/{id}/replay"), &cookie).await;
+      let titles: Vec<&str> = replay.body["pages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|page| page["title"].as_str())
+        .collect();
+      assert!(titles.contains(&"Acme cart"), "{browser}: {}", replay.body);
+      let console = app.get(&format!("{sessions}/{id}/console"), &cookie).await;
+      assert!(
+        console.body["entries"]
+          .as_array()
+          .unwrap()
+          .iter()
+          .any(|entry| entry["text"] == "cart loaded" && entry["level"] == "warning"),
+        "{browser}: {}",
+        console.body
+      );
+      let network = app.get(&format!("{sessions}/{id}/network"), &cookie).await;
+      let api = network.body["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["url"] == format!("http://{site}/api/cart"))
+        .unwrap_or_else(|| panic!("{browser}: the page's request is in the log: {}", network.body))
+        .clone();
+      assert_eq!(api["status"], 200, "{browser}: {api}");
+      assert!(
+        !network.body.to_string().contains("from-file"),
+        "{browser}: the state's values are redacted from the replay: {}",
+        network.body
+      );
+    }
+    let created = app
+      .post(
+        &sessions,
+        &cookie,
+        json!({ "locationId": location, "kind": "mcp", "browser": "webkit", "device": "iPhone 15",
+                "url": format!("http://{site}/") }),
+      )
+      .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let id = created.body["id"].as_str().unwrap().to_owned();
+    let mcp = on_replica(created.body["connect"]["url"].as_str().unwrap(), plane);
+    assert_eq!(settled(&app, &org, &id, &cookie).await["status"], "live");
+    let (session, _) = mcp_call(
+      &mcp,
+      None,
+      json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
+              "params": { "protocolVersion": "2025-06-18", "capabilities": {},
+                          "clientInfo": { "name": "e2e", "version": "1" } } }),
+    )
+    .await;
+    let session = session.expect("the MCP server names its session");
+    mcp_call(
+      &mcp,
+      Some(&session),
+      json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+    )
+    .await;
+    let screen = tool_text(
+      &mcp,
+      &session,
+      2,
+      "evaluate",
+      json!({ "expression": "[devicePixelRatio, 'ontouchstart' in window, navigator.userAgent.includes('iPhone')].join(' ')" }),
+    )
+    .await;
+    assert!(screen.contains("3 true true"), "the phone's screen: {screen}");
+    app.post(&format!("{sessions}/{id}/end"), &cookie, json!({})).await;
+    ended(&app, &org, &id, &cookie).await;
+    shutdown.cancel();
+    runner.await.unwrap().unwrap();
+  })
+  .await;
+}
+
+/// Firefox and `WebKit` live view sessions: a recording records what is
+/// done in the live view into a spec that passes as a check on the same
+/// engine, and a profile keeps the session signed in from one to the next,
+/// both leaving through the customer's proxy, which sees every connection
+/// and the credentials kept in a secret.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn firefox_and_webkit_live_view_sessions_record_and_keep_profiles(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let app = TestApp::with(pool.clone(), |_| {});
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    let plane = serve(app.router.clone()).await;
+    let port = engine_site().await;
+    let site = SocketAddr::from(([127, 0, 0, 1], port));
+    // The browser takes loopback around a proxy, so the proxied sessions
+    // visit the machine's own address.
+    let far = SocketAddr::new(lan_address(), port);
+    let (proxy, seen) = customer_proxy().await;
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let (location, runner_key) = app.location_with_key(&cookie, &org).await;
+    let secret = app
+      .post(
+        &format!("/api/v1/orgs/{org}/projects/web/variables"),
+        &cookie,
+        json!({ "kind": "secret", "name": "PROXY_LOGIN", "value": "salama:proxy-pass" }),
+      )
+      .await;
+    assert_eq!(secret.status, StatusCode::CREATED, "{}", secret.body);
+    let shutdown = CancellationToken::new();
+    let runner = engine_runner(plane, runner_key, &shutdown);
+    let sessions = format!("/api/v1/orgs/{org}/projects/web/sessions");
+    let proxied = json!({ "server": format!("http://{proxy}"), "credentials": "PROXY_LOGIN" });
+    for browser in ["firefox", "webkit"] {
+      let created = app
+        .post(
+          &sessions,
+          &cookie,
+          json!({ "locationId": location, "browser": browser, "url": format!("http://{site}/signup"),
+                  "recorder": true, "viewport": { "width": 800, "height": 600 } }),
+        )
+        .await;
+      assert_eq!(created.status, StatusCode::CREATED, "{browser}: {}", created.body);
+      let id = created.body["id"].as_str().unwrap().to_owned();
+      let mut viewer = Viewer::connect(plane, &org, &id, &cookie, common::ORIGIN).await;
+      viewer
+        .send(json!({ "type": "view", "width": 800, "height": 600 }))
+        .await;
+      viewer
+        .until("the page and its first frame", |viewer| {
+          viewer.frames > 0 && viewer.codes().iter().any(|code| code.contains("page.goto"))
+        })
+        .await;
+      let taken = app.post(&format!("{sessions}/{id}/control"), &cookie, json!({})).await;
+      assert_eq!(taken.status, StatusCode::OK, "{}", taken.body);
+      viewer.click(100.0, 35.0).await;
+      viewer
+        .send(json!({ "type": "insert_text", "text": "salama@example.com" }))
+        .await;
+      viewer.click(80.0, 100.0).await;
+      viewer
+        .until("the address and the click to be recorded", |viewer| {
+          let codes = viewer.codes();
+          codes.iter().any(|code| code.contains("fill('salama@example.com')"))
+            && codes
+              .iter()
+              .any(|code| code.contains("getByRole('button', { name: 'Sign up' })") && code.contains("click()"))
+        })
+        .await;
+      viewer.send(json!({ "type": "assert", "kind": "title" })).await;
+      viewer
+        .until("the title assertion", |viewer| {
+          viewer
+            .codes()
+            .iter()
+            .any(|code| code.contains("toHaveTitle('Acme signup')"))
+        })
+        .await;
+      drop(viewer);
+      let stopped = app.post(&format!("{sessions}/{id}/end"), &cookie, json!({})).await;
+      assert_eq!(stopped.status, StatusCode::OK, "{}", stopped.body);
+      let finished = ended(&app, &org, &id, &cookie).await;
+      assert_eq!(finished["endedReason"], "stopped", "{browser}: {finished}");
+      let spec = finished["recording"]["spec"].as_str().unwrap();
+      for line in [
+        &format!("page.goto('http://{site}/signup')"),
+        "fill('salama@example.com')",
+        "getByRole('button', { name: 'Sign up' })",
+        "toHaveTitle('Acme signup')",
+      ] {
+        assert!(spec.contains(line), "{browser}: {line} missing from the spec:\n{spec}");
+      }
+      let trial = app
+        .post(
+          &format!("/api/v1/orgs/{org}/projects/web/checks/test"),
+          &cookie,
+          json!({ "locationId": location, "kind": "browser",
+                  "config": { "script": spec, "style": finished["recording"]["style"], "browser": browser,
+                              "context": { "viewport": { "width": 800, "height": 600 } } } }),
+        )
+        .await;
+      assert_eq!(trial.status, StatusCode::ACCEPTED, "{}", trial.body);
+      let job = app
+        .get(
+          &format!(
+            "/api/v1/orgs/{org}/projects/web/jobs/{}?waitSeconds=90",
+            trial.body["id"].as_str().unwrap()
+          ),
+          &cookie,
+        )
+        .await;
+      assert_eq!(job.body["result"]["status"], "passed", "{browser}: {}", job.body);
+
+      // A profile signs in on one session and the next starts signed in.
+      let profile = format!("agent-on-{browser}");
+      let first = app
+        .post(
+          &sessions,
+          &cookie,
+          json!({ "locationId": location, "browser": browser, "profile": profile,
+                  "url": format!("http://{far}/login"), "proxy": proxied }),
+        )
+        .await;
+      assert_eq!(first.status, StatusCode::CREATED, "{browser}: {}", first.body);
+      let first = first.body["id"].as_str().unwrap().to_owned();
+      let live = settled(&app, &org, &first, &cookie).await;
+      assert_eq!(live["status"], "live", "{browser}: {live}");
+      let mut viewer = Viewer::connect(plane, &org, &first, &cookie, common::ORIGIN).await;
+      viewer
+        .until("the signed-in page", |viewer| viewer.showing("Signed in"))
+        .await;
+      drop(viewer);
+      app.post(&format!("{sessions}/{first}/end"), &cookie, json!({})).await;
+      ended(&app, &org, &first, &cookie).await;
+      let second = app
+        .post(
+          &sessions,
+          &cookie,
+          json!({ "locationId": location, "browser": browser, "profile": profile,
+                  "url": format!("http://{far}/who"), "proxy": proxied }),
+        )
+        .await;
+      assert_eq!(second.status, StatusCode::CREATED, "{browser}: {}", second.body);
+      let second = second.body["id"].as_str().unwrap().to_owned();
+      let live = settled(&app, &org, &second, &cookie).await;
+      assert_eq!(live["status"], "live", "{browser}: {live}");
+      let mut viewer = Viewer::connect(plane, &org, &second, &cookie, common::ORIGIN).await;
+      viewer
+        .until("the page, signed in from the profile", |viewer| {
+          viewer.showing("Signed in as agent")
+        })
+        .await;
+      drop(viewer);
+      app.post(&format!("{sessions}/{second}/end"), &cookie, json!({})).await;
+      ended(&app, &org, &second, &cookie).await;
+      let reached = std::mem::take(&mut *seen.lock());
+      // macOS WebKit sends the machine's own addresses direct, past any
+      // proxy, and this machine is where the site is.
+      if browser == "firefox" || !cfg!(target_os = "macos") {
+        assert!(
+          reached.iter().filter(|target| **target == far.to_string()).count() >= 2,
+          "{browser}: both sessions reached the site through the proxy: {reached:?}"
+        );
+      }
     }
     shutdown.cancel();
     runner.await.unwrap().unwrap();

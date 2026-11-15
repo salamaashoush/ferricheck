@@ -78150,7 +78150,7 @@
           },
           "browser": {
             "$ref": "#/components/schemas/BrowserName",
-            "description": "The browser: `chromium` (the default), `firefox` or `webkit`. Firefox\nand `WebKit` sessions are `mcp` sessions: neither speaks the Chrome\n`DevTools` Protocol a `cdp` session hands out."
+            "description": "The browser: `chromium` (the default), `firefox` or `webkit`. Firefox\nand `WebKit` sessions are `mcp` or `ferridriver` sessions: only\nChromium speaks the Chrome `DevTools` Protocol a `cdp` session hands\nout."
           },
           "recorder": {
             "type": "boolean",

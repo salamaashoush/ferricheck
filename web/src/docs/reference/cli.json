@@ -4097,7 +4097,7 @@
             {
               "default": "chromium",
               "env": null,
-              "help": "The browser. Only chromium serves the `DevTools` Protocol a `cdp` session hands out, so firefox and webkit take `--kind mcp`.",
+              "help": "The browser. Only chromium serves the `DevTools` Protocol a `cdp` session hands out, so firefox and webkit take `--kind mcp` or `--kind ferridriver`.",
               "long": "browser",
               "name": "--browser",
               "positional": false,

@@ -5056,7 +5056,7 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "browser": {
-          "description": "`chromium` (the default), `firefox` or `webkit`. Firefox and `WebKit`\ntake `kind` `mcp`: only Chromium serves the `DevTools` Protocol.",
+          "description": "`chromium` (the default), `firefox` or `webkit`. Only Chromium serves\nthe `DevTools` Protocol, so Firefox and `WebKit` take `kind` `mcp`.",
           "type": [
             "string",
             "null"

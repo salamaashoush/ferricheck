@@ -212,8 +212,8 @@ pub struct CreateSession {
   /// `connectOverCDP`, `ferridriver test --connect`, any CDP client), or
   /// `mcp` for ferridriver's MCP tools driving the browser.
   pub kind: String,
-  /// `chromium` (the default), `firefox` or `webkit`. Firefox and `WebKit`
-  /// take `kind` `mcp`: only Chromium serves the `DevTools` Protocol.
+  /// `chromium` (the default), `firefox` or `webkit`. Only Chromium serves
+  /// the `DevTools` Protocol, so Firefox and `WebKit` take `kind` `mcp`.
   pub browser: Option<String>,
   /// The project, by slug, from `list_projects`.
   pub project: String,

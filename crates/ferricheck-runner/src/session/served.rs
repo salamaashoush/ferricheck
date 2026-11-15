@@ -8,10 +8,11 @@
 //! own.
 //!
 //! Firefox and `WebKit` serve no `DevTools` endpoint, and `browser serve`
-//! serves Chromium alone, so their sessions are `mcp` sessions whose
-//! `ferridriver mcp` launches the browser itself, through the job's proxy
-//! as `browser serve` would; the live view and the replay go through that
-//! server too (`mcp_view`).
+//! serves Chromium alone, so the process a client or the live view drives
+//! launches the browser itself, through the job's proxy as `browser serve`
+//! would: `ferridriver mcp` for an `mcp` session, a ferridriver session host
+//! for a live view session, a recording included. The live view and the
+//! replay go through that process with scripts (`engine`).
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -24,7 +25,7 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use super::bridge::Endpoint;
-use super::ferridriver::session_token;
+use super::ferridriver::{Bind, session_token};
 use super::{CHILDREN, registry};
 use crate::exec::Context;
 use crate::exec::browser::{command, job_dir};
@@ -41,8 +42,9 @@ pub(crate) struct Served {
   registry: PathBuf,
   browser: Option<Child>,
   mcp: Option<Child>,
-  /// A recording's recorder, on the same browser.
-  pub(crate) recorder: Option<super::ferridriver::Session>,
+  /// The session host: a recording's recorder, on the same browser, or
+  /// the host that launched a Firefox or `WebKit` live view session's.
+  pub(crate) host: Option<super::ferridriver::Session>,
   /// The runner's ends of the pipes on each process's input: a process
   /// ends when its pipe closes, with the runner if it goes first.
   ties: Vec<std::io::PipeWriter>,
@@ -182,7 +184,7 @@ impl Served {
       registry: registry(ctx, job).await?,
       browser: None,
       mcp: None,
-      recorder: None,
+      host: None,
       ties: Vec::new(),
       groups: Vec::new(),
       cdp_url: String::new(),
@@ -206,7 +208,18 @@ impl Served {
     task: &SessionTask,
   ) -> anyhow::Result<()> {
     if task.browser != BrowserName::Chromium {
-      return self.launch_engine(ctx, dir, task).await;
+      return match task.kind {
+        SessionKind::Mcp => self.launch_engine(ctx, dir, task).await,
+        SessionKind::Ferridriver => {
+          let host = super::ferridriver::Session::open(ctx, job, task, &self.registry, Bind::Launch).await?;
+          self.host = Some(host);
+          Ok(())
+        },
+        SessionKind::Cdp => anyhow::bail!(
+          "a {} session is not a cdp session: only Chromium serves the DevTools Protocol",
+          task.browser.as_str()
+        ),
+      };
     }
     let browser_token = session_token();
     let mut serve = command(ctx, dir, &Secrets::default());
@@ -272,23 +285,25 @@ impl Served {
       SessionKind::Ferridriver => {},
     }
     if task.recorder {
-      self.recorder = Some(super::ferridriver::Session::open(ctx, job, task, &self.registry, &self.inside_url).await?);
+      self.host =
+        Some(super::ferridriver::Session::open(ctx, job, task, &self.registry, Bind::Connect(&self.inside_url)).await?);
     }
     Ok(())
   }
 
   /// Firefox or `WebKit`, launched by ferridriver's MCP server, which every
-  /// client of the session and the live view reach. Its settings come as
-  /// `FERRIDRIVER_MCP__*` variables, the proxy's credentials among them,
-  /// so none is on the command line or in a file a script could read.
+  /// client of the session and the live view reach. The page's size and
+  /// device come in a config file; the proxy, its credentials included,
+  /// as a `FERRIDRIVER_MCP__*` variable, so they are on no command line or
+  /// in any file a script could read.
   async fn launch_engine(&mut self, ctx: &Context, dir: &std::path::Path, task: &SessionTask) -> anyhow::Result<()> {
-    if task.kind != SessionKind::Mcp {
-      anyhow::bail!("a {} session is driven over MCP", task.browser.as_str());
-    }
     let token = session_token();
+    tokio::fs::write(dir.join("mcp.json"), super::ferridriver::host_config(task).to_string()).await?;
     let mut mcp = command(ctx, dir, &Secrets::default());
     mcp.env("FERRIDRIVER_MCP_TOKEN", &token).args([
       "mcp",
+      "--config",
+      "mcp.json",
       "--no-inherit",
       "--transport",
       "http",
@@ -302,15 +317,6 @@ impl Served {
     ]);
     if let Some(egress) = &ctx.egress {
       mcp.env("FERRIDRIVER_MCP__BROWSER__PROXY", egress.context_proxy().to_string());
-    }
-    if let Some(viewport) = task.viewport {
-      mcp.env(
-        "FERRIDRIVER_MCP__BROWSER__VIEWPORT",
-        serde_json::json!({ "width": viewport.width, "height": viewport.height }).to_string(),
-      );
-    }
-    if let Some(agent) = &task.user_agent {
-      mcp.env("FERRIDRIVER_MCP__BROWSER__USER_AGENT", agent);
     }
     self.ties.extend(mcp.tie()?);
     let mut child = mcp
@@ -350,11 +356,11 @@ impl Served {
     self.endpoint.clone()
   }
 
-  /// Ends the recorder, the MCP server and the browser, each asked first
-  /// and killed if it does not go.
+  /// Ends the session host, the MCP server and the browser, each asked
+  /// first and killed if it does not go.
   pub(crate) async fn close(mut self) {
-    if let Some(recorder) = self.recorder.take() {
-      recorder.close().await;
+    if let Some(host) = self.host.take() {
+      host.close().await;
     }
     for child in [self.mcp.take(), self.browser.take()].into_iter().flatten() {
       let group = child

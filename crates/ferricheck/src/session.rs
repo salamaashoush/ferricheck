@@ -139,7 +139,8 @@ struct OpenArgs {
   #[arg(long, value_enum, default_value_t = Kind::Cdp)]
   kind: Kind,
   /// The browser. Only chromium serves the `DevTools` Protocol a `cdp`
-  /// session hands out, so firefox and webkit take `--kind mcp`.
+  /// session hands out, so firefox and webkit take `--kind mcp` or
+  /// `--kind ferridriver`.
   #[arg(long, value_enum, default_value_t = Browser::Chromium)]
   browser: Browser,
   /// Where the browser runs: a location's slug or id.
