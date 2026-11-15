@@ -1795,3 +1795,133 @@ async fn a_session_takes_one_way_out_and_one_starting_state(pool: PgPool) {
   assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", refused.body);
   assert_eq!(refused.body["error"]["field"], "proxy");
 }
+
+/// A database whose notifications can be refused: every connection made
+/// after this finds `trap.pg_notify` before Postgres's own, which refuses
+/// a payload holding a marker in `trap.refused` and passes the rest on.
+/// Answers a pool whose connections all see it.
+async fn refusing_notifications(pool: &PgPool) -> PgPool {
+  for statement in [
+    "CREATE SCHEMA trap",
+    "CREATE TABLE trap.refused (marker text NOT NULL)",
+    "CREATE FUNCTION trap.pg_notify(channel text, payload text) RETURNS void LANGUAGE plpgsql AS $$
+     BEGIN
+       IF EXISTS (SELECT 1 FROM trap.refused WHERE strpos(payload, marker) > 0) THEN
+         RAISE EXCEPTION 'the notification was refused';
+       END IF;
+       PERFORM pg_catalog.pg_notify(channel, payload);
+     END $$",
+  ] {
+    sqlx::query(statement).execute(pool).await.unwrap();
+  }
+  sqlx::query(
+    "DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET search_path = trap, pg_catalog, public', current_database()); END $$",
+  )
+  .execute(pool)
+  .await
+  .unwrap();
+  sqlx::postgres::PgPoolOptions::new()
+    .max_connections(8)
+    .connect_with((*pool.connect_options()).clone())
+    .await
+    .unwrap()
+}
+
+async fn refuse(pool: &PgPool, marker: &str) {
+  sqlx::query("INSERT INTO trap.refused (marker) VALUES ($1)")
+    .bind(marker)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// Marking a session starting and telling those watching it happen
+/// together: when the news cannot go out, the session was never starting,
+/// and it fails saying why, which is told.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_session_starts_with_its_news_or_not_at_all(pool: PgPool) {
+  let pool = refusing_notifications(&pool).await;
+  let app = TestApp::new(pool.clone());
+  let acme = org(&app, "salama@example.com", "Acme").await;
+  advertise(&app, &acme.runner, 4).await;
+  let base = format!("/api/v1/orgs/{}/projects/web/sessions", acme.slug);
+  let created = app.post(&base, &acme.cookie, input(&acme, "cdp")).await;
+  assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+  let id = created.body["id"].as_str().unwrap().to_owned();
+  let claimed = app
+    .post(
+      "/runner/v1/claim",
+      &acme.runner,
+      json!({ "capacity": 1, "waitMs": 0, "version": "test", "protocol": 5, "capabilities": {
+        "kinds": ["session"], "browsers": [{ "name": "chromium", "version": "1.0" }], "browsersProbed": true,
+        "os": "linux", "arch": "x86_64", "labels": [], "isolation": "process",
+        "slots": { "cpu": { "total": 8, "free": 8 }, "browser": { "total": 4, "free": 4 } } } }),
+    )
+    .await;
+  assert_eq!(claimed.status, StatusCode::OK, "{}", claimed.body);
+  let job = claimed.body["offers"][0]["id"].as_str().unwrap().to_owned();
+  let token = claimed.body["offers"][0]["token"].as_str().unwrap().to_owned();
+
+  for statement in [
+    "CREATE TABLE trap.statuses (status text NOT NULL, at timestamptz NOT NULL DEFAULT clock_timestamp())",
+    "CREATE FUNCTION trap.kept() RETURNS trigger LANGUAGE plpgsql AS $$
+     BEGIN INSERT INTO trap.statuses (status) VALUES (NEW.status); RETURN NEW; END $$",
+    "CREATE TRIGGER kept AFTER UPDATE OF status ON browser_sessions FOR EACH ROW EXECUTE FUNCTION trap.kept()",
+  ] {
+    sqlx::query(statement).execute(&pool).await.unwrap();
+  }
+  refuse(&pool, "\"status\":\"starting\"").await;
+  let started = app.post(&format!("/runner/v1/jobs/{job}/ack"), &token, json!({})).await;
+  assert!(!started.status.is_success(), "{} {}", started.status, started.body);
+  let statuses: Vec<String> = sqlx::query_scalar("SELECT status FROM trap.statuses ORDER BY at")
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+  assert_eq!(statuses, ["failed"], "never starting with nobody told");
+  let session = app.get(&format!("{base}/{id}"), &acme.cookie).await;
+  assert!(
+    session.body["error"]
+      .as_str()
+      .is_some_and(|error| error.contains("could not be started")),
+    "{}",
+    session.body
+  );
+}
+
+/// A storage state saved for a waiting request, and the news that answers
+/// it, happen together: when the news cannot go out, no file is left saved
+/// that the person who asked never heard of.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_saved_state_is_kept_with_its_news_or_not_at_all(pool: PgPool) {
+  let pool = refusing_notifications(&pool).await;
+  let app = TestApp::new(pool.clone());
+  let acme = org(&app, "salama@example.com", "Acme").await;
+  advertise(&app, &acme.runner, 4).await;
+  let base = format!("/api/v1/orgs/{}/projects/web/sessions", acme.slug);
+  let created = app.post(&base, &acme.cookie, input(&acme, "cdp")).await;
+  assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+  let id = created.body["id"].as_str().unwrap().to_owned();
+  let (job, token, _) = host(&app, &acme.runner).await;
+  let request = uuid::Uuid::now_v7();
+  sqlx::query("UPDATE browser_sessions SET status = 'active', state_request = $2 WHERE id = $1::uuid")
+    .bind(&id)
+    .bind(json!({ "id": request, "name": "signed-in", "replace": false }))
+    .execute(&pool)
+    .await
+    .unwrap();
+
+  refuse(&pool, "stateSaved").await;
+  let saved = app
+    .post(
+      &format!("/runner/v1/sessions/{job}/state"),
+      &token,
+      json!({ "request": request, "state": { "cookies": [], "origins": [] } }),
+    )
+    .await;
+  assert!(saved.status.is_server_error(), "{} {}", saved.status, saved.body);
+  let files: i64 = sqlx::query_scalar("SELECT count(*) FROM browser_files WHERE name = 'signed-in'")
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+  assert_eq!(files, 0, "the file went with the news");
+}
