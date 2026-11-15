@@ -218,8 +218,8 @@ function BrowserMinute({ catalogue }: { catalogue: PlanCatalogue }) {
           <div className="site-copy flex flex-col gap-3">
             <p>
               It is counted to the second, from when a runner starts a job to when the job ends, for the work that holds
-              a browser: browser, performance and accessibility checks, the units of a test suite, and browser sessions,
-              which count for as long as they are open.
+              a browser: browser, performance and accessibility checks, the units of a test suite, and browser sessions
+              on Chromium, Firefox or WebKit, which count for as long as they are open.
             </p>
             <p>
               HTTP, multistep, TCP, DNS, SSL and heartbeat checks are part of every plan and never metered. Anything on

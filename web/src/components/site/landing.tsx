@@ -287,8 +287,8 @@ function Pillars() {
           className="lg:border-l"
           facts={SESSION_FACTS}
         >
-          A session is a Chromium browser on a runner that an agent or a CI job drives while your team watches. Built
-          for your own and internal apps, QA agents and CI.
+          A session is a Chromium, Firefox or WebKit browser on a runner that an agent or a CI job drives while your
+          team watches. Built for your own and internal apps, QA agents and CI.
         </Pillar>
       </div>
     </Section>

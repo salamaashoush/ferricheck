@@ -22,7 +22,7 @@ export const SITE_META: Record<string, { metaTitle: string; description: string 
   "/product/browser-sessions": {
     metaTitle: "Hosted browser sessions for agents and CI · ferricheck",
     description:
-      "Chromium on a runner, driven over CDP or MCP, with a live view, human takeover, a replay of every session and a way into private networks. For your own apps, QA agents and CI.",
+      "Chromium, Firefox or WebKit on a runner, driven over MCP, CDP or the live view, with human takeover, recordings, a replay of every session and a way into private networks. For your own apps, QA agents and CI.",
   },
   "/product/agents": {
     metaTitle: "Monitoring operated by your coding agent · ferricheck",

@@ -475,7 +475,7 @@ ferricheck tunnel --name office`;
       ...SITE_META["/product/browser-sessions"]!,
       eyebrow: "Browser sessions",
       title: "A browser for your agent, that your team can watch.",
-      lede: "A session is a browser on a runner, Chromium over CDP or MCP, or Firefox and WebKit over MCP. People see it live, take over when the agent asks, and replay it afterwards. It is built for your own and internal apps, QA agents and CI.",
+      lede: "A session is a Chromium, Firefox or WebKit browser on a runner that an agent drives over MCP, a CI job over CDP, or a person in the live view. People see it live, take over when the agent asks, and replay it afterwards. It is built for your own and internal apps, QA agents and CI.",
       docs: { path: "/docs/monitor/browser-sessions", label: "How sessions work" },
       opening: { shot: "session" },
       features: [
@@ -573,9 +573,14 @@ ferricheck tunnel --name office`;
       specsTitle: "What a session is.",
       specs: [
         {
+          name: "Browsers",
+          value:
+            "Chromium, Firefox and WebKit, each with the live view, its tabs and dropdowns, recordings, sign-ins, profiles, proxies, tunnels and a replay of its console and network.",
+        },
+        {
           name: "Endpoints",
           value:
-            "CDP for Playwright-compatible clients and agent frameworks, MCP for ferridriver's tools, or the live view alone.",
+            "MCP for ferridriver's tools or the live view alone, on any of the three; CDP on Chromium for Playwright-compatible clients and agent frameworks.",
         },
         {
           name: "Lifetime",
