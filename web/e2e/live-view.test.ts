@@ -6,10 +6,14 @@ type Opened = { id: string; connect?: { url: string } | null };
 
 /** Opens a session through the API, asking again while the runner's browser slots are taken. */
 async function openSession(page: Page, org: string, data: Record<string, unknown>): Promise<Opened> {
-  const locations = (await (await page.request.get(`/api/v1/orgs/${org}/locations`)).json()) as {
-    id: string;
-    slug: string;
-  }[];
+  const locations = (
+    (await (await page.request.get(`/api/v1/orgs/${org}/locations`)).json()) as {
+      items: {
+        id: string;
+        slug: string;
+      }[];
+    }
+  ).items;
   const local = locations.find((location) => location.slug === "local")!;
   let opened: Opened | undefined;
   await expect

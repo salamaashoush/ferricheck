@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use crate::api::checks::normalize_tags;
 use crate::api::owner::Owner;
+use crate::api::types::Page;
 use crate::api::types::{ProjectFacet, required};
 use crate::auth::{OrgAccess, ProjectAccess, Within};
 use crate::error::{ApiError, ApiResult};
@@ -105,15 +106,16 @@ pub(crate) async fn windows(
 /// The organization's own windows, covering every project, then the
 /// windows of every project the caller reaches, or of those `project`
 /// names.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/maintenance", tag = "maintenance", params(("org" = String, Path), ProjectFacet),
-  responses((status = 200, body = Vec<MaintenanceWindow>)))]
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/maintenance", tag = "maintenance", params(crate::api::types::Cursor, ("org" = String, Path), ProjectFacet),
+  responses((status = 200, body = Page<MaintenanceWindow>)))]
 async fn list(
   State(state): State<AppState>,
   access: OrgAccess,
   crate::extract::Query(facet): crate::extract::Query<ProjectFacet>,
-) -> ApiResult<Json<Vec<MaintenanceWindow>>> {
+  crate::extract::Query(cursor): crate::extract::Query<crate::api::types::Cursor>,
+) -> ApiResult<Json<Page<MaintenanceWindow>>> {
   let within = Within::reached(&state, &access, &facet.project).await?;
-  Ok(Json(
+  Ok(Json(Page::after(
     sqlx::query_as!(
       MaintenanceWindow,
       r#"SELECT w.id, w.project_id, p.slug AS "project_slug?", w.name, w.starts_at, w.ends_at, w.every_check,
@@ -130,18 +132,26 @@ async fn list(
     )
     .fetch_all(&state.db)
     .await?,
-  ))
+    &cursor,
+    |item| item.id,
+  )))
 }
 
 /// List a project's maintenance windows.
 ///
 /// The project's windows, then the organization's, which cover it too.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/maintenance", tag = "maintenance",
-  params(("org" = String, Path), ("project" = String, Path)), responses((status = 200, body = Vec<MaintenanceWindow>)))]
-async fn list_project(State(state): State<AppState>, access: ProjectAccess) -> ApiResult<Json<Vec<MaintenanceWindow>>> {
-  Ok(Json(
+  params(crate::api::types::Cursor, ("org" = String, Path), ("project" = String, Path)), responses((status = 200, body = Page<MaintenanceWindow>)))]
+async fn list_project(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  crate::extract::Query(cursor): crate::extract::Query<crate::api::types::Cursor>,
+) -> ApiResult<Json<Page<MaintenanceWindow>>> {
+  Ok(Json(Page::after(
     windows(&state, access.org_id, Some(access.project_id), None).await?,
-  ))
+    &cursor,
+    |item| item.id,
+  )))
 }
 
 /// One of the owner's own windows.

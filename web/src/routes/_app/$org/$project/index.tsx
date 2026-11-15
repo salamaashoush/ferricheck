@@ -2,7 +2,7 @@ import { Link, createFileRoute } from "@tanstack/react-router";
 import { useSuspenseInfiniteQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { ArrowRight, Plus } from "lucide-react";
 import {
-  checksQuery,
+  worstChecksQuery,
   meQuery,
   projectLocationsQuery,
   overviewQuery,
@@ -14,7 +14,7 @@ import type { Schemas } from "#/api/client";
 import { ChartLegend, RunsChart, runsLegend } from "#/components/app/charts";
 import { CodeBlock } from "#/components/app/code-block";
 import { DocsLink } from "#/components/app/docs-link";
-import { checkColumns, sortChecks } from "#/components/app/check-columns";
+import { checkColumns } from "#/components/app/check-columns";
 import { DataTable, Truncate, aboveRowLink, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
@@ -36,7 +36,7 @@ export const Route = createFileRoute("/_app/$org/$project/")({
   loader: ({ context, params }) =>
     Promise.all([
       context.queryClient.ensureQueryData(overviewQuery(params.org, params.project)),
-      context.queryClient.ensureQueryData(checksQuery(params.org, params.project)),
+      context.queryClient.ensureQueryData(worstChecksQuery(params.org, params.project, SHOWN)),
       context.queryClient.ensureQueryData(projectsQuery(params.org)),
       context.queryClient.ensureQueryData(projectLocationsQuery(params.org, params.project)),
       context.queryClient.ensureInfiniteQueryData(suiteRunsQuery(params.org, params.project, {})),
@@ -47,6 +47,9 @@ export const Route = createFileRoute("/_app/$org/$project/")({
   component: Overview,
 });
 
+/** The checks the overview lists, worst first. */
+const SHOWN = 10;
+
 function plural(n: number, word: string) {
   return `${count(n)} ${word}${n === 1 ? "" : "s"}`;
 }
@@ -54,7 +57,8 @@ function plural(n: number, word: string) {
 function Overview() {
   const { org, project } = Route.useParams();
   const { data: overview } = useSuspenseQuery(overviewQuery(org, project));
-  const { data: checks } = useSuspenseQuery(checksQuery(org, project));
+  const { data: worst } = useSuspenseQuery(worstChecksQuery(org, project, SHOWN));
+  const shown = worst.items;
   const { data: locations } = useSuspenseQuery(projectLocationsQuery(org, project));
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
   const suiteRuns = useSuspenseInfiniteQuery(suiteRunsQuery(org, project, {}));
@@ -62,12 +66,12 @@ function Overview() {
   const can = useRights(org);
 
   const current = projects.find((p) => p.slug === project);
-  const empty = checks.length === 0 && overview.suiteRuns.finished === 0 && suites.length === 0;
+  const empty = worst.counts.all === 0 && overview.suiteRuns.finished === 0 && suites.length === 0;
   const guide = useSetupGuide(org, project);
 
   // The guide is the whole page until the first run arrives; from then the
   // dashboard says how the checks are, with the steps left under it.
-  const waiting = empty || checks.every((check) => check.status === "pending");
+  const waiting = empty || worst.counts.pending === worst.counts.all;
   if (waiting && guide.open && current) {
     return (
       <Page>
@@ -154,8 +158,7 @@ function Overview() {
   }
 
   const { checks: counts, last24h, last7d } = overview;
-  const attention = sortChecks(checks).filter((c) => c.status === "failing" || c.status === "degraded");
-  const shown = sortChecks(checks).slice(0, 10);
+  const attention = shown.filter((c) => c.status === "failing" || c.status === "degraded");
   const columns = checkColumns({ org, actions: false }).filter((c) =>
     ["name", "status", "uptime", "duration", "last"].includes(c.id),
   );
@@ -234,7 +237,7 @@ function Overview() {
           label="Recent incidents"
           rows={overview.recentIncidents}
           rowKey={(incident) => incident.id}
-          columns={incidentColumns(org, checks)}
+          columns={incidentColumns(org)}
           empty={
             <EmptyState
               variant="inline"
@@ -254,7 +257,7 @@ function Overview() {
             params={{ org, project }}
             className="text-muted-foreground hover:text-foreground"
           >
-            {checks.length > shown.length ? `View all ${count(checks.length)}` : "View all"}
+            {worst.counts.all > shown.length ? `View all ${count(worst.counts.all)}` : "View all"}
           </Link>
         }
       >
@@ -420,8 +423,7 @@ function joined(parts: (string | false)[]): string {
   return parts.filter(Boolean).join(", ");
 }
 
-function incidentColumns(org: string, checks: { id: string; name: string }[]): Column<Schemas["IncidentBrief"]>[] {
-  const name = new Map(checks.map((c) => [c.id, c.name]));
+function incidentColumns(org: string): Column<Schemas["IncidentBrief"]>[] {
   return [
     { id: "status", header: "Status", width: "w-32", cell: (i) => <StatusBadge status={i.status} /> },
     {
@@ -434,7 +436,7 @@ function incidentColumns(org: string, checks: { id: string; name: string }[]): C
           params={{ org, project: i.projectSlug, incidentId: i.id }}
           className={`block truncate ${rowLink}`}
         >
-          {i.checkId ? (name.get(i.checkId) ?? "Deleted check") : i.title}
+          {i.checkId ? (i.checkName ?? "Deleted check") : i.title}
         </Link>
       ),
     },

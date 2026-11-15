@@ -95,6 +95,7 @@ pub fn config(database_url: String) -> ServerConfig {
     database_statement_timeout_seconds: 30,
     database_background_statement_timeout_seconds: 300,
     database_idle_transaction_timeout_seconds: 60,
+    session_url: None,
     bind: "127.0.0.1:0".parse().unwrap(),
     public_url: ORIGIN.parse().unwrap(),
     releases_url: "https://example.com/releases".parse().unwrap(),
@@ -398,7 +399,7 @@ impl TestApp {
 
   pub async fn project(&self, cookie: &str, org: &str) -> String {
     let projects = self.get(&format!("/api/v1/orgs/{org}/projects"), cookie).await;
-    projects.body[0]["id"].as_str().unwrap().to_owned()
+    projects.body["items"][0]["id"].as_str().unwrap().to_owned()
   }
 
   /// A private location with one runner; returns (location id, the

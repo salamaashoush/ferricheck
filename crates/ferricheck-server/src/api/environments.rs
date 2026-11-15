@@ -68,8 +68,8 @@ fn name_of(name: &str) -> ApiResult<String> {
 
 /// List environments.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/environments", tag = "environments", params(("org" = String, Path), ("project" = String, Path)),
-  responses((status = 200, body = Vec<Environment>)))]
-async fn list(State(state): State<AppState>, access: ProjectAccess) -> ApiResult<Json<Vec<Environment>>> {
+  responses((status = 200, body = Page<Environment>)))]
+async fn list(State(state): State<AppState>, access: ProjectAccess) -> ApiResult<Json<Page<Environment>>> {
   let environments = sqlx::query_as!(
     Environment,
     r#"SELECT e.id, e.project_id, p.slug AS project_slug, e.name, e.created_at,
@@ -83,7 +83,7 @@ async fn list(State(state): State<AppState>, access: ProjectAccess) -> ApiResult
   )
   .fetch_all(&state.db)
   .await?;
-  Ok(Json(environments))
+  Ok(Json(Page::all(environments)))
 }
 
 /// List environments across projects.

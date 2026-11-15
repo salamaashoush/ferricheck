@@ -371,12 +371,12 @@ async fn run_traffic(
 /// retry chain and the files kept for each. Empty for other kinds and for
 /// runs recorded before tests were.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/runs/{id}/tests", tag = "runs",
-  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Vec<SuiteTest>)))]
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Page<SuiteTest>)))]
 async fn run_tests(
   State(state): State<AppState>,
   access: ProjectAccess,
   Path(path): Path<(String, String, Uuid)>,
-) -> ApiResult<Json<Vec<SuiteTest>>> {
+) -> ApiResult<Json<Page<SuiteTest>>> {
   let (_, _, id) = path;
   let visible = sqlx::query_scalar!(
     r#"SELECT EXISTS (SELECT 1 FROM runs r JOIN checks c ON c.id = r.check_id
@@ -390,7 +390,7 @@ async fn run_tests(
   if !visible {
     return Err(ApiError::NotFound("run"));
   }
-  Ok(Json(chain_tests(&state, id).await?))
+  Ok(Json(Page::all(chain_tests(&state, id).await?)))
 }
 
 async fn artifact_row(state: &AppState, access: &ProjectAccess, run: Uuid, name: &str) -> ApiResult<Artifact> {

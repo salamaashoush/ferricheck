@@ -165,8 +165,7 @@ impl Place {
       .send(Method::GET, &self.in_project(project, "locations"), None)
       .await;
     assert_eq!(listed.status, StatusCode::OK, "{}", listed.body);
-    listed
-      .body
+    listed.body["items"]
       .as_array()
       .unwrap()
       .iter()

@@ -1543,9 +1543,14 @@ fn session_settled(session: &Value) -> bool {
   !matches!(session["status"].as_str(), Some("queued" | "starting" | "live"))
 }
 
+/// A tool's list as `{ items }`, from a list or from a page of one.
 fn items(value: Value) -> Value {
+  let list = match value {
+    Value::Object(mut page) if page.contains_key("items") => page.remove("items").unwrap_or_default(),
+    other => other,
+  };
   let mut object = Map::new();
-  object.insert("items".to_owned(), value);
+  object.insert("items".to_owned(), list);
   Value::Object(object)
 }
 
@@ -2058,6 +2063,27 @@ impl Mcp {
     Ok(value)
   }
 
+  /// Every item of a list, page after page, as one array.
+  async fn every(&self, parts: &http::request::Parts, path: &str) -> Result<Value, Failure> {
+    let mut all = Vec::new();
+    let mut cursor: Option<String> = None;
+    loop {
+      let joiner = if path.contains('?') { '&' } else { '?' };
+      let page_path = match &cursor {
+        Some(before) => format!("{path}{joiner}limit=200&before={before}"),
+        None => format!("{path}{joiner}limit=200"),
+      };
+      let mut page = self.call(parts, Method::GET, &page_path, None).await?;
+      if let Some(Value::Array(items)) = page.get_mut("items").map(Value::take) {
+        all.extend(items);
+      }
+      match page["nextCursor"].as_str() {
+        Some(next) => cursor = Some(next.to_owned()),
+        None => return Ok(Value::Array(all)),
+      }
+    }
+  }
+
   async fn call(
     &self,
     parts: &http::request::Parts,
@@ -2303,9 +2329,7 @@ impl Mcp {
   /// id, and the page.
   async fn status_page(&self, parts: &http::request::Parts, wanted: &str) -> Result<(String, Value), Failure> {
     let org = self.org(parts).await?;
-    let pages = self
-      .call(parts, Method::GET, &format!("/api/v1/orgs/{org}/status-pages"), None)
-      .await?;
+    let pages = self.every(parts, &format!("/api/v1/orgs/{org}/status-pages")).await?;
     let wanted = wanted.trim().trim_start_matches("/status/");
     let page = pages
       .as_array()
@@ -2328,9 +2352,7 @@ impl Mcp {
     if wanted.is_empty() {
       return Ok(Vec::new());
     }
-    let components = self
-      .call(parts, Method::GET, &format!("{base}/components"), None)
-      .await?;
+    let components = self.every(parts, &format!("{base}/components")).await?;
     wanted
       .iter()
       .map(|want| {
@@ -2877,9 +2899,7 @@ impl Mcp {
     plain(
       async {
         let org = self.org(&parts).await?;
-        let pages = self
-          .call(&parts, Method::GET, &format!("/api/v1/orgs/{org}/status-pages"), None)
-          .await?;
+        let pages = self.every(&parts, &format!("/api/v1/orgs/{org}/status-pages")).await?;
         Ok(items(pages))
       }
       .await,
@@ -2899,9 +2919,7 @@ impl Mcp {
     plain(
       async {
         let (base, page) = self.status_page(&parts, &p.page).await?;
-        let components = self
-          .call(&parts, Method::GET, &format!("{base}/components"), None)
-          .await?;
+        let components = self.every(&parts, &format!("{base}/components")).await?;
         let reports = self
           .call(&parts, Method::GET, &format!("{base}/reports?open=true"), None)
           .await?;
@@ -3498,7 +3516,7 @@ impl Mcp {
     plain(
       async {
         let base = self.in_project(&parts, &p.project).await?;
-        let suites = self.call(&parts, Method::GET, &format!("{base}/suites"), None).await?;
+        let suites = self.every(&parts, &format!("{base}/suites")).await?;
         Ok(items(suites))
       }
       .await,
@@ -3642,7 +3660,7 @@ impl Mcp {
         let base = self.in_project(&parts, &p.project).await?;
         let outcomes = if p.include_flaky { "failed,flaky" } else { "failed" };
         let path = format!("{base}/suite-runs/{}/tests?outcome={outcomes}", p.id);
-        let tests = self.call(&parts, Method::GET, &path, None).await?;
+        let tests = self.every(&parts, &path).await?;
         Ok(items(tests))
       }
       .await,
@@ -3803,9 +3821,7 @@ impl Mcp {
         };
         let mut all = Vec::new();
         for org in orgs {
-          let projects = self
-            .call(&parts, Method::GET, &format!("/api/v1/orgs/{org}/projects"), None)
-            .await?;
+          let projects = self.every(&parts, &format!("/api/v1/orgs/{org}/projects")).await?;
           for mut project in projects.as_array().cloned().unwrap_or_default() {
             project["org"] = Value::String(org.clone());
             all.push(project);
@@ -3891,9 +3907,7 @@ impl Mcp {
     plain(
       async {
         let base = self.in_project(&parts, &p.project).await?;
-        let environments = self
-          .call(&parts, Method::GET, &format!("{base}/environments"), None)
-          .await?;
+        let environments = self.every(&parts, &format!("{base}/environments")).await?;
         Ok(items(environments))
       }
       .await,
@@ -3920,11 +3934,7 @@ impl Mcp {
           ),
           _ => format!("{base}/variables"),
         };
-        let listed = self.call(&parts, Method::GET, &path, None).await?;
-        Ok(match listed {
-          Value::Object(mut page) => items(page.remove("items").unwrap_or(Value::Null)),
-          other => items(other),
-        })
+        Ok(items(self.every(&parts, &path).await?))
       }
       .await,
     )
@@ -4172,7 +4182,7 @@ impl Mcp {
       async {
         let base = self.in_project(&parts, &p.project).await?;
         let path = format!("{base}/tunnels");
-        Ok(items(self.call(&parts, Method::GET, &path, None).await?))
+        Ok(items(self.every(&parts, &path).await?))
       }
       .await,
     )
@@ -4194,7 +4204,7 @@ impl Mcp {
         let id = if p.id.parse::<uuid::Uuid>().is_ok() {
           p.id.clone()
         } else {
-          let tunnels = self.call(&parts, Method::GET, &format!("{base}/tunnels"), None).await?;
+          let tunnels = self.every(&parts, &format!("{base}/tunnels")).await?;
           tunnels
             .as_array()
             .and_then(|all| {
@@ -4209,9 +4219,7 @@ impl Mcp {
         let tunnel = self
           .call(&parts, Method::GET, &format!("{base}/tunnels/{id}"), None)
           .await?;
-        let agents = self
-          .call(&parts, Method::GET, &format!("{base}/tunnels/{id}/agents"), None)
-          .await?;
+        let agents = self.every(&parts, &format!("{base}/tunnels/{id}/agents")).await?;
         Ok(json!({ "tunnel": tunnel, "agents": agents }))
       }
       .await,
@@ -4232,7 +4240,7 @@ impl Mcp {
       async {
         let base = self.in_project(&parts, &p.project).await?;
         let path = format!("{base}/browser-files");
-        Ok(items(self.call(&parts, Method::GET, &path, None).await?))
+        Ok(items(self.every(&parts, &path).await?))
       }
       .await,
     )
@@ -4254,7 +4262,7 @@ impl Mcp {
           Some(project) => format!("{}/locations", self.in_project(&parts, project).await?),
           None => format!("/api/v1/orgs/{}/locations", self.org(&parts).await?),
         };
-        let locations = self.call(&parts, Method::GET, &path, None).await?;
+        let locations = self.every(&parts, &path).await?;
         Ok(items(locations))
       }
       .await,
@@ -4569,9 +4577,7 @@ impl Mcp {
     plain(
       async {
         let org = self.org(&parts).await?;
-        let channels = self
-          .call(&parts, Method::GET, &format!("/api/v1/orgs/{org}/channels"), None)
-          .await?;
+        let channels = self.every(&parts, &format!("/api/v1/orgs/{org}/channels")).await?;
         Ok(items(channels))
       }
       .await,
@@ -4588,12 +4594,7 @@ impl Mcp {
       async {
         let org = self.org(&parts).await?;
         let policies = self
-          .call(
-            &parts,
-            Method::GET,
-            &format!("/api/v1/orgs/{org}/escalation-policies"),
-            None,
-          )
+          .every(&parts, &format!("/api/v1/orgs/{org}/escalation-policies"))
           .await?;
         Ok(items(policies))
       }
@@ -4610,9 +4611,7 @@ impl Mcp {
     plain(
       async {
         let org = self.org(&parts).await?;
-        let schedules = self
-          .call(&parts, Method::GET, &format!("/api/v1/orgs/{org}/schedules"), None)
-          .await?;
+        let schedules = self.every(&parts, &format!("/api/v1/orgs/{org}/schedules")).await?;
         Ok(items(schedules))
       }
       .await,
@@ -4632,9 +4631,7 @@ impl Mcp {
     plain(
       async {
         let org = self.org(&parts).await?;
-        let schedules = self
-          .call(&parts, Method::GET, &format!("/api/v1/orgs/{org}/schedules"), None)
-          .await?;
+        let schedules = self.every(&parts, &format!("/api/v1/orgs/{org}/schedules")).await?;
         let schedule = schedules
           .as_array()
           .into_iter()
@@ -4739,9 +4736,7 @@ impl Mcp {
     plain(
       async {
         let base = self.in_project(&parts, &p.project).await?;
-        let routes = self
-          .call(&parts, Method::GET, &format!("{base}/alert-routes"), None)
-          .await?;
+        let routes = self.every(&parts, &format!("{base}/alert-routes")).await?;
         Ok(items(routes))
       }
       .await,
@@ -4832,9 +4827,7 @@ impl Mcp {
     plain(
       async {
         let base = self.in_project(&parts, &p.project).await?;
-        let windows = self
-          .call(&parts, Method::GET, &format!("{base}/maintenance"), None)
-          .await?;
+        let windows = self.every(&parts, &format!("{base}/maintenance")).await?;
         Ok(items(windows))
       }
       .await,
@@ -4920,16 +4913,9 @@ impl Mcp {
   /// The organization's channels and escalation policies.
   async fn alert_targets(&self, parts: &http::request::Parts) -> Result<(Value, Value), Failure> {
     let org = self.org(parts).await?;
-    let channels = self
-      .call(parts, Method::GET, &format!("/api/v1/orgs/{org}/channels"), None)
-      .await?;
+    let channels = self.every(parts, &format!("/api/v1/orgs/{org}/channels")).await?;
     let policies = self
-      .call(
-        parts,
-        Method::GET,
-        &format!("/api/v1/orgs/{org}/escalation-policies"),
-        None,
-      )
+      .every(parts, &format!("/api/v1/orgs/{org}/escalation-policies"))
       .await?;
     Ok((channels, policies))
   }

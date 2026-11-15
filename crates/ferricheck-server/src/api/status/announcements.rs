@@ -17,6 +17,7 @@ use uuid::Uuid;
 
 use crate::access::OrgAction;
 use crate::api::audit;
+use crate::api::types::Page;
 use crate::api::types::required;
 use crate::auth::OrgAccess;
 use crate::error::{ApiError, ApiResult};
@@ -91,15 +92,15 @@ async fn announcements(state: &AppState, page: Uuid, id: Option<Uuid>) -> ApiRes
 ///
 /// The maintenance windows announced on the page, soonest first.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/status-pages/{id}/announcements", tag = "status-pages",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Vec<Announcement>)))]
+  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Page<Announcement>)))]
 async fn list_announcements(
   State(state): State<AppState>,
   access: OrgAccess,
   Path(path): Path<(String, Uuid)>,
-) -> ApiResult<Json<Vec<Announcement>>> {
+) -> ApiResult<Json<Page<Announcement>>> {
   let (_, page) = path;
   visible(&state, &access, page).await?;
-  Ok(Json(announcements(&state, page, None).await?))
+  Ok(Json(Page::all(announcements(&state, page, None).await?)))
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]

@@ -12,6 +12,7 @@ use uuid::Uuid;
 use crate::access::{self, OrgAction};
 use crate::api::audit;
 use crate::api::projects::{Principal, ProjectGrant};
+use crate::api::types::Page;
 use crate::api::types::required;
 use crate::auth::{API_KEY_PREFIX, OrgAccess};
 use crate::crypto::{hash_token, new_token};
@@ -126,11 +127,19 @@ pub(crate) async fn load(db: &sqlx::PgPool, org: Uuid, only: Option<Uuid>) -> Ap
 }
 
 /// List API keys.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/api-keys", tag = "api-keys", params(("org" = String, Path)),
-  responses((status = 200, body = Vec<ApiKey>)))]
-async fn list(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Vec<ApiKey>>> {
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/api-keys", tag = "api-keys", params(crate::api::types::Cursor, ("org" = String, Path)),
+  responses((status = 200, body = Page<ApiKey>)))]
+async fn list(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  crate::extract::Query(cursor): crate::extract::Query<crate::api::types::Cursor>,
+) -> ApiResult<Json<Page<ApiKey>>> {
   access.require(OrgAction::KeysManage)?;
-  Ok(Json(load(&state.db, access.org_id, None).await?))
+  Ok(Json(Page::after(
+    load(&state.db, access.org_id, None).await?,
+    &cursor,
+    |item| item.id,
+  )))
 }
 
 /// A key has an organization role and, like a person, any number of

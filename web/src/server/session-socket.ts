@@ -1,5 +1,5 @@
 import { defineWebSocketHandler } from "nitro";
-import { requireApiTarget } from "./api-target";
+import { sessionTarget } from "./api-target";
 
 // The production server's proxy for /api is fetch-based and cannot carry a
 // WebSocket, so a session's sockets are relayed here instead, one
@@ -43,7 +43,7 @@ export default defineWebSocketHandler({
       peer.close(1008, "no such socket");
       return;
     }
-    const upstreamUrl = new URL(found.path, requireApiTarget());
+    const upstreamUrl = new URL(found.path, sessionTarget());
     upstreamUrl.protocol = upstreamUrl.protocol === "https:" ? "wss:" : "ws:";
     const headers: Record<string, string> = {};
     for (const name of ["cookie", "origin", "user-agent", "authorization"]) {

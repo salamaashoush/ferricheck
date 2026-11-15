@@ -575,8 +575,7 @@ async fn checks_change_in_part_in_bulk_and_keep_their_history(pool: PgPool) {
   assert_eq!(copy.body["enabled"], false);
 
   let history = app.get(&format!("{home}/versions"), &cookie).await;
-  let versions: Vec<i64> = history
-    .body
+  let versions: Vec<i64> = history.body["items"]
     .as_array()
     .unwrap()
     .iter()
@@ -587,9 +586,9 @@ async fn checks_change_in_part_in_bulk_and_keep_their_history(pool: PgPool) {
     [4, 3, 2, 1],
     "create, patch, pause and tag each leave a version"
   );
-  assert_eq!(history.body[3]["definition"]["name"], "Home");
-  assert_eq!(history.body[3]["definition"]["degradedMs"], 800);
-  assert_eq!(history.body[0]["actorName"], "Salama");
+  assert_eq!(history.body["items"][3]["definition"]["name"], "Home");
+  assert_eq!(history.body["items"][3]["definition"]["degradedMs"], 800);
+  assert_eq!(history.body["items"][0]["actorName"], "Salama");
 
   let deleted = app
     .post(
@@ -660,7 +659,7 @@ async fn members_invite_and_keep_an_owner(pool: PgPool) {
   assert_eq!(invite.status, StatusCode::CREATED, "{}", invite.body);
 
   let members = app.get(&format!("/api/v1/orgs/{org}/members"), &owner).await;
-  let owner_id = members.body[0]["userId"].as_str().unwrap().to_owned();
+  let owner_id = members.body["items"][0]["userId"].as_str().unwrap().to_owned();
   let demote = app
     .request(
       Method::PATCH,
@@ -680,7 +679,7 @@ async fn members_invite_and_keep_an_owner(pool: PgPool) {
     .await;
   assert_eq!(removed.status, StatusCode::CONFLICT, "no one removes themselves");
   let members = app.get(&format!("/api/v1/orgs/{org}/members"), &owner).await;
-  assert_eq!(members.body.as_array().unwrap().len(), 1);
+  assert_eq!(members.body["items"].as_array().unwrap().len(), 1);
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
@@ -1797,9 +1796,8 @@ async fn staff_set_plans(pool: PgPool) {
     StatusCode::FORBIDDEN
   );
   let orgs = app.get("/api/v1/admin/organizations", &staff).await;
-  assert_eq!(orgs.body.as_array().unwrap().len(), 2);
-  let globex_id = orgs
-    .body
+  assert_eq!(orgs.body["items"].as_array().unwrap().len(), 2);
+  let globex_id = orgs.body["items"]
     .as_array()
     .unwrap()
     .iter()
@@ -2001,7 +1999,7 @@ async fn channels_edit_without_revealing_credentials(pool: PgPool) {
   let routes = app.get(&format!("/api/v1/orgs/{org}/alert-routes"), &cookie).await;
   let route = format!(
     "/api/v1/orgs/{org}/alert-routes/{}",
-    routes.body[0]["id"].as_str().unwrap()
+    routes.body["items"][0]["id"].as_str().unwrap()
   );
   let project = app.project(&cookie, &org).await;
   let moved = app
@@ -2072,7 +2070,7 @@ async fn maintenance_windows_edit_and_scope_by_tag(pool: PgPool) {
   assert_eq!(nightly.body["active"], true, "today's occurrence is under way");
   let listed = app.get(&windows, &cookie).await;
   assert_eq!(
-    listed.body[0]["name"], "Nightly backup",
+    listed.body["items"][0]["name"], "Nightly backup",
     "a recurring window never ages out"
   );
   let fetched = app.get(&window, &cookie).await;
@@ -2130,7 +2128,7 @@ async fn api_keys_expire(pool: PgPool) {
   assert_eq!(key.status, StatusCode::CREATED, "{}", key.body);
   let token = key.body["token"].as_str().unwrap().to_owned();
   let listed = app.get(&keys, &cookie).await;
-  assert!(listed.body[0]["expiresAt"].is_string(), "{}", listed.body);
+  assert!(listed.body["items"][0]["expiresAt"].is_string(), "{}", listed.body);
   let checks = format!("/api/v1/orgs/{org}/projects/web/checks");
   assert_eq!(app.get(&checks, &token).await.status, StatusCode::OK);
 
@@ -2911,7 +2909,7 @@ async fn browser_files_are_sealed_summarized_and_held_by_their_checks(pool: PgPo
   let named = check(json!({ "storageState": "signed-in", "permissions": ["notifications"], "offline": false })).await;
   assert_eq!(named.status, StatusCode::CREATED, "{}", named.body);
   let listed = app.get(&files, &cookie).await;
-  assert_eq!(listed.body[0]["usedBy"][0]["name"], "Account");
+  assert_eq!(listed.body["items"][0]["usedBy"][0]["name"], "Account");
   assert!(!listed.body.to_string().contains("s3cret-session-cookie"));
 
   let id = created.body["id"].as_str().unwrap();

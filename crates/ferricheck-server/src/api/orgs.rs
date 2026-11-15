@@ -12,6 +12,7 @@ use uuid::Uuid;
 use crate::access::OrgAction;
 use crate::api::audit;
 use crate::api::projects::ProjectGrant;
+use crate::api::types::Page;
 use crate::api::types::{non_empty, slugify};
 use crate::auth::{Actor, Auth, Client, OrgAccess};
 use crate::crypto::{hash_token, new_token};
@@ -145,11 +146,11 @@ pub async fn create_org(
 }
 
 /// List your organizations.
-#[utoipa::path(get, path = "/api/v1/orgs", tag = "organizations", responses((status = 200, body = Vec<OrgSummary>)))]
-async fn list_orgs(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Vec<OrgSummary>>> {
-  Ok(Json(
+#[utoipa::path(get, path = "/api/v1/orgs", tag = "organizations", responses((status = 200, body = Page<OrgSummary>)))]
+async fn list_orgs(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Page<OrgSummary>>> {
+  Ok(Json(Page::all(
     crate::api::auth::load_me(&state, auth.user()?).await?.organizations,
-  ))
+  )))
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -472,9 +473,13 @@ pub struct Member {
 }
 
 /// List members.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/members", tag = "organizations", params(("org" = String, Path)),
-  responses((status = 200, body = Vec<Member>)))]
-async fn list_members(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Vec<Member>>> {
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/members", tag = "organizations", params(crate::api::types::Cursor, ("org" = String, Path)),
+  responses((status = 200, body = Page<Member>)))]
+async fn list_members(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  crate::extract::Query(cursor): crate::extract::Query<crate::api::types::Cursor>,
+) -> ApiResult<Json<Page<Member>>> {
   let rows = sqlx::query!(
     r#"SELECT u.id AS user_id, u.name, u.email::text AS "email!", m.role, m.suspended_at IS NOT NULL AS "suspended!",
               u.totp_enabled_at IS NOT NULL AS "mfa!", m.created_at AS joined_at,
@@ -506,7 +511,7 @@ async fn list_members(State(state): State<AppState>, access: OrgAccess) -> ApiRe
       })
     })
     .collect::<ApiResult<_>>()?;
-  Ok(Json(members))
+  Ok(Json(Page::after(members, &cursor, |item| item.user_id)))
 }
 
 /// Memberships as queries aggregate them: parallel arrays of projects and
@@ -781,9 +786,13 @@ pub struct Invitation {
 }
 
 /// List invitations.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/invitations", tag = "organizations", params(("org" = String, Path)),
-  responses((status = 200, body = Vec<Invitation>)))]
-async fn list_invitations(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Vec<Invitation>>> {
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/invitations", tag = "organizations", params(crate::api::types::Cursor, ("org" = String, Path)),
+  responses((status = 200, body = Page<Invitation>)))]
+async fn list_invitations(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  crate::extract::Query(cursor): crate::extract::Query<crate::api::types::Cursor>,
+) -> ApiResult<Json<Page<Invitation>>> {
   access.require(OrgAction::MembersManage)?;
   let rows = sqlx::query!(
     r#"SELECT i.id, i.email::text AS "email!", i.role, i.expires_at, i.created_at,
@@ -813,7 +822,7 @@ async fn list_invitations(State(state): State<AppState>, access: OrgAccess) -> A
       })
     })
     .collect::<ApiResult<_>>()?;
-  Ok(Json(invitations))
+  Ok(Json(Page::after(invitations, &cursor, |item| item.id)))
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]

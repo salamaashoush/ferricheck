@@ -315,8 +315,7 @@ async fn a_connect_url_dies_with_its_minter_s_access(pool: PgPool) {
   let members = app
     .get(&format!("/api/v1/orgs/{}/members", acme.slug), &acme.cookie)
     .await;
-  let pat_id = members
-    .body
+  let pat_id = members.body["items"]
     .as_array()
     .unwrap()
     .iter()

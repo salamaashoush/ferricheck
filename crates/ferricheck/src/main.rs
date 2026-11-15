@@ -65,6 +65,16 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+  /// Serve browser session traffic alone: live views, CDP and MCP
+  /// endpoints and runners' session sockets. Point the replicas'
+  /// `FERRICHECK_SESSION_URL` at it; without one, `serve` carries sessions
+  /// itself.
+  #[command(after_help = "Examples:
+  FERRICHECK_BIND=0.0.0.0:8081 ferricheck gateway")]
+  Gateway {
+    #[command(flatten)]
+    server: Box<ServerConfig>,
+  },
   /// Run the control plane (API, scheduler, notifier).
   Serve {
     #[command(flatten)]
@@ -366,6 +376,10 @@ async fn serve(
 
 async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
   match command {
+    Command::Gateway { server } => {
+      ferricheck_server::gateway(*server, None).await?;
+      Ok(Value::Null)
+    },
     Command::Serve {
       server,
       embedded_runner,

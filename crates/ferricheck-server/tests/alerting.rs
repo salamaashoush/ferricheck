@@ -261,19 +261,22 @@ async fn escalation_policies_keep_their_steps_in_order(pool: PgPool) {
     renamed.body["repeat"], 0,
     "a replaced policy repeats only if it says so"
   );
-  assert_eq!(org.get("escalation-policies").await.body[0]["name"], "Payments");
+  assert_eq!(
+    org.get("escalation-policies").await.body["items"][0]["name"],
+    "Payments"
+  );
 
   let unused = org
     .send(axum::http::Method::DELETE, &format!("channels/{first}"), Value::Null)
     .await;
   assert_eq!(unused.status, StatusCode::NO_CONTENT, "{}", unused.body);
   assert_eq!(
-    org.get("channels").await.body.as_array().unwrap().len(),
+    org.get("channels").await.body["items"].as_array().unwrap().len(),
     1,
     "a deleted channel leaves the list"
   );
   let deleted = org.get("channels?deleted=true").await;
-  assert_eq!(deleted.body[0]["name"], "First line");
+  assert_eq!(deleted.body["items"][0]["name"], "First line");
   let restored = org.post(&format!("channels/{first}/restore"), json!({})).await;
   assert_eq!(restored.status, StatusCode::OK, "{}", restored.body);
   assert_eq!(
@@ -891,7 +894,11 @@ async fn viewers_read_channels_and_policies_and_guests_do_not(pool: PgPool) {
     "a guest reads the deliveries of the projects it reaches"
   );
   let listed = org.app.get(&org.path("channels"), &viewer).await;
-  assert_eq!(listed.body[0]["can"], json!([]), "a viewer reads but changes nothing");
+  assert_eq!(
+    listed.body["items"][0]["can"],
+    json!([]),
+    "a viewer reads but changes nothing"
+  );
   let me = org.app.get(&format!("/api/v1/orgs/{}", org.slug), &viewer).await;
   assert!(
     me.body["can"].as_array().unwrap().contains(&json!("alerts.read")),

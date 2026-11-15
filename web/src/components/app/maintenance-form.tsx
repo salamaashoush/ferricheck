@@ -6,7 +6,8 @@ import type { ReactNode } from "react";
 import { cn } from "cn";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { checksQuery, keys } from "#/api/queries";
+import { checkTotalQuery, keys } from "#/api/queries";
+import { useCheckChoices } from "#/hooks/use-check-choices";
 import { Errors } from "#/components/app/check-form/shared";
 import {
   FormSection,
@@ -258,11 +259,20 @@ const WhenFields = withForm({
 
 const ScopeFields = withForm({
   defaultValues: newWindow("UTC", 0),
-  props: { checks: [] as { id: string; name: string; tags: string[] }[], inProject: true },
-  render: function ScopeFields({ form, checks, inProject }) {
+  props: { org: "", project: null as string | null },
+  render: function ScopeFields({ form, org, project }) {
+    const inProject = project !== null;
     const [search, setSearch] = useState("");
-    const inUse = useMemo(() => [...new Set(checks.flatMap((check) => check.tags))].sort(), [checks]);
-    const shown = checks.filter((check) => check.name.toLowerCase().includes(search.trim().toLowerCase()));
+    const picked = useStore(form.store, (state) => state.values.checkIds);
+    const wantedTags = useStore(form.store, (state) => tagList(state.values.tags));
+    const choices = useCheckChoices({ org, project: project ?? "", search, picked, enabled: inProject });
+    // How many checks carry a tag the window names, counted by the server.
+    const tagged = useQuery({
+      ...checkTotalQuery(org, project ?? "", wantedTags),
+      enabled: inProject && wantedTags.length > 0,
+    });
+    const inUse = useMemo(() => Object.keys(choices.counts?.tags ?? {}).sort(), [choices.counts]);
+    const shown = choices.checks;
     return (
       <FieldGroup>
         <form.Field name="scope">
@@ -292,9 +302,10 @@ const ScopeFields = withForm({
                 </p>
               );
             const wanted = new Set(tagList(tags));
-            const covered = checks.filter(
-              (check) => checkIds.includes(check.id) || check.tags.some((tag) => wanted.has(tag)),
+            const untagged = shown.filter(
+              (check) => checkIds.includes(check.id) && !check.tags.some((tag) => wanted.has(tag)),
             ).length;
+            const covered = (wanted.size > 0 ? (tagged.data ?? 0) : 0) + untagged;
             return (
               <>
                 <form.AppField name="tags">
@@ -326,6 +337,11 @@ const ScopeFields = withForm({
                           <div className="flex flex-col p-1">
                             {shown.length === 0 && (
                               <p className="px-2 py-1.5 text-muted-foreground">No checks match “{search}”.</p>
+                            )}
+                            {choices.more && (
+                              <p className="px-2 py-1.5 type-meta text-faint">
+                                More checks match; type to narrow them down.
+                              </p>
                             )}
                             {shown.map((check) => (
                               <label
@@ -392,7 +408,6 @@ export function MaintenanceForm({
   onCancel?: () => void;
 }) {
   const queryClient = useQueryClient();
-  const checks = useQuery({ ...checksQuery(org, project ?? ""), enabled: Boolean(project) });
   const [error, setError] = useState<string>();
   const saved = useRef(false);
   const [start] = useState(initial);
@@ -477,7 +492,7 @@ export function MaintenanceForm({
         <WhenFields form={form} />
       </FormSection>
       <FormSection title="Checks" description="Which checks keep running without alerting anyone.">
-        <ScopeFields form={form} checks={checks.data ?? []} inProject={project !== null} />
+        <ScopeFields form={form} org={org} project={project} />
       </FormSection>
       {alert && <div className="mt-6">{alert}</div>}
       <ActionBar dirty={dirty}>

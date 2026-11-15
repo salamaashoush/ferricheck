@@ -11,6 +11,7 @@ use uuid::Uuid;
 use crate::access::OrgAction;
 use crate::api::alert_routes::{self, Uses, may_list};
 use crate::api::audit;
+use crate::api::types::Page;
 use crate::api::types::required;
 use crate::auth::OrgAccess;
 use crate::error::{ApiError, ApiResult};
@@ -209,14 +210,14 @@ pub struct ChannelFilter {
 
 /// List alert channels.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/channels", tag = "alerting", params(("org" = String, Path), ChannelFilter),
-  responses((status = 200, body = Vec<Channel>)))]
+  responses((status = 200, body = Page<Channel>)))]
 async fn list(
   State(state): State<AppState>,
   access: OrgAccess,
   Query(filter): Query<ChannelFilter>,
-) -> ApiResult<Json<Vec<Channel>>> {
+) -> ApiResult<Json<Page<Channel>>> {
   may_list(&access)?;
-  Ok(Json(load(&state, &access, None, filter.deleted).await?))
+  Ok(Json(Page::all(load(&state, &access, None, filter.deleted).await?)))
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]

@@ -1,7 +1,7 @@
 import { createFileRoute, notFound } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Building2 } from "lucide-react";
-import { api, unwrap } from "#/api/client";
+import { api, unwrap, loadEvery } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { DataTable, Truncate } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
@@ -26,7 +26,11 @@ const KEY = ["admin", "organizations"];
 const PLANS: Schemas["Plan"][] = ["free", "pro", "team", "enterprise"];
 
 function Admin() {
-  const orgs = useQuery({ queryKey: KEY, queryFn: () => unwrap(api.GET("/api/v1/admin/organizations")) });
+  const orgs = useQuery({
+    queryKey: KEY,
+    queryFn: () =>
+      loadEvery((before) => api.GET("/api/v1/admin/organizations", { params: { query: { before, limit: 200 } } })),
+  });
   const setPlan = useAction(
     ({ id, plan }: { id: string; plan: Schemas["Plan"] }) =>
       unwrap(api.PUT("/api/v1/admin/organizations/{id}/plan", { params: { path: { id } }, body: { plan } })),

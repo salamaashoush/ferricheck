@@ -32,7 +32,8 @@ test("a test of a browser check shows its recording in the player", async ({ pag
   const org = await signUp(page, "Video");
   const headers = { origin: new URL(page.url()).origin };
   const base = `/api/v1/orgs/${org}`;
-  const [location] = (await (await page.request.get(`${base}/locations`)).json()) as { id: string }[];
+  const [location] = ((await (await page.request.get(`${base}/locations`)).json()) as { items: { id: string }[] })
+    .items;
   // Saved without video, which the free plan keeps none of; a test from the
   // form records what the form asks for.
   const created = await page.request.post(`${base}/projects/web/checks`, {

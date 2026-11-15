@@ -4,7 +4,7 @@ import { BellOff, CircleCheck, CornerDownRight, Link2, Plus } from "lucide-react
 import { useEffect, useState } from "react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { checksQuery, incidentsQuery, keys, projectAccessQuery, projectsQuery } from "#/api/queries";
+import { incidentsQuery, keys, projectAccessQuery, projectsQuery } from "#/api/queries";
 import { DataTable, LoadMore, SelectionBar, Truncate, aboveRowLink, rowLink } from "#/components/app/data-table";
 import { useEachAction } from "#/components/app/bulk";
 import type { Column } from "#/components/app/data-table";
@@ -18,10 +18,12 @@ import { Elapsed, Timestamp } from "#/components/app/time";
 import { FacetFilter, FilterBar } from "#/components/app/filter-bar";
 import { SearchField, SegmentedControl } from "#/components/app/toolbar";
 import { useCreateDialog } from "#/hooks/use-create-dialog";
+import { useCheckChoices } from "#/hooks/use-check-choices";
 import { useRights } from "#/hooks/use-rights";
 import { ACTIVE, incidentRef, incidentState } from "#/lib/incidents";
 import { Button } from "#/components/ui/button";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "#/components/ui/field";
+import { Input } from "#/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import type { IncidentsSearch } from "#/lib/search";
 
@@ -303,19 +305,35 @@ const CheckField = withForm({
   defaultValues: {} as OpenValues,
   props: { org: "", project: "", open: false },
   render: function CheckField({ form, org, project, open }) {
-    const checks = useQuery({ ...checksQuery(org, project), enabled: open && Boolean(project) });
+    const [search, setSearch] = useState("");
+    const picked = form.getFieldValue("checkId");
+    const checks = useCheckChoices({
+      org,
+      project,
+      search,
+      picked: picked && picked !== NONE ? [picked] : [],
+      enabled: open && Boolean(project),
+    });
     return (
       <form.Field name="checkId">
         {(field) => (
           <Field>
             <FieldLabel>Check</FieldLabel>
+            {(checks.more || search) && (
+              <Input
+                aria-label="Find a check"
+                placeholder="Find a check by name or tag"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+              />
+            )}
             <Select value={field.state.value} onValueChange={field.handleChange}>
               <SelectTrigger aria-label="Check">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value={NONE}>No check</SelectItem>
-                {checks.data?.map((check) => (
+                {checks.checks.map((check) => (
                   <SelectItem key={check.id} value={check.id}>
                     {check.name}
                   </SelectItem>

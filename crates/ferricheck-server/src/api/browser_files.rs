@@ -127,9 +127,11 @@ async fn rows(state: &AppState, project: Uuid, id: Option<Uuid>) -> ApiResult<Ve
 
 /// List browser files.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/browser-files", tag = "browser-files",
-  params(("org" = String, Path), ("project" = String, Path)), responses((status = 200, body = Vec<BrowserFile>)))]
-async fn list(State(state): State<AppState>, access: ProjectAccess) -> ApiResult<Json<Vec<BrowserFile>>> {
-  rows(&state, access.project_id, None).await.map(Json)
+  params(("org" = String, Path), ("project" = String, Path)), responses((status = 200, body = Page<BrowserFile>)))]
+async fn list(State(state): State<AppState>, access: ProjectAccess) -> ApiResult<Json<Page<BrowserFile>>> {
+  rows(&state, access.project_id, None)
+    .await
+    .map(|files| Json(Page::all(files)))
 }
 
 /// List browser files across projects.

@@ -148,10 +148,14 @@ test("a paid plan shows what it has used beyond its minutes, and a spend limit h
   await expect(refusal).toContainText("Every other check keeps running");
 
   // The API says why and how to continue, and other checks are let through.
-  const locations = (await (await page.request.get(`/api/v1/orgs/${org}/locations`)).json()) as {
-    id: string;
-    slug: string;
-  }[];
+  const locations = (
+    (await (await page.request.get(`/api/v1/orgs/${org}/locations`)).json()) as {
+      items: {
+        id: string;
+        slug: string;
+      }[];
+    }
+  ).items;
   const local = locations.find((location) => location.slug === "local")!.id;
   const tryOut = (kind: string, config: object) =>
     page.request.post(`/api/v1/orgs/${org}/projects/web/checks/test`, {

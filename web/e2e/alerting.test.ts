@@ -80,7 +80,9 @@ test("an escalation policy pages a second line for checks with a tag", async ({ 
   await expect(page.getByText(/^Incidents no route covers go to Owners and admins/)).toBeVisible();
 
   // The check's own page says who hears when it fails.
-  const locations = (await (await page.request.get(`/api/v1/orgs/${org}/locations`)).json()) as { id: string }[];
+  const locations = (
+    (await (await page.request.get(`/api/v1/orgs/${org}/locations`)).json()) as { items: { id: string }[] }
+  ).items;
   const created = await page.request.post(`/api/v1/orgs/${org}/projects/web/checks`, {
     headers: origin(page),
     data: {
@@ -177,7 +179,9 @@ test("a deleted channel waits 30 days under Recently deleted, and comes back off
 
 test("a viewer reads channels and changes nothing; a guest has routes only", async ({ page, browser, baseURL }) => {
   const org = await signUp(page, "Readers");
-  const projects = (await (await page.request.get(`/api/v1/orgs/${org}/projects`)).json()) as { id: string }[];
+  const projects = (
+    (await (await page.request.get(`/api/v1/orgs/${org}/projects`)).json()) as { items: { id: string }[] }
+  ).items;
   const created = await page.request.post(`/api/v1/orgs/${org}/channels`, {
     headers: origin(page),
     data: { name: "Team room", routeAll: true, config: { kind: "webhook", url: "https://example.com/hook" } },
@@ -326,7 +330,9 @@ test("a person chooses how they are paged and subscribes to their shifts", async
 test("a viewer reads schedules and changes nothing; a guest has none", async ({ page, browser, baseURL }) => {
   const org = await signUp(page, "Watchers");
   const me = (await (await page.request.get("/api/v1/me")).json()) as { user: { id: string } };
-  const projects = (await (await page.request.get(`/api/v1/orgs/${org}/projects`)).json()) as { id: string }[];
+  const projects = (
+    (await (await page.request.get(`/api/v1/orgs/${org}/projects`)).json()) as { items: { id: string }[] }
+  ).items;
   const made = await page.request.post(`/api/v1/orgs/${org}/schedules`, {
     headers: origin(page),
     data: {

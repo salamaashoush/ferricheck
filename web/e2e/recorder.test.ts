@@ -70,7 +70,9 @@ test("the live view keeps a still page's picture across a tab and back", async (
   // A page with nothing that repaints: no caret, no animation. Its browser
   // sends a frame when it paints and not again.
   const target = new URL("/no-such-page", page.url()).href;
-  const locations = (await (await page.request.get(`/api/v1/orgs/${org}/locations`)).json()) as { id: string }[];
+  const locations = (
+    (await (await page.request.get(`/api/v1/orgs/${org}/locations`)).json()) as { items: { id: string }[] }
+  ).items;
   let id = "";
   await expect
     .poll(
@@ -124,7 +126,9 @@ test("a password typed while recording stays out of the check, which reads it as
   const password = (await probe.getByLabel("Password", { exact: true }).boundingBox())!;
   const email = (await probe.getByLabel("Email").boundingBox())!;
   await probe.close();
-  const locations = (await (await page.request.get(`/api/v1/orgs/${org}/locations`)).json()) as { id: string }[];
+  const locations = (
+    (await (await page.request.get(`/api/v1/orgs/${org}/locations`)).json()) as { items: { id: string }[] }
+  ).items;
   let id = "";
   await expect
     .poll(
@@ -188,10 +192,14 @@ test("a password typed while recording stays out of the check, which reads it as
   await page.getByRole("button", { name: "Create check" }).click();
   await expect(page).toHaveURL(/\/checks\/[0-9a-f-]{36}$/, { timeout: 30000 });
 
-  const variables = (await (await page.request.get(`/api/v1/orgs/${org}/projects/web/variables`)).json()) as {
-    name: string;
-    kind: string;
-  }[];
+  const variables = (
+    (await (await page.request.get(`/api/v1/orgs/${org}/projects/web/variables`)).json()) as {
+      items: {
+        name: string;
+        kind: string;
+      }[];
+    }
+  ).items;
   for (const name of ["PASSWORD", "EMAIL"])
     expect(variables.find((variable) => variable.name === name)?.kind, name).toBe("secret");
   const session = (await (await page.request.get(`/api/v1/orgs/${org}/projects/web/sessions/${id}`)).json()) as {

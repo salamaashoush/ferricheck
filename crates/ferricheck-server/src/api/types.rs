@@ -47,6 +47,27 @@ pub struct Page<T> {
 }
 
 impl<T> Page<T> {
+  /// A list that cannot grow past a small bound, whole, as its one page.
+  #[must_use]
+  pub const fn all(items: Vec<T>) -> Self {
+    Self {
+      items,
+      next_cursor: None,
+    }
+  }
+
+  /// A page of a list read whole and kept in its own order: the items after
+  /// the one the cursor names, up to the limit. A cursor naming an item no
+  /// longer listed starts again from the top rather than skip what follows.
+  pub fn after(items: Vec<T>, cursor: &Cursor, id: impl Fn(&T) -> Uuid) -> Self {
+    let start = cursor
+      .before
+      .and_then(|before| items.iter().position(|item| id(item) == before))
+      .map_or(0, |at| at + 1);
+    let rest: Vec<T> = items.into_iter().skip(start).collect();
+    Self::from_overfetch(rest, cursor.limit(), id)
+  }
+
   /// Given one row more than the limit, trims it and points the cursor at
   /// the last row kept.
   pub fn from_overfetch(mut items: Vec<T>, limit: i64, id: impl Fn(&T) -> Uuid) -> Self {
@@ -152,6 +173,30 @@ mod tests {
   fn slugs() {
     assert_eq!(slugify("Acme Corp!"), "acme-corp");
     assert_eq!(slugify("  --Hello__World-- "), "hello-world");
+  }
+
+  #[test]
+  fn a_list_read_whole_pages_in_its_own_order() {
+    let ids: Vec<Uuid> = [5, 2, 9, 1, 7].into_iter().map(Uuid::from_u128).collect();
+    let mut cursor = Cursor {
+      before: None,
+      limit: Some(2),
+    };
+    let mut seen = Vec::new();
+    loop {
+      let page = Page::after(ids.clone(), &cursor, |id| *id);
+      seen.extend(page.items);
+      match page.next_cursor {
+        Some(next) => cursor.before = Some(next),
+        None => break,
+      }
+    }
+    assert_eq!(seen, ids, "every item once, in the list's order");
+    let gone = Cursor {
+      before: Some(Uuid::from_u128(42)),
+      limit: Some(2),
+    };
+    assert_eq!(Page::after(ids.clone(), &gone, |id| *id).items, ids[..2]);
   }
 
   #[test]

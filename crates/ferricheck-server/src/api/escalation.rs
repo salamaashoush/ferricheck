@@ -11,6 +11,7 @@ use uuid::Uuid;
 use crate::access::OrgAction;
 use crate::api::alert_routes::{self, Uses, may_list};
 use crate::api::audit;
+use crate::api::types::Page;
 use crate::api::types::required;
 use crate::auth::OrgAccess;
 use crate::error::{ApiError, ApiResult};
@@ -144,16 +145,16 @@ async fn fetch_one(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<
 
 /// List escalation policies.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/escalation-policies", tag = "alerting", params(("org" = String, Path)),
-  responses((status = 200, body = Vec<EscalationPolicy>)))]
-async fn list_policies(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Vec<EscalationPolicy>>> {
+  responses((status = 200, body = Page<EscalationPolicy>)))]
+async fn list_policies(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Page<EscalationPolicy>>> {
   may_list(&access)?;
-  Ok(Json(
+  Ok(Json(Page::all(
     fetch(&state.db, access.org_id, None)
       .await?
       .into_iter()
       .map(|policy| with_rights(policy, &access))
       .collect(),
-  ))
+  )))
 }
 
 /// Get an escalation policy.

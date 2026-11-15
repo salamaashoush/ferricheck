@@ -134,8 +134,7 @@ async fn checks_passing_counts_only_checks_whose_latest_runs_passed(pool: PgPool
   assert_eq!(counts["degradedChecks"], 1);
   assert_eq!(counts["pausedChecks"], 1);
   let listed = app.get(&format!("/api/v1/orgs/{org}/projects"), &cookie).await;
-  let storefront = listed
-    .body
+  let storefront = listed.body["items"]
     .as_array()
     .unwrap()
     .iter()
@@ -229,8 +228,7 @@ async fn status_follows_checks_suites_and_incidents(pool: PgPool) {
 
   // The list answers the same as the project.
   let listed = app.get(&format!("/api/v1/orgs/{org}/projects"), &cookie).await;
-  let storefront = listed
-    .body
+  let storefront = listed.body["items"]
     .as_array()
     .unwrap()
     .iter()
@@ -239,8 +237,7 @@ async fn status_follows_checks_suites_and_incidents(pool: PgPool) {
     .clone();
   assert_eq!(storefront["status"], open["status"]);
   assert_eq!(storefront["counts"], open["counts"]);
-  let web = listed
-    .body
+  let web = listed.body["items"]
     .as_array()
     .unwrap()
     .iter()
@@ -258,7 +255,7 @@ async fn a_new_organization_has_no_project(pool: PgPool) {
   assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
   let org = created.body["slug"].as_str().unwrap();
   let listed = app.get(&format!("/api/v1/orgs/{org}/projects"), &cookie).await;
-  assert_eq!(listed.body, json!([]));
+  assert_eq!(listed.body["items"], json!([]));
 
   let first = app
     .post(
@@ -273,10 +270,7 @@ async fn a_new_organization_has_no_project(pool: PgPool) {
 
   // A taken slug names the next free one.
   for _ in 0..2 {
-    let n = app
-      .get(&format!("/api/v1/orgs/{org}/projects"), &cookie)
-      .await
-      .body
+    let n = app.get(&format!("/api/v1/orgs/{org}/projects"), &cookie).await.body["items"]
       .as_array()
       .unwrap()
       .len();
@@ -317,8 +311,7 @@ async fn recent_projects_belong_to_each_person(pool: PgPool) {
     let (app, org) = (&app, org.clone());
     async move {
       let listed = app.get(&format!("/api/v1/orgs/{org}/projects"), &cookie).await;
-      let mut seen: Vec<(String, String)> = listed
-        .body
+      let mut seen: Vec<(String, String)> = listed.body["items"]
         .as_array()
         .unwrap()
         .iter()
@@ -491,8 +484,7 @@ async fn archive_pauses_exactly_the_enabled_checks_and_unarchive_restores_them(p
   }
   assert_eq!(scheduled(&app, &all).await, (0, 0), "nothing is scheduled");
   let listed = app.get(&format!("/api/v1/orgs/{org}/projects"), &cookie).await;
-  let shown = listed
-    .body
+  let shown = listed.body["items"]
     .as_array()
     .unwrap()
     .iter()
@@ -683,8 +675,7 @@ async fn delete_hides_the_project_frees_its_slug_and_restore_brings_it_back(pool
   }
   let listed = app.get(&format!("{base}/projects"), &cookie).await;
   assert!(
-    listed
-      .body
+    listed.body["items"]
       .as_array()
       .unwrap()
       .iter()
@@ -699,10 +690,10 @@ async fn delete_hides_the_project_frees_its_slug_and_restore_brings_it_back(pool
   // Its admins see it under Recently deleted; a member does not.
   let recent = app.get(&format!("{base}/deleted-projects"), &cookie).await;
   assert_eq!(recent.status, StatusCode::OK, "{}", recent.body);
-  assert_eq!(recent.body[0]["id"], id.as_str());
-  assert_eq!(recent.body[0]["slugTaken"], false);
+  assert_eq!(recent.body["items"][0]["id"], id.as_str());
+  assert_eq!(recent.body["items"][0]["slugTaken"], false);
   let theirs = app.get(&format!("{base}/deleted-projects"), &member).await;
-  assert_eq!(theirs.body, json!([]), "a member restores nothing");
+  assert_eq!(theirs.body["items"], json!([]), "a member restores nothing");
   let not_theirs = app
     .post(&format!("{base}/deleted-projects/{id}/restore"), &member, json!({}))
     .await;
@@ -732,7 +723,7 @@ async fn delete_hides_the_project_frees_its_slug_and_restore_brings_it_back(pool
   assert_eq!(deleted.status, StatusCode::OK, "{}", deleted.body);
   create_project(&app, &cookie, &org, "New storefront", "storefront").await;
   let recent = app.get(&format!("{base}/deleted-projects"), &cookie).await;
-  assert_eq!(recent.body[0]["slugTaken"], true);
+  assert_eq!(recent.body["items"][0]["slugTaken"], true);
 
   // ...so restoring it asks for another.
   let taken = app
@@ -763,7 +754,10 @@ async fn delete_hides_the_project_frees_its_slug_and_restore_brings_it_back(pool
       .await;
     assert_eq!(deleted.status, StatusCode::OK, "{slug}: {}", deleted.body);
   }
-  assert_eq!(app.get(&format!("{base}/projects"), &cookie).await.body, json!([]));
+  assert_eq!(
+    app.get(&format!("{base}/projects"), &cookie).await.body["items"],
+    json!([])
+  );
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
@@ -862,7 +856,7 @@ async fn purge_after_30_days_deletes_rows_and_stored_artifacts(pool: PgPool) {
   let still = app.get(&format!("/api/v1/orgs/{org}/projects/{kept}"), &cookie).await;
   assert_eq!(still.status, StatusCode::OK, "{}", still.body);
   let recent = app.get(&format!("/api/v1/orgs/{org}/deleted-projects"), &cookie).await;
-  assert_eq!(recent.body, json!([]));
+  assert_eq!(recent.body["items"], json!([]));
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]

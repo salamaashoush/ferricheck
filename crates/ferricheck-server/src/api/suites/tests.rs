@@ -17,6 +17,7 @@ use super::ratio;
 use super::runs::{ResultArtifact, artifacts_of};
 use crate::access::ProjectAction;
 use crate::api::audit;
+use crate::api::types::Page;
 use crate::auth::ProjectAccess;
 use crate::engine::results;
 use crate::error::{ApiError, ApiResult};
@@ -918,12 +919,12 @@ pub struct CheckTest {
 /// The tests of a browser check's script, each with its flake rate and
 /// duration over the check's latest 50 runs.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/checks/{id}/tests", tag = "checks",
-  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Vec<CheckTest>)))]
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Page<CheckTest>)))]
 async fn check_tests(
   State(state): State<AppState>,
   access: ProjectAccess,
   Path(path): Path<(String, String, Uuid)>,
-) -> ApiResult<Json<Vec<CheckTest>>> {
+) -> ApiResult<Json<Page<CheckTest>>> {
   let (_, _, check) = path;
   let found = sqlx::query_scalar!(
     r#"SELECT EXISTS (SELECT 1 FROM checks WHERE id = $1 AND project_id = $2) AS "e!""#,
@@ -970,7 +971,7 @@ async fn check_tests(
       error: row.error,
     });
   }
-  Ok(Json(
+  Ok(Json(Page::all(
     tests
       .into_iter()
       .filter_map(|test| {
@@ -985,5 +986,5 @@ async fn check_tests(
         })
       })
       .collect(),
-  ))
+  )))
 }

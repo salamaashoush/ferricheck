@@ -238,7 +238,7 @@ struct OverrideArgs {
 
 pub async fn policies(args: PoliciesArgs, out: Output) -> anyhow::Result<Value> {
   let PoliciesCommand::List(args) = args.command;
-  let policies = args.remote.send(Method::GET, "escalation-policies", None).await?;
+  let policies = args.remote.every("escalation-policies").await?;
   let rows: Vec<Vec<String>> = policies
     .as_array()
     .into_iter()
@@ -269,7 +269,7 @@ pub async fn policies(args: PoliciesArgs, out: Output) -> anyhow::Result<Value> 
 pub async fn oncall(args: OnCallArgs, out: Output) -> anyhow::Result<Value> {
   match args.command {
     OnCallCommand::List(args) => {
-      let schedules = args.remote.send(Method::GET, "schedules", None).await?;
+      let schedules = args.remote.every("schedules").await?;
       let rows: Vec<Vec<String>> = schedules
         .as_array()
         .into_iter()
@@ -299,7 +299,7 @@ pub async fn oncall(args: OnCallArgs, out: Output) -> anyhow::Result<Value> {
       Ok(schedules)
     },
     OnCallCommand::Override(args) => {
-      let schedules = args.remote.send(Method::GET, "schedules", None).await?;
+      let schedules = args.remote.every("schedules").await?;
       let schedule = find(&schedules, &args.schedule, "schedule")?;
       let schedule = schedule.as_str().unwrap_or_default().to_owned();
       let detail = args
@@ -345,7 +345,7 @@ pub async fn channels(args: ChannelsArgs, out: Output) -> anyhow::Result<Value> 
 }
 
 async fn list_channels(args: InOrg, out: Output) -> anyhow::Result<Value> {
-  let channels = args.remote.send(Method::GET, "channels", None).await?;
+  let channels = args.remote.every("channels").await?;
   let rows: Vec<Vec<String>> = channels
     .as_array()
     .into_iter()
@@ -378,7 +378,7 @@ async fn list_channels(args: InOrg, out: Output) -> anyhow::Result<Value> {
 }
 
 async fn test_channel(args: Named, out: Output) -> anyhow::Result<Value> {
-  let channels = args.remote.send(Method::GET, "channels", None).await?;
+  let channels = args.remote.every("channels").await?;
   let id = find(&channels, &args.channel, "channel")?;
   let id = id.as_str().unwrap_or_default();
   args
@@ -401,7 +401,7 @@ pub async fn deliveries(args: DeliveriesArgs, out: Output) -> anyhow::Result<Val
     query.push("status=retrying".to_owned());
   }
   if let Some(channel) = &args.channel {
-    let channels = args.remote.send(Method::GET, "channels", None).await?;
+    let channels = args.remote.every("channels").await?;
     let id = find(&channels, channel, "channel")?;
     query.push(format!("channel={}", id.as_str().unwrap_or_default()));
   }
@@ -481,17 +481,14 @@ fn tags(value: &Value) -> Vec<&str> {
 /// The organization's channels and escalation policies.
 async fn targets(remote: &Remote) -> anyhow::Result<(Value, Value)> {
   Ok((
-    remote.send(Method::GET, "channels", None).await?,
-    remote.send(Method::GET, "escalation-policies", None).await?,
+    remote.every("channels").await?,
+    remote.every("escalation-policies").await?,
   ))
 }
 
 async fn list_routes(args: InProject, out: Output) -> anyhow::Result<Value> {
   let project = args.project.resolve(&args.remote).await?;
-  let routes = args
-    .remote
-    .send(Method::GET, &projects::path(&project, "alert-routes"), None)
-    .await?;
+  let routes = args.remote.every(&projects::path(&project, "alert-routes")).await?;
   let rows: Vec<Vec<String>> = routes
     .as_array()
     .into_iter()
@@ -576,10 +573,7 @@ async fn add_route(args: AddRoute, out: Output) -> anyhow::Result<Value> {
 
 async fn list_windows(args: InProject, out: Output) -> anyhow::Result<Value> {
   let project = args.project.resolve(&args.remote).await?;
-  let windows = args
-    .remote
-    .send(Method::GET, &projects::path(&project, "maintenance"), None)
-    .await?;
+  let windows = args.remote.every(&projects::path(&project, "maintenance")).await?;
   let rows: Vec<Vec<String>> = windows
     .as_array()
     .into_iter()

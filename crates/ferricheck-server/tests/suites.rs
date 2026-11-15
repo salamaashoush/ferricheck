@@ -767,8 +767,7 @@ async fn units_run_and_fold_into_a_verdict(pool: PgPool) {
       &place.cookie,
     )
     .await;
-  let outcomes: Vec<(&str, &str, usize)> = tests
-    .body
+  let outcomes: Vec<(&str, &str, usize)> = tests.body["items"]
     .as_array()
     .unwrap()
     .iter()
@@ -823,7 +822,7 @@ async fn units_run_and_fold_into_a_verdict(pool: PgPool) {
   assert!(lines.lines().all(|line| line.contains("\"test-finished\"")), "{lines}");
 
   // A test's history knows it was flaky here.
-  let flaky = tests.body[0]["testId"].as_str().unwrap();
+  let flaky = tests.body["items"][0]["testId"].as_str().unwrap();
   let history = place
     .app
     .get(
@@ -1173,7 +1172,7 @@ async fn a_source_makes_its_suite_and_later_runs_join_it(pool: PgPool) {
   assert_ne!(other["suite"]["id"], suite.as_str(), "another source is another suite");
 
   let suites = read(&place, "suites").await;
-  assert_eq!(suites.as_array().unwrap().len(), 2, "{suites}");
+  assert_eq!(suites["items"].as_array().unwrap().len(), 2, "{suites}");
   let mine = read(&place, &format!("suites/{suite}")).await;
   assert_eq!(mine["name"], "acme/web", "named by its source until renamed");
   assert_eq!(mine["defaultBranch"], "main", "taken from CI");
@@ -1225,7 +1224,7 @@ async fn a_run_is_compared_with_the_last_settled_run_of_the_default_branch(pool:
   let id = branch["id"].as_str().unwrap();
   let tests = read(&place, &format!("suite-runs/{id}/tests?outcome=failed")).await;
   let on = |title: &str| {
-    tests
+    tests["items"]
       .as_array()
       .unwrap()
       .iter()
@@ -1440,7 +1439,7 @@ async fn a_muted_failure_fails_nothing(pool: PgPool) {
     &format!("suite-runs/{}/tests?outcome=failed", first["id"].as_str().unwrap()),
   )
   .await;
-  let test = failed[0]["testId"].as_str().unwrap().to_owned();
+  let test = failed["items"][0]["testId"].as_str().unwrap().to_owned();
   let mute = |body: Value| {
     let place = &place;
     let test = test.clone();
@@ -1477,7 +1476,7 @@ async fn a_muted_failure_fails_nothing(pool: PgPool) {
   assert_eq!(settled["counts"]["muted"], 1);
   assert_eq!(settled["counts"]["failed"], 0);
   let tests = read(&place, &format!("suite-runs/{}/tests", second["id"].as_str().unwrap())).await;
-  let sandbox = tests
+  let sandbox = tests["items"]
     .as_array()
     .unwrap()
     .iter()

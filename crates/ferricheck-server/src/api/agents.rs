@@ -25,6 +25,7 @@ use uuid::Uuid;
 use crate::access::OrgAction;
 use crate::agent_policy::{self, AgentPolicy};
 use crate::api::audit::{self, Scope as AuditScope};
+use crate::api::types::Page;
 use crate::auth::{Actor, Auth, Client, OrgAccess, SessionMethod};
 use crate::crypto::{hash_token, new_token};
 use crate::error::{ApiError, ApiResult};
@@ -909,8 +910,8 @@ async fn grant_orgs(state: &AppState, grants: &[Uuid], org: Option<Uuid>) -> Api
 /// admin's view, which shows each in this organization alone. A person's
 /// own agents, in every organization, are at `/me/agents`.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/agents", tag = "agents", params(("org" = String, Path)),
-  responses((status = 200, body = Vec<ConnectedAgent>)))]
-async fn list(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Vec<ConnectedAgent>>> {
+  responses((status = 200, body = Page<ConnectedAgent>)))]
+async fn list(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Page<ConnectedAgent>>> {
   access.require(OrgAction::AgentsManage)?;
   let grants = sqlx::query_as!(
     GrantRow,
@@ -939,7 +940,7 @@ async fn list(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Jso
       agent
     })
     .collect();
-  Ok(Json(agents))
+  Ok(Json(Page::all(agents)))
 }
 
 /// Disconnect an agent from the organization.
@@ -977,8 +978,8 @@ async fn revoke(
 ///
 /// The person's own agents, each with every organization it acts in.
 #[utoipa::path(get, path = "/api/v1/me/agents", tag = "agents",
-  responses((status = 200, body = Vec<ConnectedAgent>)))]
-async fn list_mine(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Vec<ConnectedAgent>>> {
+  responses((status = 200, body = Page<ConnectedAgent>)))]
+async fn list_mine(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Page<ConnectedAgent>>> {
   let user = auth.user()?;
   let grants = sqlx::query_as!(
     GrantRow,
@@ -995,7 +996,7 @@ async fn list_mine(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<
   .await?;
   let ids: Vec<Uuid> = grants.iter().map(|grant| grant.id).collect();
   let orgs = grant_orgs(&state, &ids, None).await?;
-  Ok(Json(shown(&state, grants, &orgs, Some(user))))
+  Ok(Json(Page::all(shown(&state, grants, &orgs, Some(user)))))
 }
 
 /// Disconnect one of your agents.

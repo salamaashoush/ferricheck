@@ -23,6 +23,7 @@ fn config(storage: &Path, public: &str) -> ServerConfig {
     database_statement_timeout_seconds: 30,
     database_background_statement_timeout_seconds: 300,
     database_idle_transaction_timeout_seconds: 60,
+    session_url: None,
     bind: "127.0.0.1:0".parse().unwrap(),
     public_url: public.parse().unwrap(),
 
@@ -359,9 +360,9 @@ async fn login_through_the_browser_then_refresh_and_logout(_: PgPoolOptions, con
 
   // The grant is the person's connected agent, the CLI on this machine.
   let agents = stack.get("/api/v1/me/agents").await;
-  assert_eq!(agents[0]["clientName"], "ferricheck CLI", "{agents}");
-  assert_eq!(agents[0]["deviceName"], "build-box");
-  assert_eq!(agents[0]["resource"], "api");
+  assert_eq!(agents["items"][0]["clientName"], "ferricheck CLI", "{agents}");
+  assert_eq!(agents["items"][0]["deviceName"], "build-box");
+  assert_eq!(agents["items"][0]["resource"], "api");
 
   // Its token is for the API: the MCP endpoint refuses it.
   let token = renewed["accessToken"].as_str().unwrap();
@@ -380,7 +381,7 @@ async fn login_through_the_browser_then_refresh_and_logout(_: PgPoolOptions, con
   let (code, out, stderr) = stack.run(&["logout"], &[]).await;
   assert_eq!(code, 0, "{out}\n{stderr}");
   assert_eq!(out["data"]["ended"][0]["revoked"], true, "{out}");
-  assert_eq!(stack.get("/api/v1/me/agents").await, json!([]));
+  assert_eq!(stack.get("/api/v1/me/agents").await["items"], json!([]));
   assert_eq!(stack.stored()["servers"], json!({}));
   let gone = stack
     .http
@@ -578,7 +579,7 @@ async fn an_agent_signed_in_runs_local_specs_and_reads_what_failed(_: PgPoolOpti
     .json()
     .await
     .unwrap();
-  let failing = failing.as_array().unwrap_or_else(|| panic!("{failing}"));
+  let failing = failing["items"].as_array().unwrap_or_else(|| panic!("{failing}"));
   assert_eq!(failing.len(), 1, "{failing:?}");
   assert_eq!(
     failing[0]["titlePath"].as_array().unwrap().last().unwrap(),

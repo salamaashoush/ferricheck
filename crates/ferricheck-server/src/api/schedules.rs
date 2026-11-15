@@ -20,6 +20,7 @@ use crate::access::OrgAction;
 use crate::api::alert_routes::may_list;
 use crate::api::audit;
 use crate::api::channels::UsingPolicy;
+use crate::api::types::Page;
 use crate::api::types::required;
 use crate::auth::{Auth, OrgAccess};
 use crate::error::{ApiError, ApiResult};
@@ -221,12 +222,12 @@ pub struct ScheduleFilter {
 ///
 /// The organization's schedules, each with who is on call now and next.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/schedules", tag = "alerting",
-  params(("org" = String, Path), ScheduleFilter), responses((status = 200, body = Vec<Schedule>)))]
+  params(("org" = String, Path), ScheduleFilter), responses((status = 200, body = Page<Schedule>)))]
 async fn list_schedules(
   State(state): State<AppState>,
   access: OrgAccess,
   Query(filter): Query<ScheduleFilter>,
-) -> ApiResult<Json<Vec<Schedule>>> {
+) -> ApiResult<Json<Page<Schedule>>> {
   may_list(&access)?;
   let mut conn = state.db.acquire().await?;
   let rows = sqlx::query!(
@@ -241,7 +242,7 @@ async fn list_schedules(
   for row in rows {
     schedules.push(summary(&mut conn, &access, row.id, row.name, row.time_zone, row.deleted_at).await?);
   }
-  Ok(Json(schedules))
+  Ok(Json(Page::all(schedules)))
 }
 
 async fn detail(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<ScheduleDetail> {
@@ -888,13 +889,14 @@ pub struct OnCallNow {
 ///
 /// Who is on call now in each of the organization's schedules.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/on-call", tag = "alerting", params(("org" = String, Path)),
-  responses((status = 200, body = Vec<OnCallNow>)))]
-async fn on_call_now(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Vec<OnCallNow>>> {
+  responses((status = 200, body = Page<OnCallNow>)))]
+async fn on_call_now(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Page<OnCallNow>>> {
   may_list(&access)?;
   let schedules = list_schedules(State(state), access, Query(ScheduleFilter::default()))
     .await?
-    .0;
-  Ok(Json(
+    .0
+    .items;
+  Ok(Json(Page::all(
     schedules
       .into_iter()
       .map(|schedule| OnCallNow {
@@ -903,7 +905,7 @@ async fn on_call_now(State(state): State<AppState>, access: OrgAccess) -> ApiRes
         on_call: schedule.on_call,
       })
       .collect(),
-  ))
+  )))
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -955,11 +957,13 @@ async fn shifts_of(state: &AppState, user: Uuid, from: DateTime<Utc>, to: DateTi
 /// List your shifts.
 ///
 /// The caller's own shifts over the next 30 days, in every organization.
-#[utoipa::path(get, path = "/api/v1/me/shifts", tag = "auth", responses((status = 200, body = Vec<MyShift>)))]
-async fn my_shifts(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Vec<MyShift>>> {
+#[utoipa::path(get, path = "/api/v1/me/shifts", tag = "auth", responses((status = 200, body = Page<MyShift>)))]
+async fn my_shifts(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Page<MyShift>>> {
   let user = auth.user()?;
   let now = Utc::now();
-  Ok(Json(shifts_of(&state, user, now, now + Duration::days(30)).await?))
+  Ok(Json(Page::all(
+    shifts_of(&state, user, now, now + Duration::days(30)).await?,
+  )))
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]

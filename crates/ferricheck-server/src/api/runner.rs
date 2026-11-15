@@ -1248,7 +1248,7 @@ async fn task_for(state: &AppState, kind: JobKind, row: &Claimed) -> anyhow::Res
         .browser_session_id
         .ok_or_else(|| anyhow::anyhow!("session job without a session"))?;
       let task = crate::api::sessions::task(state, session).await?;
-      (Task::Session(task), Values::default())
+      (Task::Session(Box::new(task)), Values::default())
     },
     JobKind::Listing => {
       let payload = row

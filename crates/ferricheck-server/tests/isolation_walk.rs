@@ -115,7 +115,7 @@ async fn victim(app: &TestApp) -> Victim {
   let mut ids = BTreeMap::new();
   ids.insert("locations", location.clone());
   let runners = app.get(&format!("{org}/locations/{location}/runners"), &cookie).await;
-  ids.insert("runners", runners.body[0]["id"].as_str().unwrap().to_owned());
+  ids.insert("runners", runners.body["items"][0]["id"].as_str().unwrap().to_owned());
   let check = made(
     app,
     &cookie,

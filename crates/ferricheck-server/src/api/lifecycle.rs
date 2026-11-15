@@ -24,6 +24,7 @@ use uuid::Uuid;
 use crate::access::ProjectAction;
 use crate::api::checks::{FirstRun, sync_schedules};
 use crate::api::projects::{self, Project, project_slug};
+use crate::api::types::Page;
 use crate::api::{audit, sessions};
 use crate::auth::{OrgAccess, ProjectAccess};
 use crate::error::{ApiError, ApiResult};
@@ -453,8 +454,8 @@ pub(crate) async fn delete(state: &AppState, access: &ProjectAccess) -> ApiResul
 ///
 /// The deleted projects the caller may restore: those it was an admin of.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/deleted-projects", tag = "projects", params(("org" = String, Path)),
-  responses((status = 200, body = Vec<DeletedProject>)))]
-async fn list_deleted(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Vec<DeletedProject>>> {
+  responses((status = 200, body = Page<DeletedProject>)))]
+async fn list_deleted(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Page<DeletedProject>>> {
   let reach = access.deleted_reach(&state).await?;
   let restorable = deleted_rows(&state, access.org_id, None)
     .await?
@@ -466,7 +467,7 @@ async fn list_deleted(State(state): State<AppState>, access: OrgAccess) -> ApiRe
     })
     .map(DeletedRow::view)
     .collect();
-  Ok(Json(restorable))
+  Ok(Json(Page::all(restorable)))
 }
 
 #[derive(Debug, Default, Deserialize, utoipa::ToSchema)]

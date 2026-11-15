@@ -3,7 +3,7 @@ import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Check } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { checksQuery, keys, meQuery, orgQuery, projectLocationsQuery, runQuery, setupQuery } from "#/api/queries";
+import { checkChoicesQuery, keys, meQuery, orgQuery, projectLocationsQuery, runQuery, setupQuery } from "#/api/queries";
 import { CodeBlock } from "#/components/app/code-block";
 import { DocsLink } from "#/components/app/docs-link";
 import { setups, useConnectAgent } from "#/components/app/connect-agent";
@@ -126,9 +126,10 @@ function MonitorSomething({ org, project }: { org: string; project: string }) {
  * Web Vitals companion, so the fast one is followed first.
  */
 function WatchItRun({ org, project }: { org: string; project: string }) {
-  const { data: checks } = useSuspenseQuery(checksQuery(org, project));
+  // A project being set up holds a few checks; the first page has them.
+  const { data: checks } = useSuspenseQuery(checkChoicesQuery(org, project, [], ""));
   const { data: locations } = useSuspenseQuery(projectLocationsQuery(org, project));
-  const oldest = [...checks].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const oldest = [...checks.items].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const followed = oldest.find((check) => check.states[0]?.status !== "passed") ?? oldest[0];
   const state = followed?.states[0];
   const run = useQuery({ ...runQuery(org, project, state?.lastRunId ?? ""), enabled: Boolean(state) });

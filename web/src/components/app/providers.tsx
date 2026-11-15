@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { api, unwrap } from "#/api/client";
+import { api, unwrapItems } from "#/api/client";
 import { Button } from "#/components/ui/button";
 import { FieldSeparator } from "#/components/ui/field";
 import { cn } from "cn";
@@ -46,7 +46,7 @@ const MARK = { github: GitHubMark, google: GoogleMark } as const;
 export function ProviderButtons({ redirect }: { redirect?: string }) {
   const providers = useQuery({
     queryKey: ["auth-providers"],
-    queryFn: () => unwrap(api.GET("/api/v1/auth/providers")),
+    queryFn: () => unwrapItems(api.GET("/api/v1/auth/providers")),
     staleTime: Infinity,
   });
   if (!providers.data?.length) return null;

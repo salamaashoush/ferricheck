@@ -175,12 +175,12 @@ pub fn device(name: &str) -> Option<&'static DeviceDescriptor> {
   get,
   path = "/api/v1/editor/devices",
   tag = "editor",
-  responses((status = 200, body = Vec<DeviceDescriptor>)),
+  responses((status = 200, body = crate::api::types::Page<DeviceDescriptor>)),
 )]
 async fn devices() -> impl IntoResponse {
   (
     [(header::CACHE_CONTROL, "public, max-age=3600")],
-    Json(DEVICES.as_slice()),
+    Json(crate::api::types::Page::all(DEVICES.iter().collect())),
   )
 }
 

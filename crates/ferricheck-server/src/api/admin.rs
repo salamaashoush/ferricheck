@@ -11,6 +11,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use crate::api::types::Page;
 use crate::auth::{Actor, Auth};
 use crate::error::{ApiError, ApiResult};
 use crate::extract::{Json, Path};
@@ -53,8 +54,12 @@ pub struct OrgRow {
 
 /// List every organization.
 #[utoipa::path(get, path = "/api/v1/admin/organizations", tag = "organizations",
-  responses((status = 200, body = Vec<OrgRow>)))]
-async fn organizations(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Vec<OrgRow>>> {
+  params(crate::api::types::Cursor), responses((status = 200, body = Page<OrgRow>)))]
+async fn organizations(
+  State(state): State<AppState>,
+  auth: Auth,
+  crate::extract::Query(cursor): crate::extract::Query<crate::api::types::Cursor>,
+) -> ApiResult<Json<Page<OrgRow>>> {
   staff(&auth)?;
   let rows = sqlx::query_as!(
     OrgRow,
@@ -68,7 +73,7 @@ async fn organizations(State(state): State<AppState>, auth: Auth) -> ApiResult<J
   )
   .fetch_all(&state.db)
   .await?;
-  Ok(Json(rows))
+  Ok(Json(Page::after(rows, &cursor, |item| item.id)))
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]

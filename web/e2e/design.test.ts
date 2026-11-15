@@ -191,7 +191,9 @@ test("the breadcrumb starts at the sidebar toggle and ends on the page the headi
 test("list filters live in the URL and survive a reload", async ({ page }) => {
   const org = await signUp(page, "Filters");
   const headers = { origin: new URL(page.url()).origin };
-  const [location] = (await (await page.request.get(`/api/v1/orgs/${org}/locations`)).json()) as { id: string }[];
+  const [location] = (
+    (await (await page.request.get(`/api/v1/orgs/${org}/locations`)).json()) as { items: { id: string }[] }
+  ).items;
   for (const [name, kind, config] of [
     ["Filtered site", "http", { url: "https://example.com/" }],
     ["Filtered port", "tcp", { host: "example.com", port: 443 }],

@@ -21,7 +21,9 @@ test("a check's tabs are routes: links, deep links, history and per-tab filters"
   const org = await signUp(page, "Tabs");
   // Paused, so no run lands mid-test and live updates refetch nothing on their own.
   const headers = { origin: new URL(page.url()).origin };
-  const [location] = (await (await page.request.get(`/api/v1/orgs/${org}/locations`)).json()) as { id: string }[];
+  const [location] = (
+    (await (await page.request.get(`/api/v1/orgs/${org}/locations`)).json()) as { items: { id: string }[] }
+  ).items;
   const created = await page.request.post(`/api/v1/orgs/${org}/projects/web/checks`, {
     headers,
     data: {

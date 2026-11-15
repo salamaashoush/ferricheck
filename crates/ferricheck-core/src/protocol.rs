@@ -450,7 +450,7 @@ pub enum Task {
   },
   /// Keep a browser for someone elsewhere to drive, relayed through the
   /// control plane (see [`crate::session`]).
-  Session(crate::session::SessionTask),
+  Session(Box<crate::session::SessionTask>),
   /// Run a unit of a suite run (see [`crate::suite`]).
   Suite(Box<crate::suite::SuiteTask>),
   /// List a suite's tests from its shipped files, for a client that cannot

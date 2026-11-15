@@ -2077,6 +2077,7 @@ async fn mint(
     endpoint: session.kind,
     url: connect_url(
       &state.config.public_url,
+      state.config.session_url.as_ref(),
       (&access.slug, &access.project_slug),
       session.id,
       session.kind,
@@ -2086,18 +2087,37 @@ async fn mint(
   })
 }
 
-/// Where a client reaches a session's endpoint through the web app: the
-/// CDP socket under `/sockets`, whose relay carries a WebSocket, and MCP
-/// under `/api`, both by the organization's and the project's slugs.
+/// Where a client reaches a session's endpoint: the session gateway's own
+/// endpoints when one carries session traffic; otherwise through the web
+/// app, the CDP socket under `/sockets`, whose relay carries a WebSocket,
+/// and MCP under `/api`, both by the organization's and the project's
+/// slugs.
 fn connect_url(
   public: &url::Url,
+  gateway: Option<&url::Url>,
   (org, project): (&str, &str),
   id: Uuid,
   kind: SessionKind,
   token: &str,
 ) -> anyhow::Result<String> {
-  let mut url = match kind {
-    SessionKind::Cdp => {
+  let endpoint = match kind {
+    SessionKind::Cdp => "cdp",
+    SessionKind::Mcp | SessionKind::Ferridriver => "mcp",
+  };
+  let mut url = match (gateway, kind) {
+    (Some(gateway), _) => {
+      let mut url = gateway.join(&format!(
+        "api/v1/orgs/{org}/projects/{project}/sessions/{id}/{endpoint}"
+      ))?;
+      if kind == SessionKind::Cdp {
+        let scheme = if url.scheme() == "https" { "wss" } else { "ws" };
+        url
+          .set_scheme(scheme)
+          .map_err(|()| anyhow::anyhow!("the session URL cannot carry a WebSocket"))?;
+      }
+      url
+    },
+    (None, SessionKind::Cdp) => {
       let mut url = public.join(&format!("sockets/sessions/{org}/{project}/{id}/cdp"))?;
       let scheme = if url.scheme() == "https" { "wss" } else { "ws" };
       url
@@ -2105,9 +2125,9 @@ fn connect_url(
         .map_err(|()| anyhow::anyhow!("the public URL cannot carry a WebSocket"))?;
       url
     },
-    SessionKind::Mcp | SessionKind::Ferridriver => {
-      public.join(&format!("api/v1/orgs/{org}/projects/{project}/sessions/{id}/mcp"))?
-    },
+    (None, SessionKind::Mcp | SessionKind::Ferridriver) => public.join(&format!(
+      "api/v1/orgs/{org}/projects/{project}/sessions/{id}/{endpoint}"
+    ))?,
   };
   url.query_pairs_mut().append_pair("token", token);
   Ok(url.into())
@@ -2545,21 +2565,37 @@ mod tests {
     let id = Uuid::nil();
     let public: url::Url = "https://app.example.com/".parse().unwrap();
     let place = ("acme", "storefront");
-    let cdp = connect_url(&public, place, id, SessionKind::Cdp, "fcb_abc").unwrap();
+    let cdp = connect_url(&public, None, place, id, SessionKind::Cdp, "fcb_abc").unwrap();
     assert_eq!(
       cdp,
       format!("wss://app.example.com/sockets/sessions/acme/storefront/{id}/cdp?token=fcb_abc")
     );
-    let mcp = connect_url(&public, place, id, SessionKind::Mcp, "fcb_abc").unwrap();
+    let mcp = connect_url(&public, None, place, id, SessionKind::Mcp, "fcb_abc").unwrap();
     assert_eq!(
       mcp,
       format!("https://app.example.com/api/v1/orgs/acme/projects/storefront/sessions/{id}/mcp?token=fcb_abc")
     );
     let local: url::Url = "http://localhost:3000".parse().unwrap();
     assert!(
-      connect_url(&local, place, id, SessionKind::Cdp, "t")
+      connect_url(&local, None, place, id, SessionKind::Cdp, "t")
         .unwrap()
         .starts_with("ws://localhost:3000/")
+    );
+  }
+
+  #[test]
+  fn connect_urls_name_the_session_gateway_when_there_is_one() {
+    let id = Uuid::nil();
+    let public: url::Url = "https://app.example.com/".parse().unwrap();
+    let gateway: url::Url = "https://sessions.example.com/".parse().unwrap();
+    let place = ("acme", "storefront");
+    assert_eq!(
+      connect_url(&public, Some(&gateway), place, id, SessionKind::Cdp, "fcb_abc").unwrap(),
+      format!("wss://sessions.example.com/api/v1/orgs/acme/projects/storefront/sessions/{id}/cdp?token=fcb_abc")
+    );
+    assert_eq!(
+      connect_url(&public, Some(&gateway), place, id, SessionKind::Mcp, "fcb_abc").unwrap(),
+      format!("https://sessions.example.com/api/v1/orgs/acme/projects/storefront/sessions/{id}/mcp?token=fcb_abc")
     );
   }
 }

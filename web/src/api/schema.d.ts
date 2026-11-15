@@ -7751,6 +7751,11 @@ export interface components {
             items: components["schemas"]["Check"][];
             /** @description Pass as `cursor` for the page after this one; none on the last. */
             nextCursor?: string | null;
+            /**
+             * Format: int64
+             * @description How many checks the filters keep, on every page.
+             */
+            matched: number;
             counts: components["schemas"]["CheckCounts"];
         };
         /** @description The fields to change; everything absent keeps its value. */
@@ -9303,6 +9308,8 @@ export interface components {
             id: string;
             /** Format: uuid */
             checkId?: string | null;
+            /** @description The check's name, while the check exists. */
+            checkName?: string | null;
             projectSlug: string;
             title: string;
             status: string;
@@ -10726,6 +10733,71 @@ export interface components {
             webhookSubscriptions?: boolean | null;
             feeds?: boolean | null;
         };
+        Page_Announcement: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                /** Format: uuid */
+                windowId?: string | null;
+                windowName?: string | null;
+                /** @description The project whose window it is; `null` for the organization's. */
+                projectSlug?: string | null;
+                /** @description What readers see as the report's title. */
+                title: string;
+                /** @description The first update, posted when it is announced. */
+                message: string;
+                /** @description The components it takes down while it runs. */
+                componentIds: string[];
+                /** @description Whether subscribers hear of each step. */
+                notify: boolean;
+                /**
+                 * Format: date-time
+                 * @description The occurrence it tells now, or the next.
+                 */
+                startsAt?: string | null;
+                /** Format: date-time */
+                endsAt?: string | null;
+                /**
+                 * Format: uuid
+                 * @description The report telling that occurrence, until it completes.
+                 */
+                reportId?: string | null;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_ApiKey: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+                /** @description The first characters, to tell keys apart. */
+                prefix: string;
+                /**
+                 * @description The key's organization role: the one it was made with, or what its
+                 *     scopes amount to.
+                 */
+                role: components["schemas"]["Role"];
+                /**
+                 * @description Every scope the key holds, those its role or other scopes imply
+                 *     included. A key made with a role holds those of the most it does in
+                 *     any project.
+                 */
+                scopes: components["schemas"]["Scope"][];
+                /** @description The key was made with explicit scopes rather than a role. */
+                scoped: boolean;
+                /** @description The projects the key is a member of, beyond what its role reaches. */
+                projects: components["schemas"]["ProjectGrant"][];
+                /** Format: date-time */
+                createdAt: string;
+                /** Format: date-time */
+                lastUsedAt?: string | null;
+                /** Format: date-time */
+                expiresAt?: string | null;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
         Page_AuditEntry: {
             items: {
                 /** Format: uuid */
@@ -10766,6 +10838,31 @@ export interface components {
             /** Format: uuid */
             nextCursor?: string | null;
         };
+        Page_Baseline: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                /** Format: uuid */
+                testId: string;
+                titlePath: string[];
+                file: string;
+                name: string;
+                browser: string;
+                platform: string;
+                branch: string;
+                /** Format: int32 */
+                width?: number | null;
+                /** Format: int32 */
+                height?: number | null;
+                approvedBy?: string | null;
+                /** @description `session`, `api_key`, `oidc`, `mcp` or `system`. */
+                approvedVia: string;
+                /** Format: date-time */
+                approvedAt: string;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
         Page_BrowserFile: {
             items: {
                 /** Format: uuid */
@@ -10788,6 +10885,128 @@ export interface components {
                 createdAt: string;
                 /** Format: date-time */
                 updatedAt: string;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_Channel: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                kind: string;
+                name: string;
+                /** @description The non-secret description, e.g. the webhook's host. */
+                summary: string;
+                enabled: boolean;
+                /** @description Events a webhook receives beyond its routes' incidents. */
+                events: string[];
+                /** @description Why ferricheck switched the channel off itself. */
+                disabledReason?: string | null;
+                health: components["schemas"]["Health"];
+                lastDelivery?: components["schemas"]["LastDelivery"] | null;
+                usedBy: components["schemas"]["UsedBy"];
+                /** Format: date-time */
+                createdAt: string;
+                /**
+                 * Format: date-time
+                 * @description When it was deleted; it can be restored until it is purged 30 days on.
+                 */
+                deletedAt?: string | null;
+                can: components["schemas"]["OrgAction"][];
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_CheckTest: {
+            items: {
+                /** Format: uuid */
+                testId: string;
+                titlePath: string[];
+                file: string;
+                /** Format: int32 */
+                line?: number | null;
+                /** @description How it went in the latest run that ran it. */
+                latest: string;
+                /**
+                 * @description Over the check's latest runs that ran it, by retry chain, at every
+                 *     location.
+                 */
+                stats: components["schemas"]["TestStats"];
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_CheckVersion: {
+            items: {
+                /** Format: int32 */
+                version: number;
+                /** @description The check input that recreates this version. */
+                definition: unknown;
+                actorName?: string | null;
+                actorKey?: string | null;
+                /** Format: date-time */
+                createdAt: string;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_ConnectedAgent: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                clientId: string;
+                clientName: string;
+                /** @description As for [`ConsentClient::host`]. */
+                clientHost?: string | null;
+                /** @description `null` for a device authorization. */
+                redirectHost?: string | null;
+                /**
+                 * @description The name the client gave the machine it runs on, such as the CLI's
+                 *     host name; its own claim.
+                 */
+                deviceName?: string | null;
+                resource: components["schemas"]["GrantResource"];
+                endpoint?: components["schemas"]["EndpointScope"] | null;
+                /**
+                 * @description What the person asked for, each organization holding no more than its
+                 *     own `scopes`; in an organization's list, what it holds there.
+                 */
+                scopes: components["schemas"]["Scope"][];
+                /**
+                 * @description The organizations it acts in: every one for its person, the one an
+                 *     admin manages for them.
+                 */
+                organizations: components["schemas"]["AgentOrganization"][];
+                /** @description Who authorized it. */
+                user: components["schemas"]["AgentUser"];
+                mine: boolean;
+                /** Format: date-time */
+                createdAt: string;
+                /** Format: date-time */
+                lastUsedAt?: string | null;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_DeletedProject: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                slug: string;
+                name: string;
+                /** Format: date-time */
+                deletedAt: string;
+                /** @description Who deleted it, by name. */
+                deletedBy?: string | null;
+                /**
+                 * Format: date-time
+                 * @description When it is purged, if not restored before.
+                 */
+                purgeAt: string;
+                /** @description It was archived when deleted, and comes back archived. */
+                archived: boolean;
+                /** @description Another project took its slug since: restoring it needs another. */
+                slugTaken: boolean;
             }[];
             /** Format: uuid */
             nextCursor?: string | null;
@@ -10839,6 +11058,39 @@ export interface components {
                 createdAt: string;
                 /** Format: date-time */
                 sentAt?: string | null;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_DeviceDescriptor: {
+            items: {
+                name: string;
+                viewport: components["schemas"]["Size"];
+                /**
+                 * Format: double
+                 * @description Device pixels per CSS pixel.
+                 */
+                deviceScaleFactor: number;
+                isMobile: boolean;
+                hasTouch: boolean;
+                /** @description The engine the real device uses: `chromium`, `firefox` or `webkit`. */
+                defaultBrowserType: string;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_DomainClaim: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                domain: string;
+                /** Format: date-time */
+                verifiedAt?: string | null;
+                /** @description The TXT record to publish: its name and value. */
+                recordName: string;
+                recordValue: string;
+                /** Format: date-time */
+                createdAt: string;
             }[];
             /** Format: uuid */
             nextCursor?: string | null;
@@ -10901,6 +11153,42 @@ export interface components {
             /** Format: uuid */
             nextCursor?: string | null;
         };
+        Page_EscalationPolicy: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+                /** @description In order; acknowledging the incident stops the steps not yet reached. */
+                steps: components["schemas"]["EscalationStep"][];
+                /**
+                 * Format: int32
+                 * @description How many times the steps start again from the first while nobody
+                 *     acknowledges.
+                 */
+                repeat: number;
+                /**
+                 * Format: int32
+                 * @description Minutes after the last step before starting again.
+                 */
+                repeatAfterMinutes: number;
+                /**
+                 * Format: int32
+                 * @description Pages again from the first step when an acknowledged incident is
+                 *     still open this long after it was acknowledged.
+                 */
+                ackTimeoutMinutes?: number | null;
+                /**
+                 * Format: int64
+                 * @description How many routes send to it.
+                 */
+                routes: number;
+                /** Format: date-time */
+                createdAt: string;
+                can: components["schemas"]["OrgAction"][];
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
         Page_FollowUp: {
             items: {
                 /** Format: uuid */
@@ -10923,6 +11211,20 @@ export interface components {
                 createdAt: string;
                 /** Format: date-time */
                 closedAt?: string | null;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_GroupRole: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                groupName: string;
+                /**
+                 * @description The organization role the group's members get. A group's role in a
+                 *     project is a project membership.
+                 */
+                role: string;
             }[];
             /** Format: uuid */
             nextCursor?: string | null;
@@ -10989,6 +11291,439 @@ export interface components {
             /** Format: uuid */
             nextCursor?: string | null;
         };
+        Page_Invitation: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                email: string;
+                role: components["schemas"]["Role"];
+                /** @description The memberships the invitee holds once they accept. */
+                projects: components["schemas"]["ProjectGrant"][];
+                /** Format: date-time */
+                expiresAt: string;
+                /** Format: date-time */
+                createdAt: string;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_Location: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                /**
+                 * @description The location's identifier in the CLI, `deploy` files and the API. It
+                 *     never changes.
+                 */
+                slug: string;
+                name: string;
+                region: string;
+                private: boolean;
+                status: components["schemas"]["LocationStatus"];
+                /**
+                 * @description The status needs someone: offline while checks run here or its
+                 *     offline alert is on, or never connected once that alert went out.
+                 */
+                attention: boolean;
+                /**
+                 * Format: int64
+                 * @description Runners seen in the last two minutes.
+                 */
+                runnersOnline: number;
+                /**
+                 * Format: int64
+                 * @description Runners not removed, online or not: one per process for runners that
+                 *     joined with a key.
+                 */
+                runnersTotal: number;
+                /**
+                 * Format: int64
+                 * @description Location keys runners can join with, not revoked.
+                 */
+                keys: number;
+                /**
+                 * Format: int64
+                 * @description Jobs waiting for a runner right now.
+                 */
+                queued: number;
+                /**
+                 * Format: int64
+                 * @description Jobs the online runners run at once, and how many they are running.
+                 */
+                slots: number;
+                /** Format: int64 */
+                inFlight: number;
+                /**
+                 * Format: date-time
+                 * @description When a runner here last called in.
+                 */
+                lastSeenAt?: string | null;
+                /** @description The ferricheck versions the online runners run, oldest first. */
+                versions: string[];
+                /**
+                 * Format: int64
+                 * @description Online runners older than the control plane.
+                 */
+                outdatedRunners: number;
+                /**
+                 * Format: int64
+                 * @description Runners older than the control plane's minimum
+                 *     (`FERRICHECK_MIN_RUNNER_VERSION`), which are refused work.
+                 */
+                unsupportedRunners: number;
+                /**
+                 * @description The oldest runner version the control plane accepts, when its
+                 *     operator set one.
+                 */
+                minRunnerVersion?: string | null;
+                /**
+                 * @description The labels each runner here carries, one set per distinct
+                 *     combination, so a check requiring labels can tell whether any runner
+                 *     here would take it.
+                 */
+                runnerLabels: string[][];
+                /**
+                 * Format: int32
+                 * @description The most jobs the location's runners hold at once; absent for no cap.
+                 *     Concurrent claims may pass it by one claim's batch.
+                 */
+                maxRunning?: number | null;
+                /**
+                 * Format: int64
+                 * @description Jobs offered to or running on the location's runners now (at a
+                 *     shared location, this organization's).
+                 */
+                running: number;
+                /**
+                 * Format: int64
+                 * @description This organization's checks that run here.
+                 */
+                checks: number;
+                /**
+                 * Format: int64
+                 * @description Of those, the ones with no other location; deleting the location is
+                 *     refused while there are any.
+                 */
+                exclusiveChecks: number;
+                /**
+                 * @description Private locations: the CA bundle and client certificate checks here
+                 *     use when they set none of their own.
+                 */
+                tls: components["schemas"]["TlsOptions"];
+                /**
+                 * Format: int32
+                 * @description Private locations: minutes without a runner online before admins are
+                 *     told; absent when they are not.
+                 */
+                offlineAlertMinutes?: number | null;
+                /**
+                 * Format: date-time
+                 * @description Since when the location has been reported offline, or as never having
+                 *     had a runner.
+                 */
+                offlineSince?: string | null;
+                /** @description The warm floor of workers an autoscaler should keep, by time window. */
+                minimumSchedule: components["schemas"]["MinimumSchedule"];
+                /**
+                 * Format: int32
+                 * @description What the schedule asks for now.
+                 */
+                desiredMinimum: number;
+                /**
+                 * @description The least isolation this pool's workers must give a job that runs
+                 *     customer code (suites, sessions, and every job with a browser): a
+                 *     worker isolating less is never offered one. Always `sandbox` on a
+                 *     public pool, which every organization shares.
+                 */
+                isolation: components["schemas"]["Isolation"];
+                /** Format: date-time */
+                pausedAt?: string | null;
+                /** Format: date-time */
+                createdAt: string;
+                /**
+                 * Format: date-time
+                 * @description Set on a deleted location, listed only when asked for with
+                 *     `deleted=true`, so history can still name it.
+                 */
+                deletedAt?: string | null;
+                /** @description The projects whose work the location runs. */
+                grant: components["schemas"]["LocationGrant"];
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_LocationCheck: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+                /** Format: uuid */
+                projectId: string;
+                projectSlug: string;
+                enabled: boolean;
+                /** @description It runs nowhere else. */
+                exclusive: boolean;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_LocationKey: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                /** Format: uuid */
+                locationId: string;
+                name: string;
+                /**
+                 * @description The key's last four characters, to tell it apart once it is no
+                 *     longer shown.
+                 */
+                lastFour: string;
+                /** @description Every runner that joins with the key carries these. */
+                labels: string[];
+                /**
+                 * Format: int64
+                 * @description Runners that joined with it and have not been removed.
+                 */
+                runners: number;
+                /** Format: date-time */
+                createdAt: string;
+                /** @description Who made it, while that account exists. */
+                createdBy?: string | null;
+                /**
+                 * Format: date-time
+                 * @description When a runner last registered with it.
+                 */
+                lastUsedAt?: string | null;
+                /**
+                 * Format: date-time
+                 * @description After this no runner can register with it; runners that already
+                 *     did keep working.
+                 */
+                expiresAt?: string | null;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_MaintenanceWindow: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                /**
+                 * Format: uuid
+                 * @description The project whose checks it covers; `null` for the organization's,
+                 *     which cover every project's.
+                 */
+                projectId?: string | null;
+                projectSlug?: string | null;
+                name: string;
+                /**
+                 * Format: date-time
+                 * @description The first occurrence.
+                 */
+                startsAt: string;
+                /** Format: date-time */
+                endsAt: string;
+                /** @description Covers every check it reaches, ignoring `checkIds` and `tags`. */
+                everyCheck: boolean;
+                checkIds: string[];
+                /** @description Covers every check carrying any of these. */
+                tags: string[];
+                recurrence: components["schemas"]["Recurrence"];
+                /** @description IANA name; recurring windows repeat at the same local time in it. */
+                timezone: string;
+                active: boolean;
+                /**
+                 * @description The key of a window a deploy file declares: the next deploy replaces
+                 *     it, or removes it once the file no longer does.
+                 */
+                key?: string | null;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_Member: {
+            items: {
+                /** Format: uuid */
+                userId: string;
+                name: string;
+                email: string;
+                role: components["schemas"]["Role"];
+                /** @description Their own memberships, in the projects the caller reaches. */
+                projects: components["schemas"]["ProjectGrant"][];
+                /** @description Deactivated by the identity provider: still listed, no access. */
+                suspended: boolean;
+                /** @description Has a second factor enrolled. */
+                mfaEnabled: boolean;
+                /** Format: date-time */
+                joinedAt: string;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_MetricHistory: {
+            items: {
+                name: string;
+                /** @description The unit last recorded with the name. */
+                unit?: string | null;
+                /** Format: int32 */
+                samples: number;
+                /** Format: double */
+                mean: number;
+                /** Format: double */
+                min: number;
+                /** Format: double */
+                max: number;
+                /** @description Hourly up to a week, daily beyond, oldest first. */
+                series: components["schemas"]["MetricPoint"][];
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_MyShift: {
+            items: {
+                orgSlug: string;
+                /** Format: uuid */
+                scheduleId: string;
+                scheduleName: string;
+                /** Format: date-time */
+                startsAt: string;
+                /** Format: date-time */
+                endsAt: string;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_OnCallNow: {
+            items: {
+                /** Format: uuid */
+                scheduleId: string;
+                scheduleName: string;
+                onCall?: components["schemas"]["OnCall"] | null;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_OrgRow: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                slug: string;
+                name: string;
+                plan: string;
+                /** @description The plan was assigned by staff rather than bought. */
+                assigned: boolean;
+                billingStatus?: string | null;
+                /** Format: int64 */
+                members: number;
+                /** Format: int64 */
+                checks: number;
+                /** Format: int64 */
+                runs30d: number;
+                /** Format: date-time */
+                createdAt: string;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_OrgSummary: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                slug: string;
+                name: string;
+                plan: string;
+                role: string;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_Project: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                slug: string;
+                name: string;
+                description: string;
+                defaultAccess: components["schemas"]["DefaultAccess"];
+                /** @description The caller's role here. */
+                role: components["schemas"]["ProjectRole"];
+                /** @description What the caller may do here. */
+                can: components["schemas"]["ProjectAction"][];
+                status: components["schemas"]["ProjectStatus"];
+                counts: components["schemas"]["ProjectCounts"];
+                lastSuiteRun?: components["schemas"]["ProjectSuiteRun"] | null;
+                /**
+                 * Format: date-time
+                 * @description When the caller last opened it, for a person who has.
+                 */
+                visitedAt?: string | null;
+                /** @description Its page in the web app. */
+                url: string;
+                /**
+                 * @description Slugs it had before, newest first: links, deploy files and CI jobs
+                 *     naming one still reach it until an admin releases it.
+                 */
+                aliases: components["schemas"]["ProjectAlias"][];
+                /**
+                 * Format: date-time
+                 * @description Archived: its pages read only and nothing runs until it is brought back.
+                 */
+                archivedAt?: string | null;
+                /** @description Who archived it, by name, while it is archived. */
+                archivedBy?: string | null;
+                /**
+                 * Format: uuid
+                 * @description Who created it, when that person is still a user.
+                 */
+                createdBy?: string | null;
+                /** Format: date-time */
+                createdAt: string;
+                /** Format: date-time */
+                updatedAt: string;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_ProjectUsage: {
+            items: {
+                /** Format: uuid */
+                projectId: string;
+                projectSlug: string;
+                projectName: string;
+                /**
+                 * Format: int64
+                 * @description Checks now, as the plan's limits count them.
+                 */
+                checks: number;
+                /** Format: int64 */
+                browserChecks: number;
+                /** Format: int64 */
+                runs: number;
+                /**
+                 * Format: int64
+                 * @description Runs of checks that drive a browser: browser, performance and
+                 *     accessibility.
+                 */
+                browserRuns: number;
+                /**
+                 * Format: int64
+                 * @description What the runs took, added up.
+                 */
+                runSeconds: number;
+                /** Format: int64 */
+                sessions: number;
+                /** Format: int64 */
+                suiteRuns: number;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_Provider: {
+            items: ("github" | "google")[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
         Page_PublicReport: {
             items: {
                 /** Format: uuid */
@@ -11014,6 +11749,105 @@ export interface components {
                 postmortem?: string | null;
                 /** Format: date-time */
                 postmortemAt?: string | null;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_QueueDepth: {
+            items: {
+                kind: components["schemas"]["JobKind"];
+                resource: components["schemas"]["Resource"];
+                browser?: components["schemas"]["BrowserName"] | null;
+                /** @description Every browser the work launches, when it launches more than one. */
+                browsers?: components["schemas"]["BrowserName"][];
+                labels: string[];
+                isolation: components["schemas"]["Isolation"];
+                /**
+                 * Format: int32
+                 * @description Higher is taken first: 30 for monitors, 20 for work a person waits
+                 *     on, 10 for runs triggered from CI.
+                 */
+                priority: number;
+                /**
+                 * Format: int64
+                 * @description Jobs due and not yet taken.
+                 */
+                queued: number;
+                /**
+                 * Format: date-time
+                 * @description When the longest-waiting of them fell due.
+                 */
+                oldestDueAt?: string | null;
+                /**
+                 * @description Whether any runner here has said it can run this work. Work no runner
+                 *     can run is settled as unrunnable shortly after it falls due.
+                 */
+                satisfiable: boolean;
+                /**
+                 * @description Held back by the location's cap: its runners hold as many jobs as
+                 *     `maxRunning` allows, so this waits for one to finish.
+                 */
+                capped: boolean;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_Route: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                /**
+                 * Format: uuid
+                 * @description The project whose checks it covers; `null` for the organization's,
+                 *     which cover every project's.
+                 */
+                projectId?: string | null;
+                projectSlug?: string | null;
+                /**
+                 * @description `incidents`, or `infrastructure`: alerts about locations, runners and
+                 *     tunnels.
+                 */
+                subject: string;
+                /**
+                 * @description The organization's route for what no other route covers; it is never
+                 *     deleted.
+                 */
+                fallback: boolean;
+                /**
+                 * Format: uuid
+                 * @description At most one of channel and policy; neither on a fallback route that
+                 *     emails the owners and admins.
+                 */
+                channelId?: string | null;
+                /** Format: uuid */
+                policyId?: string | null;
+                /**
+                 * @description The channel's or the policy's name, or "Owners and admins", readable by
+                 *     anyone who reads the route.
+                 */
+                targetName: string;
+                /**
+                 * Format: uuid
+                 * @description One check of the project. With neither it nor `tags`, the route
+                 *     covers every check it reaches.
+                 */
+                checkId?: string | null;
+                checkName?: string | null;
+                /** @description Checks carrying any of these. */
+                tags: string[];
+                /** @description The severities it covers. */
+                severities: string[];
+                /** @description Any of `opened`, `acknowledged`, `resolved`. */
+                events: string[];
+                /** @description What it covers, as a phrase: "critical incidents tagged checkout in Web". */
+                covers: string;
+                /**
+                 * @description The key of a route a deploy file declares: the next deploy replaces
+                 *     it, or removes it once the file no longer does.
+                 */
+                key?: string | null;
+                /** Format: date-time */
+                createdAt: string;
             }[];
             /** Format: uuid */
             nextCursor?: string | null;
@@ -11048,6 +11882,264 @@ export interface components {
                 inMaintenance: boolean;
                 /** @description Passed only on a retry after a failed attempt. */
                 flaky: boolean;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_Runner: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                /** Format: uuid */
+                locationId: string;
+                name: string;
+                status: components["schemas"]["RunnerStatus"];
+                /**
+                 * @description The host it reported when it registered; absent for a runner added
+                 *     with its own token.
+                 */
+                hostname?: string | null;
+                /**
+                 * @description It joined with a location key and registered, rather than being
+                 *     added with a token of its own.
+                 */
+                registered: boolean;
+                /**
+                 * Format: uuid
+                 * @description The key it joined with, while that key exists.
+                 */
+                keyId?: string | null;
+                keyName?: string | null;
+                version?: string | null;
+                /** @description Older than the control plane. */
+                outdated: boolean;
+                /**
+                 * @description How its version stands: `current`, `outdated` (older than the
+                 *     control plane) or `unsupported` (older than the minimum the operator
+                 *     set with `FERRICHECK_MIN_RUNNER_VERSION`, so it is refused work until
+                 *     upgraded).
+                 */
+                versionStatus: components["schemas"]["VersionStatus"];
+                /** @description What `ferridriver --version` printed on the runner. */
+                ferridriverVersion?: string | null;
+                /** @description The browsers ferridriver can launch there, with their versions. */
+                browsers: components["schemas"]["BrowserBuild"][];
+                /**
+                 * Format: int32
+                 * @description Jobs it would take now.
+                 */
+                capacity: number;
+                /**
+                 * Format: int32
+                 * @description Jobs it runs at once, and how many it was running when it last called in.
+                 */
+                slots: number;
+                /** Format: int32 */
+                inFlight: number;
+                online: boolean;
+                /** Format: date-time */
+                lastSeenAt?: string | null;
+                /**
+                 * Format: date-time
+                 * @description When its current connection began, while it is online.
+                 */
+                connectedAt?: string | null;
+                /** Format: date-time */
+                createdAt: string;
+                /** Format: date-time */
+                pausedAt?: string | null;
+                /**
+                 * Format: date-time
+                 * @description When it was asked to drain, until it says goodbye.
+                 */
+                drainAt?: string | null;
+                /**
+                 * Format: date-time
+                 * @description When it was removed.
+                 */
+                revokedAt?: string | null;
+                capabilities?: components["schemas"]["Capabilities"] | null;
+                /**
+                 * Format: int32
+                 * @description The runner protocol it speaks.
+                 */
+                protocol: number;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_Schedule: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+                /** @description IANA name; fixed when the schedule is made. */
+                timeZone: string;
+                onCall?: components["schemas"]["OnCall"] | null;
+                next?: components["schemas"]["OnCall"] | null;
+                /** @description Whether nobody is on call at some moment of the next 7 days. */
+                gap: boolean;
+                /**
+                 * Format: int64
+                 * @description How many escalation policies page it.
+                 */
+                policies: number;
+                /** Format: date-time */
+                deletedAt?: string | null;
+                can: components["schemas"]["OrgAction"][];
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_ScimToken: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+                prefix: string;
+                /** Format: date-time */
+                createdAt: string;
+                /** Format: date-time */
+                lastUsedAt?: string | null;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_SecretStore: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                /** @description Lowercase, as a variable or a declaration names it. */
+                name: string;
+                config: components["schemas"]["StoreConfig"];
+                /**
+                 * Format: int32
+                 * @description How long a value it gave is reused, in seconds.
+                 */
+                cacheSeconds: number;
+                /** @description A Vault or 1Password Connect token is kept, sealed. */
+                hasToken: boolean;
+                tunnel?: components["schemas"]["StoreTunnel"] | null;
+                /**
+                 * @description The certificate authority its TLS certificate chains to, beside the
+                 *     public ones.
+                 */
+                caCertificate?: string | null;
+                /**
+                 * @description The projects whose secrets may read from it. With none, only the
+                 *     organization's own secrets do.
+                 */
+                projects: components["schemas"]["GrantedProject"][];
+                /**
+                 * Format: int64
+                 * @description Secret variables that read from it.
+                 */
+                usedBy: number;
+                /** Format: date-time */
+                lastFetchAt?: string | null;
+                /** @description The store's words when the last fetch failed, until one succeeds. */
+                lastError?: string | null;
+                /** Format: date-time */
+                lastErrorAt?: string | null;
+                trust?: components["schemas"]["StoreTrust"] | null;
+                /** Format: date-time */
+                createdAt: string;
+                can: components["schemas"]["VariableAction"][];
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_SessionInfo: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                userAgent?: string | null;
+                ip?: string | null;
+                /** Format: date-time */
+                createdAt: string;
+                /** Format: date-time */
+                lastSeenAt: string;
+                current: boolean;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_StatusComponent: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+                description: string;
+                groupName: string;
+                /** @description The checks it follows in projects the caller reaches. */
+                checks: components["schemas"]["StatusComponentCheck"][];
+                /**
+                 * Format: int64
+                 * @description Checks it follows in projects the caller does not reach.
+                 */
+                hiddenChecks: number;
+                automation: components["schemas"]["Automation"];
+                /** @description What the public page shows for it now. */
+                status: components["schemas"]["ComponentStatus"];
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_StatusPage: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                slug: string;
+                title: string;
+                description: string;
+                customDomain?: string | null;
+                /**
+                 * Format: date-time
+                 * @description When its DNS was last found pointing here; only then does the domain
+                 *     answer.
+                 */
+                domainVerifiedAt?: string | null;
+                /** @description Where its logo is served, when it has one. */
+                logoUrl?: string | null;
+                /** @description The colour of its buttons, `#rrggbb`. */
+                accent?: string | null;
+                /** @description The time zone its days and times are shown in. */
+                timezone: string;
+                published: boolean;
+                /** Format: date-time */
+                createdAt: string;
+                /**
+                 * Format: int64
+                 * @description Its components the caller sees.
+                 */
+                components: number;
+                /**
+                 * @description The slugs of the projects whose checks its components follow, among
+                 *     those the caller reaches.
+                 */
+                projects: string[];
+                /**
+                 * @description What its readers see overall now: the worst impact its open reports
+                 *     give a component.
+                 */
+                status: components["schemas"]["ComponentStatus"];
+                /**
+                 * Format: int64
+                 * @description Published reports not yet resolved.
+                 */
+                openReports: number;
+                /**
+                 * Format: int64
+                 * @description Reports automation drafted, waiting for a person.
+                 */
+                drafts: number;
+                /**
+                 * Format: int64
+                 * @description Confirmed subscribers.
+                 */
+                subscribers: number;
+                /** @description What readers may subscribe with. */
+                subscriptions: components["schemas"]["PublicSubscriptions"];
             }[];
             /** Format: uuid */
             nextCursor?: string | null;
@@ -11109,6 +12201,69 @@ export interface components {
             /** Format: uuid */
             nextCursor?: string | null;
         };
+        Page_Suite: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                /** Format: uuid */
+                projectId: string;
+                projectSlug: string;
+                projectName: string;
+                source: string;
+                name: string;
+                /**
+                 * @description Where its health, flakiness and baselines are read; every branch
+                 *     until a run reports one or someone sets it.
+                 */
+                defaultBranch?: string | null;
+                /** @description The latest run's verdict on the default branch, or `none` before any. */
+                status: string;
+                latestRun?: components["schemas"]["RunBrief"] | null;
+                failingSince?: components["schemas"]["RunBrief"] | null;
+                /**
+                 * Format: double
+                 * @description Over the last 30 days on the default branch: passed runs over passed
+                 *     and failed ones.
+                 */
+                passRate?: number | null;
+                /**
+                 * Format: int64
+                 * @description Runs on the default branch in the last 30 days.
+                 */
+                runs: number;
+                /**
+                 * Format: int64
+                 * @description Tests that were flaky in a default-branch run in the last 30 days.
+                 */
+                flakyTests: number;
+                /**
+                 * Format: int64
+                 * @description Tests muted now.
+                 */
+                mutedTests: number;
+                /**
+                 * Format: int64
+                 * @description The median default-branch run in the last 30 days, start to finish.
+                 */
+                medianMs?: number | null;
+                /**
+                 * Format: int64
+                 * @description Runs of any branch running now.
+                 */
+                running: number;
+                notify: components["schemas"]["SuiteNotify"];
+                /** Format: date-time */
+                createdAt: string;
+                /** Format: date-time */
+                lastRunAt?: string | null;
+                role?: components["schemas"]["ProjectRole"] | null;
+                can: components["schemas"]["ProjectAction"][];
+                /** @description The suite's page in the web app. */
+                url: string;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
         Page_SuiteRunSummary: {
             items: {
                 /** Format: uuid */
@@ -11159,6 +12314,232 @@ export interface components {
             /** Format: uuid */
             nextCursor?: string | null;
         };
+        Page_SuiteTest: {
+            items: {
+                /** Format: uuid */
+                testId: string;
+                stableId: string;
+                titlePath: string[];
+                file: string;
+                /** Format: int32 */
+                line?: number | null;
+                tags: string[];
+                /** @description ferridriver's project (browser configuration); empty without any. */
+                configProject: string;
+                /**
+                 * @description `passed`, `failed`, `flaky` (failed, then passed on a retry),
+                 *     `skipped`, `muted` (failed while muted, which fails nothing), or
+                 *     `pending` while it has no final result.
+                 */
+                outcome: string;
+                /**
+                 * Format: int32
+                 * @description The latest attempt's.
+                 */
+                durationMs?: number | null;
+                error?: string | null;
+                attempts: components["schemas"]["SuiteAttempt"][];
+                /** @description Muted when the run started. */
+                muted: boolean;
+                /**
+                 * @description How it ended in the run's baseline: `passed`, `failed` or `absent`;
+                 *     none without a baseline.
+                 */
+                onBaseline?: string | null;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_Tunnel: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                /** Format: uuid */
+                projectId: string;
+                projectSlug: string;
+                name: string;
+                description: string;
+                /**
+                 * @description What it may reach: `host:ports` entries, such as `localhost:3000`,
+                 *     `*.corp.example.com:443`, `10.0.0.0/8:*` or `[fd00::/8]:443`.
+                 */
+                allowlist: string[];
+                /** @description Opened by `ferricheck run --tunnel` for one run. */
+                ephemeral: boolean;
+                status: components["schemas"]["TunnelStatus"];
+                /**
+                 * @description Checks go through it, so being offline matters: an unused tunnel's
+                 *     status is shown calmly and never alerts.
+                 */
+                attention: boolean;
+                /**
+                 * Format: int64
+                 * @description Agents holding a socket now.
+                 */
+                agentsOnline: number;
+                /**
+                 * Format: int64
+                 * @description Sockets those agents hold, and the sum of the sockets they asked for.
+                 */
+                sockets: number;
+                /** Format: int64 */
+                socketsWanted: number;
+                /**
+                 * Format: int64
+                 * @description Online agents, connected for 30 seconds, holding fewer sockets than
+                 *     they asked for.
+                 */
+                shortAgents: number;
+                /**
+                 * Format: int64
+                 * @description Online agents older than the control plane.
+                 */
+                outdatedAgents: number;
+                /**
+                 * Format: int64
+                 * @description Connections in the last 15 minutes, and the share that ended
+                 *     unreachable or timed out, which [`TunnelStatus::Degraded`] reads.
+                 */
+                windowConnections: number;
+                /** Format: double */
+                failureShare: number;
+                recent: components["schemas"]["TunnelRecent"];
+                /**
+                 * Format: int64
+                 * @description Checks that send their traffic through it.
+                 */
+                checks: number;
+                /**
+                 * Format: int64
+                 * @description Keys that were not revoked.
+                 */
+                keys: number;
+                /**
+                 * Format: int32
+                 * @description Minutes without an agent, while checks use it, before admins are
+                 *     told; absent when the alert is off.
+                 */
+                offlineAlertMinutes?: number | null;
+                /**
+                 * Format: date-time
+                 * @description When the offline alert went out, until an agent returns.
+                 */
+                offlineAlertedAt?: string | null;
+                /**
+                 * Format: date-time
+                 * @description When an agent last connected.
+                 */
+                lastConnectedAt?: string | null;
+                /**
+                 * Format: date-time
+                 * @description When the last agent left, while none is connected.
+                 */
+                offlineSince?: string | null;
+                /**
+                 * @description The oldest agent version the operator lets connect
+                 *     (`FERRICHECK_MIN_TUNNEL_VERSION`), when set.
+                 */
+                minAgentVersion?: string | null;
+                suiteRun?: components["schemas"]["TunnelSuiteRun"] | null;
+                /** Format: date-time */
+                createdAt: string;
+                /** Format: date-time */
+                updatedAt: string;
+                /**
+                 * Format: date-time
+                 * @description An ephemeral tunnel whose run ended.
+                 */
+                closedAt?: string | null;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_TunnelAgent: {
+            items: {
+                /** Format: uuid */
+                agentId: string;
+                status: components["schemas"]["AgentStatus"];
+                hostname?: string | null;
+                version?: string | null;
+                /**
+                 * @description `current`, `outdated` (older than the control plane) or
+                 *     `unsupported` (older than `FERRICHECK_MIN_TUNNEL_VERSION`).
+                 */
+                versionStatus: components["schemas"]["VersionStatus"];
+                /** @description Where it connects from. */
+                address?: string | null;
+                /**
+                 * Format: int64
+                 * @description Sockets it holds now, and how many it keeps when all is well.
+                 */
+                sockets: number;
+                /** Format: int32 */
+                socketsWanted: number;
+                /** @description Its own `--allow` list, which narrows the tunnel's; absent when none. */
+                allowlist?: string[] | null;
+                /**
+                 * @description The `--name` it was started with, when it gave one. The key decides
+                 *     the tunnel, so this differs from the tunnel's name after a rename.
+                 */
+                nameGiven?: string | null;
+                /**
+                 * Format: uuid
+                 * @description The key it connected with, while the key exists.
+                 */
+                keyId?: string | null;
+                keyName?: string | null;
+                /** Format: int32 */
+                protocol: number;
+                /**
+                 * Format: date-time
+                 * @description When its current stretch of being connected began.
+                 */
+                connectedAt: string;
+                /** Format: date-time */
+                lastSeenAt: string;
+                /** Format: date-time */
+                disconnectedAt?: string | null;
+                /** @description `goodbye`, `lost`, `kicked` or `key_revoked`, once it is gone. */
+                reason?: string | null;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_TunnelKey: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                /** Format: uuid */
+                tunnelId: string;
+                name: string;
+                /**
+                 * @description The key's last four characters, to tell it apart once it is no
+                 *     longer shown.
+                 */
+                lastFour: string;
+                /**
+                 * Format: int64
+                 * @description Agents connected with it now.
+                 */
+                agents: number;
+                /** Format: date-time */
+                createdAt: string;
+                /** @description Who made it, while that account exists. */
+                createdBy?: string | null;
+                /**
+                 * Format: date-time
+                 * @description When an agent last connected with it.
+                 */
+                lastUsedAt?: string | null;
+                /**
+                 * Format: date-time
+                 * @description After this no agent can connect with it.
+                 */
+                expiresAt?: string | null;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
         Page_Variable: {
             items: {
                 /** Format: uuid */
@@ -11203,6 +12584,20 @@ export interface components {
                 /** @description Where in that store, such as `web/stripe#api_key`. */
                 reference?: string | null;
                 can: components["schemas"]["VariableAction"][];
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_VitalsPoint: {
+            items: {
+                /** Format: uuid */
+                runId: string;
+                /** Format: date-time */
+                at: string;
+                /** Format: uuid */
+                locationId?: string | null;
+                status: string;
+                vitals: components["schemas"]["WebVitals"];
             }[];
             /** Format: uuid */
             nextCursor?: string | null;
@@ -15828,7 +17223,10 @@ export interface operations {
     };
     organizations_organizations: {
         parameters: {
-            query?: never;
+            query?: {
+                before?: string;
+                limit?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -15840,7 +17238,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["OrgRow"][];
+                    "application/json": components["schemas"]["Page_OrgRow"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -16580,7 +17978,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Provider"][];
+                    "application/json": components["schemas"]["Page_Provider"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -17222,7 +18620,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DeviceDescriptor"][];
+                    "application/json": components["schemas"]["Page_DeviceDescriptor"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -17755,7 +19153,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ConnectedAgent"][];
+                    "application/json": components["schemas"]["Page_ConnectedAgent"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -18959,7 +20357,10 @@ export interface operations {
     };
     auth_list_sessions: {
         parameters: {
-            query?: never;
+            query?: {
+                before?: string;
+                limit?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -18971,7 +20372,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SessionInfo"][];
+                    "application/json": components["schemas"]["Page_SessionInfo"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -19126,7 +20527,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MyShift"][];
+                    "application/json": components["schemas"]["Page_MyShift"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -19541,7 +20942,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["OrgSummary"][];
+                    "application/json": components["schemas"]["Page_OrgSummary"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -20128,7 +21529,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ConnectedAgent"][];
+                    "application/json": components["schemas"]["Page_ConnectedAgent"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -20301,7 +21702,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Route"][];
+                    "application/json": components["schemas"]["Page_Route"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -20724,7 +22125,10 @@ export interface operations {
     };
     api_keys_list: {
         parameters: {
-            query?: never;
+            query?: {
+                before?: string;
+                limit?: number;
+            };
             header?: never;
             path: {
                 org: string;
@@ -20738,7 +22142,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ApiKey"][];
+                    "application/json": components["schemas"]["Page_ApiKey"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -22010,7 +23414,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Channel"][];
+                    "application/json": components["schemas"]["Page_Channel"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -22734,6 +24138,8 @@ export interface operations {
                 q?: string;
                 /** @description The checks going through this tunnel. */
                 tunnel?: string;
+                /** @description Only these checks, by id; repeat it for more than one. */
+                id?: string[];
                 sort?: components["schemas"]["CheckSort"];
                 /** @description Reverses `sort`. Checks it ranks alike stay in name order. */
                 desc?: boolean;
@@ -23082,7 +24488,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DeletedProject"][];
+                    "application/json": components["schemas"]["Page_DeletedProject"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -23515,7 +24921,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DomainClaim"][];
+                    "application/json": components["schemas"]["Page_DomainClaim"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -24207,7 +25613,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EscalationPolicy"][];
+                    "application/json": components["schemas"]["Page_EscalationPolicy"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -24727,7 +26133,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["GroupRole"][];
+                    "application/json": components["schemas"]["Page_GroupRole"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -25071,7 +26477,10 @@ export interface operations {
     };
     organizations_list_invitations: {
         parameters: {
-            query?: never;
+            query?: {
+                before?: string;
+                limit?: number;
+            };
             header?: never;
             path: {
                 org: string;
@@ -25085,7 +26494,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Invitation"][];
+                    "application/json": components["schemas"]["Page_Invitation"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -25443,7 +26852,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Location"][];
+                    "application/json": components["schemas"]["Page_Location"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -25869,7 +27278,10 @@ export interface operations {
     };
     locations_location_checks: {
         parameters: {
-            query?: never;
+            query?: {
+                before?: string;
+                limit?: number;
+            };
             header?: never;
             path: {
                 org: string;
@@ -25885,7 +27297,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LocationCheck"][];
+                    "application/json": components["schemas"]["Page_LocationCheck"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -26214,7 +27626,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LocationKey"][];
+                    "application/json": components["schemas"]["Page_LocationKey"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -26491,7 +27903,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["QueueDepth"][];
+                    "application/json": components["schemas"]["Page_QueueDepth"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -26553,6 +27965,8 @@ export interface operations {
     locations_list_runners: {
         parameters: {
             query?: {
+                before?: string;
+                limit?: number;
                 /** @description Also list runners removed in the last 30 days, after the others. */
                 revoked?: boolean;
             };
@@ -26571,7 +27985,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Runner"][];
+                    "application/json": components["schemas"]["Page_Runner"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -26710,6 +28124,8 @@ export interface operations {
     maintenance_list: {
         parameters: {
             query?: {
+                before?: string;
+                limit?: number;
                 /**
                  * @description Only these projects', each by slug or id; repeat it for more than
                  *     one. A project the caller does not reach is not found.
@@ -26729,7 +28145,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MaintenanceWindow"][];
+                    "application/json": components["schemas"]["Page_MaintenanceWindow"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -27153,7 +28569,10 @@ export interface operations {
     };
     organizations_list_members: {
         parameters: {
-            query?: never;
+            query?: {
+                before?: string;
+                limit?: number;
+            };
             header?: never;
             path: {
                 org: string;
@@ -27167,7 +28586,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Member"][];
+                    "application/json": components["schemas"]["Page_Member"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -27602,7 +29021,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["OnCallNow"][];
+                    "application/json": components["schemas"]["Page_OnCallNow"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -27744,7 +29163,10 @@ export interface operations {
     };
     projects_list: {
         parameters: {
-            query?: never;
+            query?: {
+                before?: string;
+                limit?: number;
+            };
             header?: never;
             path: {
                 org: string;
@@ -27758,7 +29180,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Project"][];
+                    "application/json": components["schemas"]["Page_Project"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -28200,7 +29622,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Route"][];
+                    "application/json": components["schemas"]["Page_Route"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -29392,7 +30814,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BrowserFile"][];
+                    "application/json": components["schemas"]["Page_BrowserFile"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -29753,6 +31175,8 @@ export interface operations {
                 q?: string;
                 /** @description The checks going through this tunnel. */
                 tunnel?: string;
+                /** @description Only these checks, by id; repeat it for more than one. */
+                id?: string[];
                 sort?: components["schemas"]["CheckSort"];
                 /** @description Reverses `sort`. Checks it ranks alike stay in name order. */
                 desc?: boolean;
@@ -30802,7 +32226,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MetricHistory"][];
+                    "application/json": components["schemas"]["Page_MetricHistory"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -31245,7 +32669,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CheckTest"][];
+                    "application/json": components["schemas"]["Page_CheckTest"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -31399,7 +32823,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CheckVersion"][];
+                    "application/json": components["schemas"]["Page_CheckVersion"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -31479,7 +32903,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["VitalsPoint"][];
+                    "application/json": components["schemas"]["Page_VitalsPoint"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -32108,7 +33532,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Environment"][];
+                    "application/json": components["schemas"]["Page_Environment"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -33393,7 +34817,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FollowUp"][];
+                    "application/json": components["schemas"]["Page_FollowUp"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -33474,7 +34898,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FollowUp"][];
+                    "application/json": components["schemas"]["Page_FollowUp"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -33668,7 +35092,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FollowUp"][];
+                    "application/json": components["schemas"]["Page_FollowUp"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -34630,7 +36054,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Location"][];
+                    "application/json": components["schemas"]["Page_Location"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -34691,7 +36115,10 @@ export interface operations {
     };
     maintenance_list_project: {
         parameters: {
-            query?: never;
+            query?: {
+                before?: string;
+                limit?: number;
+            };
             header?: never;
             path: {
                 org: string;
@@ -34706,7 +36133,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MaintenanceWindow"][];
+                    "application/json": components["schemas"]["Page_MaintenanceWindow"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -36107,7 +37534,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SuiteTest"][];
+                    "application/json": components["schemas"]["Page_SuiteTest"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -39842,6 +41269,8 @@ export interface operations {
     suites_suite_run_tests: {
         parameters: {
             query?: {
+                before?: string;
+                limit?: number;
                 /** @description Only these outcomes, comma-separated (`failed,flaky`). */
                 outcome?: string;
             };
@@ -39860,7 +41289,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SuiteTest"][];
+                    "application/json": components["schemas"]["Page_SuiteTest"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -40022,7 +41451,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Suite"][];
+                    "application/json": components["schemas"]["Page_Suite"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -41011,7 +42440,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Tunnel"][];
+                    "application/json": components["schemas"]["Page_Tunnel"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -41650,7 +43079,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TunnelAgent"][];
+                    "application/json": components["schemas"]["Page_TunnelAgent"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -41897,7 +43326,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TunnelKey"][];
+                    "application/json": components["schemas"]["Page_TunnelKey"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -42427,6 +43856,8 @@ export interface operations {
     variables_list_project: {
         parameters: {
             query?: {
+                before?: string;
+                limit?: number;
                 /**
                  * @description One of the project's environments, by name: only what its checks
                  *     read, each name's hidden values marked with what hides them.
@@ -42447,7 +43878,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Variable"][];
+                    "application/json": components["schemas"]["Page_Variable"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -43164,7 +44595,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Baseline"][];
+                    "application/json": components["schemas"]["Page_Baseline"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -44746,7 +46177,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Schedule"][];
+                    "application/json": components["schemas"]["Page_Schedule"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -45547,7 +46978,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ScimToken"][];
+                    "application/json": components["schemas"]["Page_ScimToken"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -45811,7 +47242,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SecretStore"][];
+                    "application/json": components["schemas"]["Page_SecretStore"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -46710,7 +48141,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StatusPage"][];
+                    "application/json": components["schemas"]["Page_StatusPage"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -47149,7 +48580,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Announcement"][];
+                    "application/json": components["schemas"]["Page_Announcement"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -47515,7 +48946,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StatusComponent"][];
+                    "application/json": components["schemas"]["Page_StatusComponent"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -47595,7 +49026,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StatusComponent"][];
+                    "application/json": components["schemas"]["Page_StatusComponent"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -47693,7 +49124,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StatusComponent"][];
+                    "application/json": components["schemas"]["Page_StatusComponent"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -47792,7 +49223,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StatusComponent"][];
+                    "application/json": components["schemas"]["Page_StatusComponent"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -47887,7 +49318,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StatusComponent"][];
+                    "application/json": components["schemas"]["Page_StatusComponent"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -49468,7 +50899,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Suite"][];
+                    "application/json": components["schemas"]["Page_Suite"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -49551,7 +50982,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Tunnel"][];
+                    "application/json": components["schemas"]["Page_Tunnel"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -49768,6 +51199,8 @@ export interface operations {
     organizations_by_project: {
         parameters: {
             query?: {
+                before?: string;
+                limit?: number;
                 /** @description The first day, in UTC; the first of this month when left out. */
                 from?: string;
                 /** @description The last day, included; today when left out. */
@@ -49791,7 +51224,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ProjectUsage"][];
+                    "application/json": components["schemas"]["Page_ProjectUsage"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */

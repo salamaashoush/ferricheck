@@ -168,6 +168,9 @@ pub struct CheckFilter {
   pub q: Option<String>,
   /// The checks going through this tunnel.
   pub tunnel: Option<Uuid>,
+  /// Only these checks, by id; repeat it for more than one.
+  #[serde(default)]
+  pub id: Vec<Uuid>,
   #[serde(default)]
   pub sort: CheckSort,
   /// Reverses `sort`. Checks it ranks alike stay in name order.
@@ -187,6 +190,8 @@ pub struct CheckPage {
   pub items: Vec<Check>,
   /// Pass as `cursor` for the page after this one; none on the last.
   pub next_cursor: Option<String>,
+  /// How many checks the filters keep, on every page.
+  pub matched: i64,
   pub counts: CheckCounts,
 }
 
@@ -299,6 +304,7 @@ struct CheckRow {
   sort_key: f64,
   sort_name: String,
   name_key: String,
+  matched: i64,
 }
 
 /// One query for everything a list or detail page shows: the check, its
@@ -316,7 +322,7 @@ async fn fetch(
   id: Option<Uuid>,
   filter: &CheckFilter,
   paging: Option<&Paging>,
-) -> ApiResult<(Vec<Check>, Option<String>)> {
+) -> ApiResult<(Vec<Check>, Option<String>, i64)> {
   let kinds: Vec<&str> = filter.kind.iter().map(|kind| kind.as_str()).collect();
   let after = paging.and_then(|paging| paging.after.as_ref());
   let limit = paging.map(|paging| paging.limit + 1);
@@ -346,6 +352,7 @@ async fn fetch(
                 OR EXISTS (SELECT 1 FROM unnest(c.tags) t WHERE t ILIKE '%' || $5 || '%'))
            AND ($6::uuid IS NULL OR c.environment_id = $6)
            AND ($7::uuid IS NULL OR c.tunnel_id = $7)
+           AND (cardinality($17::uuid[]) = 0 OR c.id = ANY($17))
        ),
        keyed AS (
          SELECT l.*,
@@ -355,7 +362,8 @@ async fn fetch(
                    WHEN 'last' THEN coalesce(extract(epoch FROM l.last_run_at), 0)
                    ELSE 0 END * CASE WHEN $11 THEN -1 ELSE 1 END)::float8 AS sort_key,
                 CASE WHEN $10 = 'name' THEN lower(l.name) ELSE '' END AS sort_name,
-                lower(l.name) AS name_key
+                lower(l.name) AS name_key,
+                count(*) OVER () AS matched
          FROM listed l
          WHERE $9::text IS NULL OR l.status = $9
        )
@@ -373,7 +381,7 @@ async fn fetch(
                   'lastRunAt', s.last_run_at, 'lastDurationMs', s.last_duration_ms))
                 FROM check_state s WHERE s.check_id = k.id), '[]') AS "states!",
               (SELECT i.id FROM incidents i WHERE i.check_id = k.id AND i.status <> 'resolved') AS open_incident,
-              k.uptime_24h, k.flake_rate_7d, k.sort_key AS "sort_key!", k.sort_name AS "sort_name!", k.name_key AS "name_key!"
+              k.uptime_24h, k.flake_rate_7d, k.sort_key AS "sort_key!", k.sort_name AS "sort_name!", k.name_key AS "name_key!", k.matched AS "matched!"
        FROM keyed k
        LEFT JOIN users mu ON mu.id = k.muted_by_user
        LEFT JOIN api_keys mk ON mk.id = k.muted_by_key
@@ -399,16 +407,18 @@ async fn fetch(
     after.map(|at| at.2.as_str()),
     after.map(|at| at.3),
     limit,
+    &filter.id,
   )
   .fetch_all(&state.db)
   .await?;
   let mut rows = rows;
+  let matched = rows.first().map_or(0, |row| row.matched);
   let next = paging.and_then(|paging| paging.cut(&mut rows));
   let checks = rows
     .into_iter()
     .map(|row| to_check(state, row))
     .collect::<ApiResult<_>>()?;
-  Ok((checks, next))
+  Ok((checks, next, matched))
 }
 
 /// How many checks `within` holds by status, kind and tag, narrowed only by
@@ -521,10 +531,11 @@ pub async fn load(state: &AppState, project: Uuid, id: Uuid) -> ApiResult<Check>
 
 async fn page(state: &AppState, within: &Within, filter: &CheckFilter) -> ApiResult<CheckPage> {
   let paging = Paging::of(filter)?;
-  let (items, next_cursor) = fetch(state, within, None, filter, Some(&paging)).await?;
+  let (items, next_cursor, matched) = fetch(state, within, None, filter, Some(&paging)).await?;
   Ok(CheckPage {
     items,
     next_cursor,
+    matched,
     counts: count(state, within, filter).await?,
   })
 }

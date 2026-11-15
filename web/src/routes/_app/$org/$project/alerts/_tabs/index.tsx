@@ -1,16 +1,12 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { checksQuery, routesQuery } from "#/api/queries";
+import { routesQuery } from "#/api/queries";
 import { RoutesPanel } from "#/components/app/alert-routes";
 import { PanelSkeleton } from "#/components/app/detail-tabs";
 import { routesSearch } from "#/lib/search";
 
 export const Route = createFileRoute("/_app/$org/$project/alerts/_tabs/")({
   validateSearch: routesSearch,
-  loader: ({ context, params }) =>
-    Promise.all([
-      context.queryClient.ensureQueryData(routesQuery(params.org, params.project, [])),
-      context.queryClient.ensureQueryData(checksQuery(params.org, params.project)),
-    ]),
+  loader: ({ context, params }) => context.queryClient.ensureQueryData(routesQuery(params.org, params.project, [])),
   pendingComponent: () => <PanelSkeleton />,
   component: Routes,
 });

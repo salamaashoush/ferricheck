@@ -19,3 +19,13 @@ export function requireApiTarget(): string {
   if (!target) throw new Error("FERRICHECK_API_URL is not set: name the control plane this server talks to");
   return target;
 }
+
+/**
+ * Where the live view and CDP sockets go: the session gateway when
+ * `FERRICHECK_GATEWAY_URL` names one, so session traffic never passes
+ * through the API; the control plane otherwise.
+ */
+export function sessionTarget(): string {
+  const gateway = process.env.FERRICHECK_GATEWAY_URL?.trim();
+  return gateway ? gateway.replace(/\/+$/, "") : requireApiTarget();
+}

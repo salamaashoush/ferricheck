@@ -12,6 +12,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use crate::api::types::Page;
 use crate::api::types::ProjectFacet;
 use crate::auth::{OrgAccess, ProjectAccess, Within};
 use crate::error::{ApiError, ApiResult};
@@ -398,18 +399,21 @@ async fn usage_of(
 /// Each project's share of the period, for every project the caller
 /// reaches or those `project` names, the busiest first.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/usage/projects", tag = "organizations",
-  params(("org" = String, Path), Period, ProjectFacet), responses((status = 200, body = Vec<ProjectUsage>)))]
+  params(crate::api::types::Cursor, ("org" = String, Path), Period, ProjectFacet), responses((status = 200, body = Page<ProjectUsage>)))]
 async fn by_project(
   State(state): State<AppState>,
   access: OrgAccess,
   Query(given): Query<Period>,
   crate::extract::Query(facet): crate::extract::Query<ProjectFacet>,
-) -> ApiResult<Json<Vec<ProjectUsage>>> {
+  crate::extract::Query(cursor): crate::extract::Query<crate::api::types::Cursor>,
+) -> ApiResult<Json<Page<ProjectUsage>>> {
   let (from, to) = period(&given)?;
   let within = Within::reached(&state, &access, &facet.project).await?;
-  Ok(Json(
+  Ok(Json(Page::after(
     usage_of(&state, access.org_id, within.projects(), from, to).await?,
-  ))
+    &cursor,
+    |item| item.project_id,
+  )))
 }
 
 /// Get a project's usage.

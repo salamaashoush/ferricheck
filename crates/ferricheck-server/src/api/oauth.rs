@@ -21,6 +21,7 @@ use utoipa_axum::routes;
 use crate::api::audit::{self, Scope};
 use crate::api::auth::{person, session_cookie, start_session};
 use crate::api::mfa;
+use crate::api::types::Page;
 use crate::auth::{Client, ClientIp, SessionMethod};
 use crate::config::Signup;
 use crate::error::{ApiError, ApiResult};
@@ -104,14 +105,14 @@ fn redirect_uri(state: &AppState, provider: Provider) -> String {
 }
 
 /// List sign-in providers.
-#[utoipa::path(get, path = "/api/v1/auth/providers", tag = "auth", responses((status = 200, body = Vec<Provider>)))]
-async fn providers(State(state): State<AppState>) -> Json<Vec<Provider>> {
-  Json(
+#[utoipa::path(get, path = "/api/v1/auth/providers", tag = "auth", responses((status = 200, body = Page<Provider>)))]
+async fn providers(State(state): State<AppState>) -> Json<Page<Provider>> {
+  Json(Page::all(
     [Provider::Github, Provider::Google]
       .into_iter()
       .filter(|p| p.credentials(&state).is_some())
       .collect(),
-  )
+  ))
 }
 
 #[derive(Serialize, Deserialize)]

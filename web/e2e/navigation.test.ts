@@ -167,7 +167,9 @@ test("every sidebar entry lands on its page at both levels, and alone carries th
 test("a recording is a session: its page marks Sessions", async ({ page }) => {
   const org = await signUp(page, "Recording");
   const base = `/api/v1/orgs/${org}`;
-  const locations = (await (await page.request.get(`${base}/locations`)).json()) as { id: string; slug: string }[];
+  const locations = (
+    (await (await page.request.get(`${base}/locations`)).json()) as { items: { id: string; slug: string }[] }
+  ).items;
   const local = locations.find((location) => location.slug === "local")!;
   const run = unique();
   let session: { id: string } | undefined;
@@ -304,10 +306,14 @@ test("organization lists hold only reachable projects, filter by project in the 
 }) => {
   const org = await signUp(page, "Across");
   const { payments } = await fixtures(page, org);
-  const projects = (await (await page.request.get(`/api/v1/orgs/${org}/projects`)).json()) as {
-    id: string;
-    slug: string;
-  }[];
+  const projects = (
+    (await (await page.request.get(`/api/v1/orgs/${org}/projects`)).json()) as {
+      items: {
+        id: string;
+        slug: string;
+      }[];
+    }
+  ).items;
 
   await open(page, `/${org}/checks`);
   const table = page.getByRole("table", { name: "Checks" });

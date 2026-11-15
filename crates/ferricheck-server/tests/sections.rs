@@ -403,7 +403,7 @@ async fn usage_splits_by_project(pool: PgPool) {
   assert_eq!(granted.status, StatusCode::NO_CONTENT, "{}", granted.body);
   let base = format!("/api/v1/orgs/{org}");
   let slugs = |body: &Value| {
-    let mut slugs: Vec<String> = body
+    let mut slugs: Vec<String> = body["items"]
       .as_array()
       .unwrap()
       .iter()
@@ -420,8 +420,7 @@ async fn usage_splits_by_project(pool: PgPool) {
     "{}",
     all.body
   );
-  let row = all
-    .body
+  let row = all.body["items"]
     .as_array()
     .unwrap()
     .iter()

@@ -78,7 +78,7 @@ async fn agents_of(app: &TestApp, org: &Org, id: &str, removed: bool) -> Vec<Val
       &org.cookie,
     )
     .await
-    .body
+    .body["items"]
     .as_array()
     .cloned()
     .unwrap_or_default()
@@ -279,15 +279,14 @@ async fn tunnels_are_made_changed_rotated_and_deleted(pool: PgPool) {
   assert_eq!(second.status, StatusCode::CREATED, "{}", second.body);
   assert_ne!(second.body["token"], first.as_str());
   let keys = app.get(&format!("{tunnels}/{id}/keys"), &acme.cookie).await;
-  let names: Vec<&str> = keys
-    .body
+  let names: Vec<&str> = keys.body["items"]
     .as_array()
     .unwrap()
     .iter()
     .map(|key| key["name"].as_str().unwrap())
     .collect();
   assert_eq!(names, ["default", "2026-q4"], "oldest first");
-  let default = keys.body[0]["id"].as_str().unwrap().to_owned();
+  let default = keys.body["items"][0]["id"].as_str().unwrap().to_owned();
   let revoked = app
     .request(
       Method::DELETE,
@@ -300,7 +299,7 @@ async fn tunnels_are_made_changed_rotated_and_deleted(pool: PgPool) {
   assert_eq!(get_tunnel(&app, &acme, &id).await["keys"], 1);
 
   let listed = app.get(&tunnels, &acme.cookie).await;
-  assert_eq!(listed.body.as_array().unwrap().len(), 1);
+  assert_eq!(listed.body["items"].as_array().unwrap().len(), 1);
   let streams = app.get(&format!("{tunnels}/{id}/streams"), &acme.cookie).await;
   assert_eq!(streams.status, StatusCode::OK);
   assert_eq!(streams.body["items"], json!([]));
@@ -431,10 +430,13 @@ async fn keys_need_tunnels_write_and_runs_open_their_own(pool: PgPool) {
     .await;
   assert_eq!(closed.status, StatusCode::NO_CONTENT, "{}", closed.body);
   let listed = app.get(&tunnels, &acme.cookie).await;
-  assert_eq!(listed.body.as_array().unwrap().len(), 1, "a closed tunnel is left out");
+  assert_eq!(
+    listed.body["items"].as_array().unwrap().len(),
+    1,
+    "a closed tunnel is left out"
+  );
   let with_closed = app.get(&format!("{tunnels}?closed=true"), &acme.cookie).await;
-  let closed = with_closed
-    .body
+  let closed = with_closed.body["items"]
     .as_array()
     .unwrap()
     .iter()
@@ -818,8 +820,8 @@ async fn status_follows_the_agents(_: PgPoolOptions, connect: PgConnectOptions) 
     let keys = app
       .get(&format!("{}/{id}/keys", tunnels_path(&acme)), &acme.cookie)
       .await;
-    assert_eq!(keys.body[0]["agents"], 1, "the key counts its agent");
-    assert!(keys.body[0]["lastUsedAt"].is_string());
+    assert_eq!(keys.body["items"][0]["agents"], 1, "the key counts its agent");
+    assert!(keys.body["items"][0]["lastUsedAt"].is_string());
 
     let (status, _, short) = handshake(plane, &key, Some(2), 3).await;
     assert_eq!(status, 101);
@@ -891,7 +893,7 @@ async fn keys_overlap_and_revoke_with_or_without_their_agents(_: PgPoolOptions, 
     let second = made.body["token"].as_str().unwrap().to_owned();
     let second_id = made.body["key"]["id"].as_str().unwrap().to_owned();
     let keys = app.get(&format!("{tunnels}/{id}/keys"), &acme.cookie).await;
-    let first_id = keys.body[0]["id"].as_str().unwrap().to_owned();
+    let first_id = keys.body["items"][0]["id"].as_str().unwrap().to_owned();
 
     let one = CancellationToken::new();
     let on_first = agent(plane, "office", &first, &one).await;

@@ -415,13 +415,15 @@ pub struct TunnelQuery {
 ///
 /// The project's tunnels, each with its status.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/tunnels", tag = "tunnels", params(("org" = String, Path), ("project" = String, Path), TunnelQuery),
-  responses((status = 200, body = Vec<Tunnel>)))]
+  responses((status = 200, body = Page<Tunnel>)))]
 async fn list(
   State(state): State<AppState>,
   access: ProjectAccess,
   Query(query): Query<TunnelQuery>,
-) -> ApiResult<Json<Vec<Tunnel>>> {
-  Ok(Json(fetch(&state, &Within::project(&access), None, &query).await?))
+) -> ApiResult<Json<Page<Tunnel>>> {
+  Ok(Json(Page::all(
+    fetch(&state, &Within::project(&access), None, &query).await?,
+  )))
 }
 
 /// List tunnels across projects.
@@ -429,15 +431,15 @@ async fn list(
 /// The tunnels of every project the caller reaches, or of those `project`
 /// names, each with its status.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/tunnels", tag = "tunnels", params(("org" = String, Path), TunnelQuery, ProjectFacet),
-  responses((status = 200, body = Vec<Tunnel>)))]
+  responses((status = 200, body = Page<Tunnel>)))]
 async fn list_org(
   State(state): State<AppState>,
   access: OrgAccess,
   Query(query): Query<TunnelQuery>,
   crate::extract::Query(facet): crate::extract::Query<ProjectFacet>,
-) -> ApiResult<Json<Vec<Tunnel>>> {
+) -> ApiResult<Json<Page<Tunnel>>> {
   let within = Within::reached(&state, &access, &facet.project).await?;
-  Ok(Json(fetch(&state, &within, None, &query).await?))
+  Ok(Json(Page::all(fetch(&state, &within, None, &query).await?)))
 }
 
 /// Get a tunnel.
@@ -1088,16 +1090,16 @@ pub struct AgentQuery {
 /// last 30 days, newest first.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/agents", tag = "tunnels",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), AgentQuery),
-  responses((status = 200, body = Vec<TunnelAgent>)))]
+  responses((status = 200, body = Page<TunnelAgent>)))]
 async fn list_agents(
   State(state): State<AppState>,
   access: ProjectAccess,
   Path(path): Path<(String, String, Uuid)>,
   Query(query): Query<AgentQuery>,
-) -> ApiResult<Json<Vec<TunnelAgent>>> {
+) -> ApiResult<Json<Page<TunnelAgent>>> {
   let (_, _, id) = path;
   load(&state, &access, id).await?;
-  Ok(Json(agents(&state, id, query.removed).await?))
+  Ok(Json(Page::all(agents(&state, id, query.removed).await?)))
 }
 
 pub async fn agents(state: &AppState, tunnel: Uuid, removed: bool) -> sqlx::Result<Vec<TunnelAgent>> {
@@ -1200,15 +1202,15 @@ pub struct TunnelKeyCreated {
 
 /// List a tunnel's keys.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/keys", tag = "tunnels",
-  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Vec<TunnelKey>)))]
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Page<TunnelKey>)))]
 async fn list_keys(
   State(state): State<AppState>,
   access: ProjectAccess,
   Path(path): Path<(String, String, Uuid)>,
-) -> ApiResult<Json<Vec<TunnelKey>>> {
+) -> ApiResult<Json<Page<TunnelKey>>> {
   let (_, _, id) = path;
   load(&state, &access, id).await?;
-  Ok(Json(keys(&state, id, None).await?))
+  Ok(Json(Page::all(keys(&state, id, None).await?)))
 }
 
 /// The tunnel's keys that were not revoked, oldest first, or the one named.

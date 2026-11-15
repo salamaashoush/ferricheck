@@ -2,9 +2,10 @@ import { Link } from "@tanstack/react-router";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { ArrowDown, ArrowUp, LayoutList, Pencil, Plus, Trash2 } from "lucide-react";
-import { api, unwrap } from "#/api/client";
+import { api, unwrapItems } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { keys, projectsQuery, reachableChecksQuery, statusComponentsQuery } from "#/api/queries";
+import { keys, projectsQuery, statusComponentsQuery } from "#/api/queries";
+import { useCheckChoices } from "#/hooks/use-check-choices";
 import { DataTable, Truncate } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
 import { PanelToolbar } from "#/components/app/detail-tabs";
@@ -72,9 +73,15 @@ function ComponentDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const queryClient = useQueryClient();
-  const { data: checks } = useSuspenseQuery(reachableChecksQuery(org));
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
   const [search, setSearch] = useState("");
+  const choices = useCheckChoices({
+    org,
+    project: null,
+    search,
+    picked: component?.checks.map((check) => check.id) ?? [],
+    enabled: open,
+  });
   const projectName = new Map(projects.map((p) => [p.slug, p.name]));
   const form = useAppForm({
     defaultValues: {
@@ -88,27 +95,21 @@ function ComponentDialog({
     onSubmit: async ({ value }) => {
       const body = { ...value, name: value.name.trim(), groupName: value.groupName.trim() };
       if (component) {
-        await unwrap(
+        await unwrapItems(
           api.PUT("/api/v1/orgs/{org}/status-pages/{id}/components/{component}", {
             params: { path: { org, id: page, component: component.id } },
             body,
           }),
         );
       } else {
-        await unwrap(
+        await unwrapItems(
           api.POST("/api/v1/orgs/{org}/status-pages/{id}/components", { params: { path: { org, id: page } }, body }),
         );
       }
       await queryClient.invalidateQueries({ queryKey: [...keys.org(org), "status-pages"] });
     },
   });
-  const needle = search.trim().toLowerCase();
-  const shown = checks.filter(
-    (check) =>
-      !needle ||
-      check.name.toLowerCase().includes(needle) ||
-      (projectName.get(check.projectSlug) ?? check.projectSlug).toLowerCase().includes(needle),
-  );
+  const shown = choices.checks;
   return (
     <FormDialog
       open={open}
@@ -167,7 +168,7 @@ function ComponentDialog({
               <div className="flex flex-col p-1">
                 {shown.length === 0 && (
                   <p className="px-2 py-1.5 text-muted-foreground">
-                    {checks.length === 0 ? "No checks yet." : `No checks match “${search}”.`}
+                    {choices.counts?.all === 0 ? "No checks yet." : `No checks match “${search}”.`}
                   </p>
                 )}
                 {shown.map((check) => (
@@ -339,7 +340,7 @@ export function Components({ org, page }: { org: string; page: string }) {
   const invalidates = [[...keys.org(org), "status-pages"]];
   const order = useAction(
     (ids: string[]) =>
-      unwrap(
+      unwrapItems(
         api.PUT("/api/v1/orgs/{org}/status-pages/{id}/components/order", {
           params: { path: { org, id: page } },
           body: ids,
@@ -349,7 +350,7 @@ export function Components({ org, page }: { org: string; page: string }) {
   );
   const remove = useAction(
     (component: Component) =>
-      unwrap(
+      unwrapItems(
         api.DELETE("/api/v1/orgs/{org}/status-pages/{id}/components/{component}", {
           params: { path: { org, id: page, component: component.id } },
         }),

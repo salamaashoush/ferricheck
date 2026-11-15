@@ -64,7 +64,9 @@ test("text typed into a plain input before the page has loaded goes through its 
 
 test("a live session's running time hydrates without a mismatch", async ({ page, browser, baseURL }) => {
   const org = await signUp(page, "Hydration");
-  const locations = (await (await page.request.get(`/api/v1/orgs/${org}/locations`)).json()) as { id: string }[];
+  const locations = (
+    (await (await page.request.get(`/api/v1/orgs/${org}/locations`)).json()) as { items: { id: string }[] }
+  ).items;
   let id = "";
   await expect
     .poll(

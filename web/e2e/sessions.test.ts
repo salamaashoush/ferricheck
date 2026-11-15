@@ -33,7 +33,9 @@ type Opened = { id: string; connect?: { url: string } | null };
 /** Opens a session through the API, as CI or an agent does, asking again after a 429. */
 async function openThroughApi(page: Page, org: string, data: Record<string, unknown>): Promise<Opened> {
   const base = `/api/v1/orgs/${org}`;
-  const locations = (await (await page.request.get(`${base}/locations`)).json()) as { id: string; slug: string }[];
+  const locations = (
+    (await (await page.request.get(`${base}/locations`)).json()) as { items: { id: string; slug: string }[] }
+  ).items;
   const local = locations.find((location) => location.slug === "local");
   const deadline = Date.now() + 90000;
   for (;;) {

@@ -1,7 +1,6 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { checksQuery } from "#/api/queries";
 import { FormPage } from "#/components/app/form-page";
 import { MaintenanceForm, newWindow } from "#/components/app/maintenance-form";
 import { PageSkeleton } from "#/components/app/skeletons";
@@ -9,7 +8,6 @@ import { Skeleton } from "#/components/ui/skeleton";
 import { localTimeZone } from "#/lib/time-zone";
 
 export const Route = createFileRoute("/_app/$org/$project/maintenance/new")({
-  loader: ({ context, params }) => context.queryClient.ensureQueryData(checksQuery(params.org, params.project)),
   staticData: { crumb: "Schedule a window" },
   pendingComponent: () => <PageSkeleton template="form" />,
   component: NewWindow,

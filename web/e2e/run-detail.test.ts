@@ -16,7 +16,8 @@ test("a failed browser run opens on its failing step, frame and requests", async
   const org = await signUp(page, "Runs");
   const headers = { origin: new URL(page.url()).origin };
   const base = `/api/v1/orgs/${org}`;
-  const [location] = (await (await page.request.get(`${base}/locations`)).json()) as { id: string }[];
+  const [location] = ((await (await page.request.get(`${base}/locations`)).json()) as { items: { id: string }[] })
+    .items;
   const created = await page.request.post(`${base}/projects/web/checks`, {
     headers,
     data: {
@@ -70,7 +71,8 @@ test("a browser run lists each of its tests with the files of each attempt", asy
   const org = await signUp(page, "Tests");
   const origin = new URL(page.url()).origin;
   const base = `/api/v1/orgs/${org}`;
-  const [location] = (await (await page.request.get(`${base}/locations`)).json()) as { id: string }[];
+  const [location] = ((await (await page.request.get(`${base}/locations`)).json()) as { items: { id: string }[] })
+    .items;
   const script = `import { test, expect } from '@ferridriver/test';
 test('sign-in page loads', async ({ page }) => {
   await page.goto('${origin}/login');
@@ -136,7 +138,8 @@ test("an HTTP run's evidence is one kind of thing per tab", async ({ page }) => 
   const org = await signUp(page, "HTTP runs");
   const headers = { origin: new URL(page.url()).origin };
   const base = `/api/v1/orgs/${org}`;
-  const [location] = (await (await page.request.get(`${base}/locations`)).json()) as { id: string }[];
+  const [location] = ((await (await page.request.get(`${base}/locations`)).json()) as { items: { id: string }[] })
+    .items;
   const created = await page.request.post(`${base}/projects/web/checks`, {
     headers,
     data: {

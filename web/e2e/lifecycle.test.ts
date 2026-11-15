@@ -114,7 +114,8 @@ test("moving a check previews a warning, then moves it with its history", async 
     name: "HEALTH_PATH",
     value: "up",
   });
-  const location = ((await (await page.request.get(`${base}/locations`)).json()) as { id: string }[])[0]!.id;
+  const location = ((await (await page.request.get(`${base}/locations`)).json()) as { items: { id: string }[] })
+    .items[0]!.id;
   const check = await api(page, "post", `${base}/projects/${FIRST_PROJECT.slug}/checks`, {
     name: "Health",
     kind: "http",

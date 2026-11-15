@@ -1,6 +1,6 @@
 import type { Request } from "@ferridriver/test";
 import { operatorUrl } from "./stack";
-import { expect, open, origin, signUp, test } from "./support";
+import { expect, open, origin, sidebarOf, signUp, test } from "./support";
 
 type Made = { id: string; pingUrl: string };
 
@@ -58,5 +58,23 @@ test("a project of several hundred checks loads a page at a time and stays live"
   await Promise.all(names.slice(0, 40).map((name) => page.request.get(made.get(name)!.pingUrl)));
   await expect(status.getByRole("radio", { name: /^Passing/ })).toContainText("40");
   await page.waitForTimeout(3000);
+  expect(lists.length, lists.join("\n")).toBeLessThanOrEqual(6);
+
+  // The overview asks for the few rows it shows and the counts, not all 300.
+  lists.length = 0;
+  await sidebarOf(page).getByRole("link", { name: "Overview", exact: true }).click();
+  await expect(page.getByRole("link", { name: "View all 300" })).toBeVisible();
+  await expect(page.getByRole("table", { name: "Checks" }).getByRole("row")).toHaveCount(11);
+  expect(lists.length, lists.join("\n")).toBeLessThanOrEqual(2);
+
+  // A window picks from the checks the server finds by name.
+  lists.length = 0;
+  await sidebarOf(page).getByRole("link", { name: "Maintenance", exact: true }).click();
+  await page.getByRole("link", { name: "Schedule window" }).first().click();
+  await page.getByRole("radiogroup", { name: "Covers" }).getByRole("radio", { name: "Some checks" }).click();
+  await expect(page.getByText("More checks match; type to narrow them down.")).toBeVisible();
+  await page.getByLabel("Find a check").fill("Job 250");
+  await expect(page.getByRole("checkbox", { name: /Job 250/ })).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: /Job 249/ })).toHaveCount(0);
   expect(lists.length, lists.join("\n")).toBeLessThanOrEqual(6);
 });

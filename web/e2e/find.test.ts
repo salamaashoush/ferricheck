@@ -13,7 +13,9 @@ async function find(page: Page, text: string) {
 
 test("Find acts on the check and the incident the page shows", async ({ page }) => {
   const org = await signUp(page, "Find acts");
-  const [location] = (await (await page.request.get(`/api/v1/orgs/${org}/locations`)).json()) as { id: string }[];
+  const [location] = (
+    (await (await page.request.get(`/api/v1/orgs/${org}/locations`)).json()) as { items: { id: string }[] }
+  ).items;
   const created = await page.request.post(`/api/v1/orgs/${org}/projects/web/checks`, {
     headers: origin(page),
     data: {

@@ -9,6 +9,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use crate::api::types::Page;
 use crate::auth::{OrgAccess, ProjectAccess, reached_project};
 use crate::error::{ApiError, ApiResult};
 use crate::extract::{Json, Path, Query};
@@ -227,13 +228,13 @@ impl MetricAccumulator {
 /// What a browser check's script recorded with `check.metric`, every
 /// location together, from the hourly rollup.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/checks/{id}/metrics", tag = "checks",
-  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), WindowQuery), responses((status = 200, body = Vec<MetricHistory>)))]
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), WindowQuery), responses((status = 200, body = Page<MetricHistory>)))]
 async fn check_metrics(
   State(state): State<AppState>,
   access: ProjectAccess,
   Path(path): Path<(String, String, Uuid)>,
   Query(query): Query<WindowQuery>,
-) -> ApiResult<Json<Vec<MetricHistory>>> {
+) -> ApiResult<Json<Page<MetricHistory>>> {
   let (_, _, id) = path;
   let owned = sqlx::query_scalar!(
     r#"SELECT EXISTS (SELECT 1 FROM checks WHERE id = $1 AND project_id = $2) AS "e!""#,
@@ -282,7 +283,7 @@ async fn check_metrics(
       point.add(row.samples, row.total, row.minimum, row.maximum);
     }
   }
-  Ok(Json(
+  Ok(Json(Page::all(
     gathered
       .into_iter()
       .map(|metric| MetricHistory {
@@ -305,7 +306,7 @@ async fn check_metrics(
           .collect(),
       })
       .collect(),
-  ))
+  )))
 }
 
 /// One name's rows, as they are read.
@@ -406,13 +407,13 @@ pub struct VitalsPoint {
 ///
 /// Web Vitals from each performance run in the window, oldest first.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/checks/{id}/vitals", tag = "checks",
-  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), WindowQuery), responses((status = 200, body = Vec<VitalsPoint>)))]
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), WindowQuery), responses((status = 200, body = Page<VitalsPoint>)))]
 async fn vitals(
   State(state): State<AppState>,
   access: ProjectAccess,
   Path(path): Path<(String, String, Uuid)>,
   Query(query): Query<WindowQuery>,
-) -> ApiResult<Json<Vec<VitalsPoint>>> {
+) -> ApiResult<Json<Page<VitalsPoint>>> {
   let (_, _, id) = path;
   let owned = sqlx::query_scalar!(
     r#"SELECT EXISTS (SELECT 1 FROM checks WHERE id = $1 AND project_id = $2) AS "e!""#,
@@ -448,7 +449,7 @@ async fn vitals(
       })
     })
     .collect();
-  Ok(Json(points))
+  Ok(Json(Page::all(points)))
 }
 
 #[derive(Debug, Default, Serialize, utoipa::ToSchema)]
@@ -467,6 +468,8 @@ pub struct StatusCounts {
 pub struct IncidentBrief {
   pub id: Uuid,
   pub check_id: Option<Uuid>,
+  /// The check's name, while the check exists.
+  pub check_name: Option<String>,
   pub project_slug: String,
   pub title: String,
   pub status: String,
@@ -627,10 +630,11 @@ async fn incidents_of(state: &AppState, org: Uuid, projects: Option<&[Uuid]>) ->
   .await?;
   let recent_incidents = sqlx::query_as!(
     IncidentBrief,
-    "SELECT i.id, i.check_id, p.slug AS project_slug, i.title, i.status, i.opened_at, i.resolved_at
-     FROM incidents i JOIN projects p ON p.id = i.project_id
+    r#"SELECT i.id, i.check_id, c.name AS "check_name?", p.slug AS project_slug, i.title, i.status, i.opened_at,
+              i.resolved_at
+     FROM incidents i JOIN projects p ON p.id = i.project_id LEFT JOIN checks c ON c.id = i.check_id
      WHERE i.org_id = $1 AND ($2::uuid[] IS NULL OR i.project_id = ANY($2))
-     ORDER BY i.id DESC LIMIT 8",
+     ORDER BY i.id DESC LIMIT 8"#,
     org,
     projects,
   )

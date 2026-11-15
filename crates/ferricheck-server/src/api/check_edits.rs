@@ -17,6 +17,7 @@ use uuid::Uuid;
 use crate::access::ProjectAction;
 use crate::api::checks::{Check, CheckInput, FirstRun, load, store, sync_schedules, validate};
 use crate::api::locations::Patch;
+use crate::api::types::Page;
 use crate::api::{audit, confirm};
 use crate::auth::{OrgAccess, ProjectAccess};
 use crate::error::{ApiError, ApiResult, ErrorBody};
@@ -674,12 +675,12 @@ pub struct CheckVersion {
 ///
 /// The check's saved definitions, newest first.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/checks/{id}/versions", tag = "checks",
-  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Vec<CheckVersion>)))]
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Page<CheckVersion>)))]
 async fn versions(
   State(state): State<AppState>,
   access: ProjectAccess,
   Path(path): Path<(String, String, Uuid)>,
-) -> ApiResult<Json<Vec<CheckVersion>>> {
+) -> ApiResult<Json<Page<CheckVersion>>> {
   let (_, _, id) = path;
   let rows = sqlx::query_as!(
     CheckVersion,
@@ -698,5 +699,5 @@ async fn versions(
   if rows.is_empty() {
     load(&state, access.project_id, id).await?;
   }
-  Ok(Json(rows))
+  Ok(Json(Page::all(rows)))
 }

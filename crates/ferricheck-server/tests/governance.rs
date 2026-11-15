@@ -495,8 +495,7 @@ async fn webhooks_are_standard_webhooks_with_rotation_events_and_a_delivery_log(
   http_check(&app, &cookie, &org, "Another").await;
   drain(&app).await;
   let channels = app.get(&format!("/api/v1/orgs/{org}/channels"), &cookie).await;
-  let retired = channels
-    .body
+  let retired = channels.body["items"]
     .as_array()
     .unwrap()
     .iter()
@@ -554,8 +553,7 @@ async fn incident_integrations_send_each_vendors_payload_under_one_key(pool: PgP
       .await;
     assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
     let routes = app.get(&format!("/api/v1/orgs/{org}/alert-routes"), &cookie).await;
-    let route = routes
-      .body
+    let route = routes.body["items"]
       .as_array()
       .unwrap()
       .iter()
@@ -1241,10 +1239,14 @@ async fn a_failing_channel_says_so_on_its_page_the_incident_and_to_admins(pool: 
     .unwrap();
   ferricheck_server::notify::deliver_due(&app.state).await.unwrap();
   let channels = app.get(&format!("/api/v1/orgs/{org}/channels"), &cookie).await;
-  assert_eq!(channels.body[0]["health"]["status"], "failing", "{}", channels.body);
-  assert_eq!(channels.body[0]["lastDelivery"]["status"], "failed");
-  assert_eq!(channels.body[0]["usedBy"]["routes"], 1);
-  assert_eq!(channels.body[0]["usedBy"]["openIncidents"], 1);
+  assert_eq!(
+    channels.body["items"][0]["health"]["status"], "failing",
+    "{}",
+    channels.body
+  );
+  assert_eq!(channels.body["items"][0]["lastDelivery"]["status"], "failed");
+  assert_eq!(channels.body["items"][0]["usedBy"]["routes"], 1);
+  assert_eq!(channels.body["items"][0]["usedBy"]["openIncidents"], 1);
   let told: i64 =
     sqlx::query_scalar("SELECT count(*) FROM notifications WHERE event = 'channel.failing' AND channel_id IS NULL")
       .fetch_one(&app.state.db)
@@ -1310,7 +1312,7 @@ async fn a_failing_channel_says_so_on_its_page_the_incident_and_to_admins(pool: 
   drain(&app).await;
   let channels = app.get(&format!("/api/v1/orgs/{org}/channels"), &cookie).await;
   assert_eq!(
-    channels.body[0]["health"]["status"], "healthy",
+    channels.body["items"][0]["health"]["status"], "healthy",
     "a delivery that arrives ends the streak"
   );
 }

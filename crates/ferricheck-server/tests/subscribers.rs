@@ -92,14 +92,14 @@ async fn fixture(pool: PgPool) -> Fixture {
       json!({ "name": "Card payments" }),
     )
     .await
-    .body[0]["id"]
+    .body["items"][0]["id"]
     .as_str()
     .unwrap()
     .to_owned();
   let website = app
     .post(&format!("{base}/{id}/components"), &owner, json!({ "name": "Website" }))
     .await
-    .body[1]["id"]
+    .body["items"][1]["id"]
     .as_str()
     .unwrap()
     .to_owned();

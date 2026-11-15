@@ -667,11 +667,10 @@ async fn start_and_follow(
   if let Some(github) = &github {
     let tests = args
       .remote
-      .send(
-        Method::GET,
-        &projects::path(project, &format!("suite-runs/{id}/tests?outcome=failed,flaky")),
-        None,
-      )
+      .every(&projects::path(
+        project,
+        &format!("suite-runs/{id}/tests?outcome=failed,flaky"),
+      ))
       .await
       .ok();
     tell_github(github, args, &ci, &run, tests.as_ref(), out).await;
@@ -843,11 +842,10 @@ async fn visual(
       )
       .await?;
     let failing = remote
-      .send(
-        Method::GET,
-        &projects::path(project, &format!("suite-runs/{id}/tests?outcome=failed")),
-        None,
-      )
+      .every(&projects::path(
+        project,
+        &format!("suite-runs/{id}/tests?outcome=failed"),
+      ))
       .await?;
     visual.only_screenshots_failed = screenshots_alone(&comparisons, &failing);
   }

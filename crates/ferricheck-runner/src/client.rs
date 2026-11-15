@@ -321,12 +321,18 @@ impl ControlPlane {
     Ok(())
   }
 
-  /// The socket a session's frames, steps, commands and streams cross.
+  /// The socket a session's frames, steps, commands and streams cross: at
+  /// the session gateway when the job names one, else at the control plane.
   pub async fn session_socket(
     &self,
     job: Uuid,
+    gateway: Option<&url::Url>,
   ) -> anyhow::Result<tokio_tungstenite::WebSocketStream<reqwest::Upgraded>> {
-    let url = self.url(&format!("runner/v1/sessions/{job}/socket"))?;
+    let path = format!("runner/v1/sessions/{job}/socket");
+    let url = match gateway {
+      Some(gateway) => gateway.join(&path)?,
+      None => self.url(&path)?,
+    };
     ferricheck_core::recording::websocket(self.authed(self.sockets.get(url))).await
   }
 

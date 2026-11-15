@@ -275,10 +275,14 @@ test("an incident is told on a status page, updated, and resolved with it", asyn
 
 test("a component drafts a report when its check fails, for a person to publish", async ({ page }) => {
   const org = await signUp(page, "Drafting");
-  const locations = (await (await page.request.get(`/api/v1/orgs/${org}/projects/web/locations`)).json()) as {
-    id: string;
-    slug: string;
-  }[];
+  const locations = (
+    (await (await page.request.get(`/api/v1/orgs/${org}/projects/web/locations`)).json()) as {
+      items: {
+        id: string;
+        slug: string;
+      }[];
+    }
+  ).items;
   const local = locations.find((location) => location.slug === "local")!;
   const check = await send(page, "post", `/api/v1/orgs/${org}/projects/web/checks`, {
     name: "Card charge",

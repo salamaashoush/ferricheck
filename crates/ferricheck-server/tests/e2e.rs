@@ -701,7 +701,7 @@ test('signs up', async ({{ page }}) => {{
       assert!(!artifact_text(name, &bytes).contains(SECRET), "{name} leaks the secret");
     }
     let tests = app.get(&format!("{runs}/tests"), &cookie).await;
-    assert_eq!(tests.body[0]["outcome"], "failed", "{}", tests.body);
+    assert_eq!(tests.body["items"][0]["outcome"], "failed", "{}", tests.body);
     assert!(
       !tests.body.to_string().contains(SECRET),
       "the run's tests leak the secret"
@@ -988,12 +988,12 @@ test('records through the same API', async ({{ page }}) => {{
     }
     let tests = app.get(&format!("{runs}/tests"), &cookie).await;
     assert_eq!(
-      tests.body[0]["titlePath"],
+      tests.body["items"][0]["titlePath"],
       json!(["check.ts", "check"]),
       "{}",
       tests.body
     );
-    assert_eq!(tests.body[0]["line"], 1, "{}", tests.body);
+    assert_eq!(tests.body["items"][0]["line"], 1, "{}", tests.body);
     assert!(
       !tests.body.to_string().contains(SECRET),
       "the run's tests leak the secret"
@@ -1007,8 +1007,7 @@ test('records through the same API', async ({{ page }}) => {{
       )
       .await;
     assert_eq!(history.status, StatusCode::OK, "{}", history.body);
-    let named: Vec<(&str, &Value, &Value)> = history
-      .body
+    let named: Vec<(&str, &Value, &Value)> = history.body["items"]
       .as_array()
       .unwrap()
       .iter()
@@ -1023,8 +1022,8 @@ test('records through the same API', async ({{ page }}) => {{
       "{}",
       history.body
     );
-    assert_eq!(history.body[1]["unit"], "ms");
-    assert_eq!(history.body[1]["series"].as_array().unwrap().len(), 1);
+    assert_eq!(history.body["items"][1]["unit"], "ms");
+    assert_eq!(history.body["items"][1]["series"].as_array().unwrap().len(), 1);
 
     let (_, over) = latest(budgeted.body["id"].as_str().unwrap().to_owned()).await;
     assert_eq!(over["status"], "failed", "{over}");
@@ -1334,8 +1333,7 @@ test.describe('checkout', () => {{
       )
       .await;
     assert_eq!(tests.status, StatusCode::OK, "{}", tests.body);
-    let outcomes: Vec<(&Value, &Value)> = tests
-      .body
+    let outcomes: Vec<(&Value, &Value)> = tests.body["items"]
       .as_array()
       .unwrap()
       .iter()
@@ -1350,7 +1348,7 @@ test.describe('checkout', () => {{
       "{}",
       tests.body
     );
-    let cart = &tests.body[1];
+    let cart = &tests.body["items"][1];
     let attempts = cart["attempts"].as_array().unwrap();
     assert_eq!(attempts.len(), 2, "{cart}");
     assert_eq!(attempts[0]["status"], "failed");
@@ -1373,7 +1371,7 @@ test.describe('checkout', () => {{
       .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(&bytes[..2], b"PK", "a trace zip");
-    let home_trace = &tests.body[0]["attempts"][0]["artifacts"][0];
+    let home_trace = &tests.body["items"][0]["attempts"][0]["artifacts"][0];
     assert_ne!(home_trace["name"], kept["name"], "each test keeps its own trace");
 
     // The steps of each attempt are kept with it.
@@ -1919,7 +1917,7 @@ async fn performance_checks_measure_web_vitals(_: PgPoolOptions, connect: PgConn
         &cookie,
       )
       .await;
-    assert_eq!(history.body.as_array().unwrap().len(), 1, "{}", history.body);
+    assert_eq!(history.body["items"].as_array().unwrap().len(), 1, "{}", history.body);
 
     shutdown.cancel();
     runner.await.unwrap().unwrap();
@@ -2205,7 +2203,7 @@ async fn sign_in_with_github(_: PgPoolOptions, connect: PgConnectOptions) {
       config.oauth_test_base = Some(format!("http://{provider}").parse().unwrap());
     });
     let providers = app.request(Method::GET, "/api/v1/auth/providers", None, None).await;
-    assert_eq!(providers.body, json!(["github"]));
+    assert_eq!(providers.body["items"], json!(["github"]));
     // Someone signed up with the address first and never proved it.
     let (squatter, _) = app.signup("salama@example.com", "Acme").await;
 
@@ -4420,14 +4418,14 @@ test('waits', async ({ page }) => {
       let runners = app
         .get(&format!("/api/v1/orgs/{org}/locations/{location}/runners"), &cookie)
         .await;
-      let reported = runners.body[0]["capabilities"]["browsers"]
+      let reported = runners.body["items"][0]["capabilities"]["browsers"]
         .as_array()?
         .iter()
         .any(|b| b["name"] == "chromium");
       reported.then_some(runners.body)
     })
     .await;
-    let capabilities = &runners[0]["capabilities"];
+    let capabilities = &runners["items"][0]["capabilities"];
     assert_eq!(capabilities["labels"], json!(["region:eu"]), "{runners}");
     assert_eq!(capabilities["slots"]["cpu"]["total"], 1);
 
@@ -5336,7 +5334,7 @@ test('reaches the office', async ({{ page, request }}) => {{
     let tunnels = app
       .get(&format!("/api/v1/orgs/{org}/projects/web/tunnels"), &cookie)
       .await;
-    let listed = &tunnels.body[0];
+    let listed = &tunnels.body["items"][0];
     assert_eq!(listed["status"], "online", "{listed}");
     assert_eq!(listed["agentsOnline"], 1, "{listed}");
     assert_eq!(listed["sockets"], 2, "{listed}");
@@ -5573,7 +5571,11 @@ async fn a_tunnel_rotates_its_key_without_a_failed_connection(_: PgPoolOptions, 
     old.await.unwrap().unwrap();
     let default = eventually("no agent to use the old key", || async {
       let keys = app.get(&format!("{base}/keys"), &cookie).await.body;
-      let default = keys.as_array()?.iter().find(|key| key["name"] == "default")?.clone();
+      let default = keys["items"]
+        .as_array()?
+        .iter()
+        .find(|key| key["name"] == "default")?
+        .clone();
       (default["agents"] == 0).then_some(default)
     })
     .await;
@@ -6231,7 +6233,7 @@ test('leaves only through its proxy', async ({{ page }}) => {{
       .get(&format!("/api/v1/orgs/{org}/locations/{location}/runners"), &cookie)
       .await;
     assert_eq!(
-      runners.body[0]["capabilities"]["isolation"], "sandbox",
+      runners.body["items"][0]["capabilities"]["isolation"], "sandbox",
       "{}",
       runners.body
     );
@@ -7315,8 +7317,7 @@ async fn registered(app: &TestApp, org: &str, location: &str, cookie: &str) -> V
   let runners = app
     .get(&format!("/api/v1/orgs/{org}/locations/{location}/runners"), cookie)
     .await;
-  let mut found: Vec<Value> = runners
-    .body
+  let mut found: Vec<Value> = runners.body["items"]
     .as_array()
     .unwrap()
     .iter()
@@ -8245,6 +8246,101 @@ async fn mcp_agents_run_suites_from_inline_files(_: PgPoolOptions, connect: PgCo
     assert!(items[0]["error"].to_string().contains('5'), "{}", items[0]);
     shutdown.cancel();
     let _ = runner.await;
+  })
+  .await;
+}
+
+/// With a session gateway configured, a session's runner socket and its
+/// client meet at the gateway, never on the API: the connect URL names the
+/// gateway, the gateway holds the session, drives it over CDP, refuses a
+/// token that is not the session's, and closes the client's socket when
+/// the session ends.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_session_is_opened_and_driven_through_the_gateway(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let gateway_address = listener.local_addr().unwrap();
+    let gateway_url: url::Url = format!("http://{gateway_address}").parse().unwrap();
+    let mut gateway_config = common::config("postgres://unused".to_owned());
+    gateway_config.internal_url = Some(gateway_url.clone());
+    gateway_config.session_url = Some(gateway_url.clone());
+    let gateway = ferricheck_server::AppState::new(pool.clone(), gateway_config).unwrap();
+    ferricheck_server::engine::spawn_hub(&gateway);
+    let router = ferricheck_server::api::gateway_router(gateway.clone());
+    tokio::spawn(async move {
+      axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>())
+        .await
+        .unwrap();
+    });
+
+    let app = TestApp::with(pool.clone(), |config| config.session_url = Some(gateway_url.clone()));
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    let plane = serve(app.router.clone()).await;
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let (location, runner_key) = app.location_with_key(&cookie, &org).await;
+    let shutdown = CancellationToken::new();
+    let runner = session_runner(plane, runner_key, &shutdown);
+    let sessions = format!("/api/v1/orgs/{org}/projects/web/sessions");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    let created = loop {
+      let created = app
+        .post(&sessions, &cookie, json!({ "locationId": location, "kind": "cdp" }))
+        .await;
+      if created.status == StatusCode::CREATED {
+        break created;
+      }
+      assert_eq!(created.status, StatusCode::TOO_MANY_REQUESTS, "{}", created.body);
+      assert!(tokio::time::Instant::now() < deadline, "{}", created.body);
+      tokio::time::sleep(Duration::from_millis(500)).await;
+    };
+    let id = created.body["id"].as_str().unwrap().to_owned();
+    let live = settled(&app, &org, &id, &cookie).await;
+    assert_eq!(live["status"], "live", "{live}");
+    let url = created.body["connect"]["url"].as_str().unwrap().to_owned();
+    assert!(
+      url.starts_with(&format!(
+        "ws://{gateway_address}/api/v1/orgs/{org}/projects/web/sessions/{id}/cdp?token="
+      )),
+      "the connect URL names the gateway: {url}"
+    );
+    let held: Option<String> = sqlx::query_scalar("SELECT relay_url FROM browser_sessions WHERE id = $1::uuid")
+      .bind(&id)
+      .fetch_one(&pool)
+      .await
+      .unwrap();
+    assert_eq!(
+      held.as_deref(),
+      Some(gateway_url.as_str()),
+      "the runner's socket landed on the gateway"
+    );
+
+    let mut client = cdp_client(&url).await;
+    let version = cdp_call(&mut client, 1, "Browser.getVersion").await;
+    assert!(version["product"].as_str().unwrap().contains("Chrome"), "{version}");
+    let targets = cdp_call(&mut client, 2, "Target.getTargets").await;
+    assert!(
+      targets["targetInfos"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t["type"] == "page")
+    );
+
+    let forged = format!("http://{gateway_address}/api/v1/orgs/{org}/projects/web/sessions/{id}/cdp?token=fcb_forged");
+    let refused = reqwest::get(&forged).await.unwrap();
+    assert_eq!(
+      refused.status(),
+      StatusCode::UNAUTHORIZED,
+      "a token not the session's is refused"
+    );
+
+    let ended = app.post(&format!("{sessions}/{id}/end"), &cookie, json!({})).await;
+    assert!(ended.status.is_success(), "{}", ended.body);
+    closed(client, "the gateway closes the client when the session ends").await;
+    shutdown.cancel();
+    let _ = runner.await;
+    gateway.shutdown.cancel();
   })
   .await;
 }

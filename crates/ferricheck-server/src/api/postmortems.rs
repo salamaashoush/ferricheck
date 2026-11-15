@@ -513,12 +513,12 @@ pub struct FollowUpFilter {
 /// List an incident's follow-ups.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/follow-ups", tag = "incidents",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)),
-  responses((status = 200, body = Vec<FollowUp>)))]
+  responses((status = 200, body = Page<FollowUp>)))]
 async fn list_incident_follow_ups(
   State(state): State<AppState>,
   access: ProjectAccess,
   Path(path): Path<(String, String, Uuid)>,
-) -> ApiResult<Json<Vec<FollowUp>>> {
+) -> ApiResult<Json<Page<FollowUp>>> {
   let (_, _, id) = path;
   let found = sqlx::query_scalar!(
     r#"SELECT EXISTS (SELECT 1 FROM incidents WHERE id = $1 AND project_id = $2) AS "found!""#,
@@ -534,7 +534,7 @@ async fn list_incident_follow_ups(
     before: None,
     limit: Some(200),
   };
-  Ok(Json(
+  Ok(Json(Page::all(
     follow_ups(
       &state,
       access.org_id,
@@ -544,7 +544,7 @@ async fn list_incident_follow_ups(
       &cursor,
     )
     .await?,
-  ))
+  )))
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -588,13 +588,13 @@ fn link(given: Option<&str>) -> ApiResult<Option<String>> {
 /// Add a follow-up.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/follow-ups", tag = "incidents",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), request_body = FollowUpInput,
-  responses((status = 201, body = Vec<FollowUp>)))]
+  responses((status = 201, body = Page<FollowUp>)))]
 async fn add_follow_up(
   State(state): State<AppState>,
   access: ProjectAccess,
   Path(path): Path<(String, String, Uuid)>,
   Json(input): Json<FollowUpInput>,
-) -> ApiResult<(StatusCode, Json<Vec<FollowUp>>)> {
+) -> ApiResult<(StatusCode, Json<Page<FollowUp>>)> {
   let (_, _, id) = path;
   access.allow(ProjectAction::IncidentsRespond)?;
   let title = required("title", &input.title, 200)?;
@@ -635,7 +635,9 @@ async fn add_follow_up(
   };
   Ok((
     StatusCode::CREATED,
-    Json(follow_ups(&state, org, Some(id), None, &FollowUpFilter::default(), &cursor).await?),
+    Json(Page::all(
+      follow_ups(&state, org, Some(id), None, &FollowUpFilter::default(), &cursor).await?,
+    )),
   ))
 }
 
@@ -659,13 +661,13 @@ pub struct FollowUpChange {
 /// Update a follow-up.
 #[utoipa::path(patch, path = "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/follow-ups/{follow_up}", tag = "incidents",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), ("follow_up" = Uuid, Path)),
-  request_body = FollowUpChange, responses((status = 200, body = Vec<FollowUp>)))]
+  request_body = FollowUpChange, responses((status = 200, body = Page<FollowUp>)))]
 async fn change_follow_up(
   State(state): State<AppState>,
   access: ProjectAccess,
   Path(path): Path<(String, String, Uuid, Uuid)>,
   Json(change): Json<FollowUpChange>,
-) -> ApiResult<Json<Vec<FollowUp>>> {
+) -> ApiResult<Json<Page<FollowUp>>> {
   let (_, _, id, follow_up) = path;
   access.allow(ProjectAction::IncidentsRespond)?;
   let title = change.title.as_deref().map(|t| required("title", t, 200)).transpose()?;
@@ -722,9 +724,9 @@ async fn change_follow_up(
     before: None,
     limit: Some(200),
   };
-  Ok(Json(
+  Ok(Json(Page::all(
     follow_ups(&state, org, Some(id), None, &FollowUpFilter::default(), &cursor).await?,
-  ))
+  )))
 }
 
 /// Delete a follow-up.

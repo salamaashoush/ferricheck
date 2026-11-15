@@ -619,8 +619,7 @@ async fn project_files_start_the_page_and_runs_keep_their_traffic(_: PgPoolOptio
 
     // A file a check names cannot be deleted from under it.
     let files = stack.app.get(&stack.url("browser-files"), &stack.cookie).await;
-    let state = files
-      .body
+    let state = files.body["items"]
       .as_array()
       .unwrap()
       .iter()
@@ -702,7 +701,7 @@ test('opens the shop', async ({{ page, browserName }}) => {{
       )
       .await;
     assert_eq!(
-      tests.body.as_array().unwrap().len(),
+      tests.body["items"].as_array().unwrap().len(),
       3,
       "a test per browser: {}",
       tests.body

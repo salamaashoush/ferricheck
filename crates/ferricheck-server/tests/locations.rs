@@ -89,7 +89,7 @@ impl Place {
       .get(&format!("locations/{}/runners?revoked={revoked}", self.location))
       .await;
     assert_eq!(runners.status, StatusCode::OK, "{}", runners.body);
-    runners.body.as_array().unwrap().clone()
+    runners.body["items"].as_array().unwrap().clone()
   }
 
   /// Offers the runner gets from one claim.
@@ -182,7 +182,7 @@ impl Place {
   async fn keys(&self) -> Vec<Value> {
     let keys = self.get(&format!("locations/{}/keys", self.location)).await;
     assert_eq!(keys.status, StatusCode::OK, "{}", keys.body);
-    keys.body.as_array().unwrap().clone()
+    keys.body["items"].as_array().unwrap().clone()
   }
 
   /// A process registering with `key` as `instance`, the way a runner does.
@@ -465,8 +465,7 @@ async fn deleting_a_location_is_refused_while_a_check_runs_only_there(pool: PgPo
   assert_eq!(location["checks"], 3);
   assert_eq!(location["exclusiveChecks"], 2);
   let checks = p.get(&format!("locations/{}/checks", p.location)).await;
-  let names: Vec<(&str, bool)> = checks
-    .body
+  let names: Vec<(&str, bool)> = checks.body["items"]
     .as_array()
     .unwrap()
     .iter()
@@ -540,8 +539,7 @@ async fn a_deleted_location_keeps_its_history_frees_its_slug_and_stops_its_runne
   assert_eq!(check.body["locations"], json!([shared]), "{}", check.body);
   let listed = p.get("locations").await;
   assert!(
-    !listed
-      .body
+    !listed.body["items"]
       .as_array()
       .unwrap()
       .iter()
@@ -549,8 +547,7 @@ async fn a_deleted_location_keeps_its_history_frees_its_slug_and_stops_its_runne
     "gone from every list"
   );
   let named = p.get("locations?deleted=true").await;
-  let kept = named
-    .body
+  let kept = named.body["items"]
     .as_array()
     .unwrap()
     .iter()
@@ -1358,7 +1355,7 @@ async fn checks_require_runner_labels_and_their_jobs_carry_them(pool: PgPool) {
   assert_eq!(labels, ["gpu"], "a run asked for now needs them too");
 
   let versions = p.get(&format!("checks/{check}/versions")).await;
-  assert_eq!(versions.body[0]["definition"]["runnerLabels"], json!(["gpu"]));
+  assert_eq!(versions.body["items"][0]["definition"]["runnerLabels"], json!(["gpu"]));
 
   // A test of an unsaved definition asks for its labels too.
   let tested = p
@@ -1420,8 +1417,8 @@ async fn the_cap_holds_exactly_with_serial_claims(pool: PgPool) {
   assert_eq!(location["queued"], 3);
   let queue = p.get(&format!("locations/{}/queue", p.location)).await;
   assert_eq!(queue.status, StatusCode::OK, "{}", queue.body);
-  assert_eq!(queue.body[0]["capped"], true, "{}", queue.body);
-  assert_eq!(queue.body[0]["queued"], 3);
+  assert_eq!(queue.body["items"][0]["capped"], true, "{}", queue.body);
+  assert_eq!(queue.body["items"][0]["queued"], 3);
 
   // One offer handed back frees one place, and only one.
   let (job, token) = (first[0]["id"].as_str().unwrap(), first[0]["token"].as_str().unwrap());
@@ -1441,7 +1438,7 @@ async fn the_cap_holds_exactly_with_serial_claims(pool: PgPool) {
   assert!(removed.body["maxRunning"].is_null());
   assert_eq!(p.claim(&p.runner).await.len(), 3, "without a cap the rest are offered");
   let queue = p.get(&format!("locations/{}/queue", p.location)).await;
-  assert_eq!(queue.body, json!([]));
+  assert_eq!(queue.body["items"], json!([]));
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]

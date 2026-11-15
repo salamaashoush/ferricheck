@@ -36,10 +36,10 @@ export function DocsValuesProvider({ children }: { children: ReactNode }) {
     const org = remembered?.split(/[/?#]/)[1];
     if (!org) return;
     const controller = new AbortController();
-    void fetch(`/api/v1/orgs/${encodeURIComponent(org)}/projects`, { signal: controller.signal })
+    void fetch(`/api/v1/orgs/${encodeURIComponent(org)}/projects?limit=200`, { signal: controller.signal })
       .then((response) => (response.ok ? response.json() : undefined))
-      .then((projects: Parameters<typeof lastProject>[0] | undefined) => {
-        const project = projects && lastProject(projects);
+      .then((page: { items: Parameters<typeof lastProject>[0] } | undefined) => {
+        const project = page && lastProject(page.items);
         if (project) setValues({ origin, org, project });
       })
       .catch(() => {});

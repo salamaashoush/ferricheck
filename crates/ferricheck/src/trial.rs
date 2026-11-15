@@ -373,7 +373,7 @@ fn strings(value: &Value) -> Vec<String> {
 /// file's values for it alone.
 async fn environment_id(remote: &Remote, name: &str, declaration: &Declaration) -> anyhow::Result<Value> {
   let environments = remote
-    .send(Method::GET, &projects::path(&declaration.project, "environments"), None)
+    .every(&projects::path(&declaration.project, "environments"))
     .await?;
   let found = environments
     .as_array()
@@ -398,7 +398,7 @@ async fn environment_id(remote: &Remote, name: &str, declaration: &Declaration) 
 /// Location ids by slug; the organization's own location shadows a public
 /// one of the same slug, as it does for `deploy`.
 async fn location_ids(remote: &Remote) -> anyhow::Result<BTreeMap<String, Value>> {
-  let locations = remote.send(Method::GET, "locations", None).await?;
+  let locations = remote.every("locations").await?;
   let mut ids = BTreeMap::new();
   let mut private = HashSet::new();
   for location in locations.as_array().into_iter().flatten() {

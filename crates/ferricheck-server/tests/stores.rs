@@ -591,7 +591,7 @@ async fn a_secret_its_store_will_not_give_leaves_the_run_not_judged(pool: PgPool
     "STRIPE_KEY could not be read from vault-prod: web/stripe has no field missing"
   );
   let store = app.get(&format!("{base}/secret-stores"), &cookie).await;
-  assert_eq!(store.body[0]["lastError"], "web/stripe has no field missing");
+  assert_eq!(store.body["items"][0]["lastError"], "web/stripe has no field missing");
 }
 
 /// Claims the run of a new check reading `names` and returns its
@@ -744,7 +744,7 @@ async fn secrets_are_read_from_gcp_azure_and_onepassword(pool: PgPool) {
   }
 
   // A provider's refusal is the store's last error, in its own words.
-  let gcp_store = app.get(&format!("{base}/secret-stores"), &cookie).await.body[1]["id"]
+  let gcp_store = app.get(&format!("{base}/secret-stores"), &cookie).await.body["items"][1]["id"]
     .as_str()
     .unwrap()
     .to_owned();
@@ -970,8 +970,7 @@ async fn a_declaration_names_a_store_s_secrets_and_exports_them_back(pool: PgPoo
   assert_eq!(deployed.status, StatusCode::OK, "{}", deployed.body);
   assert_eq!(deployed.body["variables"], json!(["STRIPE_KEY", "staging/STRIPE_KEY"]));
   let listed = app.get(&format!("{here}/variables"), &cookie).await;
-  let stripe = listed
-    .body
+  let stripe = listed.body["items"]
     .as_array()
     .unwrap()
     .iter()

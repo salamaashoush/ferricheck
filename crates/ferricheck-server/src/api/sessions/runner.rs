@@ -235,6 +235,7 @@ pub(crate) async fn task(state: &AppState, id: Uuid) -> anyhow::Result<SessionTa
     replay,
     storage_state,
     explore: row.explore,
+    socket_url: state.config.session_url.as_ref().map(ToString::to_string),
   })
 }
 

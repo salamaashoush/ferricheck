@@ -263,7 +263,7 @@ pub(crate) fn text(value: &Value) -> String {
 
 /// The organization's page with this address or id.
 pub(crate) async fn find(remote: &Remote, wanted: &str) -> anyhow::Result<Value> {
-  let pages = remote.send(Method::GET, "status-pages", None).await?;
+  let pages = remote.every("status-pages").await?;
   let wanted = wanted.trim().trim_start_matches("/status/");
   pages
     .as_array()
@@ -281,11 +281,7 @@ pub(crate) async fn impacts(remote: &Remote, page: &Value, pairs: &[String]) -> 
     return Ok(Vec::new());
   }
   let components = remote
-    .send(
-      Method::GET,
-      &format!("status-pages/{}/components", text(&page["id"])),
-      None,
-    )
+    .every(&format!("status-pages/{}/components", text(&page["id"])))
     .await?;
   pairs
     .iter()
@@ -325,7 +321,7 @@ pub(crate) async fn post_update(
 }
 
 async fn list(remote: &Remote, out: Output) -> anyhow::Result<Value> {
-  let pages = remote.send(Method::GET, "status-pages", None).await?;
+  let pages = remote.every("status-pages").await?;
   let rows: Vec<Vec<String>> = pages
     .as_array()
     .into_iter()
@@ -431,7 +427,7 @@ async fn appearance(args: AppearanceArgs, out: Output) -> anyhow::Result<Value> 
 
 async fn announce(args: AnnounceArgs, out: Output) -> anyhow::Result<Value> {
   let page = find(&args.remote, &args.page).await?;
-  let windows = args.remote.send(Method::GET, "maintenance", None).await?;
+  let windows = args.remote.every("maintenance").await?;
   let window = windows
     .as_array()
     .into_iter()
@@ -479,10 +475,7 @@ async fn announce(args: AnnounceArgs, out: Output) -> anyhow::Result<Value> {
 async fn get(args: OnePage, out: Output) -> anyhow::Result<Value> {
   let page = find(&args.remote, &args.page).await?;
   let id = text(&page["id"]);
-  let components = args
-    .remote
-    .send(Method::GET, &format!("status-pages/{id}/components"), None)
-    .await?;
+  let components = args.remote.every(&format!("status-pages/{id}/components")).await?;
   let reports = args
     .remote
     .send(Method::GET, &format!("status-pages/{id}/reports?open=true"), None)

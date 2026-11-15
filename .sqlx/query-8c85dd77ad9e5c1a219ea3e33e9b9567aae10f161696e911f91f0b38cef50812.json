@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT i.id, i.check_id, p.slug AS project_slug, i.title, i.status, i.opened_at, i.resolved_at\n     FROM incidents i JOIN projects p ON p.id = i.project_id\n     WHERE i.org_id = $1 AND ($2::uuid[] IS NULL OR i.project_id = ANY($2))\n     ORDER BY i.id DESC LIMIT 8",
+  "query": "SELECT i.id, i.check_id, c.name AS \"check_name?\", p.slug AS project_slug, i.title, i.status, i.opened_at,\n              i.resolved_at\n     FROM incidents i JOIN projects p ON p.id = i.project_id LEFT JOIN checks c ON c.id = i.check_id\n     WHERE i.org_id = $1 AND ($2::uuid[] IS NULL OR i.project_id = ANY($2))\n     ORDER BY i.id DESC LIMIT 8",
   "describe": {
     "columns": [
       {
@@ -27,6 +27,17 @@
       },
       {
         "ordinal": 2,
+        "name": "check_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
         "name": "project_slug",
         "type_info": "Text",
         "origin": {
@@ -37,7 +48,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "title",
         "type_info": "Text",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "status",
         "type_info": "Text",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "opened_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "resolved_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -94,8 +105,9 @@
       false,
       false,
       false,
+      false,
       true
     ]
   },
-  "hash": "9a309393603f0ec1b66990d020d77f5bd27a0841bcd7401ac2627d7a0f639598"
+  "hash": "8c85dd77ad9e5c1a219ea3e33e9b9567aae10f161696e911f91f0b38cef50812"
 }

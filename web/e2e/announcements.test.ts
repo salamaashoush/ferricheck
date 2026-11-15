@@ -31,7 +31,9 @@ test("a new page takes focus at its heading and says its name; a tab of the same
 
 test("a check on screen that starts failing is announced", async ({ page }) => {
   const org = await signUp(page, "Announce");
-  const [location] = (await (await page.request.get(`/api/v1/orgs/${org}/locations`)).json()) as { id: string }[];
+  const [location] = (
+    (await (await page.request.get(`/api/v1/orgs/${org}/locations`)).json()) as { items: { id: string }[] }
+  ).items;
   await open(page, `/${org}/web/checks`);
   // Nothing listens on port 9, so the first run fails at once.
   const created = await page.request.post(`/api/v1/orgs/${org}/projects/web/checks`, {

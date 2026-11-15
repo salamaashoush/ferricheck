@@ -41,7 +41,7 @@ import {
   browserSessionsQuery,
   channelsQuery,
   checkQuery,
-  checksQuery,
+  checkChoicesQuery,
   incidentQuery,
   incidentsQuery,
   locationsQuery,
@@ -217,7 +217,9 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
   const rights = useGateRights(org, slug);
   const orgSettings = useSettingsGroups("organization", org);
   const projectSettings = useSettingsGroups("project", org, slug);
-  const checks = useQuery({ ...checksQuery(org, slug ?? null), enabled: open });
+  // The server finds checks by what is typed, a page of them, however many
+  // the project holds.
+  const checks = useQuery({ ...checkChoicesQuery(org, slug ?? null, [], query), enabled: open });
   const locations = useQuery({ ...locationsQuery(org), enabled: open });
   const statusPages = useQuery({ ...statusPagesQuery(org), enabled: open });
   const incidents = useInfiniteQuery({ ...incidentsQuery(org, slug ?? null, ACTIVE), enabled: open });
@@ -408,9 +410,9 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
               ))}
             </CommandGroup>
           )}
-          {checks.data && checks.data.length > 0 && (
+          {checks.data && checks.data.items.length > 0 && (
             <CommandGroup heading={project ? `Checks in ${project.name}` : "Checks"}>
-              {checks.data.map((check) => (
+              {checks.data.items.map((check) => (
                 <CommandItem
                   key={check.id}
                   value={`${check.name} ${check.projectSlug} ${check.tags.join(" ")}`}

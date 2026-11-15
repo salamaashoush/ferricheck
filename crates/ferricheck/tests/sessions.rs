@@ -29,6 +29,7 @@ fn config(storage: &Path) -> ServerConfig {
     database_statement_timeout_seconds: 30,
     database_background_statement_timeout_seconds: 300,
     database_idle_transaction_timeout_seconds: 60,
+    session_url: None,
     bind: "127.0.0.1:0".parse().unwrap(),
     public_url: ORIGIN.parse().unwrap(),
 

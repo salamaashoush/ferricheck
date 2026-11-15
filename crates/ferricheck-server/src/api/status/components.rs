@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use crate::access::OrgAction;
 use crate::api::audit;
+use crate::api::types::Page;
 use crate::api::types::required;
 use crate::auth::OrgAccess;
 use crate::error::{ApiError, ApiResult};
@@ -229,15 +230,15 @@ pub(crate) async fn components(state: &AppState, access: &OrgAccess, page: Uuid)
 
 /// List a page's components.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/status-pages/{id}/components", tag = "status-pages",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Vec<StatusComponent>)))]
+  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Page<StatusComponent>)))]
 async fn list_components(
   State(state): State<AppState>,
   access: OrgAccess,
   Path(path): Path<(String, Uuid)>,
-) -> ApiResult<Json<Vec<StatusComponent>>> {
+) -> ApiResult<Json<Page<StatusComponent>>> {
   let (_, id) = path;
   visible(&state, &access, id).await?;
-  Ok(Json(components(&state, &access, id).await?))
+  Ok(Json(Page::all(components(&state, &access, id).await?)))
 }
 
 /// Checks that `ids` are distinct checks of projects the caller reaches.
@@ -311,13 +312,13 @@ fn validated(input: &StatusComponentInput) -> ApiResult<(String, String, String)
 /// Adds a component at the end of the page.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/status-pages/{id}/components", tag = "status-pages",
   params(("org" = String, Path), ("id" = Uuid, Path)), request_body = StatusComponentInput,
-  responses((status = 201, body = Vec<StatusComponent>)))]
+  responses((status = 201, body = Page<StatusComponent>)))]
 async fn create_component(
   State(state): State<AppState>,
   access: OrgAccess,
   Path(path): Path<(String, Uuid)>,
   Json(input): Json<StatusComponentInput>,
-) -> ApiResult<(StatusCode, Json<Vec<StatusComponent>>)> {
+) -> ApiResult<(StatusCode, Json<Page<StatusComponent>>)> {
   let (_, page) = path;
   access.require(OrgAction::StatusPagesEdit)?;
   let (name, description, group) = validated(&input)?;
@@ -366,7 +367,10 @@ async fn create_component(
   .await?;
   changed(&mut tx, access.org_id, page).await?;
   tx.commit().await?;
-  Ok((StatusCode::CREATED, Json(components(&state, &access, page).await?)))
+  Ok((
+    StatusCode::CREATED,
+    Json(Page::all(components(&state, &access, page).await?)),
+  ))
 }
 
 /// One of the page's components, locked for a change.
@@ -386,13 +390,13 @@ async fn owned(tx: &mut Transaction<'_, Postgres>, access: &OrgAccess, page: Uui
 /// Replace a component.
 #[utoipa::path(put, path = "/api/v1/orgs/{org}/status-pages/{id}/components/{component}", tag = "status-pages",
   params(("org" = String, Path), ("id" = Uuid, Path), ("component" = Uuid, Path)), request_body = StatusComponentInput,
-  responses((status = 200, body = Vec<StatusComponent>)))]
+  responses((status = 200, body = Page<StatusComponent>)))]
 async fn update_component(
   State(state): State<AppState>,
   access: OrgAccess,
   Path(path): Path<(String, Uuid, Uuid)>,
   Json(input): Json<StatusComponentInput>,
-) -> ApiResult<Json<Vec<StatusComponent>>> {
+) -> ApiResult<Json<Page<StatusComponent>>> {
   let (_, page, id) = path;
   access.require(OrgAction::StatusPagesEdit)?;
   let (name, description, group) = validated(&input)?;
@@ -435,18 +439,18 @@ async fn update_component(
   .await?;
   changed(&mut tx, access.org_id, page).await?;
   tx.commit().await?;
-  Ok(Json(components(&state, &access, page).await?))
+  Ok(Json(Page::all(components(&state, &access, page).await?)))
 }
 
 /// Delete a component.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/status-pages/{id}/components/{component}", tag = "status-pages",
   params(("org" = String, Path), ("id" = Uuid, Path), ("component" = Uuid, Path)),
-  responses((status = 200, body = Vec<StatusComponent>)))]
+  responses((status = 200, body = Page<StatusComponent>)))]
 async fn delete_component(
   State(state): State<AppState>,
   access: OrgAccess,
   Path(path): Path<(String, Uuid, Uuid)>,
-) -> ApiResult<Json<Vec<StatusComponent>>> {
+) -> ApiResult<Json<Page<StatusComponent>>> {
   let (_, page, id) = path;
   access.require(OrgAction::StatusPagesEdit)?;
   let mut tx = state.db.begin().await?;
@@ -464,7 +468,7 @@ async fn delete_component(
   .await?;
   changed(&mut tx, access.org_id, page).await?;
   tx.commit().await?;
-  Ok(Json(components(&state, &access, page).await?))
+  Ok(Json(Page::all(components(&state, &access, page).await?)))
 }
 
 /// Order a page's components.
@@ -473,13 +477,13 @@ async fn delete_component(
 /// does not see keep their place after the component they followed.
 #[utoipa::path(put, path = "/api/v1/orgs/{org}/status-pages/{id}/components/order", tag = "status-pages",
   params(("org" = String, Path), ("id" = Uuid, Path)), request_body = Vec<Uuid>,
-  responses((status = 200, body = Vec<StatusComponent>)))]
+  responses((status = 200, body = Page<StatusComponent>)))]
 async fn order_components(
   State(state): State<AppState>,
   access: OrgAccess,
   Path(path): Path<(String, Uuid)>,
   Json(order): Json<Vec<Uuid>>,
-) -> ApiResult<Json<Vec<StatusComponent>>> {
+) -> ApiResult<Json<Page<StatusComponent>>> {
   let (_, page) = path;
   access.require(OrgAction::StatusPagesEdit)?;
   let mut tx = state.db.begin().await?;
@@ -523,7 +527,7 @@ async fn order_components(
   .await?;
   changed(&mut tx, access.org_id, page).await?;
   tx.commit().await?;
-  Ok(Json(components(&state, &access, page).await?))
+  Ok(Json(Page::all(components(&state, &access, page).await?)))
 }
 
 /// `layout` with the items of `before` the caller could not see (`false`

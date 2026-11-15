@@ -67,6 +67,10 @@ pub struct SessionTask {
   /// A draft's exploration: open the page, report what is on it, and end.
   #[serde(default)]
   pub explore: bool,
+  /// Where the session's socket is served, when a session gateway carries
+  /// session traffic; the control plane the runner claims from otherwise.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub socket_url: Option<String>,
 }
 
 /// What a device's screen is beside its size: how many device pixels a CSS

@@ -33,6 +33,7 @@ use crate::access::OrgAction;
 use crate::api::audit;
 use crate::api::auth::{session_cookie, start_session};
 use crate::api::oauth::safe_redirect;
+use crate::api::types::Page;
 use crate::api::types::required;
 use crate::auth::{Client, ClientIp, OrgAccess, SessionMethod};
 use crate::crypto::hash_token;
@@ -326,8 +327,8 @@ impl From<DomainRow> for DomainClaim {
 
 /// List verified domains.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/domains", tag = "sso", params(("org" = String, Path)),
-  responses((status = 200, body = Vec<DomainClaim>)))]
-async fn list_domains(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Vec<DomainClaim>>> {
+  responses((status = 200, body = Page<DomainClaim>)))]
+async fn list_domains(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Page<DomainClaim>>> {
   access.require(OrgAction::SsoManage)?;
   let rows = sqlx::query_as!(
     DomainRow,
@@ -337,7 +338,7 @@ async fn list_domains(State(state): State<AppState>, access: OrgAccess) -> ApiRe
   )
   .fetch_all(&state.db)
   .await?;
-  Ok(Json(rows.into_iter().map(DomainClaim::from).collect()))
+  Ok(Json(Page::all(rows.into_iter().map(DomainClaim::from).collect())))
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -504,8 +505,8 @@ pub struct GroupRole {
 
 /// List group roles.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/group-roles", tag = "sso", params(("org" = String, Path)),
-  responses((status = 200, body = Vec<GroupRole>)))]
-async fn list_group_roles(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Vec<GroupRole>>> {
+  responses((status = 200, body = Page<GroupRole>)))]
+async fn list_group_roles(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Page<GroupRole>>> {
   access.require(OrgAction::SsoManage)?;
   let rows = sqlx::query_as!(
     GroupRole,
@@ -514,7 +515,7 @@ async fn list_group_roles(State(state): State<AppState>, access: OrgAccess) -> A
   )
   .fetch_all(&state.db)
   .await?;
-  Ok(Json(rows))
+  Ok(Json(Page::all(rows)))
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]

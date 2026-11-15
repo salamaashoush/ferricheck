@@ -267,7 +267,7 @@ async fn videos_and_screenshots_follow_each_policy(_: PgPoolOptions, connect: Pg
         .app
         .get(&stack.url(&format!("runs/{id}/tests")), &stack.cookie)
         .await;
-      let attempt = &tests.body[0]["attempts"][0];
+      let attempt = &tests.body["items"][0]["attempts"][0];
       let kinds: Vec<&str> = attempt["artifacts"]
         .as_array()
         .unwrap()
@@ -341,7 +341,7 @@ test('shows the cart', async ({{ page }}) => {{
 
     let retry_id = retry["id"].as_str().unwrap();
     let tests = stack.app.get(&stack.url(&format!("runs/{retry_id}/tests")), &stack.cookie).await;
-    let attempts = tests.body[0]["attempts"].as_array().unwrap();
+    let attempts = tests.body["items"][0]["attempts"].as_array().unwrap();
     assert_eq!(attempts.len(), 2, "{}", tests.body);
     for (attempt, run, video) in [(&attempts[0], first, first_video[0]), (&attempts[1], retry, retry_video[0])] {
       assert_eq!(attempt["runId"], run["id"]);

@@ -166,7 +166,7 @@ fn now_window(name: &str) -> Value {
 }
 
 fn ids(list: &Value) -> Vec<String> {
-  list
+  list["items"]
     .as_array()
     .unwrap()
     .iter()
@@ -206,9 +206,9 @@ async fn project_admins_edit_their_projects_routes_and_windows_only(pool: PgPool
     [ours["id"].as_str().unwrap(), everyone["id"].as_str().unwrap()],
     "its own routes, then the organization's it inherits"
   );
-  assert_eq!(listed.body[1]["projectId"], Value::Null);
+  assert_eq!(listed.body["items"][1]["projectId"], Value::Null);
   assert_eq!(
-    listed.body[2]["fallback"], true,
+    listed.body["items"][2]["fallback"], true,
     "and last the organization's fallback, for what no route covers"
   );
   let windows = org
@@ -431,8 +431,7 @@ async fn an_organization_window_silences_every_project_and_a_projects_only_its_o
         None,
       )
       .await;
-    let inherited: Vec<&Value> = listed
-      .body
+    let inherited: Vec<&Value> = listed.body["items"]
       .as_array()
       .unwrap()
       .iter()
@@ -703,8 +702,7 @@ async fn deploying_routes_and_windows_is_idempotent_and_prunes(pool: PgPool) {
   let listed = org
     .send(&org.owner, Method::GET, "projects/web/alert-routes", None)
     .await;
-  let keyed: Vec<&Value> = listed
-    .body
+  let keyed: Vec<&Value> = listed.body["items"]
     .as_array()
     .unwrap()
     .iter()
@@ -817,7 +815,7 @@ async fn a_status_page_keeps_a_deleted_projects_components_through_a_save(pool: 
       .await;
     assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
     component_ids.push(
-      added.body.as_array().unwrap().last().unwrap()["id"]
+      added.body["items"].as_array().unwrap().last().unwrap()["id"]
         .as_str()
         .unwrap()
         .to_owned(),
@@ -829,7 +827,7 @@ async fn a_status_page_keeps_a_deleted_projects_components_through_a_save(pool: 
   assert_eq!(deleted.status, StatusCode::OK, "{}", deleted.body);
   let shown = org.send(&org.owner, Method::GET, &components, None).await;
   let names = |list: &Value| -> Vec<String> {
-    list
+    list["items"]
       .as_array()
       .unwrap()
       .iter()
@@ -879,5 +877,5 @@ async fn a_status_page_keeps_a_deleted_projects_components_through_a_save(pool: 
     vec!["Public API", "Home", "Checkout"],
     "the hidden component kept its place after the one it followed"
   );
-  assert_eq!(back.body[2]["groupName"], "Shop");
+  assert_eq!(back.body["items"][2]["groupName"], "Shop");
 }

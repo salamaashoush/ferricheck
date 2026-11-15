@@ -14,6 +14,7 @@ use uuid::Uuid;
 use crate::access::{self, AccessSource, Held, OrgAction, ProjectAction};
 use crate::api::keys::{KeyCreated, NewKey};
 use crate::api::lifecycle::DeletedProject;
+use crate::api::types::Page;
 use crate::api::types::{non_empty, required, slugify};
 use crate::api::{audit, lifecycle};
 use crate::auth::{OrgAccess, ProjectAccess};
@@ -324,9 +325,13 @@ pub(crate) async fn load(state: &AppState, access: &ProjectAccess) -> ApiResult<
 /// List projects.
 ///
 /// The projects the caller reaches, each with the caller's role and rights.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects", tag = "projects", params(("org" = String, Path)),
-  responses((status = 200, body = Vec<Project>)))]
-async fn list(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Vec<Project>>> {
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects", tag = "projects", params(crate::api::types::Cursor, ("org" = String, Path)),
+  responses((status = 200, body = Page<Project>)))]
+async fn list(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  crate::extract::Query(cursor): crate::extract::Query<crate::api::types::Cursor>,
+) -> ApiResult<Json<Page<Project>>> {
   let projects = rows(&state, access.org_id, access.actor.user_id(), access.reachable(), None)
     .await?
     .into_iter()
@@ -336,7 +341,7 @@ async fn list(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Jso
       Some(row.view(&state, &access.slug, role, can))
     })
     .collect::<ApiResult<_>>()?;
-  Ok(Json(projects))
+  Ok(Json(Page::after(projects, &cursor, |item| item.id)))
 }
 
 /// Get a project.

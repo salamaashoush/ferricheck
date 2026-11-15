@@ -2,7 +2,7 @@ import { calendarDay } from "#/lib/format";
 import { Link } from "@tanstack/react-router";
 import { useInfiniteQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { ListTodo } from "lucide-react";
-import { api, unwrap } from "#/api/client";
+import { api, unwrapItems } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { followUpsQuery, keys, projectsQuery } from "#/api/queries";
 import { DataTable, LoadMore, Truncate, aboveRowLink } from "#/components/app/data-table";
@@ -42,7 +42,7 @@ export function Due({ followUp }: { followUp: FollowUp }) {
 export function FollowUpState({ org, followUp, editable }: { org: string; followUp: FollowUp; editable: boolean }) {
   const change = useAction(
     (state: Schemas["FollowUpState"]) =>
-      unwrap(
+      unwrapItems(
         api.PATCH("/api/v1/orgs/{org}/projects/{project}/incidents/{id}/follow-ups/{follow_up}", {
           params: { path: { org, project: followUp.projectSlug, id: followUp.incidentId, follow_up: followUp.id } },
           body: { state },

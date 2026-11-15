@@ -1017,13 +1017,14 @@ pub struct EnvironmentView {
 /// specific value of its name applies. With `environment`, only what that
 /// environment's checks read.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/variables", tag = "variables",
-  params(("org" = String, Path), ("project" = String, Path), EnvironmentView),
-  responses((status = 200, body = Vec<Variable>)))]
+  params(crate::api::types::Cursor, ("org" = String, Path), ("project" = String, Path), EnvironmentView),
+  responses((status = 200, body = Page<Variable>)))]
 async fn list_project(
   State(state): State<AppState>,
   access: ProjectAccess,
   Query(view): Query<EnvironmentView>,
-) -> ApiResult<Json<Vec<Variable>>> {
+  crate::extract::Query(cursor): crate::extract::Query<crate::api::types::Cursor>,
+) -> ApiResult<Json<Page<Variable>>> {
   let environment = match view.environment.as_deref().filter(|name| !name.is_empty()) {
     None => None,
     Some(name) => Some(
@@ -1037,13 +1038,15 @@ async fn list_project(
       .ok_or(ApiError::NotFound("environment"))?,
     ),
   };
-  Ok(Json(
+  Ok(Json(Page::after(
     project_rows(&state, &access, environment)
       .await?
       .into_iter()
       .map(|row| row.into_variable(&access))
       .collect(),
-  ))
+    &cursor,
+    |item| item.id,
+  )))
 }
 
 async fn project_rows(state: &AppState, access: &ProjectAccess, environment: Option<Uuid>) -> sqlx::Result<Vec<Row>> {

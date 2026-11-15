@@ -34,6 +34,7 @@ use crate::access::OrgAction;
 use crate::api::audit;
 use crate::api::orgs::{cut_off, ensure_another_owner, leave};
 use crate::api::sso::apply_group_roles;
+use crate::api::types::Page;
 use crate::api::types::required;
 use crate::auth::{Client, OrgAccess, bearer};
 use crate::crypto::{hash_token, new_token};
@@ -81,8 +82,8 @@ pub struct ScimTokenCreated {
 
 /// List SCIM tokens.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/scim-tokens", tag = "scim", params(("org" = String, Path)),
-  responses((status = 200, body = Vec<ScimToken>)))]
-async fn list_tokens(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Vec<ScimToken>>> {
+  responses((status = 200, body = Page<ScimToken>)))]
+async fn list_tokens(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Page<ScimToken>>> {
   access.require(OrgAction::SsoManage)?;
   let tokens = sqlx::query_as!(
     ScimToken,
@@ -92,7 +93,7 @@ async fn list_tokens(State(state): State<AppState>, access: OrgAccess) -> ApiRes
   )
   .fetch_all(&state.db)
   .await?;
-  Ok(Json(tokens))
+  Ok(Json(Page::all(tokens)))
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]

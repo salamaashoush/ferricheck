@@ -137,7 +137,7 @@ pub async fn run(args: LocationsArgs, out: Output) -> anyhow::Result<Value> {
 
 /// The location whose slug or id is `wanted`.
 pub async fn find(remote: &Remote, wanted: &str) -> anyhow::Result<Value> {
-  let all = remote.send(Method::GET, "locations", None).await?;
+  let all = remote.every("locations").await?;
   all
     .as_array()
     .into_iter()
@@ -152,7 +152,7 @@ pub fn id(entry: &Value) -> anyhow::Result<&str> {
 }
 
 async fn list(remote: &Remote, out: Output) -> anyhow::Result<Value> {
-  let locations = remote.send(Method::GET, "locations", None).await?;
+  let locations = remote.every("locations").await?;
   let rows: Vec<Vec<String>> = locations
     .as_array()
     .into_iter()
@@ -259,10 +259,7 @@ fn text(value: &Value) -> String {
 
 async fn list_keys(args: KeyListArgs, out: Output) -> anyhow::Result<Value> {
   let location = find(&args.remote, &args.location).await?;
-  let keys = args
-    .remote
-    .send(Method::GET, &format!("locations/{}/keys", id(&location)?), None)
-    .await?;
+  let keys = args.remote.every(&format!("locations/{}/keys", id(&location)?)).await?;
   let rows: Vec<Vec<String>> = keys
     .as_array()
     .into_iter()
@@ -324,10 +321,7 @@ async fn create_key(args: KeyCreateArgs, out: Output) -> anyhow::Result<Value> {
 async fn revoke_key(args: KeyRevokeArgs, out: Output) -> anyhow::Result<Value> {
   let location = find(&args.remote, &args.location).await?;
   let location_id = id(&location)?;
-  let keys = args
-    .remote
-    .send(Method::GET, &format!("locations/{location_id}/keys"), None)
-    .await?;
+  let keys = args.remote.every(&format!("locations/{location_id}/keys")).await?;
   let matching: Vec<&Value> = keys
     .as_array()
     .into_iter()

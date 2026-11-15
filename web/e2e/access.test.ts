@@ -55,7 +55,9 @@ test("a guest made admin of one project edits it and finds nothing of another", 
 test("a project viewer sees no Run now and no Edit; its admin does", async ({ page, browser, baseURL }) => {
   const org = await signUp(page, "Viewers");
   const storefront = await project(page, org, "Storefront", "none");
-  const locations = (await (await page.request.get(`/api/v1/orgs/${org}/locations`)).json()) as { id: string }[];
+  const locations = (
+    (await (await page.request.get(`/api/v1/orgs/${org}/locations`)).json()) as { items: { id: string }[] }
+  ).items;
   const created = await page.request.post(`/api/v1/orgs/${org}/projects/${storefront.slug}/checks`, {
     headers: origin(page),
     data: {

@@ -524,7 +524,7 @@ async fn get(args: OneIncident, out: Output) -> anyhow::Result<Value> {
 
 /// The user id of an organization member named by email or id.
 async fn member(remote: &Remote, who: &str) -> anyhow::Result<String> {
-  let members = remote.send(Method::GET, "members", None).await?;
+  let members = remote.every("members").await?;
   members
     .as_array()
     .into_iter()

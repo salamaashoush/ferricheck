@@ -513,17 +513,17 @@ pub struct LocationQuery {
 
 /// List locations.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/locations", tag = "locations", params(("org" = String, Path), LocationQuery),
-  responses((status = 200, body = Vec<Location>)))]
+  responses((status = 200, body = Page<Location>)))]
 async fn list(
   State(state): State<AppState>,
   access: OrgAccess,
   Query(query): Query<LocationQuery>,
-) -> ApiResult<Json<Vec<Location>>> {
+) -> ApiResult<Json<Page<Location>>> {
   let listing = Listing {
     deleted: query.deleted,
     ..Listing::default()
   };
-  Ok(Json(locations(&state, &access, listing).await?))
+  Ok(Json(Page::all(locations(&state, &access, listing).await?)))
 }
 
 /// The location a path names by its ID or by its slug. A slug is unique per
@@ -564,13 +564,13 @@ async fn get(
 /// organization's that run every project's work or were granted to this
 /// one. Its check form, suites, sessions and drafts pick from these.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/locations", tag = "locations",
-  params(("org" = String, Path), ("project" = String, Path)), responses((status = 200, body = Vec<Location>)))]
-async fn project_locations(State(state): State<AppState>, access: ProjectAccess) -> ApiResult<Json<Vec<Location>>> {
+  params(("org" = String, Path), ("project" = String, Path)), responses((status = 200, body = Page<Location>)))]
+async fn project_locations(State(state): State<AppState>, access: ProjectAccess) -> ApiResult<Json<Page<Location>>> {
   let listing = Listing {
     project: Some(access.project_id),
     ..Listing::default()
   };
-  Ok(Json(locations(&state, &access.org, listing).await?))
+  Ok(Json(Page::all(locations(&state, &access.org, listing).await?)))
 }
 
 /// Get a location's projects.
@@ -1340,12 +1340,13 @@ pub struct LocationCheck {
 /// This organization's checks that run at the location, the ones with no
 /// other location first.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/locations/{id}/checks", tag = "locations",
-  params(("org" = String, Path), ("id" = String, Path, description = "The location's ID or slug")), responses((status = 200, body = Vec<LocationCheck>)))]
+  params(crate::api::types::Cursor, ("org" = String, Path), ("id" = String, Path, description = "The location's ID or slug")), responses((status = 200, body = Page<LocationCheck>)))]
 async fn location_checks(
   State(state): State<AppState>,
   access: OrgAccess,
   Path(path): Path<(String, String)>,
-) -> ApiResult<Json<Vec<LocationCheck>>> {
+  crate::extract::Query(cursor): crate::extract::Query<crate::api::types::Cursor>,
+) -> ApiResult<Json<Page<LocationCheck>>> {
   let (_, id) = path;
   let id = location_id(&state.db, access.org_id, &id).await?;
   one(&state, &access, id).await?;
@@ -1363,7 +1364,7 @@ async fn location_checks(
   )
   .fetch_all(&state.db)
   .await?;
-  Ok(Json(checks))
+  Ok(Json(Page::after(checks, &cursor, |item| item.id)))
 }
 
 /// What the commands that start a runner need from this server.
@@ -1567,13 +1568,14 @@ pub struct RunnerQuery {
 
 /// List a location's runners.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/locations/{id}/runners", tag = "locations",
-  params(("org" = String, Path), ("id" = String, Path, description = "The location's ID or slug"), RunnerQuery), responses((status = 200, body = Vec<Runner>)))]
+  params(crate::api::types::Cursor, ("org" = String, Path), ("id" = String, Path, description = "The location's ID or slug"), RunnerQuery), responses((status = 200, body = Page<Runner>)))]
 async fn list_runners(
   State(state): State<AppState>,
   access: OrgAccess,
   Path(path): Path<(String, String)>,
   Query(query): Query<RunnerQuery>,
-) -> ApiResult<Json<Vec<Runner>>> {
+  crate::extract::Query(cursor): crate::extract::Query<crate::api::types::Cursor>,
+) -> ApiResult<Json<Page<Runner>>> {
   let (_, id) = path;
   let id = location_id(&state.db, access.org_id, &id).await?;
   access.require(OrgAction::LocationsManage)?;
@@ -1598,7 +1600,11 @@ async fn list_runners(
   )
   .fetch_all(&state.db)
   .await?;
-  Ok(Json(runners.into_iter().map(|row| to_runner(&state, row)).collect()))
+  Ok(Json(Page::after(
+    runners.into_iter().map(|row| to_runner(&state, row)).collect(),
+    &cursor,
+    |item| item.id,
+  )))
 }
 
 /// One runner, of a location the caller manages.
@@ -1990,17 +1996,17 @@ pub struct LocationKey {
 
 /// List a location's keys.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/locations/{id}/keys", tag = "locations",
-  params(("org" = String, Path), ("id" = String, Path, description = "The location's ID or slug")), responses((status = 200, body = Vec<LocationKey>)))]
+  params(("org" = String, Path), ("id" = String, Path, description = "The location's ID or slug")), responses((status = 200, body = Page<LocationKey>)))]
 async fn list_keys(
   State(state): State<AppState>,
   access: OrgAccess,
   Path(path): Path<(String, String)>,
-) -> ApiResult<Json<Vec<LocationKey>>> {
+) -> ApiResult<Json<Page<LocationKey>>> {
   let (_, id) = path;
   let id = location_id(&state.db, access.org_id, &id).await?;
   access.require(OrgAction::LocationsManage)?;
   owned_location(&state, &access, id).await?;
-  Ok(Json(keys(&state, id, None).await?))
+  Ok(Json(Page::all(keys(&state, id, None).await?)))
 }
 
 /// The location's keys that were not revoked, oldest first, or the one
@@ -2285,12 +2291,12 @@ pub async fn queue_depth(db: &sqlx::PgPool, location: Option<Uuid>, org: Option<
 /// What is waiting at a location for a runner, by requirement. At a public
 /// location, only this organization's work.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/locations/{id}/queue", tag = "locations",
-  params(("org" = String, Path), ("id" = String, Path, description = "The location's ID or slug")), responses((status = 200, body = Vec<QueueDepth>)))]
+  params(("org" = String, Path), ("id" = String, Path, description = "The location's ID or slug")), responses((status = 200, body = Page<QueueDepth>)))]
 async fn queue(
   State(state): State<AppState>,
   access: OrgAccess,
   Path(path): Path<(String, String)>,
-) -> ApiResult<Json<Vec<QueueDepth>>> {
+) -> ApiResult<Json<Page<QueueDepth>>> {
   let (_, id) = path;
   let id = location_id(&state.db, access.org_id, &id).await?;
   access.require(OrgAction::LocationsManage)?;
@@ -2307,11 +2313,11 @@ async fn queue(
     return Err(ApiError::NotFound("location"));
   }
   let rows = queue_depth(&state.db, Some(id), Some(access.org_id)).await?;
-  Ok(Json(
+  Ok(Json(Page::all(
     rows
       .into_iter()
       .map(QueueDepth::try_from)
       .collect::<Result<_, _>>()
       .map_err(anyhow::Error::from)?,
-  ))
+  )))
 }

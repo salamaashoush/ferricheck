@@ -1814,13 +1814,14 @@ async fn suite_run_results(
 ///
 /// Every test of a run with its attempts, folded into how it ended.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/tests", tag = "suites",
-  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), TestsQuery), responses((status = 200, body = Vec<SuiteTest>)))]
+  params(crate::api::types::Cursor, ("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), TestsQuery), responses((status = 200, body = Page<SuiteTest>)))]
 async fn suite_run_tests(
   State(state): State<AppState>,
   access: ProjectAccess,
   Path(path): Path<(String, String, Uuid)>,
   Query(query): Query<TestsQuery>,
-) -> ApiResult<Json<Vec<SuiteTest>>> {
+  crate::extract::Query(cursor): crate::extract::Query<crate::api::types::Cursor>,
+) -> ApiResult<Json<Page<SuiteTest>>> {
   let (_, _, id) = path;
   visible_run(&state, &access, id).await?;
   let tests = sqlx::query_as!(
@@ -1912,7 +1913,7 @@ async fn suite_run_tests(
       .as_ref()
       .is_none_or(|wanted| wanted.contains(test.outcome.as_str()))
   });
-  Ok(Json(tests))
+  Ok(Json(Page::after(tests, &cursor, |item| item.test_id)))
 }
 
 /// Refuses a run that is not the caller's project's.

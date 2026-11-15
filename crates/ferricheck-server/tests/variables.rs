@@ -136,7 +136,7 @@ impl Place {
     };
     let listed = self.app.get(&path, &self.cookie).await;
     assert_eq!(listed.status, StatusCode::OK, "{}", listed.body);
-    listed.body.as_array().unwrap().clone()
+    listed.body["items"].as_array().unwrap().clone()
   }
 
   async fn row(&self, name: &str, level: &str) -> Value {

@@ -72,7 +72,7 @@ pub fn in_declaration(file: &Path) -> anyhow::Result<Option<String>> {
 
 /// The error for a command that names no project, with the ones it could.
 async fn none_named(remote: &Remote) -> Failure {
-  let slugs: Vec<String> = match remote.send(Method::GET, "projects", None).await {
+  let slugs: Vec<String> = match remote.every("projects").await {
     Ok(projects) => projects
       .as_array()
       .into_iter()
@@ -261,7 +261,7 @@ fn count(project: &Value, field: &str) -> String {
 }
 
 async fn list(remote: &Remote, out: Output) -> anyhow::Result<Value> {
-  let projects = remote.send(Method::GET, "projects", None).await?;
+  let projects = remote.every("projects").await?;
   let rows: Vec<Vec<String>> = projects
     .as_array()
     .into_iter()
@@ -454,7 +454,7 @@ async fn delete(args: DeleteArgs, out: Output) -> anyhow::Result<Value> {
 }
 
 async fn list_deleted(remote: &Remote, out: Output) -> anyhow::Result<Value> {
-  let deleted = remote.send(Method::GET, "deleted-projects", None).await?;
+  let deleted = remote.every("deleted-projects").await?;
   let rows: Vec<Vec<String>> = deleted
     .as_array()
     .into_iter()
@@ -478,7 +478,7 @@ async fn list_deleted(remote: &Remote, out: Output) -> anyhow::Result<Value> {
 }
 
 async fn restore(args: RestoreArgs, out: Output) -> anyhow::Result<Value> {
-  let deleted = args.remote.send(Method::GET, "deleted-projects", None).await?;
+  let deleted = args.remote.every("deleted-projects").await?;
   let named = args.project.trim();
   let found = deleted
     .as_array()

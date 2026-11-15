@@ -303,8 +303,7 @@ async fn a_private_pool_chooses_its_isolation(pool: PgPool) {
   let (location, runner) = app.location(&cookie, &slug).await;
   let at: Uuid = location.parse().unwrap();
   let listed = app.get(&format!("/api/v1/orgs/{slug}/locations"), &cookie).await;
-  let mine = listed
-    .body
+  let mine = listed.body["items"]
     .as_array()
     .unwrap()
     .iter()

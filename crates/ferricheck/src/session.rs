@@ -195,9 +195,7 @@ async fn open(args: OpenArgs, out: Output) -> anyhow::Result<Value> {
   let location = resolve(remote, "locations", &args.location, "location").await?;
   let tunnel = match &args.tunnel {
     Some(tunnel) => {
-      let all = remote
-        .send(Method::GET, &projects::path(&project, "tunnels"), None)
-        .await?;
+      let all = remote.every(&projects::path(&project, "tunnels")).await?;
       Some(
         all
           .as_array()

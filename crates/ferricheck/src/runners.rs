@@ -79,7 +79,7 @@ async fn runners(remote: &Remote, location: Option<&str>) -> anyhow::Result<Vec<
   let locations = match location {
     Some(wanted) => vec![find(remote, wanted).await?],
     None => remote
-      .send(Method::GET, "locations", None)
+      .every("locations")
       .await?
       .as_array()
       .into_iter()
@@ -91,9 +91,7 @@ async fn runners(remote: &Remote, location: Option<&str>) -> anyhow::Result<Vec<
   let mut all = Vec::new();
   for location in &locations {
     let slug = location["slug"].as_str().unwrap_or_default().to_owned();
-    let listed = remote
-      .send(Method::GET, &format!("locations/{}/runners", id(location)?), None)
-      .await?;
+    let listed = remote.every(&format!("locations/{}/runners", id(location)?)).await?;
     all.extend(
       listed
         .as_array()

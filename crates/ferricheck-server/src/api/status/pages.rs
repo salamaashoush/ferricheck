@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use crate::access::OrgAction;
 use crate::api::audit;
+use crate::api::types::Page;
 use crate::api::types::{ProjectFacet, required, slugify};
 use crate::auth::{OrgAccess, reached_projects};
 use crate::error::{ApiError, ApiResult};
@@ -200,14 +201,14 @@ async fn pages(
 /// members, the pages showing a check of their projects for a guest. With
 /// `project`, only the pages showing a check of those projects.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/status-pages", tag = "status-pages", params(("org" = String, Path), ProjectFacet),
-  responses((status = 200, body = Vec<StatusPage>)))]
+  responses((status = 200, body = Page<StatusPage>)))]
 async fn list(
   State(state): State<AppState>,
   access: OrgAccess,
   crate::extract::Query(facet): crate::extract::Query<ProjectFacet>,
-) -> ApiResult<Json<Vec<StatusPage>>> {
+) -> ApiResult<Json<Page<StatusPage>>> {
   let named = reached_projects(&state, &access, &facet.project).await?;
-  Ok(Json(pages(&state, &access, None, named.as_deref()).await?))
+  Ok(Json(Page::all(pages(&state, &access, None, named.as_deref()).await?)))
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]

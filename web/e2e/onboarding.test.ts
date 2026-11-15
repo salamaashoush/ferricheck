@@ -20,10 +20,14 @@ const guide = (page: Page) => page.getByRole("heading", { level: 3, name: "Monit
 
 /** Opens a CDP session, the kind an agent drives, asking again while the runner's browser slots are taken. */
 async function openAgentSession(page: Page, org: string): Promise<string> {
-  const locations = (await (await page.request.get(`/api/v1/orgs/${org}/locations`)).json()) as {
-    id: string;
-    slug: string;
-  }[];
+  const locations = (
+    (await (await page.request.get(`/api/v1/orgs/${org}/locations`)).json()) as {
+      items: {
+        id: string;
+        slug: string;
+      }[];
+    }
+  ).items;
   const local = locations.find((location) => location.slug === "local")!;
   let session = "";
   await expect

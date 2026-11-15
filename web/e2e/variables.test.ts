@@ -89,9 +89,13 @@ test("a variable says what reads it, and one a check reads is not deleted out fr
       await created("projects/web/variables", { kind: "plain", name: "BASE_URL", value: "https://web.example.com" })
     ).status(),
   ).toBe(201);
-  const locations = (await (await page.request.get(`/api/v1/orgs/${org}/projects/web/locations`)).json()) as {
-    id: string;
-  }[];
+  const locations = (
+    (await (await page.request.get(`/api/v1/orgs/${org}/projects/web/locations`)).json()) as {
+      items: {
+        id: string;
+      }[];
+    }
+  ).items;
   const check = await created("projects/web/checks", {
     name: "Homepage",
     kind: "http",
@@ -230,9 +234,13 @@ test("a run says which value of each name it read, and the check what its next r
     (await created("projects/web/variables", { kind: "plain", name: "BASE_URL", value: appOrigin })).status(),
   ).toBe(201);
   expect((await created("variables", { kind: "secret", name: "API_TOKEN", value: "t0k3n-value" })).status()).toBe(201);
-  const locations = (await (await page.request.get(`/api/v1/orgs/${org}/projects/web/locations`)).json()) as {
-    id: string;
-  }[];
+  const locations = (
+    (await (await page.request.get(`/api/v1/orgs/${org}/projects/web/locations`)).json()) as {
+      items: {
+        id: string;
+      }[];
+    }
+  ).items;
   const check = (await (
     await created("projects/web/checks", {
       name: "Sign-in page",

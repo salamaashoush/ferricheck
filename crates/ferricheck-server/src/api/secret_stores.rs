@@ -15,6 +15,7 @@ use uuid::Uuid;
 use crate::access::OrgAction;
 use crate::api::audit;
 use crate::api::locations::GrantedProject;
+use crate::api::types::Page;
 use crate::api::variables::VariableAction;
 use crate::auth::{OrgAccess, resolve_project};
 use crate::crypto::Purpose;
@@ -192,9 +193,9 @@ async fn one(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<Secret
 ///
 /// The organization's secret stores.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/secret-stores", tag = "variables", params(("org" = String, Path)),
-  responses((status = 200, body = Vec<SecretStore>)))]
-async fn list_stores(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Vec<SecretStore>>> {
-  Ok(Json(rows(&state, &access, None).await?))
+  responses((status = 200, body = Page<SecretStore>)))]
+async fn list_stores(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Page<SecretStore>>> {
+  Ok(Json(Page::all(rows(&state, &access, None).await?)))
 }
 
 /// Get a secret store.

@@ -188,8 +188,7 @@ async fn grant(app: &TestApp, cookie: &str, org: &str, project: &str, principal:
 async fn reached(app: &TestApp, cookie: &str, org: &str) -> BTreeMap<String, String> {
   let projects = app.get(&format!("/api/v1/orgs/{org}/projects"), cookie).await;
   assert_eq!(projects.status, StatusCode::OK, "{}", projects.body);
-  projects
-    .body
+  projects.body["items"]
     .as_array()
     .unwrap()
     .iter()
@@ -433,7 +432,7 @@ async fn guests_reach_only_their_memberships(pool: PgPool) {
   // Lists hold only the guest's project.
   let projects = app.get(&format!("{base}/projects"), &pat).await;
   assert_eq!(ids(&projects.body), vec![alpha.clone()]);
-  assert_eq!(projects.body[0]["role"], "member");
+  assert_eq!(projects.body["items"][0]["role"], "member");
   assert_eq!(
     ids(&app.get(&format!("{mine_at}/checks"), &pat).await.body),
     vec![mine.clone()]
@@ -459,10 +458,7 @@ async fn guests_reach_only_their_memberships(pool: PgPool) {
     app.get(&format!("{mine_at}/drafts"), &pat).await.body["items"],
     json!([])
   );
-  let secrets: Vec<String> = app
-    .get(&format!("{mine_at}/variables"), &pat)
-    .await
-    .body
+  let secrets: Vec<String> = app.get(&format!("{mine_at}/variables"), &pat).await.body["items"]
     .as_array()
     .unwrap()
     .iter()
@@ -1488,7 +1484,7 @@ async fn invitations_carry_project_memberships(pool: PgPool) {
     json!([{ "projectId": alpha, "role": "admin" }])
   );
   let listed = app.get(&format!("{base}/invitations"), &owner).await;
-  assert_eq!(listed.body[0]["projects"], invited.body["projects"]);
+  assert_eq!(listed.body["items"][0]["projects"], invited.body["projects"]);
   let (cookie, _) = app.signup("cy@example.com", "Cy's own").await;
   let token: String = {
     let id: Uuid = invited.body["id"].as_str().unwrap().parse().unwrap();
@@ -4179,7 +4175,7 @@ async fn sso_signs_in_through_the_organizations_provider_and_refuses_forgeries(p
   assert_eq!(org_view.body["role"], "guest", "{}", org_view.body);
   let projects = app.get(&format!("{base}/projects"), &dana).await;
   assert_eq!(ids(&projects.body), vec![alpha.clone()]);
-  assert_eq!(projects.body[0]["role"], "member", "through the group");
+  assert_eq!(projects.body["items"][0]["role"], "member", "through the group");
   let dana = sign_in("idp-dana", "dana@acme.example", vec![]).await;
   let org_view = app.get(&base, &dana).await;
   assert_eq!(org_view.body["role"], "viewer", "the default role, with no groups");
@@ -4672,8 +4668,7 @@ async fn scim_provisions_members_and_deprovisioning_cuts_them_off(pool: PgPool) 
   );
   let members = app.get(&format!("{base}/members"), &owner).await;
   assert!(
-    members
-      .body
+    members.body["items"]
       .as_array()
       .unwrap()
       .iter()
@@ -4835,8 +4830,7 @@ async fn scim_provisions_members_and_deprovisioning_cuts_them_off(pool: PgPool) 
 
   // A revoked token stops working; only admins manage tokens.
   let tokens = app.get(&format!("{base}/scim-tokens"), &owner).await;
-  let token_id = tokens
-    .body
+  let token_id = tokens.body["items"]
     .as_array()
     .unwrap()
     .iter()

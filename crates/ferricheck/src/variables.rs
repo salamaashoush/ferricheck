@@ -239,9 +239,7 @@ async fn list(args: ListArgs, out: Output) -> anyhow::Result<Value> {
 
 /// The environment's id in `project`.
 async fn environment_id(remote: &Remote, project: &str, name: &str) -> anyhow::Result<String> {
-  let environments = remote
-    .send(Method::GET, &format!("projects/{project}/environments"), None)
-    .await?;
+  let environments = remote.every(&format!("projects/{project}/environments")).await?;
   environments
     .as_array()
     .into_iter()
@@ -269,7 +267,11 @@ async fn find(
       url::form_urlencoded::byte_serialize(name.as_bytes()).collect::<String>()
     ),
   };
-  let listed = scope.remote.send(Method::GET, &path, None).await?;
+  let listed = if project.is_some() {
+    scope.remote.every(&path).await?
+  } else {
+    scope.remote.send(Method::GET, &path, None).await?
+  };
   let level = match (&project, environment) {
     (Some(_), Some(_)) => "environment",
     (Some(_), None) => "project",

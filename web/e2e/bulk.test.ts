@@ -45,7 +45,9 @@ test("variables are deleted together, and one a check reads is kept", async ({ p
     });
     expect(made.status(), await made.text()).toBeLessThan(300);
   }
-  const [location] = (await (await page.request.get(`/api/v1/orgs/${org}/locations`)).json()) as { id: string }[];
+  const [location] = (
+    (await (await page.request.get(`/api/v1/orgs/${org}/locations`)).json()) as { items: { id: string }[] }
+  ).items;
   const check = await page.request.post(`/api/v1/orgs/${org}/projects/web/checks`, {
     headers: origin(page),
     data: {
@@ -75,7 +77,9 @@ test("variables are deleted together, and one a check reads is kept", async ({ p
 
 test("open sessions are ended together from the selection", async ({ page }) => {
   const org = await signUp(page, "Bulk sessions");
-  const [location] = (await (await page.request.get(`/api/v1/orgs/${org}/locations`)).json()) as { id: string }[];
+  const [location] = (
+    (await (await page.request.get(`/api/v1/orgs/${org}/locations`)).json()) as { items: { id: string }[] }
+  ).items;
   let id = "";
   await expect
     .poll(

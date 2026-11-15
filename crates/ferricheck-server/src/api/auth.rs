@@ -15,6 +15,7 @@ use uuid::Uuid;
 use crate::api::audit::{self, Scope};
 use crate::api::mfa;
 use crate::api::orgs::OrgSummary;
+use crate::api::types::Page;
 use crate::api::types::non_empty;
 use crate::auth::{Auth, Client, ClientIp, SESSION_COOKIE, SessionMethod};
 use crate::config::SESSION_TTL;
@@ -1031,8 +1032,12 @@ pub struct SessionInfo {
 }
 
 /// List your sessions.
-#[utoipa::path(get, path = "/api/v1/me/sessions", tag = "auth", responses((status = 200, body = Vec<SessionInfo>)))]
-async fn list_sessions(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Vec<SessionInfo>>> {
+#[utoipa::path(get, path = "/api/v1/me/sessions", tag = "auth", params(crate::api::types::Cursor), responses((status = 200, body = Page<SessionInfo>)))]
+async fn list_sessions(
+  State(state): State<AppState>,
+  auth: Auth,
+  crate::extract::Query(cursor): crate::extract::Query<crate::api::types::Cursor>,
+) -> ApiResult<Json<Page<SessionInfo>>> {
   let user_id = auth.user()?;
   let current = match auth.0 {
     crate::auth::Actor::User { session_id, .. } => session_id,
@@ -1047,7 +1052,7 @@ async fn list_sessions(State(state): State<AppState>, auth: Auth) -> ApiResult<J
   )
   .fetch_all(&state.db)
   .await?;
-  Ok(Json(sessions))
+  Ok(Json(Page::after(sessions, &cursor, |item| item.id)))
 }
 
 /// Sign out a session.

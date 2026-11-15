@@ -3,7 +3,7 @@ import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { api, unwrap } from "#/api/client";
-import { checksQuery, keys, maintenanceWindowQuery } from "#/api/queries";
+import { keys, maintenanceWindowQuery } from "#/api/queries";
 import { ConfirmDialog } from "#/components/app/dialog";
 import { MaintenanceForm, WindowStatus, describeWhen, fromWindow } from "#/components/app/maintenance-form";
 import { Page, PageHeader } from "#/components/app/page";
@@ -13,10 +13,9 @@ import { Button } from "#/components/ui/button";
 
 export const Route = createFileRoute("/_app/$org/$project/maintenance/$windowId")({
   loader: async ({ context, params }) => {
-    const [window] = await Promise.all([
-      context.queryClient.ensureQueryData(maintenanceWindowQuery(params.org, params.project, params.windowId)),
-      context.queryClient.ensureQueryData(checksQuery(params.org, params.project)),
-    ]);
+    const window = await context.queryClient.ensureQueryData(
+      maintenanceWindowQuery(params.org, params.project, params.windowId),
+    );
     return { crumb: window.name };
   },
   pendingComponent: () => <PageSkeleton template="form" />,

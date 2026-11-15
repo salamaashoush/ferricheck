@@ -571,10 +571,10 @@ async fn an_authorized_agent_calls_tools_as_its_person(pool: PgPool) {
 
   let listed = app.get(&format!("/api/v1/orgs/{org}/agents"), &owner).await;
   assert_eq!(listed.status, StatusCode::OK, "{}", listed.body);
-  assert_eq!(listed.body[0]["clientName"], "Test agent");
-  assert_eq!(listed.body[0]["clientId"], agent.client_id);
-  assert_eq!(listed.body[0]["mine"], true);
-  assert!(listed.body[0]["lastUsedAt"].is_string(), "{}", listed.body);
+  assert_eq!(listed.body["items"][0]["clientName"], "Test agent");
+  assert_eq!(listed.body["items"][0]["clientId"], agent.client_id);
+  assert_eq!(listed.body["items"][0]["mine"], true);
+  assert!(listed.body["items"][0]["lastUsedAt"].is_string(), "{}", listed.body);
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
@@ -897,7 +897,7 @@ async fn refresh_tokens_rotate_and_a_reused_one_revokes_the_family(pool: PgPool)
     "{entries:?}"
   );
   let listed = app.get(&format!("/api/v1/orgs/{org}/agents"), &owner).await;
-  assert_eq!(listed.body, json!([]));
+  assert_eq!(listed.body["items"], json!([]));
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
@@ -937,7 +937,7 @@ async fn revoked_and_expired_tokens_are_refused(pool: PgPool) {
 
   // Revoked by the person in Settings.
   let agent = connect(&app, &owner, &org, &["checks:read"]).await;
-  let grant = app.get(&format!("/api/v1/orgs/{org}/agents"), &owner).await.body[0]["id"]
+  let grant = app.get(&format!("/api/v1/orgs/{org}/agents"), &owner).await.body["items"][0]["id"]
     .as_str()
     .unwrap()
     .to_owned();
@@ -1268,14 +1268,13 @@ async fn members_manage_their_own_agents_and_admins_everyone(pool: PgPool) {
   // A member's own agents are on their account; the organization's list
   // of everyone's is the admins'.
   let mine = app.get("/api/v1/me/agents", &member).await;
-  assert_eq!(mine.body.as_array().unwrap().len(), 1, "{}", mine.body);
-  assert_eq!(mine.body[0]["user"]["email"], "member@example.com");
+  assert_eq!(mine.body["items"].as_array().unwrap().len(), 1, "{}", mine.body);
+  assert_eq!(mine.body["items"][0]["user"]["email"], "member@example.com");
   let listed = app.get(&format!("/api/v1/orgs/{org}/agents"), &member).await;
   assert_eq!(listed.status, StatusCode::FORBIDDEN, "{}", listed.body);
   let everyone = app.get(&format!("/api/v1/orgs/{org}/agents"), &owner).await;
-  assert_eq!(everyone.body.as_array().unwrap().len(), 2);
-  let owners = everyone
-    .body
+  assert_eq!(everyone.body["items"].as_array().unwrap().len(), 2);
+  let owners = everyone.body["items"]
     .as_array()
     .unwrap()
     .iter()
@@ -1284,7 +1283,7 @@ async fn members_manage_their_own_agents_and_admins_everyone(pool: PgPool) {
     .as_str()
     .unwrap()
     .to_owned();
-  let members = mine.body[0]["id"].as_str().unwrap().to_owned();
+  let members = mine.body["items"][0]["id"].as_str().unwrap().to_owned();
   let refused = app
     .request(
       Method::DELETE,
@@ -1308,7 +1307,11 @@ async fn members_manage_their_own_agents_and_admins_everyone(pool: PgPool) {
   assert_eq!(entry["actorEmail"], "salama@example.com");
   assert_eq!(entry["target"], members);
   let left = app.get("/api/v1/me/agents", &member).await;
-  assert_eq!(left.body, json!([]), "the admin's disconnect is the member's too");
+  assert_eq!(
+    left.body["items"],
+    json!([]),
+    "the admin's disconnect is the member's too"
+  );
 }
 
 async fn set_policy(app: &TestApp, cookie: &str, org: &str, policy: Value) -> Reply {
@@ -1420,7 +1423,7 @@ async fn the_agent_policy_holds_at_consent_and_at_every_use(pool: PgPool) {
   assert_eq!(refreshed.body["error"], "invalid_grant", "{}", refreshed.body);
   let mine = app.get("/api/v1/me/agents", &owner).await;
   assert_eq!(
-    mine.body[0]["organizations"][0]["blocked"],
+    mine.body["items"][0]["organizations"][0]["blocked"],
     "Acme has turned off connected agents"
   );
 
@@ -1516,7 +1519,7 @@ async fn people_see_their_own_agents_in_every_organization(pool: PgPool) {
 
   let mine = app.get("/api/v1/me/agents", &member).await;
   assert_eq!(mine.status, StatusCode::OK, "{}", mine.body);
-  let mine = mine.body.as_array().unwrap().clone();
+  let mine = mine.body["items"].as_array().unwrap().clone();
   assert_eq!(mine.len(), 2, "{mine:?}");
   let mut orgs: Vec<&str> = mine
     .iter()
@@ -1533,7 +1536,7 @@ async fn people_see_their_own_agents_in_every_organization(pool: PgPool) {
   );
   assert!(mine.iter().any(|agent| agent["organizations"][0]["name"] == "Acme"));
 
-  let owners = app.get("/api/v1/me/agents", &owner).await.body[0]["id"]
+  let owners = app.get("/api/v1/me/agents", &owner).await.body["items"][0]["id"]
     .as_str()
     .unwrap()
     .to_owned();
@@ -1552,10 +1555,7 @@ async fn people_see_their_own_agents_in_every_organization(pool: PgPool) {
     .await;
   assert_eq!(gone.status, StatusCode::NO_CONTENT);
   assert_eq!(
-    app
-      .get("/api/v1/me/agents", &member)
-      .await
-      .body
+    app.get("/api/v1/me/agents", &member).await.body["items"]
       .as_array()
       .unwrap()
       .len(),
@@ -1816,7 +1816,7 @@ async fn an_agent_acts_in_each_organization_its_person_picked(pool: PgPool) {
 
   // Acme's admin sees the agent in Acme alone, and takes it off Acme.
   let listed = app.get(&format!("/api/v1/orgs/{acme}/agents"), &owner).await;
-  let agent = listed.body.as_array().unwrap()[0].clone();
+  let agent = listed.body["items"].as_array().unwrap()[0].clone();
   assert_eq!(agent["organizations"].as_array().unwrap().len(), 1, "{agent}");
   assert_eq!(
     agent["scopes"],
@@ -1839,7 +1839,7 @@ async fn an_agent_acts_in_each_organization_its_person_picked(pool: PgPool) {
   assert!(!failed, "the one organization left needs no naming: {listed}");
   let mine = app.get("/api/v1/me/agents", &viewer).await;
   assert_eq!(
-    mine.body[0]["organizations"].as_array().unwrap().len(),
+    mine.body["items"][0]["organizations"].as_array().unwrap().len(),
     1,
     "{}",
     mine.body
@@ -2035,7 +2035,7 @@ async fn grants_outlive_a_rolling_deploy_and_die_with_their_last_organization(po
   .await
   .unwrap();
   let mine = app.get("/api/v1/me/agents", &member).await;
-  let listed = mine.body.as_array().unwrap();
+  let listed = mine.body["items"].as_array().unwrap();
   assert_eq!(listed.len(), 1, "{}", mine.body);
   assert_eq!(listed[0]["id"], before.to_string());
   assert_eq!(listed[0]["organizations"][0]["slug"], acme.as_str(), "{}", mine.body);

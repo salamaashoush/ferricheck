@@ -229,7 +229,9 @@ test("the Projects page lists failing projects first", async ({ page }) => {
   const org = await signUp(page, "Overview");
   await project(page, org, "Alpha");
   const zulu = await project(page, org, "Zulu");
-  const locations = (await (await page.request.get(`/api/v1/orgs/${org}/locations`)).json()) as { id: string }[];
+  const locations = (
+    (await (await page.request.get(`/api/v1/orgs/${org}/locations`)).json()) as { items: { id: string }[] }
+  ).items;
   const created = await page.request.post(`/api/v1/orgs/${org}/projects/${zulu.slug}/checks`, {
     headers: origin(page),
     data: {

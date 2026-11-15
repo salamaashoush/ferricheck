@@ -392,6 +392,28 @@ impl Remote {
     Ok(self.target()?.url.clone())
   }
 
+  /// Every item of a list under `/api/v1/orgs/{org}/`, page after page, as
+  /// one array.
+  pub async fn every(&self, path: &str) -> anyhow::Result<Value> {
+    let mut all = Vec::new();
+    let mut cursor: Option<String> = None;
+    loop {
+      let joiner = if path.contains('?') { '&' } else { '?' };
+      let page_path = match &cursor {
+        Some(before) => format!("{path}{joiner}limit=200&before={before}"),
+        None => format!("{path}{joiner}limit=200"),
+      };
+      let mut page = self.send(Method::GET, &page_path, None).await?;
+      if let Some(Value::Array(items)) = page.get_mut("items").map(Value::take) {
+        all.extend(items);
+      }
+      match page["nextCursor"].as_str() {
+        Some(next) => cursor = Some(next.to_owned()),
+        None => return Ok(Value::Array(all)),
+      }
+    }
+  }
+
   /// Sends a request under `/api/v1/orgs/{org}/` and returns the answer, or
   /// fails with the API's own message.
   pub async fn send(&self, method: Method, path: &str, body: Option<&Value>) -> anyhow::Result<Value> {

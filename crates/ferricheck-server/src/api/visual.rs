@@ -14,6 +14,7 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::access::ProjectAction;
+use crate::api::types::Page;
 use crate::api::{audit, confirm};
 use crate::auth::{Actor, OrgAccess, ProjectAccess};
 use crate::engine::visual::{self as engine, Decision, MergedBaseline, ReviewOutcome, Reviewer, VisualSettings};
@@ -629,12 +630,12 @@ pub struct BaselineFilter {
 ///
 /// A project's baselines on one branch.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/visual/baselines", tag = "visual",
-  params(("org" = String, Path), ("project" = String, Path), BaselineFilter), responses((status = 200, body = Vec<Baseline>)))]
+  params(("org" = String, Path), ("project" = String, Path), BaselineFilter), responses((status = 200, body = Page<Baseline>)))]
 async fn list_baselines(
   State(state): State<AppState>,
   access: ProjectAccess,
   Query(filter): Query<BaselineFilter>,
-) -> ApiResult<Json<Vec<Baseline>>> {
+) -> ApiResult<Json<Page<Baseline>>> {
   let project = access.project_id;
   let rows = sqlx::query_as!(
     Baseline,
@@ -649,7 +650,7 @@ async fn list_baselines(
   )
   .fetch_all(&state.db)
   .await?;
-  Ok(Json(rows))
+  Ok(Json(Page::all(rows)))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]

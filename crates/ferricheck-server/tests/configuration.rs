@@ -84,7 +84,7 @@ async fn checks_read_each_name_from_the_most_specific_scope(pool: PgPool) {
   )
   .await;
   let environments = app.get(&format!("{here}/environments"), &cookie).await;
-  assert_eq!(environments.body[0]["name"], "staging", "names are lowercase");
+  assert_eq!(environments.body["items"][0]["name"], "staging", "names are lowercase");
 
   for (at, body) in [
     (
@@ -282,7 +282,7 @@ async fn a_name_is_a_secret_or_a_variable_at_each_scope(pool: PgPool) {
 
   // Variables read back in clear; secrets never do.
   let listed = app.get(&format!("{here}/variables"), &cookie).await;
-  assert_eq!(listed.body[0]["value"], "plain");
+  assert_eq!(listed.body["items"][0]["value"], "plain");
   let secrets = app.get(&format!("{base}/variables?kind=secret"), &cookie).await;
   assert_eq!(secrets.body["items"][0]["kind"], "secret");
   assert!(secrets.body["items"][0]["value"].is_null());
@@ -493,7 +493,7 @@ async fn environments_in_use_are_kept_and_other_projects_do_not_see_them(pool: P
       .contains("1 check runs in staging")
   );
   let listed = app.get(&format!("{here}/environments"), &cookie).await;
-  assert_eq!(listed.body[0]["checks"], 1);
+  assert_eq!(listed.body["items"][0]["checks"], 1);
 
   let renamed = app
     .request(
@@ -514,7 +514,10 @@ async fn environments_in_use_are_kept_and_other_projects_do_not_see_them(pool: P
     .unwrap()
     .to_owned();
   let there = format!("{base}/projects/{other}");
-  assert_eq!(app.get(&format!("{there}/environments"), &cookie).await.body, json!([]));
+  assert_eq!(
+    app.get(&format!("{there}/environments"), &cookie).await.body["items"],
+    json!([])
+  );
   let elsewhere = app
     .request(
       Method::PATCH,
@@ -591,7 +594,7 @@ async fn guests_reach_only_their_projects_values(pool: PgPool) {
   assert_eq!(restrict("member").await.status, StatusCode::NO_CONTENT);
 
   let projects_of = |body: &Value| -> std::collections::BTreeSet<String> {
-    body
+    body["items"]
       .as_array()
       .unwrap()
       .iter()
@@ -607,13 +610,12 @@ async fn guests_reach_only_their_projects_values(pool: PgPool) {
   assert_eq!(projects_of(&variables.body), expected, "{}", variables.body);
   let across = app.get(&format!("{base}/variables"), &pat).await;
   assert_eq!(
-    projects_of(&across.body["items"]),
+    projects_of(&across.body),
     std::collections::BTreeSet::from([alpha.clone()]),
     "{}",
     across.body
   );
-  let shared = variables
-    .body
+  let shared = variables.body["items"]
     .as_array()
     .unwrap()
     .iter()
@@ -624,8 +626,8 @@ async fn guests_reach_only_their_projects_values(pool: PgPool) {
     .await;
   assert_eq!(one.status, StatusCode::NOT_FOUND, "{}", one.body);
   let listed = app.get(&format!("{alpha_at}/environments"), &pat).await;
-  assert_eq!(listed.body.as_array().unwrap().len(), 1);
-  assert_eq!(listed.body[0]["projectId"], json!(alpha));
+  assert_eq!(listed.body["items"].as_array().unwrap().len(), 1);
+  assert_eq!(listed.body["items"][0]["projectId"], json!(alpha));
   for path in [format!("{beta_at}/variables"), format!("{beta_at}/environments")] {
     assert_eq!(app.get(&path, &pat).await.status, StatusCode::NOT_FOUND, "{path}");
   }

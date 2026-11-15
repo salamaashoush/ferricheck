@@ -109,15 +109,33 @@
         ],
         "summary": "List every organization",
         "operationId": "organizations_organizations",
+        "parameters": [
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/OrgRow"
-                  }
+                  "$ref": "#/components/schemas/Page_OrgRow"
                 }
               }
             }
@@ -985,10 +1003,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Provider"
-                  }
+                  "$ref": "#/components/schemas/Page_Provider"
                 }
               }
             }
@@ -1751,10 +1766,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/DeviceDescriptor"
-                  }
+                  "$ref": "#/components/schemas/Page_DeviceDescriptor"
                 }
               }
             }
@@ -2377,10 +2389,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/ConnectedAgent"
-                  }
+                  "$ref": "#/components/schemas/Page_ConnectedAgent"
                 }
               }
             }
@@ -3761,15 +3770,33 @@
         ],
         "summary": "List your sessions",
         "operationId": "auth_list_sessions",
+        "parameters": [
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/SessionInfo"
-                  }
+                  "$ref": "#/components/schemas/Page_SessionInfo"
                 }
               }
             }
@@ -3945,10 +3972,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/MyShift"
-                  }
+                  "$ref": "#/components/schemas/Page_MyShift"
                 }
               }
             }
@@ -4448,10 +4472,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/OrgSummary"
-                  }
+                  "$ref": "#/components/schemas/Page_OrgSummary"
                 }
               }
             }
@@ -5214,10 +5235,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/ConnectedAgent"
-                  }
+                  "$ref": "#/components/schemas/Page_ConnectedAgent"
                 }
               }
             }
@@ -5452,10 +5470,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Route"
-                  }
+                  "$ref": "#/components/schemas/Page_Route"
                 }
               }
             }
@@ -6034,6 +6049,25 @@
         "operationId": "api_keys_list",
         "parameters": [
           {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
             "name": "org",
             "in": "path",
             "required": true,
@@ -6047,10 +6081,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/ApiKey"
-                  }
+                  "$ref": "#/components/schemas/Page_ApiKey"
                 }
               }
             }
@@ -7793,10 +7824,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Channel"
-                  }
+                  "$ref": "#/components/schemas/Page_Channel"
                 }
               }
             }
@@ -8839,6 +8867,19 @@
             }
           },
           {
+            "name": "id",
+            "in": "query",
+            "description": "Only these checks, by id; repeat it for more than one.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          },
+          {
             "name": "sort",
             "in": "query",
             "required": false,
@@ -9324,10 +9365,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/DeletedProject"
-                  }
+                  "$ref": "#/components/schemas/Page_DeletedProject"
                 }
               }
             }
@@ -10000,10 +10038,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/DomainClaim"
-                  }
+                  "$ref": "#/components/schemas/Page_DomainClaim"
                 }
               }
             }
@@ -10969,10 +11004,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/EscalationPolicy"
-                  }
+                  "$ref": "#/components/schemas/Page_EscalationPolicy"
                 }
               }
             }
@@ -11716,10 +11748,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/GroupRole"
-                  }
+                  "$ref": "#/components/schemas/Page_GroupRole"
                 }
               }
             }
@@ -12250,6 +12279,25 @@
         "operationId": "organizations_list_invitations",
         "parameters": [
           {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
             "name": "org",
             "in": "path",
             "required": true,
@@ -12263,10 +12311,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Invitation"
-                  }
+                  "$ref": "#/components/schemas/Page_Invitation"
                 }
               }
             }
@@ -12737,10 +12782,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Location"
-                  }
+                  "$ref": "#/components/schemas/Page_Location"
                 }
               }
             }
@@ -13321,6 +13363,25 @@
         "operationId": "locations_location_checks",
         "parameters": [
           {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
             "name": "org",
             "in": "path",
             "required": true,
@@ -13343,10 +13404,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/LocationCheck"
-                  }
+                  "$ref": "#/components/schemas/Page_LocationCheck"
                 }
               }
             }
@@ -13811,10 +13869,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/LocationKey"
-                  }
+                  "$ref": "#/components/schemas/Page_LocationKey"
                 }
               }
             }
@@ -14201,10 +14256,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/QueueDepth"
-                  }
+                  "$ref": "#/components/schemas/Page_QueueDepth"
                 }
               }
             }
@@ -14291,6 +14343,25 @@
         "operationId": "locations_list_runners",
         "parameters": [
           {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
             "name": "org",
             "in": "path",
             "required": true,
@@ -14322,10 +14393,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Runner"
-                  }
+                  "$ref": "#/components/schemas/Page_Runner"
                 }
               }
             }
@@ -14523,6 +14591,25 @@
         "operationId": "maintenance_list",
         "parameters": [
           {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
             "name": "org",
             "in": "path",
             "required": true,
@@ -14548,10 +14635,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/MaintenanceWindow"
-                  }
+                  "$ref": "#/components/schemas/Page_MaintenanceWindow"
                 }
               }
             }
@@ -15131,6 +15215,25 @@
         "operationId": "organizations_list_members",
         "parameters": [
           {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
             "name": "org",
             "in": "path",
             "required": true,
@@ -15144,10 +15247,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Member"
-                  }
+                  "$ref": "#/components/schemas/Page_Member"
                 }
               }
             }
@@ -15728,10 +15828,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/OnCallNow"
-                  }
+                  "$ref": "#/components/schemas/Page_OnCallNow"
                 }
               }
             }
@@ -15929,6 +16026,25 @@
         "operationId": "projects_list",
         "parameters": [
           {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
             "name": "org",
             "in": "path",
             "required": true,
@@ -15942,10 +16058,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Project"
-                  }
+                  "$ref": "#/components/schemas/Page_Project"
                 }
               }
             }
@@ -16555,10 +16668,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Route"
-                  }
+                  "$ref": "#/components/schemas/Page_Route"
                 }
               }
             }
@@ -18350,10 +18460,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/BrowserFile"
-                  }
+                  "$ref": "#/components/schemas/Page_BrowserFile"
                 }
               }
             }
@@ -18925,6 +19032,19 @@
             "schema": {
               "type": "string",
               "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "description": "Only these checks, by id; repeat it for more than one.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              }
             }
           },
           {
@@ -20471,10 +20591,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/MetricHistory"
-                  }
+                  "$ref": "#/components/schemas/Page_MetricHistory"
                 }
               }
             }
@@ -21188,10 +21305,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/CheckTest"
-                  }
+                  "$ref": "#/components/schemas/Page_CheckTest"
                 }
               }
             }
@@ -21427,10 +21541,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/CheckVersion"
-                  }
+                  "$ref": "#/components/schemas/Page_CheckVersion"
                 }
               }
             }
@@ -21557,10 +21668,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/VitalsPoint"
-                  }
+                  "$ref": "#/components/schemas/Page_VitalsPoint"
                 }
               }
             }
@@ -22559,10 +22667,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Environment"
-                  }
+                  "$ref": "#/components/schemas/Page_Environment"
                 }
               }
             }
@@ -24517,10 +24622,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/FollowUp"
-                  }
+                  "$ref": "#/components/schemas/Page_FollowUp"
                 }
               }
             }
@@ -24645,10 +24747,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/FollowUp"
-                  }
+                  "$ref": "#/components/schemas/Page_FollowUp"
                 }
               }
             }
@@ -24940,10 +25039,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/FollowUp"
-                  }
+                  "$ref": "#/components/schemas/Page_FollowUp"
                 }
               }
             }
@@ -26381,10 +26477,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Location"
-                  }
+                  "$ref": "#/components/schemas/Page_Location"
                 }
               }
             }
@@ -26472,6 +26565,25 @@
         "operationId": "maintenance_list_project",
         "parameters": [
           {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
             "name": "org",
             "in": "path",
             "required": true,
@@ -26493,10 +26605,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/MaintenanceWindow"
-                  }
+                  "$ref": "#/components/schemas/Page_MaintenanceWindow"
                 }
               }
             }
@@ -28579,10 +28688,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/SuiteTest"
-                  }
+                  "$ref": "#/components/schemas/Page_SuiteTest"
                 }
               }
             }
@@ -34232,6 +34338,25 @@
         "operationId": "suites_suite_run_tests",
         "parameters": [
           {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
             "name": "org",
             "in": "path",
             "required": true,
@@ -34271,10 +34396,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/SuiteTest"
-                  }
+                  "$ref": "#/components/schemas/Page_SuiteTest"
                 }
               }
             }
@@ -34524,10 +34646,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Suite"
-                  }
+                  "$ref": "#/components/schemas/Page_Suite"
                 }
               }
             }
@@ -35988,10 +36107,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Tunnel"
-                  }
+                  "$ref": "#/components/schemas/Page_Tunnel"
                 }
               }
             }
@@ -36912,10 +37028,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/TunnelAgent"
-                  }
+                  "$ref": "#/components/schemas/Page_TunnelAgent"
                 }
               }
             }
@@ -37287,10 +37400,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/TunnelKey"
-                  }
+                  "$ref": "#/components/schemas/Page_TunnelKey"
                 }
               }
             }
@@ -38114,6 +38224,25 @@
         "operationId": "variables_list_project",
         "parameters": [
           {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
             "name": "org",
             "in": "path",
             "required": true,
@@ -38144,10 +38273,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Variable"
-                  }
+                  "$ref": "#/components/schemas/Page_Variable"
                 }
               }
             }
@@ -39179,10 +39305,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Baseline"
-                  }
+                  "$ref": "#/components/schemas/Page_Baseline"
                 }
               }
             }
@@ -41571,10 +41694,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Schedule"
-                  }
+                  "$ref": "#/components/schemas/Page_Schedule"
                 }
               }
             }
@@ -42696,10 +42816,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/ScimToken"
-                  }
+                  "$ref": "#/components/schemas/Page_ScimToken"
                 }
               }
             }
@@ -43049,10 +43166,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/SecretStore"
-                  }
+                  "$ref": "#/components/schemas/Page_SecretStore"
                 }
               }
             }
@@ -44335,10 +44449,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/StatusPage"
-                  }
+                  "$ref": "#/components/schemas/Page_StatusPage"
                 }
               }
             }
@@ -44943,10 +45054,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Announcement"
-                  }
+                  "$ref": "#/components/schemas/Page_Announcement"
                 }
               }
             }
@@ -45471,10 +45579,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/StatusComponent"
-                  }
+                  "$ref": "#/components/schemas/Page_StatusComponent"
                 }
               }
             }
@@ -45592,10 +45697,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/StatusComponent"
-                  }
+                  "$ref": "#/components/schemas/Page_StatusComponent"
                 }
               }
             }
@@ -45739,10 +45841,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/StatusComponent"
-                  }
+                  "$ref": "#/components/schemas/Page_StatusComponent"
                 }
               }
             }
@@ -45890,10 +45989,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/StatusComponent"
-                  }
+                  "$ref": "#/components/schemas/Page_StatusComponent"
                 }
               }
             }
@@ -46029,10 +46125,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/StatusComponent"
-                  }
+                  "$ref": "#/components/schemas/Page_StatusComponent"
                 }
               }
             }
@@ -48420,10 +48513,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Suite"
-                  }
+                  "$ref": "#/components/schemas/Page_Suite"
                 }
               }
             }
@@ -48545,10 +48635,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Tunnel"
-                  }
+                  "$ref": "#/components/schemas/Page_Tunnel"
                 }
               }
             }
@@ -48857,6 +48944,25 @@
         "operationId": "organizations_by_project",
         "parameters": [
           {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
             "name": "org",
             "in": "path",
             "required": true,
@@ -48902,10 +49008,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/ProjectUsage"
-                  }
+                  "$ref": "#/components/schemas/Page_ProjectUsage"
                 }
               }
             }
@@ -55687,6 +55790,7 @@
         "description": "One page of a list of checks, with how many of them the scope holds\nwhatever the filters, for the filters' own counts.",
         "required": [
           "items",
+          "matched",
           "counts"
         ],
         "properties": {
@@ -55702,6 +55806,11 @@
               "null"
             ],
             "description": "Pass as `cursor` for the page after this one; none on the last."
+          },
+          "matched": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many checks the filters keep, on every page."
           },
           "counts": {
             "$ref": "#/components/schemas/CheckCounts"
@@ -59943,6 +60052,13 @@
             ],
             "format": "uuid"
           },
+          "checkName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The check's name, while the check exists."
+          },
           "projectSlug": {
             "type": "string"
           },
@@ -63652,6 +63768,187 @@
           }
         }
       },
+      "Page_Announcement": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "title",
+                "message",
+                "componentIds",
+                "notify"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "windowId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid"
+                },
+                "windowName": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "projectSlug": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The project whose window it is; `null` for the organization's."
+                },
+                "title": {
+                  "type": "string",
+                  "description": "What readers see as the report's title."
+                },
+                "message": {
+                  "type": "string",
+                  "description": "The first update, posted when it is announced."
+                },
+                "componentIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "description": "The components it takes down while it runs."
+                },
+                "notify": {
+                  "type": "boolean",
+                  "description": "Whether subscribers hear of each step."
+                },
+                "startsAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time",
+                  "description": "The occurrence it tells now, or the next."
+                },
+                "endsAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "reportId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid",
+                  "description": "The report telling that occurrence, until it completes."
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_ApiKey": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name",
+                "prefix",
+                "role",
+                "scopes",
+                "scoped",
+                "projects",
+                "createdAt"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "prefix": {
+                  "type": "string",
+                  "description": "The first characters, to tell keys apart."
+                },
+                "role": {
+                  "$ref": "#/components/schemas/Role",
+                  "description": "The key's organization role: the one it was made with, or what its\nscopes amount to."
+                },
+                "scopes": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Scope"
+                  },
+                  "description": "Every scope the key holds, those its role or other scopes imply\nincluded. A key made with a role holds those of the most it does in\nany project."
+                },
+                "scoped": {
+                  "type": "boolean",
+                  "description": "The key was made with explicit scopes rather than a role."
+                },
+                "projects": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProjectGrant"
+                  },
+                  "description": "The projects the key is a member of, beyond what its role reaches."
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "lastUsedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "expiresAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
       "Page_AuditEntry": {
         "type": "object",
         "required": [
@@ -63768,6 +64065,98 @@
           }
         }
       },
+      "Page_Baseline": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "testId",
+                "titlePath",
+                "file",
+                "name",
+                "browser",
+                "platform",
+                "branch",
+                "approvedVia",
+                "approvedAt"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "testId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "titlePath": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "file": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "browser": {
+                  "type": "string"
+                },
+                "platform": {
+                  "type": "string"
+                },
+                "branch": {
+                  "type": "string"
+                },
+                "width": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int32"
+                },
+                "height": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int32"
+                },
+                "approvedBy": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "approvedVia": {
+                  "type": "string",
+                  "description": "`session`, `api_key`, `oidc`, `mcp` or `system`."
+                },
+                "approvedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
       "Page_BrowserFile": {
         "type": "object",
         "required": [
@@ -63831,6 +64220,395 @@
                 "updatedAt": {
                   "type": "string",
                   "format": "date-time"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_Channel": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "kind",
+                "name",
+                "summary",
+                "enabled",
+                "events",
+                "health",
+                "usedBy",
+                "createdAt",
+                "can"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "summary": {
+                  "type": "string",
+                  "description": "The non-secret description, e.g. the webhook's host."
+                },
+                "enabled": {
+                  "type": "boolean"
+                },
+                "events": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Events a webhook receives beyond its routes' incidents."
+                },
+                "disabledReason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Why ferricheck switched the channel off itself."
+                },
+                "health": {
+                  "$ref": "#/components/schemas/Health"
+                },
+                "lastDelivery": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/LastDelivery",
+                      "description": "The latest attempt to deliver anything here."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "usedBy": {
+                  "$ref": "#/components/schemas/UsedBy"
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "deletedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time",
+                  "description": "When it was deleted; it can be restored until it is purged 30 days on."
+                },
+                "can": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OrgAction"
+                  }
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_CheckTest": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A browser check's test with how it has gone lately.",
+              "required": [
+                "testId",
+                "titlePath",
+                "file",
+                "latest",
+                "stats"
+              ],
+              "properties": {
+                "testId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "titlePath": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "file": {
+                  "type": "string"
+                },
+                "line": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int32"
+                },
+                "latest": {
+                  "type": "string",
+                  "description": "How it went in the latest run that ran it."
+                },
+                "stats": {
+                  "$ref": "#/components/schemas/TestStats",
+                  "description": "Over the check's latest runs that ran it, by retry chain, at every\nlocation."
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_CheckVersion": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "version",
+                "definition",
+                "createdAt"
+              ],
+              "properties": {
+                "version": {
+                  "type": "integer",
+                  "format": "int32"
+                },
+                "definition": {
+                  "description": "The check input that recreates this version."
+                },
+                "actorName": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "actorKey": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_ConnectedAgent": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "clientId",
+                "clientName",
+                "resource",
+                "scopes",
+                "organizations",
+                "user",
+                "mine",
+                "createdAt"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "clientId": {
+                  "type": "string"
+                },
+                "clientName": {
+                  "type": "string"
+                },
+                "clientHost": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "As for [`ConsentClient::host`]."
+                },
+                "redirectHost": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "`null` for a device authorization."
+                },
+                "deviceName": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The name the client gave the machine it runs on, such as the CLI's\nhost name; its own claim."
+                },
+                "resource": {
+                  "$ref": "#/components/schemas/GrantResource"
+                },
+                "endpoint": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/EndpointScope",
+                      "description": "The MCP endpoint below `/mcp` it was connected to, if one."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "scopes": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Scope"
+                  },
+                  "description": "What the person asked for, each organization holding no more than its\nown `scopes`; in an organization's list, what it holds there."
+                },
+                "organizations": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AgentOrganization"
+                  },
+                  "description": "The organizations it acts in: every one for its person, the one an\nadmin manages for them."
+                },
+                "user": {
+                  "$ref": "#/components/schemas/AgentUser",
+                  "description": "Who authorized it."
+                },
+                "mine": {
+                  "type": "boolean"
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "lastUsedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_DeletedProject": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A project waiting to be purged.",
+              "required": [
+                "id",
+                "slug",
+                "name",
+                "deletedAt",
+                "purgeAt",
+                "archived",
+                "slugTaken"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "slug": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "deletedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "deletedBy": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Who deleted it, by name."
+                },
+                "purgeAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "When it is purged, if not restored before."
+                },
+                "archived": {
+                  "type": "boolean",
+                  "description": "It was archived when deleted, and comes back archived."
+                },
+                "slugTaken": {
+                  "type": "boolean",
+                  "description": "Another project took its slug since: restoring it needs another."
                 }
               }
             }
@@ -63967,6 +64745,113 @@
                     "string",
                     "null"
                   ],
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_DeviceDescriptor": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "viewport",
+                "deviceScaleFactor",
+                "isMobile",
+                "hasTouch",
+                "defaultBrowserType"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "viewport": {
+                  "$ref": "#/components/schemas/Size"
+                },
+                "deviceScaleFactor": {
+                  "type": "number",
+                  "format": "double",
+                  "description": "Device pixels per CSS pixel."
+                },
+                "isMobile": {
+                  "type": "boolean"
+                },
+                "hasTouch": {
+                  "type": "boolean"
+                },
+                "defaultBrowserType": {
+                  "type": "string",
+                  "description": "The engine the real device uses: `chromium`, `firefox` or `webkit`."
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_DomainClaim": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "domain",
+                "recordName",
+                "recordValue",
+                "createdAt"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "domain": {
+                  "type": "string"
+                },
+                "verifiedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "recordName": {
+                  "type": "string",
+                  "description": "The TXT record to publish: its name and value."
+                },
+                "recordValue": {
+                  "type": "string"
+                },
+                "createdAt": {
+                  "type": "string",
                   "format": "date-time"
                 }
               }
@@ -64138,6 +65023,89 @@
           }
         }
       },
+      "Page_EscalationPolicy": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name",
+                "steps",
+                "repeat",
+                "repeatAfterMinutes",
+                "routes",
+                "createdAt",
+                "can"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "steps": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EscalationStep"
+                  },
+                  "description": "In order; acknowledging the incident stops the steps not yet reached."
+                },
+                "repeat": {
+                  "type": "integer",
+                  "format": "int32",
+                  "description": "How many times the steps start again from the first while nobody\nacknowledges.",
+                  "minimum": 0
+                },
+                "repeatAfterMinutes": {
+                  "type": "integer",
+                  "format": "int32",
+                  "description": "Minutes after the last step before starting again.",
+                  "minimum": 0
+                },
+                "ackTimeoutMinutes": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int32",
+                  "description": "Pages again from the first step when an acknowledged incident is\nstill open this long after it was acknowledged.",
+                  "minimum": 0
+                },
+                "routes": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "How many routes send to it."
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "can": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OrgAction"
+                  }
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
       "Page_FollowUp": {
         "type": "object",
         "required": [
@@ -64219,6 +65187,45 @@
                     "null"
                   ],
                   "format": "date-time"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_GroupRole": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "groupName",
+                "role"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "groupName": {
+                  "type": "string"
+                },
+                "role": {
+                  "type": "string",
+                  "description": "The organization role the group's members get. A group's role in a\nproject is a project membership."
                 }
               }
             }
@@ -64416,6 +65423,1104 @@
           }
         }
       },
+      "Page_Invitation": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "email",
+                "role",
+                "projects",
+                "expiresAt",
+                "createdAt"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "email": {
+                  "type": "string"
+                },
+                "role": {
+                  "$ref": "#/components/schemas/Role"
+                },
+                "projects": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProjectGrant"
+                  },
+                  "description": "The memberships the invitee holds once they accept."
+                },
+                "expiresAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_Location": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "slug",
+                "name",
+                "region",
+                "private",
+                "status",
+                "attention",
+                "runnersOnline",
+                "runnersTotal",
+                "keys",
+                "queued",
+                "slots",
+                "inFlight",
+                "versions",
+                "outdatedRunners",
+                "unsupportedRunners",
+                "runnerLabels",
+                "running",
+                "checks",
+                "exclusiveChecks",
+                "tls",
+                "minimumSchedule",
+                "desiredMinimum",
+                "isolation",
+                "createdAt",
+                "grant"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "slug": {
+                  "type": "string",
+                  "description": "The location's identifier in the CLI, `deploy` files and the API. It\nnever changes."
+                },
+                "name": {
+                  "type": "string"
+                },
+                "region": {
+                  "type": "string"
+                },
+                "private": {
+                  "type": "boolean"
+                },
+                "status": {
+                  "$ref": "#/components/schemas/LocationStatus"
+                },
+                "attention": {
+                  "type": "boolean",
+                  "description": "The status needs someone: offline while checks run here or its\noffline alert is on, or never connected once that alert went out."
+                },
+                "runnersOnline": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Runners seen in the last two minutes."
+                },
+                "runnersTotal": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Runners not removed, online or not: one per process for runners that\njoined with a key."
+                },
+                "keys": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Location keys runners can join with, not revoked."
+                },
+                "queued": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Jobs waiting for a runner right now."
+                },
+                "slots": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Jobs the online runners run at once, and how many they are running."
+                },
+                "inFlight": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "lastSeenAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time",
+                  "description": "When a runner here last called in."
+                },
+                "versions": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "The ferricheck versions the online runners run, oldest first."
+                },
+                "outdatedRunners": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Online runners older than the control plane."
+                },
+                "unsupportedRunners": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Runners older than the control plane's minimum\n(`FERRICHECK_MIN_RUNNER_VERSION`), which are refused work."
+                },
+                "minRunnerVersion": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The oldest runner version the control plane accepts, when its\noperator set one."
+                },
+                "runnerLabels": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "description": "The labels each runner here carries, one set per distinct\ncombination, so a check requiring labels can tell whether any runner\nhere would take it."
+                },
+                "maxRunning": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int32",
+                  "description": "The most jobs the location's runners hold at once; absent for no cap.\nConcurrent claims may pass it by one claim's batch."
+                },
+                "running": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Jobs offered to or running on the location's runners now (at a\nshared location, this organization's)."
+                },
+                "checks": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "This organization's checks that run here."
+                },
+                "exclusiveChecks": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Of those, the ones with no other location; deleting the location is\nrefused while there are any."
+                },
+                "tls": {
+                  "$ref": "#/components/schemas/TlsOptions",
+                  "description": "Private locations: the CA bundle and client certificate checks here\nuse when they set none of their own."
+                },
+                "offlineAlertMinutes": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int32",
+                  "description": "Private locations: minutes without a runner online before admins are\ntold; absent when they are not."
+                },
+                "offlineSince": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time",
+                  "description": "Since when the location has been reported offline, or as never having\nhad a runner."
+                },
+                "minimumSchedule": {
+                  "$ref": "#/components/schemas/MinimumSchedule",
+                  "description": "The warm floor of workers an autoscaler should keep, by time window."
+                },
+                "desiredMinimum": {
+                  "type": "integer",
+                  "format": "int32",
+                  "description": "What the schedule asks for now."
+                },
+                "isolation": {
+                  "$ref": "#/components/schemas/Isolation",
+                  "description": "The least isolation this pool's workers must give a job that runs\ncustomer code (suites, sessions, and every job with a browser): a\nworker isolating less is never offered one. Always `sandbox` on a\npublic pool, which every organization shares."
+                },
+                "pausedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "deletedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time",
+                  "description": "Set on a deleted location, listed only when asked for with\n`deleted=true`, so history can still name it."
+                },
+                "grant": {
+                  "$ref": "#/components/schemas/LocationGrant",
+                  "description": "The projects whose work the location runs."
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_LocationCheck": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A check that runs at a location.",
+              "required": [
+                "id",
+                "name",
+                "projectId",
+                "projectSlug",
+                "enabled",
+                "exclusive"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "projectId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "projectSlug": {
+                  "type": "string"
+                },
+                "enabled": {
+                  "type": "boolean"
+                },
+                "exclusive": {
+                  "type": "boolean",
+                  "description": "It runs nowhere else."
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_LocationKey": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A secret runners join a location with. Any number of processes can\nstart with one; each registers as a runner of its own.",
+              "required": [
+                "id",
+                "locationId",
+                "name",
+                "lastFour",
+                "labels",
+                "runners",
+                "createdAt"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "locationId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "lastFour": {
+                  "type": "string",
+                  "description": "The key's last four characters, to tell it apart once it is no\nlonger shown."
+                },
+                "labels": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Every runner that joins with the key carries these."
+                },
+                "runners": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Runners that joined with it and have not been removed."
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "createdBy": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Who made it, while that account exists."
+                },
+                "lastUsedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time",
+                  "description": "When a runner last registered with it."
+                },
+                "expiresAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time",
+                  "description": "After this no runner can register with it; runners that already\ndid keep working."
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_MaintenanceWindow": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name",
+                "startsAt",
+                "endsAt",
+                "everyCheck",
+                "checkIds",
+                "tags",
+                "recurrence",
+                "timezone",
+                "active"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "projectId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid",
+                  "description": "The project whose checks it covers; `null` for the organization's,\nwhich cover every project's."
+                },
+                "projectSlug": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "startsAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "The first occurrence."
+                },
+                "endsAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "everyCheck": {
+                  "type": "boolean",
+                  "description": "Covers every check it reaches, ignoring `checkIds` and `tags`."
+                },
+                "checkIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                },
+                "tags": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Covers every check carrying any of these."
+                },
+                "recurrence": {
+                  "$ref": "#/components/schemas/Recurrence"
+                },
+                "timezone": {
+                  "type": "string",
+                  "description": "IANA name; recurring windows repeat at the same local time in it."
+                },
+                "active": {
+                  "type": "boolean"
+                },
+                "key": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The key of a window a deploy file declares: the next deploy replaces\nit, or removes it once the file no longer does."
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_Member": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "userId",
+                "name",
+                "email",
+                "role",
+                "projects",
+                "suspended",
+                "mfaEnabled",
+                "joinedAt"
+              ],
+              "properties": {
+                "userId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "email": {
+                  "type": "string"
+                },
+                "role": {
+                  "$ref": "#/components/schemas/Role"
+                },
+                "projects": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProjectGrant"
+                  },
+                  "description": "Their own memberships, in the projects the caller reaches."
+                },
+                "suspended": {
+                  "type": "boolean",
+                  "description": "Deactivated by the identity provider: still listed, no access."
+                },
+                "mfaEnabled": {
+                  "type": "boolean",
+                  "description": "Has a second factor enrolled."
+                },
+                "joinedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_MetricHistory": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "One name a check's script records with `check.metric`, over a window.",
+              "required": [
+                "name",
+                "samples",
+                "mean",
+                "min",
+                "max",
+                "series"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "unit": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The unit last recorded with the name."
+                },
+                "samples": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "mean": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "min": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "max": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "series": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MetricPoint"
+                  },
+                  "description": "Hourly up to a week, daily beyond, oldest first."
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_MyShift": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "orgSlug",
+                "scheduleId",
+                "scheduleName",
+                "startsAt",
+                "endsAt"
+              ],
+              "properties": {
+                "orgSlug": {
+                  "type": "string"
+                },
+                "scheduleId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "scheduleName": {
+                  "type": "string"
+                },
+                "startsAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "endsAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_OnCallNow": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "scheduleId",
+                "scheduleName"
+              ],
+              "properties": {
+                "scheduleId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "scheduleName": {
+                  "type": "string"
+                },
+                "onCall": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/OnCall",
+                      "description": "Null in a gap."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_OrgRow": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "slug",
+                "name",
+                "plan",
+                "assigned",
+                "members",
+                "checks",
+                "runs30d",
+                "createdAt"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "slug": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "plan": {
+                  "type": "string"
+                },
+                "assigned": {
+                  "type": "boolean",
+                  "description": "The plan was assigned by staff rather than bought."
+                },
+                "billingStatus": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "members": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "checks": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "runs30d": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_OrgSummary": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "slug",
+                "name",
+                "plan",
+                "role"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "slug": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "plan": {
+                  "type": "string"
+                },
+                "role": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_Project": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "slug",
+                "name",
+                "description",
+                "defaultAccess",
+                "role",
+                "can",
+                "status",
+                "counts",
+                "url",
+                "aliases",
+                "createdAt",
+                "updatedAt"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "slug": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "defaultAccess": {
+                  "$ref": "#/components/schemas/DefaultAccess"
+                },
+                "role": {
+                  "$ref": "#/components/schemas/ProjectRole",
+                  "description": "The caller's role here."
+                },
+                "can": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProjectAction"
+                  },
+                  "description": "What the caller may do here."
+                },
+                "status": {
+                  "$ref": "#/components/schemas/ProjectStatus"
+                },
+                "counts": {
+                  "$ref": "#/components/schemas/ProjectCounts"
+                },
+                "lastSuiteRun": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ProjectSuiteRun",
+                      "description": "Its newest suite run, on any branch."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "visitedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time",
+                  "description": "When the caller last opened it, for a person who has."
+                },
+                "url": {
+                  "type": "string",
+                  "description": "Its page in the web app."
+                },
+                "aliases": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProjectAlias"
+                  },
+                  "description": "Slugs it had before, newest first: links, deploy files and CI jobs\nnaming one still reach it until an admin releases it."
+                },
+                "archivedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time",
+                  "description": "Archived: its pages read only and nothing runs until it is brought back."
+                },
+                "archivedBy": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Who archived it, by name, while it is archived."
+                },
+                "createdBy": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid",
+                  "description": "Who created it, when that person is still a user."
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "updatedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_ProjectUsage": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "What one project used over a period.",
+              "required": [
+                "projectId",
+                "projectSlug",
+                "projectName",
+                "checks",
+                "browserChecks",
+                "runs",
+                "browserRuns",
+                "runSeconds",
+                "sessions",
+                "suiteRuns"
+              ],
+              "properties": {
+                "projectId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "projectSlug": {
+                  "type": "string"
+                },
+                "projectName": {
+                  "type": "string"
+                },
+                "checks": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Checks now, as the plan's limits count them."
+                },
+                "browserChecks": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "runs": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "browserRuns": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Runs of checks that drive a browser: browser, performance and\naccessibility."
+                },
+                "runSeconds": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "What the runs took, added up."
+                },
+                "sessions": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "suiteRuns": {
+                  "type": "integer",
+                  "format": "int64"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_Provider": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "github",
+                "google"
+              ]
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
       "Page_PublicReport": {
         "type": "object",
         "required": [
@@ -64522,6 +66627,227 @@
           }
         }
       },
+      "Page_QueueDepth": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "Due work waiting at a location, grouped by what it needs: the signal an\nautoscaler reads, per pool and requirement.",
+              "required": [
+                "kind",
+                "resource",
+                "labels",
+                "isolation",
+                "priority",
+                "queued",
+                "satisfiable",
+                "capped"
+              ],
+              "properties": {
+                "kind": {
+                  "$ref": "#/components/schemas/JobKind"
+                },
+                "resource": {
+                  "$ref": "#/components/schemas/Resource"
+                },
+                "browser": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/BrowserName"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "browsers": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BrowserName"
+                  },
+                  "description": "Every browser the work launches, when it launches more than one."
+                },
+                "labels": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "isolation": {
+                  "$ref": "#/components/schemas/Isolation"
+                },
+                "priority": {
+                  "type": "integer",
+                  "format": "int32",
+                  "description": "Higher is taken first: 30 for monitors, 20 for work a person waits\non, 10 for runs triggered from CI."
+                },
+                "queued": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Jobs due and not yet taken."
+                },
+                "oldestDueAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time",
+                  "description": "When the longest-waiting of them fell due."
+                },
+                "satisfiable": {
+                  "type": "boolean",
+                  "description": "Whether any runner here has said it can run this work. Work no runner\ncan run is settled as unrunnable shortly after it falls due."
+                },
+                "capped": {
+                  "type": "boolean",
+                  "description": "Held back by the location's cap: its runners hold as many jobs as\n`maxRunning` allows, so this waits for one to finish."
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_Route": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "subject",
+                "fallback",
+                "targetName",
+                "tags",
+                "severities",
+                "events",
+                "covers",
+                "createdAt"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "projectId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid",
+                  "description": "The project whose checks it covers; `null` for the organization's,\nwhich cover every project's."
+                },
+                "projectSlug": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "subject": {
+                  "type": "string",
+                  "description": "`incidents`, or `infrastructure`: alerts about locations, runners and\ntunnels."
+                },
+                "fallback": {
+                  "type": "boolean",
+                  "description": "The organization's route for what no other route covers; it is never\ndeleted."
+                },
+                "channelId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid",
+                  "description": "At most one of channel and policy; neither on a fallback route that\nemails the owners and admins."
+                },
+                "policyId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid"
+                },
+                "targetName": {
+                  "type": "string",
+                  "description": "The channel's or the policy's name, or \"Owners and admins\", readable by\nanyone who reads the route."
+                },
+                "checkId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid",
+                  "description": "One check of the project. With neither it nor `tags`, the route\ncovers every check it reaches."
+                },
+                "checkName": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "tags": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Checks carrying any of these."
+                },
+                "severities": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "The severities it covers."
+                },
+                "events": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Any of `opened`, `acknowledged`, `resolved`."
+                },
+                "covers": {
+                  "type": "string",
+                  "description": "What it covers, as a phrase: \"critical incidents tagged checkout in Web\"."
+                },
+                "key": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The key of a route a deploy file declares: the next deploy replaces\nit, or removes it once the file no longer does."
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
       "Page_RunSummary": {
         "type": "object",
         "required": [
@@ -64609,6 +66935,696 @@
                 "flaky": {
                   "type": "boolean",
                   "description": "Passed only on a retry after a failed attempt."
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_Runner": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "locationId",
+                "name",
+                "status",
+                "registered",
+                "outdated",
+                "versionStatus",
+                "browsers",
+                "capacity",
+                "slots",
+                "inFlight",
+                "online",
+                "createdAt",
+                "protocol"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "locationId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "status": {
+                  "$ref": "#/components/schemas/RunnerStatus"
+                },
+                "hostname": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The host it reported when it registered; absent for a runner added\nwith its own token."
+                },
+                "registered": {
+                  "type": "boolean",
+                  "description": "It joined with a location key and registered, rather than being\nadded with a token of its own."
+                },
+                "keyId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid",
+                  "description": "The key it joined with, while that key exists."
+                },
+                "keyName": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "version": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "outdated": {
+                  "type": "boolean",
+                  "description": "Older than the control plane."
+                },
+                "versionStatus": {
+                  "$ref": "#/components/schemas/VersionStatus",
+                  "description": "How its version stands: `current`, `outdated` (older than the\ncontrol plane) or `unsupported` (older than the minimum the operator\nset with `FERRICHECK_MIN_RUNNER_VERSION`, so it is refused work until\nupgraded)."
+                },
+                "ferridriverVersion": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "What `ferridriver --version` printed on the runner."
+                },
+                "browsers": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BrowserBuild"
+                  },
+                  "description": "The browsers ferridriver can launch there, with their versions."
+                },
+                "capacity": {
+                  "type": "integer",
+                  "format": "int32",
+                  "description": "Jobs it would take now."
+                },
+                "slots": {
+                  "type": "integer",
+                  "format": "int32",
+                  "description": "Jobs it runs at once, and how many it was running when it last called in."
+                },
+                "inFlight": {
+                  "type": "integer",
+                  "format": "int32"
+                },
+                "online": {
+                  "type": "boolean"
+                },
+                "lastSeenAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "connectedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time",
+                  "description": "When its current connection began, while it is online."
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "pausedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "drainAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time",
+                  "description": "When it was asked to drain, until it says goodbye."
+                },
+                "revokedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time",
+                  "description": "When it was removed."
+                },
+                "capabilities": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Capabilities",
+                      "description": "What it last said it can do: job kinds, browsers, slots per resource,\nlabels, isolation, platform. Absent until it first calls in."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "protocol": {
+                  "type": "integer",
+                  "format": "int32",
+                  "description": "The runner protocol it speaks."
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_Schedule": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name",
+                "timeZone",
+                "gap",
+                "policies",
+                "can"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "timeZone": {
+                  "type": "string",
+                  "description": "IANA name; fixed when the schedule is made."
+                },
+                "onCall": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/OnCall",
+                      "description": "Who is on call now; null in a gap."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "next": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/OnCall",
+                      "description": "Who takes over next, and when."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "gap": {
+                  "type": "boolean",
+                  "description": "Whether nobody is on call at some moment of the next 7 days."
+                },
+                "policies": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "How many escalation policies page it."
+                },
+                "deletedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "can": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OrgAction"
+                  }
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_ScimToken": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name",
+                "prefix",
+                "createdAt"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "prefix": {
+                  "type": "string"
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "lastUsedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_SecretStore": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name",
+                "config",
+                "cacheSeconds",
+                "hasToken",
+                "projects",
+                "usedBy",
+                "createdAt",
+                "can"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string",
+                  "description": "Lowercase, as a variable or a declaration names it."
+                },
+                "config": {
+                  "$ref": "#/components/schemas/StoreConfig"
+                },
+                "cacheSeconds": {
+                  "type": "integer",
+                  "format": "int32",
+                  "description": "How long a value it gave is reused, in seconds."
+                },
+                "hasToken": {
+                  "type": "boolean",
+                  "description": "A Vault or 1Password Connect token is kept, sealed."
+                },
+                "tunnel": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/StoreTunnel",
+                      "description": "The project tunnel it is reached through; only that project's\nsecrets read from it."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "caCertificate": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The certificate authority its TLS certificate chains to, beside the\npublic ones."
+                },
+                "projects": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/GrantedProject"
+                  },
+                  "description": "The projects whose secrets may read from it. With none, only the\norganization's own secrets do."
+                },
+                "usedBy": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Secret variables that read from it."
+                },
+                "lastFetchAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "lastError": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The store's words when the last fetch failed, until one succeeds."
+                },
+                "lastErrorAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "trust": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/StoreTrust",
+                      "description": "What the store's trust setup accepts; absent for 1Password, which\ntakes a Connect token instead."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "can": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/VariableAction"
+                  }
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_SessionInfo": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "createdAt",
+                "lastSeenAt",
+                "current"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "userAgent": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "ip": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "lastSeenAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "current": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_StatusComponent": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name",
+                "description",
+                "groupName",
+                "checks",
+                "hiddenChecks",
+                "automation",
+                "status"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "groupName": {
+                  "type": "string"
+                },
+                "checks": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StatusComponentCheck"
+                  },
+                  "description": "The checks it follows in projects the caller reaches."
+                },
+                "hiddenChecks": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Checks it follows in projects the caller does not reach."
+                },
+                "automation": {
+                  "$ref": "#/components/schemas/Automation"
+                },
+                "status": {
+                  "$ref": "#/components/schemas/ComponentStatus",
+                  "description": "What the public page shows for it now."
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_StatusPage": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "slug",
+                "title",
+                "description",
+                "timezone",
+                "published",
+                "createdAt",
+                "components",
+                "projects",
+                "status",
+                "openReports",
+                "drafts",
+                "subscribers",
+                "subscriptions"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "slug": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "customDomain": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "domainVerifiedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time",
+                  "description": "When its DNS was last found pointing here; only then does the domain\nanswer."
+                },
+                "logoUrl": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Where its logo is served, when it has one."
+                },
+                "accent": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The colour of its buttons, `#rrggbb`."
+                },
+                "timezone": {
+                  "type": "string",
+                  "description": "The time zone its days and times are shown in."
+                },
+                "published": {
+                  "type": "boolean"
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "components": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Its components the caller sees."
+                },
+                "projects": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "The slugs of the projects whose checks its components follow, among\nthose the caller reaches."
+                },
+                "status": {
+                  "$ref": "#/components/schemas/ComponentStatus",
+                  "description": "What its readers see overall now: the worst impact its open reports\ngive a component."
+                },
+                "openReports": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Published reports not yet resolved."
+                },
+                "drafts": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Reports automation drafted, waiting for a person."
+                },
+                "subscribers": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Confirmed subscribers."
+                },
+                "subscriptions": {
+                  "$ref": "#/components/schemas/PublicSubscriptions",
+                  "description": "What readers may subscribe with."
                 }
               }
             }
@@ -64785,6 +67801,168 @@
                 "createdAt": {
                   "type": "string",
                   "format": "date-time"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_Suite": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "projectId",
+                "projectSlug",
+                "projectName",
+                "source",
+                "name",
+                "status",
+                "runs",
+                "flakyTests",
+                "mutedTests",
+                "running",
+                "notify",
+                "createdAt",
+                "can",
+                "url"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "projectId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "projectSlug": {
+                  "type": "string"
+                },
+                "projectName": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "defaultBranch": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Where its health, flakiness and baselines are read; every branch\nuntil a run reports one or someone sets it."
+                },
+                "status": {
+                  "type": "string",
+                  "description": "The latest run's verdict on the default branch, or `none` before any."
+                },
+                "latestRun": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/RunBrief"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "failingSince": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/RunBrief",
+                      "description": "The first failed run since the default branch last passed, while it\nis failing."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "passRate": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "format": "double",
+                  "description": "Over the last 30 days on the default branch: passed runs over passed\nand failed ones."
+                },
+                "runs": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Runs on the default branch in the last 30 days."
+                },
+                "flakyTests": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Tests that were flaky in a default-branch run in the last 30 days."
+                },
+                "mutedTests": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Tests muted now."
+                },
+                "medianMs": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64",
+                  "description": "The median default-branch run in the last 30 days, start to finish."
+                },
+                "running": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Runs of any branch running now."
+                },
+                "notify": {
+                  "$ref": "#/components/schemas/SuiteNotify"
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "lastRunAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "role": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ProjectRole"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "can": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProjectAction"
+                  }
+                },
+                "url": {
+                  "type": "string",
+                  "description": "The suite's page in the web app."
                 }
               }
             }
@@ -64976,6 +68154,511 @@
           }
         }
       },
+      "Page_SuiteTest": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "testId",
+                "stableId",
+                "titlePath",
+                "file",
+                "tags",
+                "configProject",
+                "outcome",
+                "attempts",
+                "muted"
+              ],
+              "properties": {
+                "testId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "stableId": {
+                  "type": "string"
+                },
+                "titlePath": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "file": {
+                  "type": "string"
+                },
+                "line": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int32"
+                },
+                "tags": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "configProject": {
+                  "type": "string",
+                  "description": "ferridriver's project (browser configuration); empty without any."
+                },
+                "outcome": {
+                  "type": "string",
+                  "description": "`passed`, `failed`, `flaky` (failed, then passed on a retry),\n`skipped`, `muted` (failed while muted, which fails nothing), or\n`pending` while it has no final result."
+                },
+                "durationMs": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int32",
+                  "description": "The latest attempt's."
+                },
+                "error": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "attempts": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SuiteAttempt"
+                  }
+                },
+                "muted": {
+                  "type": "boolean",
+                  "description": "Muted when the run started."
+                },
+                "onBaseline": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "How it ended in the run's baseline: `passed`, `failed` or `absent`;\nnone without a baseline."
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_Tunnel": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "projectId",
+                "projectSlug",
+                "name",
+                "description",
+                "allowlist",
+                "ephemeral",
+                "status",
+                "attention",
+                "agentsOnline",
+                "sockets",
+                "socketsWanted",
+                "shortAgents",
+                "outdatedAgents",
+                "windowConnections",
+                "failureShare",
+                "recent",
+                "checks",
+                "keys",
+                "createdAt",
+                "updatedAt"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "projectId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "projectSlug": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "allowlist": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "What it may reach: `host:ports` entries, such as `localhost:3000`,\n`*.corp.example.com:443`, `10.0.0.0/8:*` or `[fd00::/8]:443`."
+                },
+                "ephemeral": {
+                  "type": "boolean",
+                  "description": "Opened by `ferricheck run --tunnel` for one run."
+                },
+                "status": {
+                  "$ref": "#/components/schemas/TunnelStatus"
+                },
+                "attention": {
+                  "type": "boolean",
+                  "description": "Checks go through it, so being offline matters: an unused tunnel's\nstatus is shown calmly and never alerts."
+                },
+                "agentsOnline": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Agents holding a socket now."
+                },
+                "sockets": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Sockets those agents hold, and the sum of the sockets they asked for."
+                },
+                "socketsWanted": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "shortAgents": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Online agents, connected for 30 seconds, holding fewer sockets than\nthey asked for."
+                },
+                "outdatedAgents": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Online agents older than the control plane."
+                },
+                "windowConnections": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Connections in the last 15 minutes, and the share that ended\nunreachable or timed out, which [`TunnelStatus::Degraded`] reads."
+                },
+                "failureShare": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "recent": {
+                  "$ref": "#/components/schemas/TunnelRecent"
+                },
+                "checks": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Checks that send their traffic through it."
+                },
+                "keys": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Keys that were not revoked."
+                },
+                "offlineAlertMinutes": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int32",
+                  "description": "Minutes without an agent, while checks use it, before admins are\ntold; absent when the alert is off."
+                },
+                "offlineAlertedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time",
+                  "description": "When the offline alert went out, until an agent returns."
+                },
+                "lastConnectedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time",
+                  "description": "When an agent last connected."
+                },
+                "offlineSince": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time",
+                  "description": "When the last agent left, while none is connected."
+                },
+                "minAgentVersion": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The oldest agent version the operator lets connect\n(`FERRICHECK_MIN_TUNNEL_VERSION`), when set."
+                },
+                "suiteRun": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/TunnelSuiteRun",
+                      "description": "The suite run an ephemeral tunnel carried."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "updatedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "closedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time",
+                  "description": "An ephemeral tunnel whose run ended."
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_TunnelAgent": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "One `ferricheck tunnel` process, from its first socket to its last.",
+              "required": [
+                "agentId",
+                "status",
+                "versionStatus",
+                "sockets",
+                "socketsWanted",
+                "protocol",
+                "connectedAt",
+                "lastSeenAt"
+              ],
+              "properties": {
+                "agentId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "status": {
+                  "$ref": "#/components/schemas/AgentStatus"
+                },
+                "hostname": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "version": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "versionStatus": {
+                  "$ref": "#/components/schemas/VersionStatus",
+                  "description": "`current`, `outdated` (older than the control plane) or\n`unsupported` (older than `FERRICHECK_MIN_TUNNEL_VERSION`)."
+                },
+                "address": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Where it connects from."
+                },
+                "sockets": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Sockets it holds now, and how many it keeps when all is well."
+                },
+                "socketsWanted": {
+                  "type": "integer",
+                  "format": "int32"
+                },
+                "allowlist": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Its own `--allow` list, which narrows the tunnel's; absent when none."
+                },
+                "nameGiven": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The `--name` it was started with, when it gave one. The key decides\nthe tunnel, so this differs from the tunnel's name after a rename."
+                },
+                "keyId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid",
+                  "description": "The key it connected with, while the key exists."
+                },
+                "keyName": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "protocol": {
+                  "type": "integer",
+                  "format": "int32"
+                },
+                "connectedAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "When its current stretch of being connected began."
+                },
+                "lastSeenAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "disconnectedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "`goodbye`, `lost`, `kicked` or `key_revoked`, once it is gone."
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_TunnelKey": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A secret agents start with. Any number of agents can use one; each\nappears by itself when it connects.",
+              "required": [
+                "id",
+                "tunnelId",
+                "name",
+                "lastFour",
+                "agents",
+                "createdAt"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "tunnelId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "lastFour": {
+                  "type": "string",
+                  "description": "The key's last four characters, to tell it apart once it is no\nlonger shown."
+                },
+                "agents": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Agents connected with it now."
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "createdBy": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Who made it, while that account exists."
+                },
+                "lastUsedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time",
+                  "description": "When an agent last connected with it."
+                },
+                "expiresAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time",
+                  "description": "After this no agent can connect with it."
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
       "Page_Variable": {
         "type": "object",
         "required": [
@@ -65102,6 +68785,56 @@
                   "items": {
                     "$ref": "#/components/schemas/VariableAction"
                   }
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_VitalsPoint": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "runId",
+                "at",
+                "status",
+                "vitals"
+              ],
+              "properties": {
+                "runId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "locationId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "vitals": {
+                  "$ref": "#/components/schemas/WebVitals"
                 }
               }
             }

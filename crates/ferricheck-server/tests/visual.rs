@@ -331,7 +331,7 @@ async fn baselines_on(place: &Place, branch: &str) -> Value {
     )
     .await;
   assert_eq!(response.status, StatusCode::OK, "{}", response.body);
-  response.body
+  response.body["items"].clone()
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]

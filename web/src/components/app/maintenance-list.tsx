@@ -4,7 +4,7 @@ import { CalendarClock, Megaphone, MoreHorizontal, Pencil, Plus, Trash2 } from "
 import { useState } from "react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { checksQuery, keys, maintenanceQuery, orgQuery } from "#/api/queries";
+import { checksByIdQuery, keys, maintenanceQuery, orgQuery } from "#/api/queries";
 import { AnnounceDialog } from "#/components/app/announce-maintenance";
 import { ConfirmDialog } from "#/components/app/dialog";
 import { DataTable, Truncate, aboveRowLink, rowLink } from "#/components/app/data-table";
@@ -59,7 +59,8 @@ export function MaintenanceList({
   const names = useProjectNames(org);
   const { data: organization } = useSuspenseQuery(orgQuery(org));
   const { data: windows } = useSuspenseQuery(maintenanceQuery(org, project, facet));
-  const checks = useQuery({ ...checksQuery(org, project ?? ""), enabled: Boolean(project) });
+  const named = [...new Set(windows.flatMap((w) => w.checkIds))];
+  const checks = useQuery({ ...checksByIdQuery(org, project ?? "", [], named), enabled: Boolean(project) });
   const mayEdit = project ? can.project(project, "alerts.edit") : can.org("alerts.edit");
   const remove = useAction(
     (window: Window) =>

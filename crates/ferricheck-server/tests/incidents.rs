@@ -357,12 +357,12 @@ async fn components_follow_several_checks_and_keep_them(pool: PgPool) {
     .await;
   assert_eq!(support.status, StatusCode::CREATED, "a component may follow no check");
   let listed = org.send(&org.owner, Method::GET, &components, None).await;
-  assert_eq!(listed.body[0]["checks"].as_array().unwrap().len(), 2);
-  assert_eq!(listed.body[1]["name"], "Support line");
+  assert_eq!(listed.body["items"][0]["checks"].as_array().unwrap().len(), 2);
+  assert_eq!(listed.body["items"][1]["name"], "Support line");
 
   org.run(charge, office, RunStatus::Failed).await;
   let failing = org.send(&org.owner, Method::GET, &components, None).await;
-  let charge_row = failing.body[0]["checks"]
+  let charge_row = failing.body["items"][0]["checks"]
     .as_array()
     .unwrap()
     .iter()
@@ -381,7 +381,7 @@ async fn components_follow_several_checks_and_keep_them(pool: PgPool) {
     refused.body["error"]["message"],
     "Card charge is used by Card payments on Acme status; take it off that component first"
   );
-  let component = listed.body[0]["id"].as_str().unwrap();
+  let component = listed.body["items"][0]["id"].as_str().unwrap();
   let kept = org
     .send(
       &org.owner,
@@ -447,7 +447,7 @@ async fn page_with(org: &Org, checks: &[Uuid], mode: &str) -> (String, String, S
                               "firstMessage": "", "lastMessage": "", "notify": true } }),
     )
     .await;
-  let component = components[0]["id"].as_str().unwrap().to_owned();
+  let component = components["items"][0]["id"].as_str().unwrap().to_owned();
   (id, slug, component)
 }
 
@@ -711,7 +711,7 @@ async fn a_postmortem_is_written_followed_up_and_published(pool: PgPool) {
     )
     .await;
   assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
-  let follow_up = added.body[0]["id"].as_str().unwrap();
+  let follow_up = added.body["items"][0]["id"].as_str().unwrap();
   let open = org.send(&org.owner, Method::GET, "follow-ups?state=open", None).await;
   assert_eq!(open.body["items"][0]["incidentNumber"], 1);
   let done = org
@@ -722,9 +722,9 @@ async fn a_postmortem_is_written_followed_up_and_published(pool: PgPool) {
       Some(json!({ "state": "done", "dueOn": null })),
     )
     .await;
-  assert_eq!(done.body[0]["state"], "done", "{}", done.body);
-  assert!(done.body[0]["dueOn"].is_null());
-  assert_eq!(done.body[0]["owner"], "Salama", "an omitted owner stays");
+  assert_eq!(done.body["items"][0]["state"], "done", "{}", done.body);
+  assert!(done.body["items"][0]["dueOn"].is_null());
+  assert_eq!(done.body["items"][0]["owner"], "Salama", "an omitted owner stays");
   let open = org.send(&org.owner, Method::GET, "follow-ups?state=open", None).await;
   assert_eq!(open.body["items"], json!([]));
 
@@ -1349,5 +1349,5 @@ async fn a_repeating_window_is_told_one_occurrence_at_a_time_and_cancelled_with_
       None,
     )
     .await;
-  assert_eq!(left.body, json!([]));
+  assert_eq!(left.body["items"], json!([]));
 }

@@ -7,6 +7,7 @@
 mod runs;
 mod tests;
 
+use crate::api::types::Page;
 use crate::events::EventKind;
 use axum::extract::State;
 use chrono::{DateTime, Utc};
@@ -366,15 +367,15 @@ async fn suites(
 /// The project's suites, failing ones first, each with its health on its
 /// default branch.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/suites", tag = "suites",
-  params(("org" = String, Path), ("project" = String, Path), SuiteFilter), responses((status = 200, body = Vec<Suite>)))]
+  params(("org" = String, Path), ("project" = String, Path), SuiteFilter), responses((status = 200, body = Page<Suite>)))]
 async fn list_suites(
   State(state): State<AppState>,
   access: ProjectAccess,
   Query(filter): Query<SuiteFilter>,
-) -> ApiResult<Json<Vec<Suite>>> {
-  Ok(Json(
+) -> ApiResult<Json<Page<Suite>>> {
+  Ok(Json(Page::all(
     suites(&state, &access, &Within::project(&access), &filter, None).await?,
-  ))
+  )))
 }
 
 /// List suites across projects.
@@ -382,15 +383,15 @@ async fn list_suites(
 /// The suites of every project the caller reaches, or of those `project`
 /// names, failing ones first.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/suites", tag = "suites",
-  params(("org" = String, Path), SuiteFilter, ProjectFacet), responses((status = 200, body = Vec<Suite>)))]
+  params(("org" = String, Path), SuiteFilter, ProjectFacet), responses((status = 200, body = Page<Suite>)))]
 async fn list_org_suites(
   State(state): State<AppState>,
   access: OrgAccess,
   Query(filter): Query<SuiteFilter>,
   crate::extract::Query(facet): crate::extract::Query<ProjectFacet>,
-) -> ApiResult<Json<Vec<Suite>>> {
+) -> ApiResult<Json<Page<Suite>>> {
   let within = Within::reached(&state, &access, &facet.project).await?;
-  Ok(Json(suites(&state, &access, &within, &filter, None).await?))
+  Ok(Json(Page::all(suites(&state, &access, &within, &filter, None).await?)))
 }
 
 pub(crate) async fn load_suite(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<Suite> {

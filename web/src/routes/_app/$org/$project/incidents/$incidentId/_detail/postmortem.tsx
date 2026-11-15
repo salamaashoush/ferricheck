@@ -2,7 +2,7 @@ import { Link, createFileRoute } from "@tanstack/react-router";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Plus, Send, Trash2 } from "lucide-react";
-import { api, unwrap } from "#/api/client";
+import { api, unwrap, unwrapItems } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { incidentQuery, keys, postmortemQuery, projectAccessQuery } from "#/api/queries";
 import { PanelSkeleton, PanelToolbar, tabTitle } from "#/components/app/detail-tabs";
@@ -79,7 +79,7 @@ function AddFollowUp({
       errorTitle="Follow-up not added"
       submitDisabled={!title.trim()}
       onSubmit={async () => {
-        await unwrap(
+        await unwrapItems(
           api.POST("/api/v1/orgs/{org}/projects/{project}/incidents/{id}/follow-ups", {
             params: { path: { org, project, id: incident } },
             body: {

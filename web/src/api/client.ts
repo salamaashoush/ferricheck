@@ -72,6 +72,30 @@ export async function load<T>(call: Promise<Result<T>>): Promise<T> {
   }
 }
 
+/** The items of a list the server answers whole, as its one page. */
+export async function loadItems<T>(call: Promise<Result<{ items: T[] }>>): Promise<T[]> {
+  return (await load(call)).items;
+}
+
+/** `loadItems` for a call whose 404 is the caller's to handle. */
+export async function unwrapItems<T>(call: Promise<Result<{ items: T[] }>>): Promise<T[]> {
+  return (await unwrap(call)).items;
+}
+
+/** Every item of a paged list, asking for each page after the last. */
+export async function loadEvery<T>(
+  page: (before: string | undefined) => Promise<Result<{ items: T[]; nextCursor?: string | null }>>,
+): Promise<T[]> {
+  const all: T[] = [];
+  let before: string | undefined;
+  do {
+    const answer = await load(page(before));
+    all.push(...answer.items);
+    before = answer.nextCursor ?? undefined;
+  } while (before);
+  return all;
+}
+
 /**
  * A server message as a sentence for display. The API writes its messages
  * lower case and unpunctuated, as logs want them ("webhook URLs must use

@@ -1096,7 +1096,7 @@ async fn changing_routes_mid_incident_changes_neither_its_paging_nor_who_hears_i
     .app
     .get(&format!("/api/v1/orgs/{}/alert-routes", setup.slug), &setup.cookie)
     .await;
-  let route = routes.body[0]["id"].as_str().unwrap().to_owned();
+  let route = routes.body["items"][0]["id"].as_str().unwrap().to_owned();
   let elsewhere = channel(&setup, "Elsewhere").await;
   let moved = setup
     .app
@@ -1375,8 +1375,7 @@ async fn severities_choose_the_route_and_the_fallback_takes_the_rest(pool: PgPoo
     .app
     .get(&format!("/api/v1/orgs/{}/alert-routes", setup.slug), &setup.cookie)
     .await;
-  let fallback = routes
-    .body
+  let fallback = routes.body["items"]
     .as_array()
     .unwrap()
     .iter()

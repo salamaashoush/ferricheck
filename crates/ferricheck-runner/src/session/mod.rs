@@ -148,6 +148,7 @@ async fn run(
     },
     None => None,
   };
+  let gateway = task.socket_url.as_deref().and_then(|url| url::Url::parse(url).ok());
   let state = StateReader {
     ctx: ctx.clone(),
     plane: plane.clone(),
@@ -155,7 +156,7 @@ async fn run(
     browser: served.inside_url.clone(),
   };
   let mut outcome = match live(&served, task, &local, recorder.as_ref(), state).await {
-    Ok(live) => match drive(plane, job, live, local).await {
+    Ok(live) => match drive(plane, job, live, local, gateway).await {
       Ok(outcome) => outcome,
       Err(error) => failed(format!("{error:#}")),
     },
@@ -891,11 +892,12 @@ async fn drive(
   job: Uuid,
   mut live: Live,
   local: reqwest::Client,
+  gateway: Option<url::Url>,
 ) -> anyhow::Result<SessionOutcome> {
   let mut backoff = Duration::from_millis(250);
   let ending = loop {
     let socket = tokio::select! {
-      socket = plane.session_socket(job) => socket,
+      socket = plane.session_socket(job, gateway.as_ref()) => socket,
       ending = live.ended() => break ending,
     };
     match socket {

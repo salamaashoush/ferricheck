@@ -5,15 +5,7 @@ import type { ReactNode } from "react";
 import { BellRing, MoreHorizontal, Pencil, Plus, Route as RouteIcon, Siren, Trash2 } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import {
-  channelsQuery,
-  checksQuery,
-  escalationPoliciesQuery,
-  keys,
-  orgQuery,
-  projectsQuery,
-  routesQuery,
-} from "#/api/queries";
+import { channelsQuery, escalationPoliciesQuery, keys, orgQuery, projectsQuery, routesQuery } from "#/api/queries";
 import { Errors } from "#/components/app/check-form/shared";
 import { DataTable, TableNote, Truncate } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
@@ -27,9 +19,11 @@ import { ProjectFilter, projectColumn, useProjectNames, useProjectsWhere } from 
 import { statusLabel } from "#/components/app/status";
 import { useAction } from "#/hooks/use-action";
 import { useCreateDialog } from "#/hooks/use-create-dialog";
+import { useCheckChoices } from "#/hooks/use-check-choices";
 import { useRights } from "#/hooks/use-rights";
 import { Button } from "#/components/ui/button";
 import { Checkbox } from "#/components/ui/checkbox";
+import { Input } from "#/components/ui/input";
 import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "#/components/ui/field";
 import {
   DropdownMenu,
@@ -105,7 +99,14 @@ export function RouteDialog({
   const firstOwner = owners && !owners.organization ? (owners.projects[0]?.slug ?? EVERY_PROJECT) : EVERY_PROJECT;
   const [owner, setOwner] = useState(project?.slug ?? firstOwner);
   const chosen = project ?? owners?.projects.find((p) => p.slug === owner);
-  const checks = useQuery({ ...checksQuery(org, chosen?.slug ?? ""), enabled: open && Boolean(chosen) });
+  const [checkSearch, setCheckSearch] = useState("");
+  const checks = useCheckChoices({
+    org,
+    project: chosen?.slug ?? "",
+    search: checkSearch,
+    picked: route?.checkId ? [route.checkId] : [],
+    enabled: open && Boolean(chosen),
+  });
   const firstTarget = channels[0] ? `channel:${channels[0].id}` : policies[0] ? `policy:${policies[0].id}` : "";
   const form = useAppForm({
     defaultValues: {
@@ -269,7 +270,7 @@ export function RouteDialog({
                     <SelectItem value="tags">
                       {chosen ? "Its checks with a tag" : "Checks with a tag, in any project"}
                     </SelectItem>
-                    {checks.data?.map((c) => (
+                    {checks.checks.map((c) => (
                       <SelectItem key={c.id} value={`check:${c.id}`}>
                         Check: {c.name}
                       </SelectItem>
@@ -279,6 +280,14 @@ export function RouteDialog({
                     </SelectItem>
                   </SelectContent>
                 </Select>
+                {(checks.more || checkSearch) && (
+                  <Input
+                    aria-label="Find a check"
+                    placeholder="Find a check by name or tag"
+                    value={checkSearch}
+                    onChange={(event) => setCheckSearch(event.target.value)}
+                  />
+                )}
               </Field>
             )}
           </form.Field>

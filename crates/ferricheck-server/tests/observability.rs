@@ -243,7 +243,7 @@ async fn runs_keep_what_ran_them_and_link_their_trace(pool: PgPool) {
       &s.cookie,
     )
     .await;
-  let runner = &runners.body[0];
+  let runner = &runners.body["items"][0];
   assert_eq!(runner["outdated"], true, "{runner}");
   assert_eq!(runner["slots"], 16);
   assert_eq!(runner["browsers"][0]["version"], "155.0.8059.85");
@@ -506,8 +506,7 @@ async fn location_health_alerts_go_to_the_infrastructure_routes_or_the_admins(po
   assert_eq!(health().await.unwrap(), 1);
   assert_eq!(health().await.unwrap(), 0, "one alert while it stays offline");
   let locations = s.app.get(&format!("/api/v1/orgs/{}/locations", s.org), &s.cookie).await;
-  let office = locations
-    .body
+  let office = locations.body["items"]
     .as_array()
     .unwrap()
     .iter()
@@ -681,8 +680,7 @@ async fn runs_carry_traces_and_provenance_and_the_runner_reports_health(pool: Pg
   assert!(metrics.contains("ferricheck_runner_info{version=\""), "{metrics}");
 
   let locations = app.get(&format!("/api/v1/orgs/{org}/locations"), &cookie).await;
-  let office = locations
-    .body
+  let office = locations.body["items"]
     .as_array()
     .unwrap()
     .iter()

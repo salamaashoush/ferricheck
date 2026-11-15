@@ -1,5 +1,5 @@
-import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
-import { api, load, unwrap } from "./client";
+import { infiniteQueryOptions, keepPreviousData, queryOptions } from "@tanstack/react-query";
+import { api, load, unwrap, loadItems, loadEvery } from "./client";
 import type { Schemas } from "./client";
 import type { paths } from "./schema";
 import { keys } from "./keys";
@@ -36,7 +36,10 @@ export const overviewQuery = (org: string, project?: string) =>
 export const projectsQuery = (org: string) =>
   queryOptions({
     queryKey: [...keys.org(org), "projects"],
-    queryFn: () => load(api.GET("/api/v1/orgs/{org}/projects", { params: { path: { org } } })),
+    queryFn: () =>
+      loadEvery((before) =>
+        api.GET("/api/v1/orgs/{org}/projects", { params: { query: { before, limit: 200 }, path: { org } } }),
+      ),
     staleTime: 30_000,
   });
 
@@ -44,7 +47,7 @@ export const projectsQuery = (org: string) =>
 export const deletedProjectsQuery = (org: string) =>
   queryOptions({
     queryKey: [...keys.org(org), "projects", "deleted"],
-    queryFn: () => load(api.GET("/api/v1/orgs/{org}/deleted-projects", { params: { path: { org } } })),
+    queryFn: () => loadItems(api.GET("/api/v1/orgs/{org}/deleted-projects", { params: { path: { org } } })),
   });
 
 /** What deleting a project takes with it. */
@@ -78,7 +81,7 @@ export const resolveQuery = (org: string, kind: Schemas["ObjectKind"], id: strin
 export const locationsQuery = (org: string) =>
   queryOptions({
     queryKey: [...keys.org(org), "locations"],
-    queryFn: () => load(api.GET("/api/v1/orgs/{org}/locations", { params: { path: { org } } })),
+    queryFn: () => loadItems(api.GET("/api/v1/orgs/{org}/locations", { params: { path: { org } } })),
     staleTime: 15_000,
   });
 
@@ -87,7 +90,7 @@ export const projectLocationsQuery = (org: string, project: string) =>
   queryOptions({
     queryKey: [...keys.org(org), "locations", "project", project],
     queryFn: () =>
-      load(
+      loadItems(
         api.GET("/api/v1/orgs/{org}/projects/{project}/locations", {
           params: { path: { org, project } },
         }),
@@ -100,7 +103,7 @@ export const locationNamesQuery = (org: string) =>
   queryOptions({
     queryKey: [...keys.org(org), "locations", "with-deleted"],
     queryFn: () =>
-      load(
+      loadItems(
         api.GET("/api/v1/orgs/{org}/locations", {
           params: { path: { org }, query: { deleted: true } },
         }),
@@ -124,9 +127,9 @@ export const runnersQuery = (org: string, location: string) =>
   queryOptions({
     queryKey: [...keys.org(org), "locations", location, "runners"],
     queryFn: () =>
-      load(
+      loadEvery((before) =>
         api.GET("/api/v1/orgs/{org}/locations/{id}/runners", {
-          params: { path: { org, id: location }, query: { revoked: true } },
+          params: { path: { org, id: location }, query: { before, limit: 200, revoked: true } },
         }),
       ),
   });
@@ -136,7 +139,7 @@ export const locationKeysQuery = (org: string, location: string) =>
   queryOptions({
     queryKey: [...keys.org(org), "locations", location, "keys"],
     queryFn: () =>
-      load(
+      loadItems(
         api.GET("/api/v1/orgs/{org}/locations/{id}/keys", {
           params: { path: { org, id: location } },
         }),
@@ -147,9 +150,9 @@ export const locationChecksQuery = (org: string, location: string) =>
   queryOptions({
     queryKey: [...keys.org(org), "locations", location, "checks"],
     queryFn: () =>
-      load(
+      loadEvery((before) =>
         api.GET("/api/v1/orgs/{org}/locations/{id}/checks", {
-          params: { path: { org, id: location } },
+          params: { query: { before, limit: 200 }, path: { org, id: location } },
         }),
       ),
   });
@@ -158,7 +161,7 @@ export const locationQueueQuery = (org: string, location: string) =>
   queryOptions({
     queryKey: [...keys.org(org), "locations", location, "queue"],
     queryFn: () =>
-      load(
+      loadItems(
         api.GET("/api/v1/orgs/{org}/locations/{id}/queue", {
           params: { path: { org, id: location } },
         }),
@@ -230,12 +233,12 @@ export const tunnelsQuery = (org: string, project: string | null, closed = false
     queryKey: [...keys.tunnels(org), "list", project ?? "all", closed, projects],
     queryFn: () =>
       project
-        ? load(
+        ? loadItems(
             api.GET("/api/v1/orgs/{org}/projects/{project}/tunnels", {
               params: { path: { org, project }, query: { closed } },
             }),
           )
-        : load(
+        : loadItems(
             api.GET("/api/v1/orgs/{org}/tunnels", {
               params: { path: { org }, query: { closed, project: [...projects] } },
             }),
@@ -257,7 +260,7 @@ export const tunnelAgentsQuery = (org: string, project: string, id: string, remo
   queryOptions({
     queryKey: [...keys.tunnels(org), "detail", id, "agents", removed],
     queryFn: () =>
-      load(
+      loadItems(
         api.GET("/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/agents", {
           params: { path: { org, project, id }, query: { removed } },
         }),
@@ -268,7 +271,7 @@ export const tunnelKeysQuery = (org: string, project: string, id: string) =>
   queryOptions({
     queryKey: [...keys.tunnels(org), "detail", id, "keys"],
     queryFn: () =>
-      load(
+      loadItems(
         api.GET("/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/keys", {
           params: { path: { org, project, id } },
         }),
@@ -304,10 +307,11 @@ export const tunnelTrafficQuery = (org: string, project: string, id: string, fil
     refetchInterval: 15_000,
   });
 
+/** The first checks going through a tunnel by name, and how many there are. */
 export const tunnelChecksQuery = (org: string, project: string, id: string) =>
   queryOptions({
     queryKey: [...keys.checks(org), "list", project, "tunnel", id],
-    queryFn: () => everyCheck(org, project, [], { tunnel: id }),
+    queryFn: () => checksPage(org, project, [], { tunnel: id, sort: "name", limit: 50 }),
   });
 
 export const runTrafficQuery = (org: string, project: string, id: string) =>
@@ -339,28 +343,42 @@ function checksPage(org: string, project: string | null, projects: readonly stri
       );
 }
 
-/** Every check a scope holds, page after page, for the pages that pick from all of them. */
-async function everyCheck(
+/**
+ * The checks to pick from: one page of those whose name or tag matches
+ * `search`, by name, with whether more match than it holds.
+ */
+export const checkChoicesQuery = (org: string, project: string | null, projects: readonly string[], search: string) =>
+  queryOptions({
+    queryKey: [...keys.checks(org), "choices", project ?? "all", projects, search],
+    queryFn: () => checksPage(org, project, projects, { q: search.trim() || undefined, sort: "name", limit: 50 }),
+    placeholderData: keepPreviousData,
+  });
+
+/** The checks of `ids`, which a form has picked, wherever they sort. */
+export const checksByIdQuery = (
   org: string,
   project: string | null,
   projects: readonly string[],
-  query: Partial<CheckListQuery> = {},
-) {
-  const checks: Schemas["Check"][] = [];
-  let cursor: string | undefined;
-  do {
-    const page = await checksPage(org, project, projects, { ...query, sort: "name", limit: 200, cursor });
-    checks.push(...page.items);
-    cursor = page.nextCursor ?? undefined;
-  } while (cursor);
-  return checks;
-}
-
-/** A project's checks, or with `project` null every project's the caller reaches, narrowed to the `projects` facet. */
-export const checksQuery = (org: string, project: string | null, projects: readonly string[] = []) =>
+  ids: readonly string[],
+) =>
   queryOptions({
-    queryKey: [...keys.checks(org), "list", project ?? "all", projects],
-    queryFn: () => everyCheck(org, project, projects),
+    queryKey: [...keys.checks(org), "ids", project ?? "all", projects, [...ids].sort()],
+    queryFn: async () =>
+      ids.length === 0 ? [] : (await checksPage(org, project, projects, { id: [...ids], limit: 200 })).items,
+  });
+
+/** How many of a project's checks carry any of `tags`. */
+export const checkTotalQuery = (org: string, project: string, tags: readonly string[]) =>
+  queryOptions({
+    queryKey: [...keys.checks(org), "total", project, [...tags].sort()],
+    queryFn: async () => (await checksPage(org, project, [], { tag: [...tags], limit: 1 })).matched,
+  });
+
+/** The worst checks first, the few a summary shows, with the counts of all of them. */
+export const worstChecksQuery = (org: string, project: string, limit: number) =>
+  queryOptions({
+    queryKey: [...keys.checks(org), "worst", project, limit],
+    queryFn: () => checksPage(org, project, [], { limit }),
   });
 
 /** The checks list a page at a time: searched, filtered and sorted by the server, with its counts. */
@@ -377,9 +395,6 @@ export const checksPageQuery = (
     getNextPageParam: (page) => page.nextCursor ?? undefined,
   });
 
-/** Every check of every project the caller reaches, for the organization's pages that name checks. */
-export const reachableChecksQuery = (org: string) => checksQuery(org, null);
-
 export const checkQuery = (org: string, project: string, id: string) =>
   queryOptions({
     queryKey: keys.check(org, id),
@@ -395,7 +410,7 @@ export const checkVersionsQuery = (org: string, project: string, id: string) =>
   queryOptions({
     queryKey: [...keys.check(org, id), "versions"],
     queryFn: () =>
-      load(
+      loadItems(
         api.GET("/api/v1/orgs/{org}/projects/{project}/checks/{id}/versions", {
           params: { path: { org, project, id } },
         }),
@@ -417,7 +432,7 @@ export const vitalsQuery = (org: string, project: string, id: string, window: Wi
   queryOptions({
     queryKey: [...keys.check(org, id), "vitals", window],
     queryFn: () =>
-      load(
+      loadItems(
         api.GET("/api/v1/orgs/{org}/projects/{project}/checks/{id}/vitals", {
           params: { path: { org, project, id }, query: { window } },
         }),
@@ -511,7 +526,7 @@ export const runTestsQuery = (org: string, project: string, id: string) =>
   queryOptions({
     queryKey: [...keys.runs(org), "tests", id],
     queryFn: () =>
-      load(
+      loadItems(
         api.GET("/api/v1/orgs/{org}/projects/{project}/runs/{id}/tests", {
           params: { path: { org, project, id } },
         }),
@@ -582,7 +597,7 @@ export const jobNetworkQuery = (org: string, project: string, id: string) =>
 /** The devices a browser check can emulate, from the runners' ferridriver. */
 export const devicesQuery = queryOptions({
   queryKey: ["editor", "devices"],
-  queryFn: () => load(api.GET("/api/v1/editor/devices")),
+  queryFn: () => loadItems(api.GET("/api/v1/editor/devices")),
   staleTime: Infinity,
 });
 
@@ -674,7 +689,9 @@ export const channelsQuery = (org: string, deleted = false) =>
   queryOptions({
     queryKey: [...keys.org(org), "channels", deleted ? "deleted" : "list"],
     queryFn: () =>
-      load(api.GET("/api/v1/orgs/{org}/channels", { params: { path: { org }, query: deleted ? { deleted } : {} } })),
+      loadItems(
+        api.GET("/api/v1/orgs/{org}/channels", { params: { path: { org }, query: deleted ? { deleted } : {} } }),
+      ),
   });
 
 export const channelQuery = (org: string, id: string) =>
@@ -698,12 +715,12 @@ export const routesQuery = (org: string, project: string | null = null, projects
     queryKey: [...keys.org(org), "alert-routes", project ?? "org", projects],
     queryFn: () =>
       project
-        ? load(
+        ? loadItems(
             api.GET("/api/v1/orgs/{org}/projects/{project}/alert-routes", {
               params: { path: { org, project } },
             }),
           )
-        : load(
+        : loadItems(
             api.GET("/api/v1/orgs/{org}/alert-routes", {
               params: { path: { org }, query: { project: [...projects] } },
             }),
@@ -714,7 +731,7 @@ export const escalationPoliciesQuery = (org: string) =>
   queryOptions({
     queryKey: [...keys.org(org), "escalation-policies"],
     queryFn: () =>
-      load(
+      loadItems(
         api.GET("/api/v1/orgs/{org}/escalation-policies", {
           params: { path: { org } },
         }),
@@ -736,7 +753,9 @@ export const schedulesQuery = (org: string, deleted = false) =>
   queryOptions({
     queryKey: [...keys.org(org), "schedules", deleted ? "deleted" : "list"],
     queryFn: () =>
-      load(api.GET("/api/v1/orgs/{org}/schedules", { params: { path: { org }, query: deleted ? { deleted } : {} } })),
+      loadItems(
+        api.GET("/api/v1/orgs/{org}/schedules", { params: { path: { org }, query: deleted ? { deleted } : {} } }),
+      ),
   });
 
 export const scheduleQuery = (org: string, id: string) =>
@@ -761,7 +780,7 @@ export const myPagingQuery = queryOptions({
 
 export const myShiftsQuery = queryOptions({
   queryKey: ["me", "shifts"],
-  queryFn: () => load(api.GET("/api/v1/me/shifts")),
+  queryFn: () => loadItems(api.GET("/api/v1/me/shifts")),
 });
 
 /** Who hears when a check fails: the routes covering it and whom each reaches first. */
@@ -849,14 +868,14 @@ export const maintenanceQuery = (org: string, project: string | null, projects: 
     queryKey: [...keys.org(org), "maintenance", "list", project ?? "org", projects],
     queryFn: () =>
       project
-        ? load(
+        ? loadEvery((before) =>
             api.GET("/api/v1/orgs/{org}/projects/{project}/maintenance", {
-              params: { path: { org, project } },
+              params: { query: { before, limit: 200 }, path: { org, project } },
             }),
           )
-        : load(
+        : loadEvery((before) =>
             api.GET("/api/v1/orgs/{org}/maintenance", {
-              params: { path: { org }, query: { project: [...projects] } },
+              params: { path: { org }, query: { before, limit: 200, project: [...projects] } },
             }),
           ),
   });
@@ -894,7 +913,7 @@ export const browserFilesQuery = (org: string, project: string) =>
   queryOptions({
     queryKey: [...keys.org(org), "browser-files", project],
     queryFn: () =>
-      load(
+      loadItems(
         api.GET("/api/v1/orgs/{org}/projects/{project}/browser-files", {
           params: { path: { org, project } },
         }),
@@ -910,9 +929,9 @@ export const projectVariablesQuery = (org: string, project: string, environment?
   queryOptions({
     queryKey: [...keys.org(org), "variables", project, environment ?? ""],
     queryFn: () =>
-      load(
+      loadEvery((before) =>
         api.GET("/api/v1/orgs/{org}/projects/{project}/variables", {
-          params: { path: { org, project }, query: { environment } },
+          params: { path: { org, project }, query: { before, limit: 200, environment } },
         }),
       ),
   });
@@ -1004,7 +1023,7 @@ export const environmentsQuery = (org: string, project: string) =>
   queryOptions({
     queryKey: [...keys.org(org), "environments", project],
     queryFn: () =>
-      load(
+      loadItems(
         api.GET("/api/v1/orgs/{org}/projects/{project}/environments", {
           params: { path: { org, project } },
         }),
@@ -1014,19 +1033,22 @@ export const environmentsQuery = (org: string, project: string) =>
 export const apiKeysQuery = (org: string) =>
   queryOptions({
     queryKey: [...keys.org(org), "api-keys"],
-    queryFn: () => load(api.GET("/api/v1/orgs/{org}/api-keys", { params: { path: { org } } })),
+    queryFn: () =>
+      loadEvery((before) =>
+        api.GET("/api/v1/orgs/{org}/api-keys", { params: { query: { before, limit: 200 }, path: { org } } }),
+      ),
   });
 
 export const agentsQuery = (org: string) =>
   queryOptions({
     queryKey: [...keys.org(org), "agents"],
-    queryFn: () => load(api.GET("/api/v1/orgs/{org}/agents", { params: { path: { org } } })),
+    queryFn: () => loadItems(api.GET("/api/v1/orgs/{org}/agents", { params: { path: { org } } })),
   });
 
 /** The agents the person connected, in every organization. */
 export const myAgentsQuery = queryOptions({
   queryKey: ["me", "agents"],
-  queryFn: () => load(api.GET("/api/v1/me/agents")),
+  queryFn: () => loadItems(api.GET("/api/v1/me/agents")),
 });
 
 export const agentPolicyQuery = (org: string) =>
@@ -1045,16 +1067,19 @@ export const authorizationRequestQuery = (id: string) =>
 export const membersQuery = (org: string) =>
   queryOptions({
     queryKey: [...keys.org(org), "members"],
-    queryFn: () => load(api.GET("/api/v1/orgs/{org}/members", { params: { path: { org } } })),
+    queryFn: () =>
+      loadEvery((before) =>
+        api.GET("/api/v1/orgs/{org}/members", { params: { query: { before, limit: 200 }, path: { org } } }),
+      ),
   });
 
 export const invitationsQuery = (org: string) =>
   queryOptions({
     queryKey: [...keys.org(org), "invitations"],
     queryFn: () =>
-      load(
+      loadEvery((before) =>
         api.GET("/api/v1/orgs/{org}/invitations", {
-          params: { path: { org } },
+          params: { query: { before, limit: 200 }, path: { org } },
         }),
       ),
   });
@@ -1145,9 +1170,9 @@ export const projectsUsageQuery = (org: string, projects: readonly string[] = []
   queryOptions({
     queryKey: [...keys.org(org), "usage", "projects", projects],
     queryFn: () =>
-      load(
+      loadEvery((before) =>
         api.GET("/api/v1/orgs/{org}/usage/projects", {
-          params: { path: { org }, query: { project: [...projects] } },
+          params: { path: { org }, query: { before, limit: 200, project: [...projects] } },
         }),
       ),
   });
@@ -1180,7 +1205,7 @@ export const statusPagesQuery = (org: string, projects: readonly string[] = []) 
   queryOptions({
     queryKey: [...keys.org(org), "status-pages", "list", projects],
     queryFn: () =>
-      load(
+      loadItems(
         api.GET("/api/v1/orgs/{org}/status-pages", {
           params: { path: { org }, query: { project: [...projects] } },
         }),
@@ -1202,7 +1227,7 @@ export const statusComponentsQuery = (org: string, page: string) =>
   queryOptions({
     queryKey: [...keys.org(org), "status-pages", page, "components"],
     queryFn: () =>
-      load(
+      loadItems(
         api.GET("/api/v1/orgs/{org}/status-pages/{id}/components", {
           params: { path: { org, id: page } },
         }),
@@ -1213,7 +1238,7 @@ export const announcementsQuery = (org: string, page: string) =>
   queryOptions({
     queryKey: [...keys.org(org), "status-pages", page, "announcements"],
     queryFn: () =>
-      load(
+      loadItems(
         api.GET("/api/v1/orgs/{org}/status-pages/{id}/announcements", {
           params: { path: { org, id: page } },
         }),
@@ -1416,12 +1441,12 @@ export const suitesQuery = (
     queryKey: [...keys.suites(org), "suites", project ?? "all", filter, projects],
     queryFn: () =>
       project
-        ? load(
+        ? loadItems(
             api.GET("/api/v1/orgs/{org}/projects/{project}/suites", {
               params: { path: { org, project }, query: filter },
             }),
           )
-        : load(
+        : loadItems(
             api.GET("/api/v1/orgs/{org}/suites", {
               params: { path: { org }, query: { ...filter, project: [...projects] } },
             }),
@@ -1502,9 +1527,9 @@ export const suiteTestsQuery = (org: string, project: string, id: string) =>
   queryOptions({
     queryKey: [...keys.suites(org), "run", id, "tests"],
     queryFn: () =>
-      load(
+      loadEvery((before) =>
         api.GET("/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/tests", {
-          params: { path: { org, project, id } },
+          params: { query: { before, limit: 200 }, path: { org, project, id } },
         }),
       ),
   });
@@ -1514,7 +1539,7 @@ export const checkTestsQuery = (org: string, project: string, id: string) =>
   queryOptions({
     queryKey: [...keys.check(org, id), "tests"],
     queryFn: () =>
-      load(
+      loadItems(
         api.GET("/api/v1/orgs/{org}/projects/{project}/checks/{id}/tests", {
           params: { path: { org, project, id } },
         }),
@@ -1565,7 +1590,7 @@ export const visualSettingsQuery = (org: string, project: string) =>
 
 export const sessionsQuery = queryOptions({
   queryKey: ["me", "sessions"],
-  queryFn: () => load(api.GET("/api/v1/me/sessions")),
+  queryFn: () => loadEvery((before) => api.GET("/api/v1/me/sessions", { params: { query: { before, limit: 200 } } })),
 });
 
 export const mfaQuery = queryOptions({
@@ -1582,14 +1607,14 @@ export const ssoQuery = (org: string) =>
 export const domainsQuery = (org: string) =>
   queryOptions({
     queryKey: [...keys.org(org), "domains"],
-    queryFn: () => load(api.GET("/api/v1/orgs/{org}/domains", { params: { path: { org } } })),
+    queryFn: () => loadItems(api.GET("/api/v1/orgs/{org}/domains", { params: { path: { org } } })),
   });
 
 export const groupRolesQuery = (org: string) =>
   queryOptions({
     queryKey: [...keys.org(org), "group-roles"],
     queryFn: () =>
-      load(
+      loadItems(
         api.GET("/api/v1/orgs/{org}/group-roles", {
           params: { path: { org } },
         }),
@@ -1600,7 +1625,7 @@ export const scimTokensQuery = (org: string) =>
   queryOptions({
     queryKey: [...keys.org(org), "scim-tokens"],
     queryFn: () =>
-      load(
+      loadItems(
         api.GET("/api/v1/orgs/{org}/scim-tokens", {
           params: { path: { org } },
         }),
@@ -1691,7 +1716,7 @@ export const checkValuesQuery = (org: string, project: string, id: string) =>
 export const secretStoresQuery = (org: string) =>
   queryOptions({
     queryKey: [...keys.org(org), "variables", "stores"],
-    queryFn: () => load(api.GET("/api/v1/orgs/{org}/secret-stores", { params: { path: { org } } })),
+    queryFn: () => loadItems(api.GET("/api/v1/orgs/{org}/secret-stores", { params: { path: { org } } })),
   });
 
 /** The organization's data key, and a rotation still moving values. */

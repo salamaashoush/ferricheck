@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 use crate::api::checks::normalize_tags;
 use crate::api::owner::Owner;
+use crate::api::types::Page;
 use crate::api::types::ProjectFacet;
 use crate::auth::{OrgAccess, ProjectAccess, Within};
 use crate::error::{ApiError, ApiResult};
@@ -217,27 +218,27 @@ async fn own(state: &AppState, owner: Owner<'_>, id: Uuid) -> ApiResult<Route> {
 /// The organization's own routes, covering every project, then the routes
 /// of every project the caller reaches, or of those `project` names.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/alert-routes", tag = "alerting", params(("org" = String, Path), ProjectFacet),
-  responses((status = 200, body = Vec<Route>)))]
+  responses((status = 200, body = Page<Route>)))]
 async fn list_routes(
   State(state): State<AppState>,
   access: OrgAccess,
   crate::extract::Query(facet): crate::extract::Query<ProjectFacet>,
-) -> ApiResult<Json<Vec<Route>>> {
+) -> ApiResult<Json<Page<Route>>> {
   let within = Within::reached(&state, &access, &facet.project).await?;
-  Ok(Json(
+  Ok(Json(Page::all(
     fetch(&state.db, access.org_id, None, within.projects(), None).await?,
-  ))
+  )))
 }
 
 /// List a project's alert routes.
 ///
 /// The project's routes, then the organization's, which cover it too.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/alert-routes", tag = "alerting",
-  params(("org" = String, Path), ("project" = String, Path)), responses((status = 200, body = Vec<Route>)))]
-async fn list_project_routes(State(state): State<AppState>, access: ProjectAccess) -> ApiResult<Json<Vec<Route>>> {
-  Ok(Json(
+  params(("org" = String, Path), ("project" = String, Path)), responses((status = 200, body = Page<Route>)))]
+async fn list_project_routes(State(state): State<AppState>, access: ProjectAccess) -> ApiResult<Json<Page<Route>>> {
+  Ok(Json(Page::all(
     fetch(&state.db, access.org_id, Some(access.project_id), None, None).await?,
-  ))
+  )))
 }
 
 /// Get an alert route.

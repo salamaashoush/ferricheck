@@ -242,7 +242,11 @@ async fn a_matching_id_token_becomes_a_scoped_short_lived_token(pool: PgPool) {
     .app
     .get(&format!("/api/v1/orgs/{}/api-keys", place.slug), &place.cookie)
     .await;
-  assert_eq!(keys.body, json!([]), "exchanged tokens are not API keys to manage");
+  assert_eq!(
+    keys.body["items"],
+    json!([]),
+    "exchanged tokens are not API keys to manage"
+  );
   let listed = place.app.get(&place.policies(), &place.cookie).await;
   assert_eq!(listed.body["policies"][0]["liveTokens"], 1);
   assert_eq!(listed.body["defaultAudience"], common::ORIGIN);

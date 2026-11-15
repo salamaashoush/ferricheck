@@ -207,7 +207,8 @@ export function TunnelMenu({ org, project, tunnel }: { org: string; project: str
       inline: true,
     },
   );
-  const listed = checks.data ?? [];
+  const listed = checks.data?.items ?? [];
+  const through = checks.data?.matched ?? 0;
   return (
     <>
       <DropdownMenu>
@@ -271,9 +272,7 @@ export function TunnelMenu({ org, project, tunnel }: { org: string; project: str
                 </li>
               ))
             )}
-            {listed.length > NAMED && (
-              <li className="px-3 py-2.5 text-muted-foreground">and {listed.length - NAMED} more</li>
-            )}
+            {through > NAMED && <li className="px-3 py-2.5 text-muted-foreground">and {through - NAMED} more</li>}
           </ul>
         </Modal>
       ) : (

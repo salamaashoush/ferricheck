@@ -198,10 +198,14 @@ test("a viewer reads suites without rerun or mute, and a guest elsewhere finds n
     extra: MAIN,
   });
   expect(await verdictOf(page, org, run.id)).toBe("failed");
-  const projects = (await (await page.request.get(`/api/v1/orgs/${org}/projects`)).json()) as {
-    id: string;
-    slug: string;
-  }[];
+  const projects = (
+    (await (await page.request.get(`/api/v1/orgs/${org}/projects`)).json()) as {
+      items: {
+        id: string;
+        slug: string;
+      }[];
+    }
+  ).items;
   const web = projects.find((p) => p.slug === "web")!;
   const other = await page.request.post(`/api/v1/orgs/${org}/projects`, {
     headers: origin(page),

@@ -316,29 +316,50 @@ pub fn router(state: AppState, metrics: Option<PrometheusHandle>) -> Router {
     .merge(tunnels::sockets())
     .merge(mcp)
     .route_layer(axum::middleware::from_fn(health::observe))
-    .with_state(state)
-    .layer(
-      ServiceBuilder::new()
-        .layer(SetSensitiveRequestHeadersLayer::new([
-          header::AUTHORIZATION,
-          header::COOKIE,
-        ]))
-        .layer(SetRequestIdLayer::new(REQUEST_ID, MakeRequestUuid))
-        .layer(
-          TraceLayer::new_for_http().make_span_with(|request: &axum::http::Request<_>| {
-            let id = request
-              .headers()
-              .get(REQUEST_ID)
-              .and_then(|v| v.to_str().ok())
-              .unwrap_or("");
-            let path = logged_path(request.uri().path());
-            tracing::info_span!("http", method = %request.method(), path = %path, request_id = %id)
-          }),
-        )
-        .layer(PropagateRequestIdLayer::new(REQUEST_ID))
-        .layer(CatchPanicLayer::new()),
-    );
-  secured(app, https)
+    .with_state(state);
+  secured(layered(app), https)
+}
+
+/// What `ferricheck gateway` serves: a session's live view, its CDP and MCP
+/// endpoints, the runner's session socket and the relays between the
+/// processes holding sessions, with liveness and readiness. The handlers
+/// are the API's own, so a request is authenticated and held to the
+/// session's lifetime exactly as the API would.
+pub fn gateway_router(state: AppState) -> Router {
+  let https = state.config.public_url.scheme() == "https";
+  let (sockets, _) = socket_router().split_for_parts();
+  let app = Router::new()
+    .merge(sockets)
+    .merge(sessions::streams())
+    .merge(health::router(&state.config, None))
+    .route_layer(axum::middleware::from_fn(health::observe))
+    .with_state(state);
+  secured(layered(app), https)
+}
+
+/// The layers every response passes through, the API's and the gateway's.
+fn layered(app: Router) -> Router {
+  app.layer(
+    ServiceBuilder::new()
+      .layer(SetSensitiveRequestHeadersLayer::new([
+        header::AUTHORIZATION,
+        header::COOKIE,
+      ]))
+      .layer(SetRequestIdLayer::new(REQUEST_ID, MakeRequestUuid))
+      .layer(
+        TraceLayer::new_for_http().make_span_with(|request: &axum::http::Request<_>| {
+          let id = request
+            .headers()
+            .get(REQUEST_ID)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+          let path = logged_path(request.uri().path());
+          tracing::info_span!("http", method = %request.method(), path = %path, request_id = %id)
+        }),
+      )
+      .layer(PropagateRequestIdLayer::new(REQUEST_ID))
+      .layer(CatchPanicLayer::new()),
+  )
 }
 
 /// Routes whose path segment after the prefix is a bearer credential.
@@ -442,6 +463,25 @@ mod tests {
       doc["components"]["schemas"]["Event"]["properties"]["type"]["$ref"],
       "#/components/schemas/EventKind"
     );
+  }
+
+  /// A list answers in one envelope, its items and the cursor to the rest,
+  /// so a client reads every list alike and a list can grow pages later
+  /// without changing shape.
+  #[test]
+  fn no_operation_answers_a_bare_array() {
+    let doc = serde_json::to_value(super::openapi()).unwrap();
+    let mut bare = Vec::new();
+    for (path, item) in doc["paths"].as_object().unwrap() {
+      for (method, operation) in item.as_object().unwrap() {
+        for (code, response) in operation["responses"].as_object().into_iter().flatten() {
+          if response["content"]["application/json"]["schema"]["type"] == "array" {
+            bare.push(format!("{method} {path} {code}"));
+          }
+        }
+      }
+    }
+    assert!(bare.is_empty(), "answer a Page instead:\n{}", bare.join("\n"));
   }
 
   #[test]

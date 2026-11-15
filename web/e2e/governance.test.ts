@@ -94,7 +94,9 @@ test("data controls keep less than the plan allows", async ({ page }) => {
 test("the audit log names a check by its current name, and a deleted one as deleted", async ({ page }) => {
   const org = await signUp(page, "Audit names");
   const headers = { origin: new URL(page.url()).origin };
-  const [location] = (await (await page.request.get(`/api/v1/orgs/${org}/locations`)).json()) as { id: string }[];
+  const [location] = (
+    (await (await page.request.get(`/api/v1/orgs/${org}/locations`)).json()) as { items: { id: string }[] }
+  ).items;
   const create = async (name: string) => {
     const created = await page.request.post(`/api/v1/orgs/${org}/projects/web/checks`, {
       headers,

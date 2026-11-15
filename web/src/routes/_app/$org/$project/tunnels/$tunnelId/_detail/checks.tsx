@@ -1,8 +1,8 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
-import { tunnelChecksQuery } from "#/api/queries";
+import { useInfiniteQuery } from "@tanstack/react-query";
+import { checksPageQuery } from "#/api/queries";
 import type { Check } from "#/api/queries";
-import { DataTable, rowLink } from "#/components/app/data-table";
+import { DataTable, LoadMore, rowLink } from "#/components/app/data-table";
 import { PanelSkeleton, PanelToolbar, tabTitle } from "#/components/app/detail-tabs";
 import { EmptyState } from "#/components/app/empty-state";
 import { KindIcon, StatusBadge, kindLabel } from "#/components/app/status";
@@ -15,13 +15,23 @@ export const Route = createFileRoute("/_app/$org/$project/tunnels/$tunnelId/_det
 
 function ChecksTab() {
   const { org, project, tunnelId } = Route.useParams();
-  const checks = useQuery(tunnelChecksQuery(org, project, tunnelId));
+  const checks = useInfiniteQuery(checksPageQuery(org, project, [], { tunnel: tunnelId, sort: "name" }));
   return (
     <>
       <PanelToolbar description="Checks whose connections leave through this tunnel. While it has no agent their runs are not judged, and it cannot be deleted until they move off it." />
       <DataTable<Check>
         label="Checks through the tunnel"
-        rows={checks.data}
+        rows={checks.data?.pages.flatMap((page) => page.items)}
+        footer={
+          checks.data && (
+            <LoadMore
+              shown={checks.data.pages.reduce((sum, page) => sum + page.items.length, 0)}
+              hasMore={!!checks.hasNextPage}
+              loading={checks.isFetchingNextPage}
+              onLoad={() => void checks.fetchNextPage()}
+            />
+          )
+        }
         loading={checks.isPending}
         error={checks.error}
         onRetry={() => void checks.refetch()}

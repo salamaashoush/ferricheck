@@ -185,7 +185,7 @@ fn id(entry: &Value) -> anyhow::Result<&str> {
 
 /// The project's tunnel named `wanted` or with that id.
 async fn find(remote: &Remote, project: &str, wanted: &str) -> anyhow::Result<Value> {
-  let all = remote.send(Method::GET, &path(project, "tunnels"), None).await?;
+  let all = remote.every(&path(project, "tunnels")).await?;
   let wanted = wanted.trim();
   all
     .as_array()
@@ -230,7 +230,7 @@ fn entries(value: &Value) -> String {
 
 async fn list(args: InProject, out: Output) -> anyhow::Result<Value> {
   let project = args.project.resolve(&args.remote).await?;
-  let tunnels = args.remote.send(Method::GET, &path(&project, "tunnels"), None).await?;
+  let tunnels = args.remote.every(&path(&project, "tunnels")).await?;
   let rows: Vec<Vec<String>> = tunnels
     .as_array()
     .into_iter()
@@ -260,11 +260,7 @@ async fn get(args: OneTunnel, out: Output) -> anyhow::Result<Value> {
   let tunnel_id = id(&tunnel)?;
   let listed = args
     .remote
-    .send(
-      Method::GET,
-      &path(&project, &format!("tunnels/{tunnel_id}/agents")),
-      None,
-    )
+    .every(&path(&project, &format!("tunnels/{tunnel_id}/agents")))
     .await?;
   let recent = &tunnel["recent"];
   out.line(format!(
@@ -375,11 +371,7 @@ async fn list_keys(args: OneTunnel, out: Output) -> anyhow::Result<Value> {
   let tunnel = find(&args.remote, &project, &args.tunnel).await?;
   let keys = args
     .remote
-    .send(
-      Method::GET,
-      &path(&project, &format!("tunnels/{}/keys", id(&tunnel)?)),
-      None,
-    )
+    .every(&path(&project, &format!("tunnels/{}/keys", id(&tunnel)?)))
     .await?;
   let rows: Vec<Vec<String>> = keys
     .as_array()
@@ -432,7 +424,7 @@ async fn revoke_key(args: KeyRevokeArgs, out: Output) -> anyhow::Result<Value> {
   let tunnel_id = id(&tunnel)?;
   let keys = args
     .remote
-    .send(Method::GET, &path(&project, &format!("tunnels/{tunnel_id}/keys")), None)
+    .every(&path(&project, &format!("tunnels/{tunnel_id}/keys")))
     .await?;
   let matching: Vec<&Value> = keys
     .as_array()

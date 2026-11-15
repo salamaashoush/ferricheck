@@ -181,7 +181,7 @@ async fn get(setup: &Setup, path: &str) -> Value {
 type Row = (String, String, String, i16, bool, Option<Uuid>, Option<Uuid>);
 
 fn by_title<'a>(tests: &'a Value, title: &str) -> &'a Value {
-  tests
+  tests["items"]
     .as_array()
     .unwrap()
     .iter()
@@ -286,7 +286,7 @@ async fn browser_check_attempts_record_their_tests_and_flake_across_the_chain(po
   // The run page's tests: each with its attempts across the chain.
   for id in [first, passed] {
     let tests = get(&setup, &format!("/runs/{id}/tests")).await;
-    assert_eq!(tests.as_array().unwrap().len(), 2, "{tests}");
+    assert_eq!(tests["items"].as_array().unwrap().len(), 2, "{tests}");
     let pay = by_title(&tests, "checkout pays");
     assert_eq!(pay["outcome"], "flaky", "{pay}");
     let attempts = pay["attempts"].as_array().unwrap();

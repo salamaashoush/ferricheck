@@ -32,7 +32,9 @@ async function newTunnel(page: Page, org: string, name: string, allowlist: strin
 /** An HTTP check through the tunnel at the embedded runner's location, which runs it at once. */
 async function checkThrough(page: Page, org: string, tunnel: string, name: string, url: string) {
   const locations = await page.request.get(`/api/v1/orgs/${org}/projects/web/locations`);
-  const local = ((await locations.json()) as { id: string; slug: string }[]).find((l) => l.slug === "local");
+  const local = ((await locations.json()) as { items: { id: string; slug: string }[] }).items.find(
+    (l) => l.slug === "local",
+  );
   expect(local).toBeTruthy();
   const created = await page.request.post(`/api/v1/orgs/${org}/projects/web/checks`, {
     headers: origin,

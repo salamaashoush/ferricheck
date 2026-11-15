@@ -27,6 +27,7 @@ fn config(storage: &Path) -> ServerConfig {
     database_statement_timeout_seconds: 30,
     database_background_statement_timeout_seconds: 300,
     database_idle_transaction_timeout_seconds: 60,
+    session_url: None,
     bind: "127.0.0.1:0".parse().unwrap(),
     public_url: ORIGIN.parse().unwrap(),
 
@@ -443,7 +444,7 @@ async fn suites_run_on_the_grid_through_the_cli(_: PgPoolOptions, connect: PgCon
     assert!(units.iter().all(|unit| unit["status"] == "passed"), "{run}");
     assert!(units.iter().any(|unit| unit["tests"] == 2));
     let tests = get(api(&format!("/orgs/{org}/projects/web/suite-runs/{id}/tests"))).await;
-    let flaky: Vec<&Value> = tests
+    let flaky: Vec<&Value> = tests["items"]
       .as_array()
       .unwrap()
       .iter()
@@ -912,7 +913,7 @@ test('reaches the app on the laptop', async ({{ page }}) => {{
 
     let id = run_id(&ran);
     let tunnels = as_owner(&http, reqwest::Method::GET, api(&format!("/orgs/{org}/projects/web/tunnels?closed=true")), &cookie, None).await;
-    let tunnel = tunnels
+    let tunnel = tunnels["items"]
       .as_array()
       .unwrap()
       .iter()
@@ -1268,7 +1269,7 @@ async fn screenshots_left_to_review_gate_the_run(_: PgPoolOptions, connect: PgCo
       json!({ "name": "ci", "scopes": ["suites:run"] }),
     )
     .await;
-    let project = send(reqwest::Method::GET, api(&format!("/orgs/{org}/projects")), None).await[0]["id"]
+    let project = send(reqwest::Method::GET, api(&format!("/orgs/{org}/projects")), None).await["items"][0]["id"]
       .as_str()
       .unwrap()
       .to_owned();

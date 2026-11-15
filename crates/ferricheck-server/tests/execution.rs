@@ -194,8 +194,8 @@ async fn runners_are_offered_only_work_they_can_run(pool: PgPool) {
   let runners = app
     .get(&format!("/api/v1/orgs/{}/locations/{at}/runners", p.slug), &p.cookie)
     .await;
-  assert_eq!(runners.body[0]["protocol"], 5);
-  assert_eq!(runners.body[0]["capabilities"]["slots"]["browser"]["total"], 2);
+  assert_eq!(runners.body["items"][0]["protocol"], 5);
+  assert_eq!(runners.body["items"][0]["capabilities"]["slots"]["browser"]["total"], 2);
 
   let bad = app
     .post(
@@ -1519,7 +1519,7 @@ async fn work_no_runner_can_run_is_settled_with_what_it_needs(pool: PgPool) {
     )
     .await;
   assert_eq!(queue.status, StatusCode::OK, "{}", queue.body);
-  let rows = queue.body.as_array().unwrap();
+  let rows = queue.body["items"].as_array().unwrap();
   assert_eq!(rows.len(), 2, "{}", queue.body);
   assert!(
     rows.iter().all(|row| row["satisfiable"] == false && row["queued"] == 1),

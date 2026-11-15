@@ -8,6 +8,14 @@ pub struct ServerConfig {
   #[arg(long, env = "DATABASE_URL")]
   pub database_url: String,
 
+  /// Where browser session traffic goes, when a session gateway
+  /// (`ferricheck gateway`) carries it: the base URL that clients' connect
+  /// URLs and runners' session sockets name, so CDP, MCP and live view
+  /// bytes never pass through the API. Unset, every replica carries its
+  /// sessions itself.
+  #[arg(long, env = "FERRICHECK_SESSION_URL")]
+  pub session_url: Option<url::Url>,
+
   /// Connections the API holds in this replica.
   #[arg(long, env = "FERRICHECK_DATABASE_POOL", default_value_t = 32)]
   pub database_pool: u32,

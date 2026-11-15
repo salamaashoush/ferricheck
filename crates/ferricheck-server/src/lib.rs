@@ -201,6 +201,47 @@ pub async fn serve(
   Ok(())
 }
 
+/// Serves session traffic alone (`ferricheck gateway`): live views, CDP and
+/// MCP endpoints and runners' session sockets, so API replicas can deploy,
+/// scale and answer requests apart from it. It migrates nothing and runs
+/// no background loop: a replica (`serve`) owns the schema and the loops,
+/// and must have migrated the database first.
+pub async fn gateway(config: ServerConfig, listening: Option<tokio::sync::oneshot::Sender<()>>) -> anyhow::Result<()> {
+  let pool = connect(&config).await?;
+  let ours = MIGRATOR.iter().map(|m| m.version).max().unwrap_or_default();
+  let applied = sqlx::query_scalar!(r#"SELECT max(version) AS "version!" FROM _sqlx_migrations"#)
+    .fetch_one(&pool)
+    .await
+    .context("reading the schema's version: start a replica (`ferricheck serve`) first")?;
+  anyhow::ensure!(
+    applied >= ours,
+    "the database is at migration {applied} and this gateway needs {ours}: start a replica of this release first"
+  );
+  let background = connect_background(&config).await?;
+  let state = AppState::with_pools(pool, background, config.clone())?;
+  engine::spawn_hub(&state.background());
+  let shutdown = state.shutdown.clone();
+  let app = api::gateway_router(state);
+  tokio::spawn({
+    let shutdown = shutdown.clone();
+    async move {
+      shutdown_signal().await;
+      shutdown.cancel();
+    }
+  });
+  let listener = tokio::net::TcpListener::bind(config.bind)
+    .await
+    .with_context(|| format!("binding {}", config.bind))?;
+  tracing::info!(address = %config.bind, "ferricheck session gateway listening");
+  if let Some(listening) = listening {
+    let _ = listening.send(());
+  }
+  axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
+    .with_graceful_shutdown(shutdown.cancelled_owned())
+    .await?;
+  Ok(())
+}
+
 pub async fn shutdown_signal() {
   let interrupt = tokio::signal::ctrl_c();
   #[cfg(unix)]
