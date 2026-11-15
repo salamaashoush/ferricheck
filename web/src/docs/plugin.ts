@@ -158,23 +158,28 @@ function codeOf(ast: Node): { text: string; line?: number }[] {
 }
 
 /**
- * What a page says of the CLI and the MCP server, checked against what they
- * are, as `skills.rs` checks its own prose: a `ferricheck` command line names
- * a command and its flags, and a name shaped like a tool's a tool or a tool
- * argument.
+ * What a page says of the binaries and the MCP server, checked against what
+ * they are, as `skills.rs` checks its own prose: a `ferricheck` or
+ * `ferricheck-server` command line names one of that binary's commands and
+ * its flags, and a name shaped like a tool's a tool or a tool argument.
  */
 function checkCode(page: Compiled, references: References): string[] {
   const problems: string[] = [];
   const at = (line?: number) => (line === undefined ? page.file : `${page.file}:${line + 1}`);
-  const global = new Set(references.cli.global.flatMap((arg) => (arg.long ? [`--${arg.long}`] : [])));
+  const binaries = [
+    { name: "ferricheck", reference: references.cli },
+    { name: "ferricheck-server", reference: references.server },
+  ];
   // A snake_case name starting as a tool does (list_, create_, wait_) is
   // read as one; an error code such as insufficient_scope is not.
   const verbs = new Set([...references.tools].map((tool) => tool.split("_")[0]!));
   for (const { text, line } of page.code) {
     const command = text.trim().replace(/^\$\s+/, "");
-    if (command.startsWith("ferricheck ")) {
+    const binary = binaries.find(({ name }) => command.startsWith(`${name} `));
+    if (binary) {
+      const global = new Set(binary.reference.global.flatMap((arg) => (arg.long ? [`--${arg.long}`] : [])));
       const words = command.split(/\s+/).slice(1);
-      let commands = references.cli.commands;
+      let commands = binary.reference.commands;
       let found: (typeof commands)[number] | undefined;
       for (const word of words) {
         const next = commands.find((candidate) => candidate.path.at(-1) === word);
@@ -190,7 +195,7 @@ function checkCode(page: Compiled, references: References): string[] {
       for (const word of words.filter((w) => w.startsWith("--"))) {
         const flag = word.split("=")[0]!;
         if (!flags.has(flag) && !global.has(flag)) {
-          problems.push(`${at(line)}: \`ferricheck ${found.path.join(" ")}\` has no ${flag}`);
+          problems.push(`${at(line)}: \`${binary.name} ${found.path.join(" ")}\` has no ${flag}`);
         }
       }
     } else if (
@@ -403,6 +408,10 @@ export function docs(): Plugin {
               (arg) => arg.env && CONNECTION_ENV.includes(arg.env),
             ),
             commands: references.cliIndex,
+          })};`,
+          `export const server = ${JSON.stringify({
+            global: references.server.global,
+            commands: references.serverIndex,
           })};`,
           `export const api = ${JSON.stringify(references.api)};`,
           "",

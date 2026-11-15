@@ -5,45 +5,38 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+# What a customer installs: the CLI, the runner and the tunnel agent. Nothing
+# of the control plane (ferricheck-server, sqlx) may come back here;
+# tests/dependencies.rs fails when it does.
 [dependencies]
-ferricheck-core.workspace = true
+ferricheck-cli-common.workspace = true
+ferricheck-core = { workspace = true, features = ["shutdown"] }
 ferricheck-runner.workspace = true
-ferricheck-server.workspace = true
 anyhow.workspace = true
 axum.workspace = true
 base64.workspace = true
 clap.workspace = true
-metrics-exporter-prometheus.workspace = true
 mimalloc.workspace = true
 rand.workspace = true
 reqwest.workspace = true
-rmcp.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-sqlx.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 toml = { workspace = true, features = ["preserve_order"] }
 tracing.workspace = true
-tracing-subscriber.workspace = true
 url.workspace = true
 uuid.workspace = true
-opentelemetry = { workspace = true, optional = true }
-opentelemetry_sdk = { workspace = true, optional = true }
-opentelemetry-otlp = { workspace = true, optional = true }
-tracing-opentelemetry = { workspace = true, optional = true }
 
 [dev-dependencies]
 chrono.workspace = true
+# The control plane the CLI's tests drive, in the test's own process.
+ferricheck-server.workspace = true
 openidconnect.workspace = true
 # The stand-in CI provider's signing key, made fresh for each run.
 rsa = { workspace = true, features = ["getrandom"] }
-
-[features]
-# The control plane's own traces over OTLP, configured by the standard
-# OTEL_EXPORTER_OTLP_* variables.
-otel = ["dep:opentelemetry", "dep:opentelemetry_sdk", "dep:opentelemetry-otlp", "dep:tracing-opentelemetry"]
+sqlx.workspace = true
 
 [lints]
 workspace = true

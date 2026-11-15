@@ -506,7 +506,7 @@ async fn create_user(
     &identity.name
   };
   // Never staff, the first account included: staff is granted on the
-  // control plane's host (`ferricheck operator`).
+  // control plane's host (`ferricheck-server operator`).
   let id = sqlx::query_scalar!(
     "INSERT INTO users (email, name, email_verified_at) VALUES ($1, $2, now()) RETURNING id",
     identity.email,

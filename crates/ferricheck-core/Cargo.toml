@@ -24,6 +24,7 @@ tokio-tungstenite = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
 futures = { workspace = true, optional = true }
 tokio-util = { workspace = true, optional = true }
+tracing = { workspace = true, optional = true }
 
 [dev-dependencies]
 tokio.workspace = true
@@ -37,6 +38,8 @@ streams = ["dep:tokio", "dep:futures", "dep:tokio-util"]
 # The client half of the session and tunnel sockets and the streams they
 # carry, for the runner and for relaying between replicas.
 websocket = ["streams", "dep:anyhow", "dep:reqwest", "dep:tokio-tungstenite"]
+# Waiting for Ctrl-C or SIGTERM, for every binary's long-running commands.
+shutdown = ["dep:tokio", "dep:tracing"]
 
 [lints]
 workspace = true

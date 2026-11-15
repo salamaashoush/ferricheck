@@ -221,7 +221,7 @@ fn request_router() -> OpenApiRouter<AppState> {
     .merge(admin::router())
 }
 
-/// The `OpenAPI` document, for `ferricheck openapi` and the web client's types.
+/// The `OpenAPI` document, for `ferricheck-server openapi` and the web client's types.
 #[must_use]
 pub fn openapi() -> utoipa::openapi::OpenApi {
   let mut doc = openapi_router().into_openapi();
@@ -328,7 +328,7 @@ pub fn router(state: AppState, metrics: Option<PrometheusHandle>) -> Router {
   secured(layered(app), https)
 }
 
-/// What `ferricheck gateway` serves: a session's live view, its CDP and MCP
+/// What `ferricheck-server gateway` serves: a session's live view, its CDP and MCP
 /// endpoints, the runner's session socket and the relays between the
 /// processes holding sessions, with liveness and readiness. The handlers
 /// are the API's own, so a request is authenticated and held to the

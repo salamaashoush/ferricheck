@@ -242,7 +242,7 @@ them.
   replicas. A replica without the address cannot relay, and the client is
   told so.
 - A session gateway carries session traffic apart from the replicas, so
-  deploying them drops no session's clients. Run `ferricheck gateway` with
+  deploying them drops no session's clients. Run `ferricheck-server gateway` with
   the replicas' settings and an internal address of its own, after a
   replica of the same release has migrated the database. Route
   `/api/v1/orgs/{org}/projects/{project}/sessions/{id}/cdp`, `.../mcp` and

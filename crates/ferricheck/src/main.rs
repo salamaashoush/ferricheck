@@ -1,4 +1,6 @@
-//! `ferricheck`: the control plane, the runner, and their tooling in one binary.
+//! `ferricheck`: the CLI, for everything done against a control plane over
+//! its API, and the runner and tunnel agent a private location runs. It
+//! links nothing of the control plane (`ferricheck-server`).
 // Every line for stdout goes through `output::print`, which ends quietly
 // when the reader goes away; `println!` panics there.
 #![deny(clippy::print_stdout)]
@@ -12,11 +14,9 @@ mod files;
 mod github;
 mod incidents;
 mod init;
-mod keys;
 mod locations;
 mod login;
 mod oidc;
-mod operator;
 mod output;
 mod projects;
 mod reference;
@@ -27,7 +27,6 @@ mod session;
 mod share;
 mod skills;
 mod status_pages;
-mod telemetry;
 mod trial;
 mod trigger;
 mod tunnels;
@@ -36,14 +35,12 @@ mod visual;
 
 use std::process::ExitCode;
 
-use anyhow::Context;
 use clap::{CommandFactory, Parser, Subcommand};
 use ferricheck_runner::RunnerConfig;
-use ferricheck_server::ServerConfig;
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
-use crate::output::{Format, Output};
+use crate::output::Output;
 
 #[global_allocator]
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
@@ -51,14 +48,8 @@ static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 #[derive(Parser)]
 #[command(name = "ferricheck", version, about = "Synthetic monitoring on ferridriver")]
 struct Cli {
-  /// Log as JSON lines, for log shippers.
-  #[arg(long, env = "FERRICHECK_LOG_JSON", global = true, default_value_t = false)]
-  log_json: bool,
-
-  /// `json` prints one `{ ok, data, error }` document on stdout when the
-  /// command ends, for scripts and agents; logs go to stderr.
-  #[arg(long, env = "FERRICHECK_OUTPUT", global = true, value_enum, default_value_t = Format::Human)]
-  output: Format,
+  #[command(flatten)]
+  global: ferricheck_cli_common::Global,
 
   #[command(subcommand)]
   command: Command,
@@ -66,34 +57,6 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-  /// Serve browser session traffic alone: live views, CDP and MCP
-  /// endpoints and runners' session sockets. Point the replicas'
-  /// `FERRICHECK_SESSION_URL` at it; without one, `serve` carries sessions
-  /// itself.
-  #[command(after_help = "Examples:
-  FERRICHECK_BIND=0.0.0.0:8081 ferricheck gateway")]
-  Gateway {
-    #[command(flatten)]
-    server: Box<ServerConfig>,
-  },
-  /// Run the control plane (API, scheduler, notifier).
-  Serve {
-    #[command(flatten)]
-    server: Box<ServerConfig>,
-    /// Also run a runner in this process, registered as the public location
-    /// `local`: one binary for a small self-hosted install.
-    #[arg(long, env = "FERRICHECK_EMBEDDED_RUNNER", default_value_t = false)]
-    embedded_runner: bool,
-    #[arg(long, env = "FERRICHECK_FERRIDRIVER", default_value = "ferridriver")]
-    ferridriver: std::path::PathBuf,
-    /// The embedded runner's sandbox. Without one, `local` runs every
-    /// organization's browser jobs in this process: an install for
-    /// organizations its operator trusts.
-    #[command(flatten)]
-    sandbox: ferricheck_runner::sandbox::SandboxConfig,
-    #[command(flatten)]
-    sessions: ferricheck_runner::session::SessionConfig,
-  },
   /// Run checks for a location, taking work from the control plane.
   Runner {
     #[command(flatten)]
@@ -112,34 +75,6 @@ enum Command {
     #[command(flatten)]
     tunnel: ferricheck_runner::tunnel::TunnelConfig,
   },
-  /// Apply database migrations, then the data migrations that need the
-  /// encryption key, and exit.
-  Migrate {
-    #[arg(long, env = "DATABASE_URL")]
-    database_url: String,
-    #[arg(long, env = "FERRICHECK_SECRET_KEY", hide_env_values = true)]
-    secret_key: String,
-    #[arg(
-      long,
-      env = "FERRICHECK_SECRET_KEYS_PREVIOUS",
-      default_value = "",
-      hide_env_values = true
-    )]
-    secret_keys_previous: String,
-  },
-  /// What the operator keys and the organizations' data keys hold, while a
-  /// rotation moves values to the current keys. Run where the control
-  /// plane's database and keys are.
-  #[command(after_help = "Examples:
-  ferricheck keys status
-  ferricheck keys status --output json")]
-  Keys(keys::KeysArgs),
-  /// Grant or revoke staff and roles in the operator's organization. Runs
-  /// where the control plane's database is; no account can do it.
-  #[command(after_help = "Examples:
-  ferricheck operator grant ops@example.com --staff --role owner
-  ferricheck operator list")]
-  Operator(operator::OperatorArgs),
   /// Sign this machine in, to the organizations you tick in your browser,
   /// or with a code on another device where no browser opens. Commands then
   /// use the login when no API key is set, renewing it as it expires.
@@ -304,15 +239,14 @@ enum Command {
   printf %s \"$TOKEN\" | ferricheck variables set API_TOKEN --secret --project storefront
   ferricheck variables usage API_TOKEN --project storefront")]
   Variables(variables::VariablesArgs),
-  /// Print the API's `OpenAPI` document.
-  Openapi,
   /// Print what an agent needs to drive ferricheck: the rules, every command
   /// and MCP tool, and recipes, as Markdown.
   #[command(after_help = "Examples:
   ferricheck skills > FERRICHECK.md
   ferricheck skills mcp")]
   Skills(skills::SkillsArgs),
-  /// Print the commands or the MCP tools as JSON, for the docs' references.
+  /// Print the commands or `ferricheck.toml`'s schema as JSON, for the
+  /// docs' references.
   #[command(hide = true)]
   Reference(reference::ReferenceArgs),
 }
@@ -320,116 +254,30 @@ enum Command {
 #[tokio::main]
 async fn main() -> ExitCode {
   let cli = Cli::parse();
-  let _telemetry = telemetry::init(cli.log_json, matches!(cli.output, Format::Json));
-  let out = Output::new(cli.output);
-  out.finish(&run(cli.command, out).await)
+  let (_telemetry, out) = cli.global.start();
+  out.finish(&run(cli.command, out).await, output::error_code)
 }
 
-async fn serve(
-  mut server: Box<ServerConfig>,
-  embedded_runner: bool,
-  ferridriver: std::path::PathBuf,
-  sandbox: ferricheck_runner::sandbox::SandboxConfig,
-  sessions: ferricheck_runner::session::SessionConfig,
-) -> anyhow::Result<Value> {
-  server.sandbox_image.clone_from(&sandbox.image);
-  server.runs_jobs = embedded_runner && sandbox.runtime.is_none();
-  let metrics = ferricheck_server::api::health::recorder()
-    .context("configuring the metrics recorder")?
-    .install_recorder()
-    .context("installing the metrics recorder")?;
-  if embedded_runner {
-    let isolation = if sandbox.runtime.is_some() {
-      ferricheck_core::Isolation::Sandbox
-    } else {
-      ferricheck_core::Isolation::Process
-    };
-    let token = embedded::register(&server, isolation).await?;
-    let runner = RunnerConfig {
-      url: url::Url::parse(&format!("http://127.0.0.1:{}", server.bind.port()))?,
-      location_key: None,
-      token: Some(token),
-      name: None,
-      concurrency: 16,
-      browsers: 2,
-      ferridriver,
-      work_dir: None,
-      allow_private_targets: true,
-      ca_file: None,
-      listen: None,
-      labels: Vec::new(),
-      egress_proxy: false,
-      sessions,
-      sandbox,
-    };
-    let shutdown = CancellationToken::new();
-    let runner_shutdown = shutdown.clone();
-    let (listening, ready) = tokio::sync::oneshot::channel();
-    // A runner that starts before the port is open backs off, and its
-    // location reads offline for that long.
-    let runner_task = tokio::spawn(async move {
-      if ready.await.is_err() {
-        return Ok(());
-      }
-      ferricheck_runner::run(runner, runner_shutdown).await
-    });
-    let outcome = ferricheck_server::serve(*server, Some(metrics), Some(listening)).await;
-    shutdown.cancel();
-    runner_task.await??;
-    outcome?;
-  } else {
-    ferricheck_server::serve(*server, Some(metrics), None).await?;
-  }
-  Ok(Value::Null)
+/// Cancelled on Ctrl-C or SIGTERM.
+fn on_signal() -> CancellationToken {
+  let shutdown = CancellationToken::new();
+  let signal = shutdown.clone();
+  tokio::spawn(async move {
+    ferricheck_core::shutdown::signal().await;
+    signal.cancel();
+  });
+  shutdown
 }
 
 async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
   match command {
-    Command::Gateway { server } => {
-      ferricheck_server::gateway(*server, None).await?;
-      Ok(Value::Null)
-    },
-    Command::Serve {
-      server,
-      embedded_runner,
-      ferridriver,
-      sandbox,
-      sessions,
-    } => serve(server, embedded_runner, ferridriver, sandbox, sessions).await,
     Command::Runner { runner } => {
-      let shutdown = CancellationToken::new();
-      let signal = shutdown.clone();
-      tokio::spawn(async move {
-        ferricheck_server::shutdown_signal().await;
-        signal.cancel();
-      });
-      ferricheck_runner::run(runner, shutdown).await?;
+      ferricheck_runner::run(runner, on_signal()).await?;
       Ok(Value::Null)
     },
     Command::Tunnel { tunnel } => {
-      let shutdown = CancellationToken::new();
-      let signal = shutdown.clone();
-      tokio::spawn(async move {
-        ferricheck_server::shutdown_signal().await;
-        signal.cancel();
-      });
-      ferricheck_runner::tunnel::run(tunnel, shutdown).await?;
+      ferricheck_runner::tunnel::run(tunnel, on_signal()).await?;
       Ok(Value::Null)
-    },
-    Command::Migrate {
-      database_url,
-      secret_key,
-      secret_keys_previous,
-    } => {
-      let pool = sqlx::PgPool::connect(&database_url)
-        .await
-        .context("connecting to Postgres")?;
-      ferricheck_server::migrate(&pool).await?;
-      let crypto = ferricheck_server::crypto::Crypto::new(&secret_key, &secret_keys_previous)?;
-      ferricheck_server::data_migrations::run(&pool, &crypto).await?;
-      tracing::info!("migrations applied");
-      let version = ferricheck_server::MIGRATOR.iter().map(|m| m.version).max();
-      Ok(json!({ "version": version }))
     },
     Command::Login(args) => login::login(args, out).await,
     Command::Logout(args) => login::logout(args, out).await,
@@ -455,76 +303,8 @@ async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
     Command::Locations(args) => locations::run(args, out).await,
     Command::Runners(args) => runners::run(args, out).await,
     Command::Variables(args) => variables::run(args, out).await,
-    Command::Keys(args) => keys::run(args, out).await,
-    Command::Operator(args) => operator::run(args, out).await,
     Command::Tunnels(args) => tunnels::run(args, out).await,
-    Command::Openapi => {
-      let document = ferricheck_server::api::openapi();
-      if out.human() {
-        // Printed from the document itself, so its sections keep their order.
-        output::print(format_args!("{}\n", serde_json::to_string_pretty(&document)?));
-        return Ok(Value::Null);
-      }
-      Ok(serde_json::to_value(document)?)
-    },
-    Command::Skills(args) => Ok(skills::run(&args, &Cli::command(), out)),
+    Command::Skills(args) => skills::run(&args, &Cli::command(), out),
     Command::Reference(args) => reference::run(&args, &Cli::command()),
-  }
-}
-
-mod embedded {
-  use ferricheck_server::ServerConfig;
-
-  /// Ensures the public location `local` and gives it a fresh runner token,
-  /// revoking the previous embedded runner's. `local` requires the
-  /// isolation its runner gives: the one public pool allowed to require
-  /// less than a sandbox, since its runner shares the control plane's
-  /// process and nothing it runs could be isolated from the control plane.
-  /// Without a sandbox that is for a single-binary install only, so it is
-  /// refused while other replicas use the database.
-  pub async fn register(config: &ServerConfig, isolation: ferricheck_core::Isolation) -> anyhow::Result<String> {
-    let pool = ferricheck_server::connect_unbounded(config).await?;
-    ferricheck_server::migrate(&pool).await?;
-    let location = sqlx::query_scalar!(
-      "INSERT INTO locations (slug, name, region) VALUES ('local', 'Local', 'self-hosted')
-       ON CONFLICT ((coalesce(org_id, '00000000-0000-0000-0000-000000000000'::uuid)), slug) WHERE deleted_at IS NULL
-       DO UPDATE SET name = EXCLUDED.name
-       RETURNING id",
-    )
-    .fetch_one(&pool)
-    .await?;
-    if isolation == ferricheck_core::Isolation::Process {
-      let others = ferricheck_server::engine::platform::other_replicas(&pool).await?;
-      if others > 0 {
-        anyhow::bail!(
-          "the embedded runner runs jobs in this process only in a single-binary install, and {others} other control plane replicas use this database: give it a sandbox (FERRICHECK_SANDBOX) or run runners of their own"
-        );
-      }
-      tracing::warn!(
-        "the embedded runner runs every organization's browser jobs in this process; give it a sandbox (FERRICHECK_SANDBOX) unless every organization here is yours"
-      );
-    }
-    sqlx::query!(
-      "UPDATE locations SET isolation = $2 WHERE id = $1",
-      location,
-      isolation.as_str()
-    )
-    .execute(&pool)
-    .await?;
-    let token = ferricheck_server::crypto::new_token(ferricheck_server::api::locations::RUNNER_TOKEN_PREFIX);
-    sqlx::query!(
-      "UPDATE runners SET revoked_at = now() WHERE location_id = $1 AND name = 'embedded' AND revoked_at IS NULL",
-      location
-    )
-    .execute(&pool)
-    .await?;
-    sqlx::query!(
-      "INSERT INTO runners (location_id, name, token_hash) VALUES ($1, 'embedded', $2)",
-      location,
-      ferricheck_server::crypto::hash_token(&token)
-    )
-    .execute(&pool)
-    .await?;
-    Ok(token)
   }
 }

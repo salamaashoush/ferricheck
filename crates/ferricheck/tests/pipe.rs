@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 
 #[test]
 fn a_reader_that_goes_away_ends_the_command_quietly() {
-  for args in [&["skills"][..], &["openapi"], &["skills", "--output", "json"]] {
+  for args in [&["skills"][..], &["reference", "cli"], &["skills", "--output", "json"]] {
     let mut child = Command::new(env!("CARGO_BIN_EXE_ferricheck"))
       .args(args)
       .stdout(Stdio::piped())

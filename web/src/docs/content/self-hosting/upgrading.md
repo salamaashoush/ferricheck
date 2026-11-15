@@ -4,7 +4,7 @@ summary: Upgrade the control plane and runners without downtime, migrations firs
 
 Upgrade the control plane before runners, one replica at a time. The
 migration runs first: the Helm chart's pre-upgrade Job, the compose
-`migrate` service, or `ferricheck migrate`. While the rollout lasts, the
+`migrate` service, or `ferricheck-server migrate`. While the rollout lasts, the
 replicas of the release before run on the new schema. So every migration
 follows **expand, then contract**:
 

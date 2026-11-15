@@ -30,6 +30,7 @@ missing_panics_doc = "allow"
 module_name_repetitions = "allow"
 
 [workspace.dependencies]
+ferricheck-cli-common = { path = "crates/ferricheck-cli-common" }
 ferricheck-core = { path = "crates/ferricheck-core" }
 ferricheck-server = { path = "crates/ferricheck-server" }
 ferricheck-runner = { path = "crates/ferricheck-runner" }

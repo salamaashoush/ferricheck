@@ -186,7 +186,7 @@ pub async fn serve(
   tokio::spawn({
     let shutdown = shutdown.clone();
     async move {
-      shutdown_signal().await;
+      ferricheck_core::shutdown::signal().await;
       shutdown.cancel();
     }
   });
@@ -203,7 +203,7 @@ pub async fn serve(
   Ok(())
 }
 
-/// Serves session traffic alone (`ferricheck gateway`): live views, CDP and
+/// Serves session traffic alone (`ferricheck-server gateway`): live views, CDP and
 /// MCP endpoints and runners' session sockets, so API replicas can deploy,
 /// scale and answer requests apart from it. It migrates nothing and runs
 /// no background loop: a replica (`serve`) owns the schema and the loops,
@@ -214,7 +214,7 @@ pub async fn gateway(config: ServerConfig, listening: Option<tokio::sync::onesho
   let applied = sqlx::query_scalar!(r#"SELECT max(version) AS "version!" FROM _sqlx_migrations"#)
     .fetch_one(&pool)
     .await
-    .context("reading the schema's version: start a replica (`ferricheck serve`) first")?;
+    .context("reading the schema's version: start a replica (`ferricheck-server serve`) first")?;
   anyhow::ensure!(
     applied >= ours,
     "the database is at migration {applied} and this gateway needs {ours}: start a replica of this release first"
@@ -227,7 +227,7 @@ pub async fn gateway(config: ServerConfig, listening: Option<tokio::sync::onesho
   tokio::spawn({
     let shutdown = shutdown.clone();
     async move {
-      shutdown_signal().await;
+      ferricheck_core::shutdown::signal().await;
       shutdown.cancel();
     }
   });
@@ -242,21 +242,4 @@ pub async fn gateway(config: ServerConfig, listening: Option<tokio::sync::onesho
     .with_graceful_shutdown(shutdown.cancelled_owned())
     .await?;
   Ok(())
-}
-
-pub async fn shutdown_signal() {
-  let interrupt = tokio::signal::ctrl_c();
-  #[cfg(unix)]
-  let terminate = async {
-    if let Ok(mut signal) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-      signal.recv().await;
-    }
-  };
-  #[cfg(not(unix))]
-  let terminate = std::future::pending::<()>();
-  tokio::select! {
-    _ = interrupt => {},
-    () = terminate => {},
-  }
-  tracing::info!("shutting down");
 }

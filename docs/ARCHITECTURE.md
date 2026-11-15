@@ -9,7 +9,7 @@ run path: a scheduled run is a plain script.
 ## Processes
 
 ```
-            +-------------------- control plane (ferricheck serve) ---------------------+
+            +----------------- control plane (ferricheck-server serve) ------------------+
  browser -> | axum API  /api/v1 (cookie or API key)   SSE /events   /ping/{token}        |
             | scheduler: due schedules -> jobs          heartbeat deadlines -> runs      |
             | engine: result -> run, stats, incident    notifier: outbox -> channels     |
@@ -33,7 +33,9 @@ Runners only make outbound connections to the control plane (HTTPS
 requests, and a WebSocket while a browser session runs or a job's
 connections go through a tunnel), so a private location is a runner inside
 a customer's network with nothing exposed; a tunnel agent (below) is the
-same binary, forwarding connections rather than running jobs. A
+same binary, forwarding connections rather than running jobs. That binary
+is `ferricheck`, the CLI customers install, which links nothing of the
+control plane; the control plane is `ferricheck-server` (Crates). A
 runner can serve `/healthz`, `/readyz` and `/metrics` on a port of its own
 for the platform it is deployed on; the control plane never calls it.
 
@@ -1580,7 +1582,7 @@ everything meets locally. The holding replica counts who is connected
 (viewers, CDP and MCP clients) every two seconds and writes it on the row's
 `clients` when it changes, publishing `session.updated`.
 
-**The session gateway.** `ferricheck gateway` serves only the routes above:
+**The session gateway.** `ferricheck-server gateway` serves only the routes above:
 the runner's socket, the live view, the CDP and MCP endpoints and the
 internal relay, with the same handlers and the same row, so it is one more
 place sockets can meet rather than a second design. With
@@ -1893,8 +1895,9 @@ and span ids when it has them, check, location, status, error cause and
 phase timings as attributes. The notifier posts it with the OTLP/HTTP JSON
 encoding through the egress client, retries like any alert, and gives up
 at once on a 4xx other than 408 and 429. Sent spans are deleted after a
-day. The control plane's own traces go out over OTLP when the binary is
-built with the `otel` feature and `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
+day. The control plane's own traces go out over OTLP when
+`ferricheck-server` is built with the `otel` feature and
+`OTEL_EXPORTER_OTLP_ENDPOINT` is set.
 
 ## Private locations
 
@@ -2284,19 +2287,33 @@ the project's rows (`docs/design/projects.md`, Lifecycle).
 
 ## Crates
 
-- `ferricheck-core`: domain types shared by server and runner, the runner wire
-  protocol, the stream multiplexer of sessions and tunnels, tunnel
-  allowlists, assertion evaluation.
-- `ferricheck-server`: database, API, scheduler, engine, notifier, storage, AI.
+- `ferricheck-core`: domain types shared by server, runner and CLI, the
+  runner wire protocol, the stream multiplexer of sessions and tunnels,
+  tunnel allowlists, assertion evaluation, the shutdown signal and the MCP
+  tools' documented shape.
+- `ferricheck-server`: database, API, scheduler, engine, notifier, storage,
+  AI, and the operator's binary, `ferricheck-server` (`src/bin`): `serve`
+  (with `--embedded-runner`, a runner in its process for a small install),
+  `gateway`, `migrate`, `keys`, `operator`, `openapi`, and the hidden
+  `reference` that prints its commands and the MCP tools for the docs.
 - `ferricheck-runner`: the runner agent and its executors, a job's egress
   proxy, its sandbox, and the tunnel agent.
 - `ferricheck-sandbox`: the program inside a job's sandbox, the bridge to
   the runner and the `exec` that starts ferridriver; built into the job
   image only.
-- `ferricheck`: the binary (`serve`, `runner`, `tunnel`, `migrate`) and the CLI that
-  drives a control plane (`deploy`, `export`, `test`, `trigger`, `run`,
-  `session`, `visual`, `locations`, `runners`, `skills`), each with
-  `--output json`.
+- `ferricheck`: the CLI customers install (`/install.sh`), which drives a
+  control plane over its API (`login`, `deploy`, `export`, `test`,
+  `trigger`, `run`, `session`, `visual`, `locations`, `runners`, `skills`,
+  each with `--output json`) and runs a private location's `runner` and
+  `tunnel` agent. It links nothing of the control plane: no
+  `ferricheck-server`, no sqlx, no mail or billing, and
+  `tests/dependencies.rs` fails when one comes back. `skills` describes the
+  MCP tools from the reference `ferricheck-server reference mcp` writes into
+  the docs, which a test holds equal to the server's.
+- `ferricheck-cli-common`: what both binaries' command lines share: the
+  options every command takes (`--output`, `--log-json`), logging and the
+  `otel` feature, the `{ ok, data, error }` envelope, and the command
+  reference the docs render.
 
 The web app (`web/`) is TanStack Start with shadcn/ui, talking to `/api/v1`.
 Its navigation is one declaration, `web/src/lib/navigation.ts`: the

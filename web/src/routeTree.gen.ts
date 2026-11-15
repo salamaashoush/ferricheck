@@ -73,6 +73,8 @@ import { Route as DocsApiIndexRouteImport } from './routes/docs/api/index'
 import { Route as DocsCliIndexRouteImport } from './routes/docs/cli/index'
 import { Route as DocsCliSplatRouteImport } from './routes/docs/cli/$'
 import { Route as DocsReferenceFerricheckTomlRouteImport } from './routes/docs/reference/ferricheck-toml'
+import { Route as DocsServerIndexRouteImport } from './routes/docs/server/index'
+import { Route as DocsServerSplatRouteImport } from './routes/docs/server/$'
 import { Route as StatusSlugIndexRouteImport } from './routes/status.$slug.index'
 import { Route as StatusSlugHistoryRouteImport } from './routes/status.$slug.history'
 import { Route as StatusSlugSubscriptionRouteImport } from './routes/status.$slug.subscription'
@@ -596,6 +598,16 @@ const DocsReferenceFerricheckTomlRoute =
     path: '/reference/ferricheck-toml',
     getParentRoute: () => DocsRoute,
   } as any)
+const DocsServerIndexRoute = DocsServerIndexRouteImport.update({
+  id: '/server/',
+  path: '/server/',
+  getParentRoute: () => DocsRoute,
+} as any)
+const DocsServerSplatRoute = DocsServerSplatRouteImport.update({
+  id: '/server/$',
+  path: '/server/$',
+  getParentRoute: () => DocsRoute,
+} as any)
 const StatusSlugIndexRoute = StatusSlugIndexRouteImport.update({
   id: '/status/$slug/',
   path: '/status/$slug/',
@@ -1819,6 +1831,7 @@ export interface FileRoutesByFullPath {
   '/product/test-suites': typeof SiteProductTestSuitesRoute
   '/docs/cli/$': typeof DocsCliSplatRoute
   '/docs/reference/ferricheck-toml': typeof DocsReferenceFerricheckTomlRoute
+  '/docs/server/$': typeof DocsServerSplatRoute
   '/status/$slug/history': typeof StatusSlugHistoryRoute
   '/status/$slug/subscription': typeof StatusSlugSubscriptionRoute
   '/$org/': typeof AppOrgIndexRoute
@@ -1826,6 +1839,7 @@ export interface FileRoutesByFullPath {
   '/onboarding/': typeof AppOnboardingIndexRoute
   '/docs/api/': typeof DocsApiIndexRoute
   '/docs/cli/': typeof DocsCliIndexRoute
+  '/docs/server/': typeof DocsServerIndexRoute
   '/status/$slug/': typeof StatusSlugIndexRoute
   '/$org/$project/alerts': typeof AppOrgProjectAlertsRouteRouteWithChildren
   '/$org/$project/checks': typeof AppOrgProjectChecksRouteRouteWithChildren
@@ -2054,6 +2068,7 @@ export interface FileRoutesByTo {
   '/product/test-suites': typeof SiteProductTestSuitesRoute
   '/docs/cli/$': typeof DocsCliSplatRoute
   '/docs/reference/ferricheck-toml': typeof DocsReferenceFerricheckTomlRoute
+  '/docs/server/$': typeof DocsServerSplatRoute
   '/status/$slug/history': typeof StatusSlugHistoryRoute
   '/status/$slug/subscription': typeof StatusSlugSubscriptionRoute
   '/$org': typeof AppOrgIndexRoute
@@ -2061,6 +2076,7 @@ export interface FileRoutesByTo {
   '/onboarding': typeof AppOnboardingIndexRoute
   '/docs/api': typeof DocsApiIndexRoute
   '/docs/cli': typeof DocsCliIndexRoute
+  '/docs/server': typeof DocsServerIndexRoute
   '/status/$slug': typeof StatusSlugIndexRoute
   '/$org/$project/alerts': typeof AppOrgProjectAlertsTabsIndexRoute
   '/$org/$project/incidents': typeof AppOrgProjectIncidentsListIndexRoute
@@ -2278,6 +2294,7 @@ export interface FileRoutesById {
   '/_site/product/test-suites': typeof SiteProductTestSuitesRoute
   '/docs/cli/$': typeof DocsCliSplatRoute
   '/docs/reference/ferricheck-toml': typeof DocsReferenceFerricheckTomlRoute
+  '/docs/server/$': typeof DocsServerSplatRoute
   '/status/$slug/history': typeof StatusSlugHistoryRoute
   '/status/$slug/subscription': typeof StatusSlugSubscriptionRoute
   '/_app/$org/': typeof AppOrgIndexRoute
@@ -2285,6 +2302,7 @@ export interface FileRoutesById {
   '/_app/onboarding/': typeof AppOnboardingIndexRoute
   '/docs/api/': typeof DocsApiIndexRoute
   '/docs/cli/': typeof DocsCliIndexRoute
+  '/docs/server/': typeof DocsServerIndexRoute
   '/status/$slug/': typeof StatusSlugIndexRoute
   '/_app/$org/$project/alerts': typeof AppOrgProjectAlertsRouteRouteWithChildren
   '/_app/$org/$project/checks': typeof AppOrgProjectChecksRouteRouteWithChildren
@@ -2546,6 +2564,7 @@ export interface FileRouteTypes {
     | '/product/test-suites'
     | '/docs/cli/$'
     | '/docs/reference/ferricheck-toml'
+    | '/docs/server/$'
     | '/status/$slug/history'
     | '/status/$slug/subscription'
     | '/$org/'
@@ -2553,6 +2572,7 @@ export interface FileRouteTypes {
     | '/onboarding/'
     | '/docs/api/'
     | '/docs/cli/'
+    | '/docs/server/'
     | '/status/$slug/'
     | '/$org/$project/alerts'
     | '/$org/$project/checks'
@@ -2781,6 +2801,7 @@ export interface FileRouteTypes {
     | '/product/test-suites'
     | '/docs/cli/$'
     | '/docs/reference/ferricheck-toml'
+    | '/docs/server/$'
     | '/status/$slug/history'
     | '/status/$slug/subscription'
     | '/$org'
@@ -2788,6 +2809,7 @@ export interface FileRouteTypes {
     | '/onboarding'
     | '/docs/api'
     | '/docs/cli'
+    | '/docs/server'
     | '/status/$slug'
     | '/$org/$project/alerts'
     | '/$org/$project/incidents'
@@ -3004,6 +3026,7 @@ export interface FileRouteTypes {
     | '/_site/product/test-suites'
     | '/docs/cli/$'
     | '/docs/reference/ferricheck-toml'
+    | '/docs/server/$'
     | '/status/$slug/history'
     | '/status/$slug/subscription'
     | '/_app/$org/'
@@ -3011,6 +3034,7 @@ export interface FileRouteTypes {
     | '/_app/onboarding/'
     | '/docs/api/'
     | '/docs/cli/'
+    | '/docs/server/'
     | '/status/$slug/'
     | '/_app/$org/$project/alerts'
     | '/_app/$org/$project/checks'
@@ -3678,6 +3702,20 @@ declare module '@tanstack/react-router' {
       path: '/reference/ferricheck-toml'
       fullPath: '/docs/reference/ferricheck-toml'
       preLoaderRoute: typeof DocsReferenceFerricheckTomlRouteImport
+      parentRoute: typeof DocsRoute
+    }
+    '/docs/server/': {
+      id: '/docs/server/'
+      path: '/server'
+      fullPath: '/docs/server/'
+      preLoaderRoute: typeof DocsServerIndexRouteImport
+      parentRoute: typeof DocsRoute
+    }
+    '/docs/server/$': {
+      id: '/docs/server/$'
+      path: '/server/$'
+      fullPath: '/docs/server/$'
+      preLoaderRoute: typeof DocsServerSplatRouteImport
       parentRoute: typeof DocsRoute
     }
     '/status/$slug/': {
@@ -6385,8 +6423,10 @@ interface DocsRouteChildren {
   DocsIndexRoute: typeof DocsIndexRoute
   DocsCliSplatRoute: typeof DocsCliSplatRoute
   DocsReferenceFerricheckTomlRoute: typeof DocsReferenceFerricheckTomlRoute
+  DocsServerSplatRoute: typeof DocsServerSplatRoute
   DocsApiIndexRoute: typeof DocsApiIndexRoute
   DocsCliIndexRoute: typeof DocsCliIndexRoute
+  DocsServerIndexRoute: typeof DocsServerIndexRoute
   DocsApiTagOperationRoute: typeof DocsApiTagOperationRoute
 }
 
@@ -6398,8 +6438,10 @@ const DocsRouteChildren: DocsRouteChildren = {
   DocsIndexRoute: DocsIndexRoute,
   DocsCliSplatRoute: DocsCliSplatRoute,
   DocsReferenceFerricheckTomlRoute: DocsReferenceFerricheckTomlRoute,
+  DocsServerSplatRoute: DocsServerSplatRoute,
   DocsApiIndexRoute: DocsApiIndexRoute,
   DocsCliIndexRoute: DocsCliIndexRoute,
+  DocsServerIndexRoute: DocsServerIndexRoute,
   DocsApiTagOperationRoute: DocsApiTagOperationRoute,
 }
 

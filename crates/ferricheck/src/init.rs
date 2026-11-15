@@ -130,7 +130,10 @@ mod tests {
       url: Some("example.com".to_owned()),
       file: file.clone(),
     };
-    let refused = super::run(args, crate::output::Output::new(crate::output::Format::Json));
+    let refused = super::run(
+      args,
+      crate::output::Output::new(ferricheck_cli_common::output::Format::Json),
+    );
     assert!(refused.unwrap_err().to_string().contains("never replaces one"));
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "project = \"mine\"\n");
 
@@ -140,7 +143,11 @@ mod tests {
       url: Some("example.com".to_owned()),
       file: fresh.clone(),
     };
-    let written = super::run(args, crate::output::Output::new(crate::output::Format::Json)).unwrap();
+    let written = super::run(
+      args,
+      crate::output::Output::new(ferricheck_cli_common::output::Format::Json),
+    )
+    .unwrap();
     assert_eq!(written["url"], "https://example.com/", "a bare host is https");
     assert!(
       std::fs::read_to_string(&fresh)

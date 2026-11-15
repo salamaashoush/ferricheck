@@ -12,7 +12,7 @@ down:
 
 # Control plane with a runner in the same process, on :8080.
 serve:
-  cargo run -p ferricheck -- serve --embedded-runner
+  cargo run -p ferricheck-server -- serve --embedded-runner
 
 runner:
   cargo run -p ferricheck -- runner
@@ -30,17 +30,21 @@ prepare:
 # Written to a temporary file first: a redirect truncates the document
 # before a failed build has printed anything.
 openapi:
-  cargo run -q -p ferricheck -- openapi > web/src/api/openapi.json.tmp
+  cargo run -q -p ferricheck-server -- openapi > web/src/api/openapi.json.tmp
   mv web/src/api/openapi.json.tmp web/src/api/openapi.json
 
-# The CLI's commands and the MCP tools as JSON, which the docs render
-# their references from. CI fails when the committed copies are stale.
+# Both binaries' commands, the MCP tools and `ferricheck.toml` as JSON,
+# which the docs render their references from; `ferricheck skills` reads
+# the MCP tools from here too. CI fails when the committed copies are
+# stale. The file's schema comes from the API document `openapi` writes.
 reference:
   mkdir -p web/src/docs/reference
   cargo run -q -p ferricheck -- reference cli > web/src/docs/reference/cli.json.tmp
-  cargo run -q -p ferricheck -- reference mcp > web/src/docs/reference/mcp.json.tmp
-  cargo run -q -p ferricheck -- reference file > web/src/docs/reference/ferricheck-toml.json.tmp
+  cargo run -q -p ferricheck-server -- reference cli > web/src/docs/reference/server.json.tmp
+  cargo run -q -p ferricheck-server -- reference mcp > web/src/docs/reference/mcp.json.tmp
+  cargo run -q -p ferricheck -- reference file --openapi web/src/api/openapi.json > web/src/docs/reference/ferricheck-toml.json.tmp
   mv web/src/docs/reference/cli.json.tmp web/src/docs/reference/cli.json
+  mv web/src/docs/reference/server.json.tmp web/src/docs/reference/server.json
   mv web/src/docs/reference/mcp.json.tmp web/src/docs/reference/mcp.json
   mv web/src/docs/reference/ferricheck-toml.json.tmp web/src/docs/reference/ferricheck-toml.json
 
@@ -48,19 +52,20 @@ reference:
 generate: openapi reference
   cd web && bun run api
 
-# The CLI for one target, packaged as a release asset in dist/: the
-# binary in ferricheck-<target>.tar.gz, and its SHA-256 beside it, which
-# /install.sh checks. Linux targets cross-compile with cargo-zigbuild.
-release-cli target:
+# A binary for one target, packaged as a release asset in dist/: the CLI
+# (`ferricheck`, which /install.sh installs and checks against the SHA-256
+# beside it) or the operator's `ferricheck-server`, in <binary>-<target>.tar.gz.
+# Linux targets cross-compile with cargo-zigbuild.
+release-binary binary target:
   #!/usr/bin/env sh
   set -eu
   case "{{target}}" in
-    *-linux-*) cargo zigbuild --release --locked -p ferricheck --target "{{target}}" ;;
-    *) cargo build --release --locked -p ferricheck --target "{{target}}" ;;
+    *-linux-*) cargo zigbuild --release --locked -p "{{binary}}" --bin "{{binary}}" --target "{{target}}" ;;
+    *) cargo build --release --locked -p "{{binary}}" --bin "{{binary}}" --target "{{target}}" ;;
   esac
   mkdir -p dist
-  tar -czf "dist/ferricheck-{{target}}.tar.gz" -C "target/{{target}}/release" ferricheck
-  cd dist && shasum -a 256 "ferricheck-{{target}}.tar.gz" > "ferricheck-{{target}}.tar.gz.sha256"
+  tar -czf "dist/{{binary}}-{{target}}.tar.gz" -C "${CARGO_TARGET_DIR:-target}/{{target}}/release" "{{binary}}"
+  cd dist && shasum -a 256 "{{binary}}-{{target}}.tar.gz" > "{{binary}}-{{target}}.tar.gz.sha256"
 
 # The job image sandboxed runners start a container of per job, which the
 # sandbox tests take as FERRICHECK_SANDBOX_IMAGE. Further arguments go to
@@ -93,7 +98,7 @@ e2e *args:
 # FERRICHECK_LOAD_DATABASE_URL names, which must be one of its own, with
 # real runners and a tunnel agent. `just load all`, or name scenarios.
 load *args:
-  cargo build --release -p ferricheck -p ferricheck-load
+  cargo build --release -p ferricheck -p ferricheck-server -p ferricheck-load
   ./target/release/ferricheck-load {{args}}
 
 # The AI features against the real model (crates/ferricheck-server/examples/ai_eval.rs):
@@ -115,7 +120,7 @@ terraform:
 # workspace's build, on the database FERRICHECK_ACC_DATABASE_URL names,
 # which must be one of its own.
 terraform-acc:
-  cargo build -p ferricheck
-  cd terraform-provider-ferricheck && TF_ACC=1 FERRICHECK_BIN=../target/debug/ferricheck go test ./... -count=1
+  cargo build -p ferricheck-server
+  cd terraform-provider-ferricheck && TF_ACC=1 FERRICHECK_SERVER_BIN=../target/debug/ferricheck-server go test ./... -count=1
 
 ready: check test

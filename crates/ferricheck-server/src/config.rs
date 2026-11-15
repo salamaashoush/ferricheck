@@ -9,7 +9,7 @@ pub struct ServerConfig {
   pub database_url: String,
 
   /// Where browser session traffic goes, when a session gateway
-  /// (`ferricheck gateway`) carries it: the base URL that clients' connect
+  /// (`ferricheck-server gateway`) carries it: the base URL that clients' connect
   /// URLs and runners' session sockets name, so CDP, MCP and live view
   /// bytes never pass through the API. Unset, every replica carries its
   /// sessions itself.

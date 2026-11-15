@@ -5,19 +5,21 @@ import type {
   ApiOperation,
   ApiParameter,
   ApiSummary,
+  Binary,
   CliArg,
   CliCommand,
+  CliPage,
   CliSummary,
   McpTool,
   Schema,
   SearchDocument,
 } from "./shared";
-import { CONNECTION_ENV, markdownPath } from "./shared";
+import { CLI_BINARY, CONNECTION_ENV, SERVER_BINARY, commandPath, markdownPath } from "./shared";
 
-/** What `ferricheck reference cli` prints. */
+/** What `ferricheck reference cli` and `ferricheck-server reference cli` print. */
 type CliReference = { global: CliArg[]; commands: CliCommand[] };
 
-/** What `ferricheck reference mcp` prints, one per tool. */
+/** What `ferricheck-server reference mcp` prints, one per tool. */
 type ToolReference = {
   name: string;
   description: string | null;
@@ -120,10 +122,6 @@ function normalize<T>(value: T): T {
   ) as T;
 }
 
-function cliPath(command: Pick<CliCommand, "path">) {
-  return `/docs/cli/${command.path.join("/")}`;
-}
-
 function argMarkdown(arg: CliArg): string {
   const name = arg.long && arg.value ? `${arg.name} <${arg.value}>` : arg.name;
   const facts = [
@@ -137,8 +135,13 @@ function argMarkdown(arg: CliArg): string {
   return `- \`${name}\`: ${[arg.help ?? "", ...facts].filter(Boolean).join(" ")}`;
 }
 
-function commandMarkdown(command: CliCommand, title: string, summary: string): string {
-  const own = command.args.filter((arg) => !arg.env || !CONNECTION_ENV.includes(arg.env));
+/** The options a command lists on its own page: the CLI's connection options are listed once, on its index. */
+function ownArgs(binary: Binary, command: CliCommand): CliArg[] {
+  return binary.connection ? command.args.filter((arg) => !arg.env || !CONNECTION_ENV.includes(arg.env)) : command.args;
+}
+
+function commandMarkdown(binary: Binary, command: CliCommand, title: string, summary: string): string {
+  const own = ownArgs(binary, command);
   const shared = command.args.length - own.length;
   return [
     `# ${title}`,
@@ -158,7 +161,8 @@ function commandMarkdown(command: CliCommand, title: string, summary: string): s
           "## Commands",
           "",
           ...command.subcommands.map(
-            (sub) => `- [\`ferricheck ${sub.path.join(" ")}\`](${markdownPath(cliPath(sub))}): ${sub.about ?? ""}`,
+            (sub) =>
+              `- [\`${binary.name} ${sub.path.join(" ")}\`](${markdownPath(commandPath(binary, sub))}): ${sub.about ?? ""}`,
           ),
           "",
         ]
@@ -166,36 +170,38 @@ function commandMarkdown(command: CliCommand, title: string, summary: string): s
   ].join("\n");
 }
 
-function cliPages(reference: CliReference): Generated[] {
+function commandPages(binary: Binary, reference: CliReference): Generated[] {
   const pages: Generated[] = [];
   const visit = (command: CliCommand, parent?: CliCommand) => {
-    const title = `ferricheck ${command.path.join(" ")}`;
+    const title = `${binary.name} ${command.path.join(" ")}`;
     const summary = command.about ?? "";
-    const own = command.args.filter((arg) => !arg.env || !CONNECTION_ENV.includes(arg.env));
-    const data: CliCommand & { parent?: CliSummary; connection: boolean } = {
+    const own = ownArgs(binary, command);
+    const data: CliPage = {
       ...command,
+      binary,
       longAbout: command.longAbout ? prose(command.longAbout) : null,
       args: own,
       connection: own.length < command.args.length,
       parent: parent && { path: parent.path, about: parent.about, operating: parent.operating },
       subcommands: command.subcommands.map((sub) => ({ ...sub, args: [], subcommands: [], examples: [] })),
     };
+    const path = commandPath(binary, command);
     pages.push({
-      path: cliPath(command),
+      path,
       title,
-      group: "CLI",
+      group: binary.group,
       summary,
-      module: `cli/${command.path.join("/")}`,
+      module: `${binary.base.slice("/docs/".length)}/${command.path.join("/")}`,
       data,
-      markdown: commandMarkdown(command, title, summary),
+      markdown: commandMarkdown(binary, command, title, summary),
       anchors: ["usage", "options", "examples", "commands"],
       sections: [
         {
-          id: cliPath(command),
-          path: cliPath(command),
+          id: path,
+          path,
           title,
           heading: "",
-          group: "CLI",
+          group: binary.group,
           text: [summary, prose(command.longAbout), ...own.map((arg) => `${arg.name} ${arg.help ?? ""}`)].join(" "),
         },
       ],
@@ -455,9 +461,13 @@ function tomlPage(schema: Schema): Generated {
   };
 }
 
+function commandLine(binary: Binary) {
+  return (command: CliCommand) =>
+    `- [\`${binary.name} ${command.path.join(" ")}\`](${markdownPath(commandPath(binary, command))}): ${command.about ?? ""}`;
+}
+
 function cliIndexPage(reference: CliReference): Generated {
-  const line = (command: CliCommand) =>
-    `- [\`ferricheck ${command.path.join(" ")}\`](${markdownPath(cliPath(command))}): ${command.about ?? ""}`;
+  const line = commandLine(CLI_BINARY);
   const markdown = [
     "# CLI",
     "",
@@ -493,6 +503,37 @@ function cliIndexPage(reference: CliReference): Generated {
   };
 }
 
+function serverIndexPage(reference: CliReference): Generated {
+  const line = commandLine(SERVER_BINARY);
+  const markdown = [
+    "# ferricheck-server",
+    "",
+    "## Every command takes",
+    "",
+    ...reference.global.map(argMarkdown),
+    "",
+    "## Serving",
+    "",
+    ...reference.commands.filter((c) => c.operating).map(line),
+    "",
+    "## Administering",
+    "",
+    ...reference.commands.filter((c) => !c.operating).map(line),
+    "",
+  ].join("\n");
+  return {
+    path: "/docs/server",
+    title: "ferricheck-server",
+    group: "Reference",
+    summary: "Every command of `ferricheck-server`, the control plane an operator runs, with its options and examples.",
+    module: "server-index",
+    data: null,
+    markdown,
+    anchors: ["global-options", "serving", "administering"],
+    sections: [],
+  };
+}
+
 function apiIndexPage(index: ApiSummary[]): Generated {
   const tags = [...new Set(index.map((op) => op.tag))];
   const markdown = [
@@ -524,38 +565,50 @@ export type References = {
   pages: Generated[];
   cli: CliReference;
   cliIndex: CliSummary[];
+  server: CliReference;
+  serverIndex: CliSummary[];
   api: ApiSummary[];
   tools: Set<string>;
   toolArguments: Set<string>;
 };
 
+/** Every command and subcommand, in the order the reference lists them. */
+function commandIndex(reference: CliReference): CliSummary[] {
+  const index: CliSummary[] = [];
+  const walk = (commands: CliCommand[]) => {
+    for (const command of commands) {
+      index.push({ path: command.path, about: command.about, operating: command.operating });
+      walk(command.subcommands);
+    }
+  };
+  walk(reference.commands);
+  return index;
+}
+
 /** Every generated page, read from the JSON `just reference` and `just openapi` write. */
 export function buildReferences(root: string): References {
   const read = <T>(file: string): T => JSON.parse(readFileSync(path.join(root, file), "utf8")) as T;
   const cli = read<CliReference>("src/docs/reference/cli.json");
+  const server = read<CliReference>("src/docs/reference/server.json");
   const tools = read<ToolReference[]>("src/docs/reference/mcp.json");
   const toml = read<Schema>("src/docs/reference/ferricheck-toml.json");
   const doc = read<OpenApi>("src/api/openapi.json");
   const api = apiPages(doc);
-  const cliIndex: CliSummary[] = [];
-  const walk = (commands: CliCommand[]) => {
-    for (const command of commands) {
-      cliIndex.push({ path: command.path, about: command.about, operating: command.operating });
-      walk(command.subcommands);
-    }
-  };
-  walk(cli.commands);
   return {
     pages: [
       cliIndexPage(cli),
-      ...cliPages(cli),
+      ...commandPages(CLI_BINARY, cli),
+      serverIndexPage(server),
+      ...commandPages(SERVER_BINARY, server),
       apiIndexPage(api.index),
       ...api.pages,
       mcpPage(tools, api.index),
       tomlPage(toml),
     ],
     cli,
-    cliIndex,
+    cliIndex: commandIndex(cli),
+    server,
+    serverIndex: commandIndex(server),
     api: api.index,
     tools: new Set(tools.map((tool) => tool.name)),
     toolArguments: new Set(tools.flatMap((tool) => Object.keys((tool.inputSchema.properties ?? {}) as object))),

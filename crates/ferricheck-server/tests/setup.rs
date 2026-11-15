@@ -328,8 +328,8 @@ async fn the_operators_organization_is_made_at_start_and_granted_only_explicitly
   assert_eq!(
     audited,
     [
-      ("staff.granted".to_owned(), "ferricheck operator".to_owned()),
-      ("member.joined".to_owned(), "ferricheck operator".to_owned())
+      ("staff.granted".to_owned(), "ferricheck-server operator".to_owned()),
+      ("member.joined".to_owned(), "ferricheck-server operator".to_owned())
     ]
   );
 

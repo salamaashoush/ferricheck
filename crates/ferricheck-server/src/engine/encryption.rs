@@ -347,7 +347,7 @@ pub(crate) async fn reseal_unversioned(
   Ok(())
 }
 
-/// What the operator keys and data keys hold, for `ferricheck keys status`.
+/// What the operator keys and data keys hold, for `ferricheck-server keys status`.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct KeyStatus {

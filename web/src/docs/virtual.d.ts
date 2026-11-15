@@ -4,6 +4,7 @@ declare module "virtual:docs" {
   export const pages: Record<string, () => Promise<{ default: DocsPage }>>;
   export const generated: Record<string, () => Promise<{ default: GeneratedPage }>>;
   export const cli: { global: CliArg[]; connection: CliArg[]; commands: CliSummary[] };
+  export const server: { global: CliArg[]; commands: CliSummary[] };
   export const api: ApiSummary[];
 }
 

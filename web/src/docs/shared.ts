@@ -86,8 +86,28 @@ export type CliCommand = CliSummary & {
   subcommands: CliCommand[];
 };
 
-/** A CLI command's page: its own options, and whether it also takes the connection options. */
-export type CliPage = CliCommand & { parent?: CliSummary; connection: boolean };
+/**
+ * A binary whose commands the docs reference one page each: the CLI people
+ * install, and the operator's server. `connection` says whether its commands
+ * take the connection options the CLI's page lists.
+ */
+export type Binary = { name: string; base: string; group: string; connection: boolean };
+
+export const CLI_BINARY: Binary = { name: "ferricheck", base: "/docs/cli", group: "CLI", connection: true };
+export const SERVER_BINARY: Binary = {
+  name: "ferricheck-server",
+  base: "/docs/server",
+  group: "ferricheck-server",
+  connection: false,
+};
+
+/** Where a command of `binary` has its page. */
+export function commandPath(binary: Binary, command: Pick<CliSummary, "path">): string {
+  return `${binary.base}/${command.path.join("/")}`;
+}
+
+/** A command's page: its binary, its own options, and whether it also takes the connection options. */
+export type CliPage = CliCommand & { binary: Binary; parent?: CliSummary; connection: boolean };
 
 export type ApiParameter = {
   name: string;

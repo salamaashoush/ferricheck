@@ -9,7 +9,12 @@ publish.workspace = true
 flate2.workspace = true
 ferridriver-viewer.workspace = true
 ferridriver-types.workspace = true
-ferricheck-core = { workspace = true, features = ["openapi", "websocket"] }
+ferricheck-core = { workspace = true, features = ["openapi", "shutdown", "websocket"] }
+# The binary's: its command line, and the runner `serve --embedded-runner`
+# starts in its process.
+ferricheck-cli-common.workspace = true
+ferricheck-runner.workspace = true
+mimalloc.workspace = true
 aes-gcm.workspace = true
 anyhow.workspace = true
 argon2.workspace = true
@@ -75,12 +80,16 @@ zip.workspace = true
 hex.workspace = true
 hmac.workspace = true
 sha2.workspace = true
-ferricheck-runner.workspace = true
 http-body-util.workspace = true
 jsonschema.workspace = true
 # A self-signed HTTPS site, for the browser option that ignores certificate errors.
 # The MCP client a Rust agent would use, OAuth flow included, against a live server.
 rmcp = { workspace = true, features = ["client", "transport-streamable-http-client-reqwest", "auth", "reqwest"] }
+
+[features]
+# The control plane's own traces over OTLP, configured by the standard
+# OTEL_EXPORTER_OTLP_* variables.
+otel = ["ferricheck-cli-common/otel"]
 
 [lints]
 workspace = true

@@ -1,14 +1,14 @@
-//! `ferricheck operator`: who runs the platform. Staff, and a role in the
-//! operator's organization (`FERRICHECK_OPERATOR_ORG`), are granted here and
-//! nowhere else: it runs where the control plane's database is, so granting
-//! takes the host, not an account. Only a verified address is granted, and
-//! every change is in the operator's audit log.
+//! `ferricheck-server operator`: who runs the platform. Staff, and a role in
+//! the operator's organization (`FERRICHECK_OPERATOR_ORG`), are granted here
+//! and nowhere else: it runs where the control plane's database is, so
+//! granting takes the host, not an account. Only a verified address is
+//! granted, and every change is in the operator's audit log.
 
 use ferricheck_core::Role;
 use ferricheck_server::engine::operator::{self, Change, Operator};
 use serde_json::Value;
 
-use crate::output::{Output, table};
+use ferricheck_cli_common::output::{Output, table};
 
 #[derive(Debug, clap::Args)]
 pub struct OperatorArgs {
@@ -26,14 +26,14 @@ enum OperatorCommand {
   /// Make an account staff, give it a role in the operator's organization,
   /// or both.
   #[command(after_help = "Examples:
-  ferricheck operator grant ops@example.com --staff --role owner
-  ferricheck operator grant oncall@example.com --role member")]
+  ferricheck-server operator grant ops@example.com --staff --role owner
+  ferricheck-server operator grant oncall@example.com --role member")]
   Grant(Grant),
   /// Take staff away from an account, its place in the operator's
   /// organization, or both.
   #[command(after_help = "Examples:
-  ferricheck operator revoke ops@example.com --staff --role
-  ferricheck operator revoke someone@example.com --staff")]
+  ferricheck-server operator revoke ops@example.com --staff --role
+  ferricheck-server operator revoke someone@example.com --staff")]
   Revoke(Revoke),
   /// Everyone who is staff or has a role in the operator's organization.
   List,

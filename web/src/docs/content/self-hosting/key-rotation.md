@@ -17,7 +17,7 @@ value. As drilled on a scratch database:
    one `FERRICHECK_SECRET_KEYS_PREVIOUS`. Each replica rewraps data keys,
    TOTP secrets and push keys under the new key every 15 seconds; in the
    drill one rewrap pass did it.
-4. Run `ferricheck keys status` with the new key (it reads `DATABASE_URL`,
+4. Run `ferricheck-server keys status` with the new key (it reads `DATABASE_URL`,
    `FERRICHECK_SECRET_KEY` and `FERRICHECK_SECRET_KEYS_PREVIOUS`). When it
    says "Nothing is under an earlier operator key", remove the old key from
    `FERRICHECK_SECRET_KEYS_PREVIOUS` in a third deploy.

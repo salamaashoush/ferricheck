@@ -357,7 +357,7 @@ impl TestApp {
     self.request(Method::POST, path, Some(auth), Some(body)).await
   }
 
-  /// Makes the account behind `cookie` staff, as `ferricheck operator grant
+  /// Makes the account behind `cookie` staff, as `ferricheck-server operator grant
   /// --staff` does on the control plane's host: signing up never does.
   pub async fn make_staff(&self, cookie: &str) {
     let me = self.get("/api/v1/me", cookie).await;

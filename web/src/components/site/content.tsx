@@ -779,10 +779,10 @@ ferricheck tunnel --name office`;
             code: `cd deploy/compose\ncp .env.example .env     # the version, the domain, three secrets, SMTP\ndocker compose up -d`,
           },
           {
-            title: "The same binary, by hand",
+            title: "The binaries, by hand",
             language: "shell",
             prompt: true,
-            code: `ferricheck migrate\nferricheck serve\nferricheck runner`,
+            code: `ferricheck-server migrate\nferricheck-server serve\nferricheck runner`,
           },
         ],
       },
@@ -796,8 +796,9 @@ ferricheck tunnel --name office`;
                 as you like and shares background work between them. Runners make only outbound HTTPS requests.
               </p>
               <p>
-                It needs Postgres 18 or newer, and an S3-compatible bucket or a volume for artifacts. One binary is the
-                control plane, the runner, the tunnel agent and the CLI.
+                It needs Postgres 18 or newer, and an S3-compatible bucket or a volume for artifacts. One binary,{" "}
+                <C>ferricheck-server</C>, is the control plane, with a runner in its own process for a small install.
+                Runners and tunnel agents are <C>ferricheck</C>, the CLI your team installs.
               </p>
             </>
           ),

@@ -498,7 +498,7 @@ async fn keep(remote: &Remote, project: &str, id: &str, session: &Value) -> anyh
   let idle = session["idleSeconds"].as_u64().unwrap_or(300);
   let mut every = tokio::time::interval(Duration::from_secs((idle / 3).clamp(5, 60)));
   every.tick().await;
-  let stop = ferricheck_server::shutdown_signal();
+  let stop = ferricheck_core::shutdown::signal();
   tokio::pin!(stop);
   loop {
     tokio::select! {

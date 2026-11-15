@@ -11,6 +11,7 @@ import type {
   ApiOperation,
   ApiParameter,
   ApiSummary,
+  Binary,
   CliArg,
   CliPage,
   CliSummary,
@@ -18,6 +19,7 @@ import type {
   McpTool,
   Schema,
 } from "#/docs/shared";
+import { commandPath } from "#/docs/shared";
 
 /** A reference block's heading, with the anchor the build checks links against. */
 export function RefHeading({ id, children }: { id: string; children: ReactNode }) {
@@ -94,12 +96,8 @@ export function ArgList({ args }: { args: CliArg[] }) {
   );
 }
 
-function cliPath(command: Pick<CliSummary, "path">) {
-  return `/docs/cli/${command.path.join("/")}`;
-}
-
-/** Commands as a list: each one's name, a link to its page, and what it does. */
-export function CommandList({ commands }: { commands: CliSummary[] }) {
+/** A binary's commands as a list: each one's name, a link to its page, and what it does. */
+export function CommandList({ binary, commands }: { binary: Binary; commands: CliSummary[] }) {
   return (
     <ul className="rounded-lg border">
       {commands.map((command) => (
@@ -107,8 +105,11 @@ export function CommandList({ commands }: { commands: CliSummary[] }) {
           key={command.path.join(" ")}
           className="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-b px-4 py-3 last:border-b-0"
         >
-          <Link to={cliPath(command) as "/docs"} className="font-mono type-meta font-medium text-link hover:underline">
-            ferricheck {command.path.join(" ")}
+          <Link
+            to={commandPath(binary, command) as "/docs"}
+            className="font-mono type-meta font-medium text-link hover:underline"
+          >
+            {binary.name} {command.path.join(" ")}
           </Link>
           <span className="min-w-0 flex-1 basis-80 type-prose text-muted-foreground">
             <InlineText text={command.about ?? ""} />
@@ -152,7 +153,7 @@ export function CliCommandView({ command }: { command: CliPage }) {
       {command.subcommands.length > 0 && (
         <>
           <RefHeading id="commands">Commands</RefHeading>
-          <CommandList commands={command.subcommands} />
+          <CommandList binary={command.binary} commands={command.subcommands} />
         </>
       )}
     </>

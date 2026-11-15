@@ -83,7 +83,7 @@ runs newer than the bucket's copy; their runs say the file is missing.
 Keep `FERRICHECK_SECRET_KEY` and any previous keys in a secret manager
 (Vault, AWS Secrets Manager, a sealed Kubernetes Secret) apart from the
 database backups, and record which backup each key opens: a backup taken
-before a rotation needs the key that was active then. `ferricheck keys
-status` lists the operator keys data keys are wrapped under, by their
+before a rotation needs the key that was active then. `ferricheck-server
+keys status` lists the operator keys data keys are wrapped under, by their
 8-byte id. The Helm chart keeps a Secret it made when the release is
 uninstalled; one of your own (`secrets.existingSecret`) is never touched.

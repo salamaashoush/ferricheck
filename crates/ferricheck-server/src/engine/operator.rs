@@ -5,7 +5,7 @@
 //! (`FERRICHECK_OPERATOR_API_KEY`) is what acts in it, applying those checks
 //! as a `ferricheck.toml`. People become staff, or get a role in the
 //! organization, only through [`grant`], which runs where the database is
-//! (`ferricheck operator`), never by signing up.
+//! (`ferricheck-server operator`), never by signing up.
 
 use anyhow::{Context as _, bail};
 use ferricheck_core::Role;
@@ -345,7 +345,7 @@ async fn record(
   target: Uuid,
   mut data: serde_json::Value,
 ) -> sqlx::Result<()> {
-  data["by"] = json!("ferricheck operator");
+  data["by"] = json!("ferricheck-server operator");
   audit::write(
     &mut **tx,
     audit::Scope::Org(org),

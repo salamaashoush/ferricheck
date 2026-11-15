@@ -170,7 +170,7 @@ impl Crypto {
     Self::new(key, "")
   }
 
-  /// The active key's id, as `ferricheck keys status` prints it.
+  /// The active key's id, as `ferricheck-server keys status` prints it.
   #[must_use]
   pub fn active_id(&self) -> [u8; 8] {
     self.active.id

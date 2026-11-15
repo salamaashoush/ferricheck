@@ -24,7 +24,7 @@ import {
 // named: a run without FERRICHECK_E2E_DATABASE_URL and no control plane
 // already up fails here, before anything is written anywhere.
 const controlPlane = databaseUrl
-  ? "cargo run -q -p ferricheck -- serve --embedded-runner"
+  ? "cargo run -q -p ferricheck-server -- serve --embedded-runner"
   : `echo "no control plane answers on ${apiUrl}, and FERRICHECK_E2E_DATABASE_URL does not name a database to start one on" >&2; exit 1`;
 
 export default {

@@ -3,9 +3,11 @@ summary: Run ferricheck with Docker Compose or Kubernetes, with sandboxed runner
 ---
 
 Three images make a deployment, each built by `.github/workflows/images.yml`
-for a version tag: `ferricheck` (the control plane, runners and tunnel
-agents; it carries ferridriver, Chromium, axe-core, `docker` and
-`kubectl`), `ferricheck-web`, and `ferricheck-job`, the job image a
+for a version tag: `ferricheck` (the control plane as `ferricheck-server`,
+and runners and tunnel agents as `ferricheck`; it carries ferridriver,
+Chromium, axe-core, `docker` and `kubectl`, and runs `ferricheck-server
+serve` unless given another command), `ferricheck-web`, and
+`ferricheck-job`, the job image a
 sandboxed runner starts one container or pod of per browser job. Built by
 hand:
 
@@ -42,7 +44,7 @@ docker compose up -d
   replicas start after it. Each replica is a service of its own so it can
   name itself in `FERRICHECK_INTERNAL_URL`, which the other relays browser
   sessions to.
-- `gateway` carries browser session traffic (`ferricheck gateway`). Caddy
+- `gateway` carries browser session traffic (`ferricheck-server gateway`). Caddy
   sends the session endpoints and runners' session sockets on
   `FERRICHECK_DOMAIN` to it, the replicas' `FERRICHECK_SESSION_URL` names
   that domain, and the web app relays live views to it, so restarting a
@@ -63,8 +65,8 @@ docker compose up -d
   IPv6 turned off, set `enable_ipv6: false` for the `default` network in
   an override file and publish no `AAAA` record.
 - Nobody is staff by signing up, the first account included. Grant it where
-  the database is: `docker compose exec controlplane-1 ferricheck operator
-  grant <email> --staff`, to an address already verified. Add a location,
+  the database is: `docker compose exec controlplane-1 ferricheck-server
+  operator grant <email> --staff`, to an address already verified. Add a location,
   create a key on its Keys tab, put it in `FERRICHECK_LOCATION_KEY` with `DOCKER_GID` (the group
   owning `/var/run/docker.sock`), and start the runner:
   `docker compose -f compose.yaml -f runner.yaml up -d runner`. Its work
@@ -98,7 +100,7 @@ helm install ferricheck deploy/helm/ferricheck \
   Service also lists for scraping: a Deployment's pods have no stable name,
   and the relay needs the address only while the pod holding the session
   lives.
-- **Session gateway**: `gateway.enabled` runs `ferricheck gateway` as a
+- **Session gateway**: `gateway.enabled` runs `ferricheck-server gateway` as a
   Deployment of its own (two replicas, a PodDisruptionBudget keeping one)
   and sets the control plane's `FERRICHECK_SESSION_URL` to `gateway.url`,
   a host of its own that the Ingress sends to it (`/api/` and `/runner/`

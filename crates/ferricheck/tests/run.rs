@@ -1021,7 +1021,7 @@ async fn suite_units_run_in_a_sandbox_on_a_public_pool(_: PgPoolOptions, connect
       .as_str()
       .unwrap()
       .to_owned();
-    // A public pool is staff's to add, which `ferricheck operator grant
+    // A public pool is staff's to add, which `ferricheck-server operator grant
     // --staff` makes the only account; signing up does not.
     sqlx::query("UPDATE users SET is_staff = true").execute(&pool).await.unwrap();
     let post = |path: &str, body: Value| as_owner(&http, reqwest::Method::POST, api(path), &cookie, Some(body));

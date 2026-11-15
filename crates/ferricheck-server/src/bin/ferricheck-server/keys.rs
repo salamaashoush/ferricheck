@@ -1,5 +1,5 @@
-//! `ferricheck keys`: the operator's view of encryption at rest. Rotating
-//! `FERRICHECK_SECRET_KEY` is two deploys: add the new key to
+//! `ferricheck-server keys`: the operator's view of encryption at rest.
+//! Rotating `FERRICHECK_SECRET_KEY` is two deploys: add the new key to
 //! `FERRICHECK_SECRET_KEYS_PREVIOUS` everywhere, then make it the active key
 //! and the old one previous. Every replica then rewraps data keys under the
 //! new one; this command says when nothing is left under the old key, so it
@@ -7,7 +7,7 @@
 
 use serde_json::Value;
 
-use crate::output::{Output, table};
+use ferricheck_cli_common::output::{Output, table};
 
 #[derive(Debug, clap::Args)]
 pub struct KeysArgs {

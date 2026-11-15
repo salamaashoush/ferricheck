@@ -7,7 +7,11 @@ webhooks, and show on public status pages. An LLM writes browser checks from a
 plain-language goal and explains failures, but never runs in the scheduled
 path.
 
-- `crates/`: the Rust control plane (axum, Postgres) and runner.
+- `crates/`: the Rust control plane (axum, Postgres) and runner, built as
+  two binaries: `ferricheck`, the CLI people install, which also runs a
+  private location's runners and tunnel agents (`crates/ferricheck`), and
+  `ferricheck-server`, the control plane an operator runs
+  (`crates/ferricheck-server`).
 - `web/`: the web app (TanStack Start, shadcn/ui).
 - `docs/ARCHITECTURE.md`: how the pieces fit and what keeps them fast.
 - `web/src/docs/content/`: the documentation the web app serves at `/docs`:
@@ -18,7 +22,7 @@ path.
 ```bash
 cp .env.example .env            # then set FERRICHECK_SECRET_KEY
 just up                         # Postgres and Mailpit
-just serve                      # control plane plus a runner, :8080
+just serve                      # ferricheck-server plus a runner in its process, :8080
 cd web && bun install && bun run dev   # web app, :3000
 ```
 

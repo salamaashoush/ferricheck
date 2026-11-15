@@ -22,9 +22,10 @@ var protoV6ProviderFactories = map[string]func() (tfprotov6.ProviderServer, erro
 }
 
 // TestMain starts a control plane for the acceptance tests when they run
-// (TF_ACC) and none is named (FERRICHECK_URL): FERRICHECK_BIN serving on a
-// free port against FERRICHECK_ACC_DATABASE_URL, with an organization, a
-// project `web` and an admin API key of its own.
+// (TF_ACC) and none is named (FERRICHECK_URL): FERRICHECK_SERVER_BIN, a
+// `ferricheck-server`, serving on a free port against
+// FERRICHECK_ACC_DATABASE_URL, with an organization, a project `web` and an
+// admin API key of its own.
 func TestMain(m *testing.M) {
 	stop := func() {}
 	if os.Getenv("TF_ACC") != "" && os.Getenv("FERRICHECK_URL") == "" {
@@ -41,10 +42,10 @@ func TestMain(m *testing.M) {
 }
 
 func startControlPlane() (func(), error) {
-	binary := os.Getenv("FERRICHECK_BIN")
+	binary := os.Getenv("FERRICHECK_SERVER_BIN")
 	database := os.Getenv("FERRICHECK_ACC_DATABASE_URL")
 	if binary == "" || database == "" {
-		return nil, fmt.Errorf("set FERRICHECK_URL, or FERRICHECK_BIN and FERRICHECK_ACC_DATABASE_URL to start one")
+		return nil, fmt.Errorf("set FERRICHECK_URL, or FERRICHECK_SERVER_BIN and FERRICHECK_ACC_DATABASE_URL to start one")
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

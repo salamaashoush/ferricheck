@@ -131,15 +131,16 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
         working-directory: web
-      # Generated from the server's types, the CLI's definitions and the MCP
-      # tools; the web app's types and its docs' references are only as true
-      # as the committed copies.
+      # Generated from the server's types, both binaries' definitions and the
+      # MCP tools; the web app's types, its docs' references and the tools
+      # `ferricheck skills` describes are only as true as the committed copies.
       - name: The API document, its types and the docs' references are current
         run: |
-          cargo run -q --locked -p ferricheck -- openapi > web/src/api/openapi.json
+          cargo run -q --locked -p ferricheck-server -- openapi > web/src/api/openapi.json
           cargo run -q --locked -p ferricheck -- reference cli > web/src/docs/reference/cli.json
-          cargo run -q --locked -p ferricheck -- reference mcp > web/src/docs/reference/mcp.json
-          cargo run -q --locked -p ferricheck -- reference file > web/src/docs/reference/ferricheck-toml.json
+          cargo run -q --locked -p ferricheck-server -- reference cli > web/src/docs/reference/server.json
+          cargo run -q --locked -p ferricheck-server -- reference mcp > web/src/docs/reference/mcp.json
+          cargo run -q --locked -p ferricheck -- reference file --openapi web/src/api/openapi.json > web/src/docs/reference/ferricheck-toml.json
           (cd web && bun run api)
           git diff --exit-code -- web/src/api web/src/docs/reference
       # The Terraform provider against the control plane this job just
@@ -155,7 +156,7 @@ jobs:
         working-directory: terraform-provider-ferricheck
         env:
           TF_ACC: "1"
-          FERRICHECK_BIN: ${{ github.workspace }}/target/debug/ferricheck
+          FERRICHECK_SERVER_BIN: ${{ github.workspace }}/target/debug/ferricheck-server
           FERRICHECK_ACC_DATABASE_URL: postgres://ferricheck:ferricheck@localhost:5432/ferricheck_tf
         run: |
           docker exec postgres createdb -U ferricheck ferricheck_tf

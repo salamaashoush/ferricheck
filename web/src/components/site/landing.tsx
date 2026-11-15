@@ -361,8 +361,8 @@ function Differences({ origin }: { origin: string }) {
             />
           }
         >
-          <C>ferricheck</C> is the CLI, the runner, the tunnel agent and the control plane in one file. Suites run on
-          ferridriver, which runs TypeScript specs and Cucumber features natively, without a Node runtime.
+          <C>ferricheck</C> is the CLI, the runner and the tunnel agent in one file. Suites run on ferridriver, which
+          runs TypeScript specs and Cucumber features natively, without a Node runtime.
         </Cell>
         <Cell
           title="Three browsers, one check"

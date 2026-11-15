@@ -1,5 +1,5 @@
-//! Load and soak tests against a real control plane: two `ferricheck serve`
-//! replicas on one database, real `ferricheck runner` processes and a real
+//! Load and soak tests against a real control plane: two `ferricheck-server
+//! serve` replicas on one database, real `ferricheck runner` processes and a real
 //! tunnel agent, driven over the public API and the CLI as customers drive
 //! them. Each scenario signs up an organization of its own, prints what it
 //! measured and adds it to a JSON report. `web/src/docs/content/self-hosting/capacity.md`
@@ -52,9 +52,12 @@ pub struct Args {
   /// The two replicas' ports.
   #[arg(long, value_delimiter = ',', default_values_t = [8095, 8096])]
   ports: Vec<u16>,
-  /// The `ferricheck` binary the replicas, runners, agent and CLI run.
+  /// The `ferricheck` binary the runners, agent and CLI run.
   #[arg(long, default_value = "target/release/ferricheck")]
   ferricheck: PathBuf,
+  /// The `ferricheck-server` binary the replicas and the gateway run.
+  #[arg(long, default_value = "target/release/ferricheck-server")]
+  server: PathBuf,
   /// The `ferridriver` binary runners run jobs with and the CLI lists with.
   #[arg(long, env = "FERRICHECK_FERRIDRIVER", default_value = "ferridriver")]
   ferridriver: PathBuf,

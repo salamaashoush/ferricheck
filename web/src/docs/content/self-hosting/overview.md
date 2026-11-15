@@ -2,11 +2,15 @@
 summary: The pieces of an install: the control plane, runners, the web app, Postgres and the artifact store.
 ---
 
-- **Control plane**: `ferricheck serve`. Stateless apart from Postgres and
-  the artifact store, so run as many replicas as you like; background work is
-  shared between them. `FERRICHECK_ROLE=api` makes a replica serve requests
-  only.
-- **Runners**: `ferricheck runner`, one or more per location. They need
+- **Control plane**: `ferricheck-server serve`. Stateless apart from Postgres
+  and the artifact store, so run as many replicas as you like; background
+  work is shared between them. `FERRICHECK_ROLE=api` makes a replica serve
+  requests only. `ferricheck-server` also applies the migrations and holds
+  the commands that need the database and the operator keys; [its
+  reference](/docs/server) lists them.
+- **Runners**: `ferricheck runner`, one or more per location: the same
+  `ferricheck` binary people install as the CLI, which carries nothing of the
+  control plane. They need
   `ferridriver` and Chromium for browser, performance and accessibility
   checks, and axe-core (`ferridriver install axe`) for accessibility checks;
   the image has all three. A runner without axe-core reports an
@@ -30,7 +34,10 @@ summary: The pieces of an install: the control plane, runners, the web app, Post
   page at `/` for visitors who are not signed in, product pages,
   `/sitemap.xml` and `/robots.txt`. Leave it unset on your own install,
   where `/` goes to sign-in.
-- The images run browser checks on `linux/amd64` and `linux/arm64`;
-  ferridriver installs the Chromium build for the architecture.
+- The `ferricheck` image holds both binaries and runs `ferricheck-server
+  serve` unless told otherwise; runners and tunnel agents run `ferricheck`
+  from the same image. The images run browser checks on `linux/amd64` and
+  `linux/arm64`; ferridriver installs the Chromium build for the
+  architecture.
 - **Postgres** 18 or newer (the schema uses `uuidv7()`), and an S3-compatible
   bucket or a volume for artifacts.

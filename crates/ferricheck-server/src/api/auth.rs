@@ -429,7 +429,7 @@ async fn signup(
   let mut tx = state.db.begin().await?;
   // An invited address is verified by the invitation having reached it.
   // Nobody becomes staff by signing up, the first account included: staff
-  // is granted on the control plane's host (`ferricheck operator`).
+  // is granted on the control plane's host (`ferricheck-server operator`).
   let verified = invitation.is_some();
   let user_id = sqlx::query_scalar!(
     r#"INSERT INTO users (email, name, password_hash, email_verified_at)

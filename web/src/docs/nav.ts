@@ -85,6 +85,7 @@ export const DOCS = [
     title: "Reference",
     pages: [
       { slug: "cli", title: "CLI", href: "/docs/cli" },
+      { slug: "server", title: "ferricheck-server", href: "/docs/server" },
       { slug: "api", title: "API", href: "/docs/api" },
       { slug: "mcp", title: "MCP tools", href: "/docs/mcp" },
       { slug: "ferricheck-toml", title: "ferricheck.toml", href: "/docs/reference/ferricheck-toml" },

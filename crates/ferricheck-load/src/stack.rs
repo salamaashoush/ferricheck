@@ -68,6 +68,7 @@ impl Process {
 pub struct Stack {
   pub work: PathBuf,
   pub bin: PathBuf,
+  server: PathBuf,
   pub ferridriver: PathBuf,
   database_url: String,
   pub replicas: Vec<Replica>,
@@ -87,6 +88,8 @@ impl Stack {
     std::fs::create_dir_all(work.join("logs"))?;
     let bin = std::path::absolute(&args.ferricheck)?;
     anyhow::ensure!(bin.exists(), "no ferricheck binary at {}", bin.display());
+    let server = std::path::absolute(&args.server)?;
+    anyhow::ensure!(server.exists(), "no ferricheck-server binary at {}", server.display());
     let ferridriver = if args.ferridriver.components().count() > 1 {
       std::path::absolute(&args.ferridriver)?
     } else {
@@ -95,6 +98,7 @@ impl Stack {
     let mut stack = Self {
       work,
       bin,
+      server,
       ferridriver,
       database_url: args.database_url.clone(),
       replicas: args
@@ -126,11 +130,11 @@ impl Stack {
     url_of(&format!("http://{}/", self.balancer))
   }
 
-  /// `ferricheck gateway` on `port`, which session URLs then name: every
+  /// `ferricheck-server gateway` on `port`, which session URLs then name: every
   /// session's runner socket and client meet there, not on a replica.
   async fn start_gateway(&mut self, port: u16) -> anyhow::Result<()> {
     let log = std::fs::File::create(self.work.join(format!("logs/gateway-{port}.log")))?;
-    let mut command = Command::new(&self.bin);
+    let mut command = Command::new(&self.server);
     command.arg("gateway");
     self.server_env(&mut command, port);
     let child = command
@@ -139,7 +143,7 @@ impl Stack {
       .stderr(log)
       .kill_on_drop(true)
       .spawn()
-      .with_context(|| format!("starting the gateway from {}", self.bin.display()))?;
+      .with_context(|| format!("starting the gateway from {}", self.server.display()))?;
     self.gateway = Some((port, child));
     wait_ready(port).await
   }
@@ -180,7 +184,7 @@ impl Stack {
     let ports: Vec<u16> = self.replicas.iter().map(|r| r.port).collect();
     let port = ports[index];
     let log = std::fs::File::create(self.work.join(format!("logs/replica-{port}.log")))?;
-    let mut command = Command::new(&self.bin);
+    let mut command = Command::new(&self.server);
     command.arg("serve");
     self.server_env(&mut command, port);
     let child = command
@@ -189,7 +193,7 @@ impl Stack {
       .stderr(log)
       .kill_on_drop(true)
       .spawn()
-      .with_context(|| format!("starting {}", self.bin.display()))?;
+      .with_context(|| format!("starting {}", self.server.display()))?;
     self.replicas[index].child = Some(child);
     wait_ready(port).await?;
     self.replicas[index].alive.store(true, Ordering::SeqCst);

@@ -26,7 +26,7 @@ Bring things back in this order:
 1. Postgres, restored to the latest point (above), with the operator keys
    that opened it.
 2. The artifact store, or an empty bucket in its place.
-3. The migration (`ferricheck migrate`, the Helm hook or the compose
+3. The migration (`ferricheck-server migrate`, the Helm hook or the compose
    `migrate` service), then the control plane replicas. Wait for `/readyz`.
 4. The web app and the proxy in front of it.
 5. Runners and tunnel agents. They register again with their keys; scale

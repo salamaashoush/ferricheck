@@ -5296,6 +5296,40 @@ pub fn tools() -> Vec<Tool> {
     .collect()
 }
 
+/// Every tool with the route it calls and the scope that route needs, as
+/// the docs and `ferricheck skills` describe them.
+#[must_use]
+pub fn reference() -> Vec<ferricheck_core::tool_doc::ToolDoc> {
+  tools()
+    .iter()
+    .map(|tool| {
+      let hints = tool.annotations.as_ref();
+      let flag = |get: fn(&rmcp::model::ToolAnnotations) -> Option<bool>| hints.and_then(get);
+      let route = tool_route(&tool.name);
+      let scope = route.and_then(|(method, path)| match crate::scopes::for_route(method, path) {
+        Some(Need::Scope(scope)) => Some(scope.as_str().to_owned()),
+        Some(Need::Nothing) => None,
+        None => Some(Scope::Admin.as_str().to_owned()),
+      });
+      let read_only = flag(|a| a.read_only_hint) == Some(true);
+      ferricheck_core::tool_doc::ToolDoc {
+        name: tool.name.to_string(),
+        description: tool.description.as_ref().map(ToString::to_string),
+        read_only,
+        destructive: !read_only && flag(|a| a.destructive_hint) != Some(false),
+        idempotent: flag(|a| a.idempotent_hint) == Some(true),
+        input_schema: Value::Object((*tool.input_schema).clone()),
+        output_schema: tool
+          .output_schema
+          .as_ref()
+          .map(|schema| Value::Object((**schema).clone())),
+        route: route.map(|(method, path)| format!("{method} {path}")),
+        scope,
+      }
+    })
+    .collect()
+}
+
 /// The `/mcp` service over the given API router. `public_url` is where
 /// artifact links point.
 #[must_use]
@@ -5333,6 +5367,19 @@ mod tests {
   use rmcp::model::{CallToolResult, ContentBlock, ProtocolVersion, Resource};
 
   use super::{Mcp, Scope, Scopes, for_version, tool_allowed};
+
+  #[test]
+  fn every_tool_names_its_route_and_scope() {
+    let reference = super::reference();
+    assert_eq!(reference.len(), super::tools().len());
+    for tool in &reference {
+      assert!(tool.route.is_some(), "{} names no route", tool.name);
+    }
+    let create = reference.iter().find(|t| t.name == "create_check").unwrap();
+    assert_eq!(create.scope.as_deref(), Some("checks:write"));
+    assert!(!create.read_only);
+    assert!(reference.iter().find(|t| t.name == "list_checks").unwrap().read_only);
+  }
 
   #[test]
   fn a_session_has_settled_once_it_stops() {

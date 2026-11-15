@@ -2,7 +2,7 @@
 summary: Every command of the ferricheck CLI, with its options and examples, read from the CLI itself.
 ---
 
-`ferricheck` drives an organization from a terminal or a CI job: it deploys checks declared in a `ferricheck.toml`, runs them, runs test suites on a location's workers, and works incidents. The same binary runs the control plane and runners for a self-hosted install.
+`ferricheck` drives an organization from a terminal or a CI job: it deploys checks declared in a `ferricheck.toml`, runs them, runs test suites on a location's workers, and works incidents. The same binary runs a private location's runners (`ferricheck runner`) and tunnel agents (`ferricheck tunnel`); a self-hosted control plane is [ferricheck-server](/docs/server).
 
 ## Signing in
 

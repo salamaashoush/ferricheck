@@ -1,5 +1,5 @@
-//! Types shared by the control plane and the runner: what a check is, how a
-//! result is judged, and the wire protocol between them.
+//! Types shared by the control plane, the runner and the CLI: what a check
+//! is, how a result is judged, and the wire protocol between them.
 
 pub mod accessibility;
 pub mod assertion;
@@ -17,10 +17,13 @@ pub mod protocol;
 pub mod recording;
 pub mod sandbox;
 pub mod session;
+#[cfg(feature = "shutdown")]
+pub mod shutdown;
 pub mod stats;
 pub mod suite;
 pub mod text;
 pub mod tls;
+pub mod tool_doc;
 pub mod trace;
 pub mod tunnel;
 pub mod visual;

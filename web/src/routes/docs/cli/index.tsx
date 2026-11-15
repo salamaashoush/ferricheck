@@ -1,8 +1,9 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { Link, createFileRoute } from "@tanstack/react-router";
 import { cli, generated, pages } from "virtual:docs";
 import { DocsArticle } from "#/components/app/docs/article";
 import { ArgList, CommandList, Intro, RefHeading } from "#/components/app/docs/reference";
 import { PageSkeleton } from "#/components/app/skeletons";
+import { CLI_BINARY } from "#/docs/shared";
 
 export const Route = createFileRoute("/docs/cli/")({
   loader: async () => ({
@@ -45,12 +46,22 @@ function CliIndex() {
       </p>
       <ArgList args={cli.connection} />
       <RefHeading id="driving-ferricheck">Driving ferricheck</RefHeading>
-      <CommandList commands={cli.commands.filter((command) => command.path.length === 1 && !command.operating)} />
+      <CommandList
+        binary={CLI_BINARY}
+        commands={cli.commands.filter((command) => command.path.length === 1 && !command.operating)}
+      />
       <RefHeading id="running-ferricheck">Running ferricheck</RefHeading>
       <p className="mb-3 max-w-[72ch] type-prose text-muted-foreground">
-        The same binary runs the control plane and runners for a self-hosted install.
+        The same binary runs a private location&rsquo;s runners and tunnel agents. A self-hosted control plane is{" "}
+        <Link to="/docs/server" className="text-link hover:underline">
+          ferricheck-server
+        </Link>
+        .
       </p>
-      <CommandList commands={cli.commands.filter((command) => command.path.length === 1 && command.operating)} />
+      <CommandList
+        binary={CLI_BINARY}
+        commands={cli.commands.filter((command) => command.path.length === 1 && command.operating)}
+      />
     </DocsArticle>
   );
 }

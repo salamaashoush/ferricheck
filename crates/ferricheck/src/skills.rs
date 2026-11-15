@@ -1,17 +1,18 @@
 //! `ferricheck skills`: what a coding agent needs to drive ferricheck,
 //! printed as Markdown. The command and tool reference is read from the
-//! CLI's own definitions and the MCP server's tool list, and the prose is
-//! checked against both by the tests below, so it describes the binary
-//! that prints it.
+//! CLI's own definitions and the MCP server's tool list as the control
+//! plane of its release describes it, and the prose is checked against both
+//! by the tests below, so it describes the binary that prints it.
 
 use std::fmt::Write as _;
 
 use clap::Command;
-use rmcp::model::Tool;
+use ferricheck_cli_common::reference::{Arg, Cli, CommandDoc};
+use ferricheck_core::tool_doc::ToolDoc;
 use serde_json::{Value, json};
 
 use crate::output::Output;
-use crate::reference::{Arg, Cli, CommandDoc, ToolDoc, cli_reference, mcp_reference};
+use crate::reference::cli_reference;
 
 #[derive(Debug, clap::Args)]
 pub struct SkillsArgs {
@@ -71,7 +72,8 @@ it with the CLI from a repository or CI, or with the MCP server at `/mcp`.
   key as `Authorization: Bearer fck_...`. It offers every scope its tools need; a tool refused for a scope
   says which one and how to get it. Login and MCP tokens are not interchangeable: each works only where it
   was issued for.
-- `ferricheck openapi` prints the HTTP API's OpenAPI document, including the full check schema.
+- The control plane serves the HTTP API's OpenAPI document at `/api/openapi.json`, including the full check
+  schema.
 
 ## Projects
 
@@ -119,8 +121,8 @@ const WORKFLOWS: &str = "\
 
 ### Write a check in a repository and ship it
 
-1. Declare it in `ferricheck.toml` (see `ferricheck export` for the format, and `ferricheck openapi` for every
-   field). Browser checks point `scriptFile` at a ferridriver test file.
+1. Declare it in `ferricheck.toml` (see `ferricheck export` for the format, and the API's OpenAPI document at
+   `/api/openapi.json` for every field). Browser checks point `scriptFile` at a ferridriver test file.
 2. Run `ferricheck test` to run the declaration once without saving it; it exits non-zero when a check
    fails and names the job holding the full report.
 3. Run `ferricheck deploy --dry-run` to see what would change, then `ferricheck deploy`. If it exits with
@@ -197,22 +199,22 @@ const WORKFLOWS: &str = "\
    until it is stopped; `ferridriver test --connect <url>` runs a local suite on that browser.
 ";
 
-pub fn run(args: &SkillsArgs, cli: &Command, out: Output) -> Value {
-  let tools = ferricheck_server::mcp::tools();
+pub fn run(args: &SkillsArgs, cli: &Command, out: Output) -> anyhow::Result<Value> {
+  let tools = crate::reference::tools()?;
   let markdown = render(args.topic, cli, &tools);
   if out.human() {
     crate::output::print(&markdown);
   }
   let reference = cli_reference(cli);
-  json!({
+  Ok(json!({
     "markdown": markdown,
     "commands": reference.commands.iter().filter(|command| !command.operating).collect::<Vec<_>>(),
-    "tools": mcp_reference(&tools),
-  })
+    "tools": tools,
+  }))
 }
 
 #[must_use]
-pub fn render(topic: Option<Topic>, cli: &Command, tools: &[Tool]) -> String {
+pub fn render(topic: Option<Topic>, cli: &Command, tools: &[ToolDoc]) -> String {
   let mut out = String::new();
   let wanted = |part: Topic| topic.is_none_or(|topic| topic == part);
   if wanted(Topic::Overview) {
@@ -223,7 +225,7 @@ pub fn render(topic: Option<Topic>, cli: &Command, tools: &[Tool]) -> String {
     commands(&mut out, &cli_reference(cli));
   }
   if wanted(Topic::Mcp) {
-    mcp(&mut out, &mcp_reference(tools));
+    mcp(&mut out, tools);
   }
   if wanted(Topic::Workflows) {
     out.push_str(WORKFLOWS);
@@ -383,8 +385,8 @@ mod tests {
   #[test]
   fn the_prose_names_only_what_exists() {
     let cli = cli();
-    let tools = ferricheck_server::mcp::tools();
-    let tool_names: Vec<String> = tools.iter().map(|tool| tool.name.to_string()).collect();
+    let tools = crate::reference::tools().unwrap();
+    let tool_names: Vec<String> = tools.iter().map(|tool| tool.name.clone()).collect();
     let arguments: Vec<String> = tools
       .iter()
       .filter_map(|tool| tool.input_schema.get("properties").and_then(|p| p.as_object()))
@@ -423,7 +425,7 @@ mod tests {
   #[test]
   fn every_command_and_tool_is_described() {
     let cli = cli();
-    let tools = ferricheck_server::mcp::tools();
+    let tools = crate::reference::tools().unwrap();
     let all = render(None, &cli, &tools);
     // A hidden command (`reference`) is the build's, not an agent's.
     for command in cli.get_subcommands().filter(|command| !command.is_hide_set()) {
