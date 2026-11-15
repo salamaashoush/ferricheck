@@ -11,6 +11,7 @@ pub mod batches;
 pub mod billing;
 pub mod blobs;
 pub mod browser_files;
+pub mod browser_profiles;
 pub mod channels;
 pub mod check_edits;
 pub mod check_moves;
@@ -193,6 +194,7 @@ fn request_router() -> OpenApiRouter<AppState> {
     .merge(escalation::router())
     .merge(maintenance::router())
     .merge(browser_files::router())
+    .merge(browser_profiles::router())
     .merge(variables::router())
     .merge(encryption::router())
     .merge(secret_stores::router())

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE browser_profiles SET ciphertext = NULL, size = 0, summary = '{}', updated_at = now() WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a0c2bb70d5a961345ad1f9d98facec78994d1c3acee9ffb3ab8cb16fa648ba3e"
+}

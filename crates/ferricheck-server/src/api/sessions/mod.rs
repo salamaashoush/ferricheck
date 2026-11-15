@@ -334,6 +334,10 @@ pub struct BrowserSession {
   pub record: bool,
   /// The storage state it started from.
   pub browser_file: Option<String>,
+  /// The profile it started from, and whether it writes it back.
+  pub profile: Option<SessionProfile>,
+  /// The proxy its connections leave through.
+  pub proxy: Option<ProxyInput>,
   pub driver: Option<Driver>,
   pub clients: Clients,
   /// An agent is waiting for a person to do something in it.
@@ -394,6 +398,9 @@ struct Row {
   labels: serde_json::Value,
   record: bool,
   browser_file_name: Option<String>,
+  profile_name: Option<String>,
+  profile_write: bool,
+  proxy: Option<serde_json::Value>,
   driver_id: Option<Uuid>,
   driver_name: Option<String>,
   driver_since: Option<DateTime<Utc>>,
@@ -406,6 +413,15 @@ struct Row {
   script_style: String,
   draft_id: Option<Uuid>,
   draft_goal: Option<String>,
+}
+
+/// The profile a session started from.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionProfile {
+  pub name: String,
+  /// It starts from the profile and writes nothing back.
+  pub read_only: bool,
 }
 
 /// What a replay kept, from the evidence the row holds.
@@ -493,6 +509,8 @@ impl Row {
       labels: serde_json::from_value(self.labels).unwrap_or_default(),
       record: self.record,
       browser_file: self.browser_file_name,
+      profile: profile_of(self.profile_name, self.profile_write),
+      proxy: proxy_of_row(self.proxy),
       driver: match (self.driver_id, self.driver_since) {
         (Some(user_id), Some(since)) if status.open() => Some(Driver {
           user_id,
@@ -522,6 +540,22 @@ impl Row {
     session.can = can(access, &session);
     Ok(session)
   }
+}
+
+/// The profile a session row names, as the session shows it.
+fn profile_of(name: Option<String>, write: bool) -> Option<SessionProfile> {
+  name.map(|name| SessionProfile {
+    name,
+    read_only: !write,
+  })
+}
+
+/// The proxy a session row holds, as the session shows it.
+fn proxy_of_row(proxy: Option<serde_json::Value>) -> Option<ProxyInput> {
+  proxy
+    .and_then(|proxy| serde_json::from_value::<ferricheck_core::session::SessionProxy>(proxy).ok())
+    .as_ref()
+    .map(proxy_shown)
 }
 
 /// What `access` may do with `session`.
@@ -572,7 +606,7 @@ pub(crate) async fn load(state: &AppState, access: &ProjectAccess, id: Uuid) -> 
               s.stop_requested_at, s.created_by, (SELECT u.name FROM users u WHERE u.id = s.created_by) AS user_name,
               s.api_key_id, (SELECT k.name FROM api_keys k WHERE k.id = s.api_key_id) AS api_key_name,
               s.started_via, s.client, s.created_at, s.started_at, s.ended_at, s.touched_at, s.idle_at, s.labels,
-              s.record, s.browser_file_name, s.driver_id,
+              s.record, s.browser_file_name, s.profile_name, s.profile_write, s.proxy, s.driver_id,
               (SELECT u.name FROM users u WHERE u.id = s.driver_id) AS driver_name, s.driver_since, s.clients,
               s.human_request, s.evidence, s.spec, s.actions,
               (SELECT coalesce(jsonb_agg(jsonb_build_object('name', k.name, 'field', k.field, 'host', k.host)
@@ -783,7 +817,7 @@ async fn sessions(
               s.stop_requested_at, s.created_by, (SELECT u.name FROM users u WHERE u.id = s.created_by) AS user_name,
               s.api_key_id, (SELECT k.name FROM api_keys k WHERE k.id = s.api_key_id) AS api_key_name,
               s.started_via, s.client, s.created_at, s.started_at, s.ended_at, s.touched_at, s.idle_at, s.labels,
-              s.record, s.browser_file_name, s.driver_id,
+              s.record, s.browser_file_name, s.profile_name, s.profile_write, s.proxy, s.driver_id,
               (SELECT u.name FROM users u WHERE u.id = s.driver_id) AS driver_name, s.driver_since, s.clients,
               s.human_request, s.evidence, s.spec, s.actions,
               (SELECT coalesce(jsonb_agg(jsonb_build_object('name', k.name, 'field', k.field, 'host', k.host)
@@ -929,6 +963,31 @@ pub struct SessionInput {
   /// by name.
   #[serde(default)]
   pub browser_file: Option<String>,
+  /// One of the project's browser profiles for the browser to start from,
+  /// by name, which the session writes back when it ends so the next one
+  /// starts signed in as this one ended; made when the project has none of
+  /// that name. One session at a time writes a profile.
+  #[serde(default)]
+  pub profile: Option<String>,
+  /// Start from the profile and write nothing back, so a session may use
+  /// a profile another is writing.
+  #[serde(default)]
+  pub profile_read_only: bool,
+  /// The proxy every connection of the browser leaves through.
+  #[serde(default)]
+  pub proxy: Option<ProxyInput>,
+}
+
+/// A session's outbound proxy: the customer's own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ProxyInput {
+  /// `http://host:port` (HTTP `CONNECT`) or `socks5://host:port`.
+  pub server: String,
+  /// The name of a secret variable holding `user:password`, when the proxy
+  /// asks for them; its value is read only into the session's job.
+  #[serde(default)]
+  pub credentials: Option<String>,
 }
 
 /// What opening a session needs, from the sessions API or a draft.
@@ -946,6 +1005,9 @@ pub(crate) struct NewSession {
   pub labels: BTreeMap<String, String>,
   pub record: Option<bool>,
   pub browser_file: Option<String>,
+  pub profile: Option<String>,
+  pub profile_read_only: bool,
+  pub proxy: Option<ProxyInput>,
   /// The draft it explores for, which names it in the same transaction
   /// so the session cannot end before the draft knows of it.
   pub draft: Option<Uuid>,
@@ -1237,6 +1299,9 @@ struct Checked {
   labels: serde_json::Value,
   limits: crate::plans::Limits,
   browser_file: Option<(Uuid, String)>,
+  /// The profile's name, and whether the session writes it back.
+  profile: Option<(String, bool)>,
+  proxy: Option<ferricheck_core::session::SessionProxy>,
   max_seconds: u32,
   idle_seconds: u32,
   record: bool,
@@ -1265,6 +1330,12 @@ async fn check(state: &AppState, access: &ProjectAccess, new: &NewSession) -> Ap
     .map(|name| name.chars().take(200).collect::<String>());
   let labels = validate_labels(&new.labels)?;
   let limits = plan_limits(state, access.org_id, project, new.location_id).await?;
+  if new.proxy.is_some() && new.tunnel_id.is_some() {
+    return Err(ApiError::invalid(
+      "proxy",
+      "a session leaves through a tunnel or a proxy, not both",
+    ));
+  }
   if let Some(tunnel) = new.tunnel_id {
     tunnel_of(state, project, tunnel).await?;
   }
@@ -1277,6 +1348,26 @@ async fn check(state: &AppState, access: &ProjectAccess, new: &NewSession) -> Ap
     Some(name) => Some((browser_file_of(state, project, name).await?, name.to_owned())),
     None => None,
   };
+  let profile = match new.profile.as_deref().map(str::trim).filter(|name| !name.is_empty()) {
+    Some(_) if browser_file.is_some() => {
+      return Err(ApiError::invalid(
+        "profile",
+        "a session starts from a browser file or a profile, not both",
+      ));
+    },
+    Some(name) if crate::api::browser_files::valid_file_name(name) => Some((name.to_owned(), !new.profile_read_only)),
+    Some(_) => {
+      return Err(ApiError::invalid(
+        "profile",
+        "a profile's name is letters, digits, -, _ and .",
+      ));
+    },
+    None => None,
+  };
+  let proxy = match &new.proxy {
+    Some(proxy) => Some(proxy_of(state, access, proxy).await?),
+    None => None,
+  };
   let (max_seconds, idle_seconds) = lifetime(state, new, &limits)?;
   let record = new.record.unwrap_or(true) && limits.session_replays;
   Ok(Checked {
@@ -1286,10 +1377,91 @@ async fn check(state: &AppState, access: &ProjectAccess, new: &NewSession) -> Ap
     labels,
     limits,
     browser_file,
+    profile,
+    proxy,
     max_seconds,
     idle_seconds,
     record,
   })
+}
+
+/// The proxy a session asked for, checked: an `http` or `socks5` server
+/// with a port and nothing else, whose credentials are one of the
+/// project's secrets rather than written into the address.
+async fn proxy_of(
+  state: &AppState,
+  access: &ProjectAccess,
+  input: &ProxyInput,
+) -> ApiResult<ferricheck_core::session::SessionProxy> {
+  let field = "proxy.server";
+  let url =
+    url::Url::parse(input.server.trim()).map_err(|e| ApiError::invalid(field, format!("not a proxy address: {e}")))?;
+  let scheme = ferricheck_core::session::ProxyScheme::parse(url.scheme())
+    .ok_or_else(|| ApiError::invalid(field, "a proxy is http://host:port or socks5://host:port"))?;
+  if !url.username().is_empty() || url.password().is_some() {
+    return Err(ApiError::invalid(
+      field,
+      "put the proxy's credentials in a secret variable and name it in proxy.credentials",
+    ));
+  }
+  if !matches!(url.path(), "" | "/") || url.query().is_some() || url.fragment().is_some() {
+    return Err(ApiError::invalid(field, "a proxy address is host and port alone"));
+  }
+  let host = url
+    .host_str()
+    .map(|host| host.trim_matches(['[', ']']).to_owned())
+    .ok_or_else(|| ApiError::invalid(field, "the proxy address names no host"))?;
+  let port = url
+    .port()
+    .ok_or_else(|| ApiError::invalid(field, "name the proxy's port, as in http://proxy.example.com:8080"))?;
+  let credentials = match input
+    .credentials
+    .as_deref()
+    .map(str::trim)
+    .filter(|name| !name.is_empty())
+  {
+    Some(name) => {
+      let found = crate::api::variables::resolve(&state.db, access.org_id, Some(access.project_id), None)
+        .await?
+        .into_iter()
+        .find(|variable| variable.name == name);
+      match found {
+        Some(variable) if variable.secret => Some(name.to_owned()),
+        Some(_) => {
+          return Err(ApiError::invalid(
+            "proxy.credentials",
+            format!("{name} is a plain variable; the proxy's credentials must be a secret"),
+          ));
+        },
+        None => {
+          return Err(ApiError::invalid(
+            "proxy.credentials",
+            format!("the project has no secret called {name}; add it under Variables"),
+          ));
+        },
+      }
+    },
+    None => None,
+  };
+  Ok(ferricheck_core::session::SessionProxy {
+    scheme,
+    host,
+    port,
+    credentials,
+  })
+}
+
+/// What a session shows of its proxy: the server and the secret's name.
+fn proxy_shown(proxy: &ferricheck_core::session::SessionProxy) -> ProxyInput {
+  let host = if proxy.host.contains(':') {
+    format!("[{}]", proxy.host)
+  } else {
+    proxy.host.clone()
+  };
+  ProxyInput {
+    server: format!("{}://{host}:{}", proxy.scheme.as_str(), proxy.port),
+    credentials: proxy.credentials.clone(),
+  }
 }
 
 /// Opens a session: checks it, refuses it when the plan's quota is reached
@@ -1315,6 +1487,12 @@ pub(crate) async fn open(state: &AppState, access: &ProjectAccess, new: NewSessi
     access.actor.auth_method(access.client.mcp.is_some())
   };
   let id = insert_row(&mut tx, access, &new, &checked, via).await?;
+  if let Some((name, write)) = &checked.profile {
+    let profile = crate::api::browser_profiles::take(&mut tx, state, access, name, id, *write).await?;
+    sqlx::query!("UPDATE browser_sessions SET profile_id = $2 WHERE id = $1", id, profile)
+      .execute(&mut *tx)
+      .await?;
+  }
   sqlx::query!(
     "INSERT INTO jobs (org_id, project_id, location_id, kind, trigger, browser_session_id, created_by, deadline)
      VALUES ($1, $3, $2, 'session', 'manual', $4, $5, now() + make_interval(secs => $6))",
@@ -1368,7 +1546,10 @@ pub(crate) async fn open(state: &AppState, access: &ProjectAccess, new: NewSessi
     id,
     json!({ "kind": new.kind, "url": checked.url.as_ref().map(url::Url::as_str), "locationId": new.location_id,
             "device": checked.device, "name": checked.name, "tunnelId": new.tunnel_id, "labels": new.labels,
-            "record": checked.record, "browserFile": checked.browser_file.as_ref().map(|(_, name)| name) }),
+            "record": checked.record, "browserFile": checked.browser_file.as_ref().map(|(_, name)| name),
+            "profile": checked.profile.as_ref().map(|(name, _)| name),
+            "profileReadOnly": checked.profile.as_ref().map(|(_, write)| !write),
+            "proxy": checked.proxy.as_ref().map(|proxy| proxy_shown(proxy).server) }),
   )
   .await?;
   tx.commit().await?;
@@ -1397,8 +1578,9 @@ async fn insert_row(
     "INSERT INTO browser_sessions (org_id, project_id, location_id, kind, recorder, name, url, device, viewport,
                                    max_seconds, idle_seconds, created_by, api_key_id, agent_grant_id, started_via,
                                    client, tunnel_id, script_style, labels, record, browser_file_id,
-                                   browser_file_name)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
+                                   browser_file_name, profile_name, profile_write, proxy)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22,
+             $23, $24, $25)
      RETURNING id",
     access.org_id,
     access.project_id,
@@ -1425,6 +1607,9 @@ async fn insert_row(
     checked.record,
     checked.browser_file.as_ref().map(|(id, _)| *id),
     checked.browser_file.as_ref().map(|(_, name)| name.as_str()),
+    checked.profile.as_ref().map(|(name, _)| name.as_str()),
+    checked.profile.as_ref().is_some_and(|(_, write)| *write),
+    checked.proxy.as_ref().map(|proxy| json!(proxy)),
   )
   .fetch_one(&mut *tx)
   .await
@@ -1464,6 +1649,9 @@ async fn create(
       labels: input.labels,
       record: input.record,
       browser_file: input.browser_file,
+      profile: input.profile,
+      profile_read_only: input.profile_read_only,
+      proxy: input.proxy,
       draft: None,
     },
   )

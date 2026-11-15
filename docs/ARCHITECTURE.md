@@ -1565,6 +1565,26 @@ file. An agent's `request_human` is a row field too: the session's page
 shows its instructions with Done and Give up, and the agent's tool call
 waits for the answer.
 
+**Profiles and proxies.** A profile (`browser_profiles`, sealed with the
+organization's data key) is a project's named storage state that sessions
+carry from one to the next. Opening a session on one takes it in the
+session's transaction, under the organization's row lock that serializes
+opens: it is made when the project has none of the name, and a session
+that writes it back holds `writer_session_id`, refused (`409`) while
+another open session holds it; a read-only session starts from it beside
+the writer. The holder is read through the session's status, so a writer
+that ended without telling anyone holds nothing, and `finish_row` lets
+go of it on every way a session ends. The task carries the state as the
+starting storage state and `save_profile`; the runner reads the
+browser's state before it closes and reports it with its finish, which
+seals it under the profile before the row ends. A session's proxy
+(`proxy` on the row: scheme, host, port and the name of a secret) makes
+the job read that one secret, as any job reads values, and the runner's
+egress proxy for the job dials the customer's proxy (`Upstream::Proxy`)
+under the runner's reachability policy, then `CONNECT` or SOCKS5 to the
+target by name, so the browser's own proxy setting and its credentials
+never change.
+
 **Frames fit their viewers.** Every viewer says how large it shows the
 live view in device pixels (`view` on the socket, and a `view` message when
 it changes; 0 by 0 while it shows none, as on the Steps tab), and the

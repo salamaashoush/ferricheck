@@ -1119,7 +1119,22 @@ fn attach(results: &mut UnitResults, uploaded: &[(Artifact, Option<exec::Owner>)
 /// that enforces it there or runs it in a sandbox, whose only way out the
 /// proxy is.
 async fn egress_for(runner: &Runner, plane: &ControlPlane, job: &Job) -> std::io::Result<Option<egress::Egress>> {
-  let upstream = if job.tunnel.is_some() {
+  let proxy = match &job.task {
+    Task::Session(task) => task.proxy.clone(),
+    _ => None,
+  };
+  let upstream = if let Some(proxy) = proxy {
+    let credentials = proxy
+      .credentials
+      .as_ref()
+      .and_then(|name| job.env.iter().find(|var| &var.name == name))
+      .map(|var| var.value.clone());
+    egress::Upstream::Proxy(Box::new(egress::Chained {
+      ctx: runner.ctx.clone(),
+      proxy,
+      credentials,
+    }))
+  } else if job.tunnel.is_some() {
     egress::Upstream::Tunnel(egress::TunnelSocket::new(plane.clone(), job.id))
   } else if (runner.egress_proxy || runner.sandbox.is_some()) && needs_browser(&job.task) {
     egress::Upstream::Direct(runner.ctx.clone())
@@ -1227,6 +1242,8 @@ async fn unstarted(plane: &ControlPlane, job: &Job, error: &str) {
             snapshot: None,
             evidence: None,
             secrets: Vec::new(),
+            profile_state: None,
+            profile_error: None,
           },
         )
         .await

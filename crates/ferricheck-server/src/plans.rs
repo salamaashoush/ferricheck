@@ -47,6 +47,9 @@ pub struct Limits {
   pub max_tunnels: i64,
   /// Browser sessions keep a replay: frames, pages, console and network.
   pub session_replays: bool,
+  /// Browser profiles kept across the organization's projects, each a
+  /// sign-in sessions carry from one to the next.
+  pub max_browser_profiles: i64,
 }
 
 /// How far a plan lets a check keep an artifact.
@@ -150,6 +153,7 @@ impl Plan {
         max_session_seconds: 3600,
         max_tunnels: 2,
         session_replays: true,
+        max_browser_profiles: 3,
       },
       Self::Pro => Limits {
         max_checks: 50,
@@ -173,6 +177,7 @@ impl Plan {
         max_session_seconds: 2 * 3600,
         max_tunnels: 5,
         session_replays: true,
+        max_browser_profiles: 25,
       },
       Self::Team => Limits {
         max_checks: 200,
@@ -196,6 +201,7 @@ impl Plan {
         max_session_seconds: 4 * 3600,
         max_tunnels: 10,
         session_replays: true,
+        max_browser_profiles: 100,
       },
       Self::Enterprise => Limits {
         max_checks: 100_000,
@@ -219,6 +225,7 @@ impl Plan {
         max_session_seconds: 12 * 3600,
         max_tunnels: 200,
         session_replays: true,
+        max_browser_profiles: 10_000,
       },
     }
   }
@@ -525,6 +532,7 @@ mod tests {
       assert!(less.retention_days <= more.retention_days, "{pair:?}");
       assert!(less.trace <= more.trace && less.video <= more.video, "{pair:?}");
       assert!(less.max_tunnels <= more.max_tunnels, "{pair:?}");
+      assert!(less.max_browser_profiles < more.max_browser_profiles, "{pair:?}");
     }
     assert_eq!(Plan::named("pro"), Some(Plan::Pro));
     assert_eq!(Plan::named("gold"), None);

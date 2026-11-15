@@ -71,6 +71,58 @@ pub struct SessionTask {
   /// session traffic; the control plane the runner claims from otherwise.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub socket_url: Option<String>,
+  /// The customer's proxy every connection of the browser leaves through.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub proxy: Option<SessionProxy>,
+  /// Read the browser's storage state when the session ends and report it,
+  /// for the profile it writes back to.
+  #[serde(default)]
+  pub save_profile: bool,
+}
+
+/// How a proxy is spoken to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum ProxyScheme {
+  /// HTTP `CONNECT`.
+  Http,
+  /// SOCKS5, names resolved by the proxy.
+  Socks5,
+}
+
+impl ProxyScheme {
+  #[must_use]
+  pub const fn as_str(self) -> &'static str {
+    match self {
+      Self::Http => "http",
+      Self::Socks5 => "socks5",
+    }
+  }
+
+  #[must_use]
+  pub fn parse(text: &str) -> Option<Self> {
+    match text {
+      "http" => Some(Self::Http),
+      "socks5" => Some(Self::Socks5),
+      _ => None,
+    }
+  }
+}
+
+/// A session's outbound proxy, as the runner dials it. The credentials
+/// travel as one of the job's secret values, named here, so the runner
+/// redacts them like any other secret.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct SessionProxy {
+  pub scheme: ProxyScheme,
+  pub host: String,
+  pub port: u16,
+  /// The job value holding `user:password`, when the proxy asks for them.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub credentials: Option<String>,
 }
 
 /// What a device's screen is beside its size: how many device pixels a CSS
@@ -162,6 +214,13 @@ pub struct SessionOutcome {
   /// reads from `process.env` instead. Only this report carries them.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub secrets: Vec<RecordedSecret>,
+  /// The browser's storage state at the end, for a session that writes its
+  /// profile back.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub profile_state: Option<serde_json::Value>,
+  /// Why the state could not be read, when it could not.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub profile_error: Option<String>,
 }
 
 /// A value typed into a secret field while recording, and the name the

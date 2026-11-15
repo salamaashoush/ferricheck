@@ -77,6 +77,12 @@ pub(crate) async fn finish_row(
   let Some(row) = ended else {
     return Ok(false);
   };
+  sqlx::query!(
+    "UPDATE browser_profiles SET writer_session_id = NULL WHERE writer_session_id = $1",
+    id
+  )
+  .execute(&mut *tx)
+  .await?;
   timeline(
     &mut *tx,
     id,
@@ -143,7 +149,7 @@ pub(crate) async fn task(state: &AppState, id: Uuid) -> anyhow::Result<SessionTa
   let row = sqlx::query!(
     r#"UPDATE browser_sessions s SET status = 'starting' WHERE id = $1 AND status IN ('queued', 'starting')
        RETURNING org_id, project_id, kind, recorder, url, device, viewport, max_seconds, idle_seconds, script_style,
-                 record, browser_file_id,
+                 record, browser_file_id, profile_id, profile_write, proxy,
                  EXISTS (SELECT 1 FROM check_drafts d WHERE d.session_id = s.id) AS "explore!""#,
     id,
   )
@@ -182,25 +188,12 @@ pub(crate) async fn task(state: &AppState, id: Uuid) -> anyhow::Result<SessionTa
     max_bytes: limits.max_video_bytes(),
     frame_interval_ms: FRAME_INTERVAL_MS,
   });
-  let storage_state = match row.browser_file_id {
-    Some(file) => {
-      let sealed = sqlx::query_scalar!(
-        "SELECT ciphertext FROM browser_files WHERE id = $1 AND project_id = $2",
-        file,
-        row.project_id
-      )
-      .fetch_optional(&state.db)
-      .await?
-      .ok_or_else(|| anyhow::anyhow!("the browser file it starts from was deleted"))?;
-      Some(serde_json::from_slice(
-        &state
-          .keys
-          .open(row.org_id, crate::crypto::Purpose::BrowserFile, &sealed)
-          .await?,
-      )?)
-    },
-    None => None,
-  };
+  let storage_state = starting_state(state, (row.org_id, row.project_id), row.browser_file_id, row.profile_id).await?;
+  let proxy = row
+    .proxy
+    .map(serde_json::from_value)
+    .transpose()
+    .context("the session's proxy could not be read")?;
   Ok(SessionTask {
     session_id: id,
     kind: row.kind.parse()?,
@@ -236,7 +229,39 @@ pub(crate) async fn task(state: &AppState, id: Uuid) -> anyhow::Result<SessionTa
     storage_state,
     explore: row.explore,
     socket_url: state.config.session_url.as_ref().map(ToString::to_string),
+    proxy,
+    save_profile: row.profile_id.is_some() && row.profile_write,
   })
+}
+
+/// The storage state a session starts from: its browser file's, else its
+/// profile's, opened for the job.
+async fn starting_state(
+  state: &AppState,
+  (org, project): (Uuid, Uuid),
+  file: Option<Uuid>,
+  profile: Option<Uuid>,
+) -> anyhow::Result<Option<serde_json::Value>> {
+  if let Some(file) = file {
+    let sealed = sqlx::query_scalar!(
+      "SELECT ciphertext FROM browser_files WHERE id = $1 AND project_id = $2",
+      file,
+      project
+    )
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| anyhow::anyhow!("the browser file it starts from was deleted"))?;
+    return Ok(Some(serde_json::from_slice(
+      &state
+        .keys
+        .open(org, crate::crypto::Purpose::BrowserFile, &sealed)
+        .await?,
+    )?));
+  }
+  match profile {
+    Some(profile) => crate::api::browser_profiles::starting_state(state, org, profile).await,
+    None => Ok(None),
+  }
 }
 
 /// The session behind a job leased with `token`.
@@ -361,6 +386,24 @@ pub async fn finish(
     None => checkpointed(&state, leased.org, id).await,
   };
   let mut tx = state.db.begin().await?;
+  // Written before the row ends, which lets go of the profile.
+  let unsaved = match (&outcome.profile_state, &outcome.profile_error) {
+    (Some(storage), _) => crate::api::browser_profiles::save(&mut tx, &state, (leased.org, id), storage).await?,
+    (None, Some(error)) => Some(error.clone()),
+    (None, None) => None,
+  };
+  if let Some(why) = unsaved {
+    timeline(
+      &mut *tx,
+      id,
+      "profile_not_saved",
+      None,
+      json!({ "error": ferricheck_core::text::clip(&why, MAX_STATE_ERROR) }),
+    )
+    .await?;
+  } else if outcome.profile_state.is_some() {
+    timeline(&mut *tx, id, "profile_saved", None, json!({})).await?;
+  }
   let ended = finish_row(&mut tx, id, outcome.end, outcome.error.as_deref()).await?;
   if ended {
     let actions = if keeps { outcome.actions } else { Vec::new() };

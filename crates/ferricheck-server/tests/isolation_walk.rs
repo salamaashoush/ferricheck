@@ -33,6 +33,7 @@ const MADE: &[&str] = &[
   "runners",
   "jobs",
   "invitations",
+  "browser-profiles",
 ];
 
 /// The rest, given an id no one has: a refusal there still shows the route
@@ -178,6 +179,7 @@ async fn victim(app: &TestApp) -> Victim {
       &org,
       json!({ "email": "dev@example.com", "role": "member" }),
     ),
+    ("browser-profiles", &project, json!({ "name": "shop-admin" })),
   ];
   for (kind, under, body) in rest {
     ids.insert(kind, made(app, &cookie, &format!("{under}/{kind}"), body).await);

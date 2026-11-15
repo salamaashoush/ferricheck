@@ -328,3 +328,55 @@ test("an agent drives an MCP session through the web app's address", async ({ pa
   });
   expect(ended.status(), await ended.text()).toBeLessThan(300);
 });
+
+test("a session opened on a profile holds it until it ends, and the profile is renamed, cleared and deleted", async ({
+  page,
+}) => {
+  const org = await signUp(page, "Profiles");
+  await open(page, `/${org}/web/sessions`);
+  await page.getByRole("button", { name: "New session" }).first().click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Start URL").fill(new URL("/login", page.url()).href);
+  await dialog.getByRole("button", { name: "More options" }).click();
+  await dialog.getByLabel("Proxy", { exact: true }).fill("ftp://proxy.example.com");
+  await dialog.getByRole("button", { name: "Open session" }).click();
+  await expect(dialog.getByText("Enter http://host:port or socks5://host:port")).toBeVisible();
+  await dialog.getByLabel("Proxy", { exact: true }).fill("");
+  await dialog.getByLabel("Profile").fill("shop-admin");
+  const id = await openFromDialog(page);
+  await expect(page.getByText("shop-admin", { exact: true })).toBeVisible();
+
+  await open(page, `/${org}/web/sessions/profiles`);
+  const table = page.getByRole("table", { name: "Browser profiles" });
+  const row = table.getByRole("row").filter({ hasText: "shop-admin" });
+  await expect(row.getByText("Empty; the next session on it starts signed out")).toBeVisible();
+  await expect(row.getByRole("link")).toBeVisible();
+  await row.getByRole("button", { name: "Clear shop-admin" }).click();
+  await expect(
+    page.getByRole("alertdialog").getByText("A session is writing it; end that session first."),
+  ).toBeVisible();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+
+  const ended = await page.request.post(`/api/v1/orgs/${org}/projects/web/sessions/${id}/end`, {
+    headers: origin(page),
+  });
+  expect(ended.status(), await ended.text()).toBeLessThan(300);
+  await expect(row.getByText("Free")).toBeVisible({ timeout: 60000 });
+
+  await row.getByRole("button", { name: "Rename shop-admin" }).click();
+  await page.getByRole("dialog").getByLabel("Name").fill("shop-owner");
+  await page.getByRole("dialog").getByRole("button", { name: "Rename profile" }).click();
+  const renamed = table.getByRole("row").filter({ hasText: "shop-owner" });
+  await expect(renamed).toBeVisible();
+  await renamed.getByRole("button", { name: "Clear shop-owner" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Clear profile" }).click();
+  await expect(page.getByText("shop-owner cleared")).toBeVisible();
+  await renamed.getByRole("button", { name: "Delete shop-owner" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Delete profile" }).click();
+  await expect(page.getByText("No profiles yet")).toBeVisible();
+
+  await page.getByRole("button", { name: "New profile" }).click();
+  await page.getByRole("dialog").getByLabel("Name").fill("agent");
+  await page.getByRole("dialog").getByRole("button", { name: "Create profile" }).click();
+  await expect(table.getByRole("row").filter({ hasText: "agent" })).toBeVisible();
+});

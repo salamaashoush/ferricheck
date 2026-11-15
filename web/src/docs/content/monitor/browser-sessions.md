@@ -83,6 +83,53 @@ Save sign-in as browser file on a live session's page, or
 state back and keeps it sealed as the project's browser file, for checks
 and later sessions to start from.
 
+## Profiles
+
+A profile keeps a session's sign-in for the next one. A session given a
+profile (`profile`, `--profile`, Profile under More options, `profile` in
+`create_session`) starts from the cookies and each origin's storage the
+profile holds and, when it ends, writes back what the browser holds then,
+so an agent that signed in once stays signed in from run to run. A name
+the project has no profile of makes one, empty until its first session
+ends. A session starts from a browser file or a profile, not both.
+
+One session writes a profile at a time. Opening a second session that
+would write a profile while another open session holds it is refused with
+`409` naming that session. Opened read only (`profileReadOnly`,
+`--profile-read-only`), a session starts from the profile while another
+writes it and writes nothing back. Ending a session with Discard writes
+nothing back either, and a session whose runner stopped calling in keeps
+the profile as it was.
+
+The Profiles tab of the Sessions page lists each project's profiles with
+what they hold (cookies, origins and their hosts, never the values), the
+session writing one now and when one was last saved. Anyone who may run
+sessions renames, clears (forgets every cookie and origin) and deletes
+them, refused while a session writes the profile; so do
+`/api/v1/orgs/{org}/projects/{project}/browser-profiles`, `ferricheck
+session profiles` and the `list_browser_profiles` and
+`clear_browser_profile` tools. A profile is sealed with the organization's
+data key like secrets and browser files, at most 1 MiB of state; a state
+past it is not written back and the session's timeline says why. Plans keep
+3 profiles on Free, 25 on Pro, 100 on Team and 10,000 on Enterprise. The
+audit log records `browser_profile.created`, `.renamed`, `.cleared` and
+`.deleted`.
+
+## Proxies
+
+A session can send every connection of its browser through a proxy of your
+own: `proxy: { server, credentials }` in the API, `--proxy` and
+`--proxy-credentials` on `ferricheck session open`, Proxy under More
+options. The server is `http://host:port` (HTTP `CONNECT`) or
+`socks5://host:port` (SOCKS5, the proxy resolving names). Credentials are
+never written into the address: `credentials` names one of the project's
+secret variables holding `user:password`, which the runner reads only into
+the session's job and redacts like any secret. The API shows the server
+and the secret's name, never its value. The runner dials the proxy under
+its own reachability rules, so a runner that may not reach private
+addresses does not dial a proxy at one. A session leaves through a tunnel
+or a proxy, not both.
+
 ## Connecting
 
 The endpoints are `/api/v1/orgs/{org}/projects/{project}/sessions/{id}/cdp` (a WebSocket) and

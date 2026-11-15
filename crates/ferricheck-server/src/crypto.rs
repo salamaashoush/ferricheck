@@ -64,6 +64,7 @@ pub enum Purpose {
   StatusSubscriberToken,
   RecordedSecret,
   Mail,
+  BrowserProfile,
 }
 
 impl Purpose {
@@ -88,6 +89,7 @@ impl Purpose {
       Self::StatusSubscriberToken => "status_subscriber_token",
       Self::RecordedSecret => "recorded_secret",
       Self::Mail => "mail",
+      Self::BrowserProfile => "browser_profile",
     }
   }
 }

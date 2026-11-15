@@ -8140,6 +8140,118 @@ return who;";
   .await;
 }
 
+/// The customer's HTTP proxy wanting `salama:proxy-pass`: joins each
+/// `CONNECT` to its target and notes the target.
+async fn customer_proxy() -> (SocketAddr, Arc<parking_lot::Mutex<Vec<String>>>) {
+  use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let address = listener.local_addr().unwrap();
+  let seen = Arc::new(parking_lot::Mutex::new(Vec::new()));
+  let noted = seen.clone();
+  tokio::spawn(async move {
+    while let Ok((mut stream, _)) = listener.accept().await {
+      let noted = noted.clone();
+      tokio::spawn(async move {
+        let mut head = Vec::new();
+        let mut byte = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+          if stream.read(&mut byte).await.unwrap_or(0) == 0 {
+            return;
+          }
+          head.push(byte[0]);
+        }
+        let head = String::from_utf8_lossy(&head).into_owned();
+        let target = head.split_whitespace().nth(1).unwrap_or_default().to_owned();
+        let login = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, "salama:proxy-pass");
+        if !head.starts_with("CONNECT ") || !head.contains(&format!("Proxy-Authorization: Basic {login}")) {
+          let _ = stream
+            .write_all(b"HTTP/1.1 407 Proxy Authentication Required\r\n\r\n")
+            .await;
+          return;
+        }
+        noted.lock().push(target.clone());
+        let Ok(mut upstream) = tokio::net::TcpStream::connect(target.as_str()).await else {
+          let _ = stream.write_all(b"HTTP/1.1 502 Bad Gateway\r\n\r\n").await;
+          return;
+        };
+        let _ = stream.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n").await;
+        let _ = tokio::io::copy_bidirectional(&mut stream, &mut upstream).await;
+      });
+    }
+  });
+  (address, seen)
+}
+
+/// An agent's session on a profile signs in, ends, and the next session on
+/// that profile starts signed in; both leave through the customer's proxy,
+/// which sees every connection and the credentials kept in a secret.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_profile_keeps_an_agent_signed_in_through_its_proxy(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let app = TestApp::new(pool.clone());
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    let plane = serve(app.router.clone()).await;
+    let site = serve(Router::new().route("/", get(signed_in)).route(
+      "/login",
+      get(|| async {
+        (
+          [("set-cookie", "sid=agent; Path=/; Max-Age=3600")],
+          axum::response::Html("<!doctype html><title>Signed in</title><p>Welcome</p>"),
+        )
+      }),
+    ))
+    .await;
+    let (proxy, seen) = customer_proxy().await;
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let (location, runner_key) = app.location_with_key(&cookie, &org).await;
+    let secret = app
+      .post(
+        &format!("/api/v1/orgs/{org}/projects/web/variables"),
+        &cookie,
+        json!({ "kind": "secret", "name": "PROXY_LOGIN", "value": "salama:proxy-pass" }),
+      )
+      .await;
+    assert_eq!(secret.status, StatusCode::CREATED, "{}", secret.body);
+    let shutdown = CancellationToken::new();
+    let runner = session_runner(plane, runner_key, &shutdown);
+    let body = json!({ "locationId": location, "kind": "cdp", "profile": "agent",
+                       "proxy": { "server": format!("http://{proxy}"), "credentials": "PROXY_LOGIN" } });
+    let visit = "const browser = await chromium().connectOverCDP(args[0]);
+const page = await browser.contexts()[0].newPage();
+await page.goto(args[1]);
+return await page.textContent('body');";
+    let sessions = format!("/api/v1/orgs/{org}/projects/web/sessions");
+
+    let (first, cdp) = live_cdp(&app, plane, &org, &cookie, body.clone()).await;
+    let signed = script(visit, &[&cdp, &format!("http://{site}/login")]).await;
+    assert!(signed.contains("Welcome"), "{signed}");
+    app.post(&format!("{sessions}/{first}/end"), &cookie, json!({})).await;
+    ended(&app, &org, &first, &cookie).await;
+    let profiles = app
+      .get(&format!("/api/v1/orgs/{org}/projects/web/browser-profiles"), &cookie)
+      .await;
+    assert_eq!(profiles.body["items"][0]["summary"]["cookies"], 1, "{}", profiles.body);
+    assert!(profiles.body["items"][0]["inUseBy"].is_null(), "{}", profiles.body);
+
+    let (second, cdp) = live_cdp(&app, plane, &org, &cookie, body).await;
+    let again = script(visit, &[&cdp, &format!("http://{site}/")]).await;
+    assert!(again.contains("Signed in as agent"), "{again}");
+    app.post(&format!("{sessions}/{second}/end"), &cookie, json!({})).await;
+    ended(&app, &org, &second, &cookie).await;
+    let site_port = site.port().to_string();
+    assert!(
+      seen.lock().iter().filter(|target| target.ends_with(&site_port)).count() >= 2,
+      "both sessions reached the site through the proxy: {:?}",
+      seen.lock()
+    );
+
+    shutdown.cancel();
+    runner.await.unwrap().unwrap();
+  })
+  .await;
+}
+
 /// One MCP call with an API key, its result as the tool answered it.
 async fn tool(app: &TestApp, key: &str, name: &str, arguments: Value) -> Value {
   let request = axum::http::Request::builder()

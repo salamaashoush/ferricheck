@@ -1260,6 +1260,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/browser-profiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List browser profiles across projects
+         * @description The profiles of every project the caller reaches, or of those `project` names, newest first.
+         */
+        get: operations["sessions_list_org_profiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/channels": {
         parameters: {
             query?: never;
@@ -2459,6 +2479,71 @@ export interface paths {
          * @description Refused while a check names the file, as an environment a check targets is: the check's next run would otherwise start without it.
          */
         delete: operations["browser_files_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/browser-profiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List browser profiles
+         * @description The project's profiles, by name, with what each holds and the session writing it now.
+         */
+        get: operations["sessions_list_profiles"];
+        put?: never;
+        /**
+         * Create a browser profile
+         * @description An empty profile; the first session opened on it signs in and writes it back. A session naming a profile the project lacks creates it too.
+         */
+        post: operations["sessions_create_profile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/browser-profiles/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a browser profile
+         * @description Refused while a session writes it. Sessions that started from it keep its name.
+         */
+        delete: operations["sessions_delete_profile"];
+        options?: never;
+        head?: never;
+        /** Rename a browser profile */
+        patch: operations["sessions_rename_profile"];
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/browser-profiles/{id}/clear": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Clear a browser profile
+         * @description Forgets every cookie and origin it holds, so the next session starts signed out. Refused while a session writes it.
+         */
+        post: operations["sessions_clear_profile"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -7063,6 +7148,43 @@ export interface components {
         };
         /** @enum {string} */
         BrowserName: "chromium" | "firefox" | "webkit";
+        BrowserProfile: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            projectId: string;
+            projectSlug: string;
+            /** @description What a session's `profile` names it by. */
+            name: string;
+            /**
+             * Format: int32
+             * @description Bytes of storage state it holds; 0 until a session first saves it.
+             */
+            size: number;
+            /** @description What its storage state holds: cookies, origins and their hosts. */
+            summary: components["schemas"]["BrowserFileSummary"];
+            inUseBy?: components["schemas"]["ProfileWriter"] | null;
+            /**
+             * Format: uuid
+             * @description The session that last started from it.
+             */
+            lastSessionId?: string | null;
+            createdBy?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+            /**
+             * Format: date-time
+             * @description When a session last wrote it back.
+             */
+            savedAt?: string | null;
+            /**
+             * Format: date-time
+             * @description When a session last started from it.
+             */
+            lastUsedAt?: string | null;
+        };
         BrowserSession: {
             /** Format: uuid */
             id: string;
@@ -7148,6 +7270,8 @@ export interface components {
             record: boolean;
             /** @description The storage state it started from. */
             browserFile?: string | null;
+            profile?: components["schemas"]["SessionProfile"] | null;
+            proxy?: components["schemas"]["ProxyInput"] | null;
             driver?: components["schemas"]["Driver"] | null;
             clients: components["schemas"]["Clients"];
             humanRequest?: components["schemas"]["HumanRequest"] | null;
@@ -9711,6 +9835,12 @@ export interface components {
             maxTunnels: number;
             /** @description Browser sessions keep a replay: frames, pages, console and network. */
             sessionReplays: boolean;
+            /**
+             * Format: int64
+             * @description Browser profiles kept across the organization's projects, each a
+             *     sign-in sessions carry from one to the next.
+             */
+            maxBrowserProfiles: number;
         };
         /** @description One test as ferridriver lists it. */
         ListedTest: {
@@ -10885,6 +11015,47 @@ export interface components {
                 createdAt: string;
                 /** Format: date-time */
                 updatedAt: string;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_BrowserProfile: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                /** Format: uuid */
+                projectId: string;
+                projectSlug: string;
+                /** @description What a session's `profile` names it by. */
+                name: string;
+                /**
+                 * Format: int32
+                 * @description Bytes of storage state it holds; 0 until a session first saves it.
+                 */
+                size: number;
+                /** @description What its storage state holds: cookies, origins and their hosts. */
+                summary: components["schemas"]["BrowserFileSummary"];
+                inUseBy?: components["schemas"]["ProfileWriter"] | null;
+                /**
+                 * Format: uuid
+                 * @description The session that last started from it.
+                 */
+                lastSessionId?: string | null;
+                createdBy?: string | null;
+                /** Format: date-time */
+                createdAt: string;
+                /** Format: date-time */
+                updatedAt: string;
+                /**
+                 * Format: date-time
+                 * @description When a session last wrote it back.
+                 */
+                savedAt?: string | null;
+                /**
+                 * Format: date-time
+                 * @description When a session last started from it.
+                 */
+                lastUsedAt?: string | null;
             }[];
             /** Format: uuid */
             nextCursor?: string | null;
@@ -12909,6 +13080,16 @@ export interface components {
             /** Format: uuid */
             from: string;
         };
+        ProfileInput: {
+            /** @description Letters, digits, `-`, `_` and `.`. */
+            name: string;
+        };
+        /** @description The session writing a profile now. */
+        ProfileWriter: {
+            /** Format: uuid */
+            sessionId: string;
+            sessionName?: string | null;
+        };
         Project: {
             /** Format: uuid */
             id: string;
@@ -13219,6 +13400,16 @@ export interface components {
             username?: string | null;
             /** @description Usually `{{SECRET_NAME}}`. */
             password?: string | null;
+        };
+        /** @description A session's outbound proxy: the customer's own. */
+        ProxyInput: {
+            /** @description `http://host:port` (HTTP `CONNECT`) or `socks5://host:port`. */
+            server: string;
+            /**
+             * @description The name of a secret variable holding `user:password`, when the proxy
+             *     asks for them; its value is read only into the session's job.
+             */
+            credentials?: string | null;
         };
         PublicComponent: {
             /** Format: uuid */
@@ -14691,6 +14882,19 @@ export interface components {
              *     by name.
              */
             browserFile?: string | null;
+            /**
+             * @description One of the project's browser profiles for the browser to start from,
+             *     by name, which the session writes back when it ends so the next one
+             *     starts signed in as this one ended; made when the project has none of
+             *     that name. One session at a time writes a profile.
+             */
+            profile?: string | null;
+            /**
+             * @description Start from the profile and write nothing back, so a session may use
+             *     a profile another is writing.
+             */
+            profileReadOnly?: boolean;
+            proxy?: components["schemas"]["ProxyInput"] | null;
         };
         /**
          * @description What a session offers whoever drives it: ferridriver's session
@@ -14710,6 +14914,12 @@ export interface components {
             /** Format: uuid */
             nextCursor?: string | null;
             counts: components["schemas"]["SessionCounts"];
+        };
+        /** @description The profile a session started from. */
+        SessionProfile: {
+            name: string;
+            /** @description It starts from the profile and writes nothing back. */
+            readOnly: boolean;
         };
         /**
          * @description What a session looks like to the people and tools around it, one word
@@ -23395,6 +23605,89 @@ export interface operations {
             };
         };
     };
+    sessions_list_org_profiles: {
+        parameters: {
+            query?: {
+                before?: string;
+                limit?: number;
+                /**
+                 * @description Only these projects', each by slug or id; repeat it for more than
+                 *     one. A project the caller does not reach is not found.
+                 */
+                project?: string[];
+            };
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_BrowserProfile"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     alerting_list: {
         parameters: {
             query?: {
@@ -31088,6 +31381,463 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    sessions_list_profiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_BrowserProfile"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    sessions_create_profile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProfileInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserProfile"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    sessions_delete_profile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    sessions_rename_profile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProfileInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserProfile"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    sessions_clear_profile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserProfile"];
+                };
             };
             /** @description The request is malformed: its query or body could not be read. */
             400: {

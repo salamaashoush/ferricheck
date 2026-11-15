@@ -99,7 +99,7 @@ import { Route as AppOrgMaintenanceIndexRouteImport } from './routes/_app/$org/m
 import { Route as AppOrgMaintenanceWindowIdRouteImport } from './routes/_app/$org/maintenance/$windowId'
 import { Route as AppOrgMaintenanceNewRouteImport } from './routes/_app/$org/maintenance/new'
 import { Route as AppOrgRunsIndexRouteImport } from './routes/_app/$org/runs/index'
-import { Route as AppOrgSessionsIndexRouteImport } from './routes/_app/$org/sessions/index'
+import { Route as AppOrgSessionsSectionRouteRouteImport } from './routes/_app/$org/sessions/_section/route'
 import { Route as AppOrgSettingsIndexRouteImport } from './routes/_app/$org/settings/index'
 import { Route as AppOrgSettingsAgentsRouteImport } from './routes/_app/$org/settings/agents'
 import { Route as AppOrgSettingsApiKeysRouteImport } from './routes/_app/$org/settings/api-keys'
@@ -132,8 +132,8 @@ import { Route as AppOrgProjectMaintenanceWindowIdRouteImport } from './routes/_
 import { Route as AppOrgProjectMaintenanceNewRouteImport } from './routes/_app/$org/$project/maintenance/new'
 import { Route as AppOrgProjectRunsIndexRouteImport } from './routes/_app/$org/$project/runs/index'
 import { Route as AppOrgProjectRunsRunIdRouteRouteImport } from './routes/_app/$org/$project/runs/$runId/route'
-import { Route as AppOrgProjectSessionsIndexRouteImport } from './routes/_app/$org/$project/sessions/index'
 import { Route as AppOrgProjectSessionsSessionIdRouteRouteImport } from './routes/_app/$org/$project/sessions/$sessionId/route'
+import { Route as AppOrgProjectSessionsSectionRouteRouteImport } from './routes/_app/$org/$project/sessions/_section/route'
 import { Route as AppOrgProjectSettingsIndexRouteImport } from './routes/_app/$org/$project/settings/index'
 import { Route as AppOrgProjectSettingsAccessRouteImport } from './routes/_app/$org/$project/settings/access'
 import { Route as AppOrgProjectSettingsAuditRouteImport } from './routes/_app/$org/$project/settings/audit'
@@ -164,6 +164,9 @@ import { Route as AppOrgIncidentsListIndexRouteImport } from './routes/_app/$org
 import { Route as AppOrgIncidentsListSplatRouteImport } from './routes/_app/$org/incidents/_list/$'
 import { Route as AppOrgIncidentsListFollowUpsRouteImport } from './routes/_app/$org/incidents/_list/follow-ups'
 import { Route as AppOrgLocationsLocationIdDetailRouteRouteImport } from './routes/_app/$org/locations/$locationId/_detail/route'
+import { Route as AppOrgSessionsSectionIndexRouteImport } from './routes/_app/$org/sessions/_section/index'
+import { Route as AppOrgSessionsSectionSplatRouteImport } from './routes/_app/$org/sessions/_section/$'
+import { Route as AppOrgSessionsSectionProfilesRouteImport } from './routes/_app/$org/sessions/_section/profiles'
 import { Route as AppOrgSettingsSsoIndexRouteImport } from './routes/_app/$org/settings/sso/index'
 import { Route as AppOrgSettingsSsoProviderRouteImport } from './routes/_app/$org/settings/sso/provider'
 import { Route as AppOrgStatusPagesPageIdDetailRouteRouteImport } from './routes/_app/$org/status-pages/$pageId/_detail/route'
@@ -202,6 +205,8 @@ import { Route as AppOrgProjectSessionsSessionIdConnectRouteImport } from './rou
 import { Route as AppOrgProjectSessionsSessionIdConsoleRouteImport } from './routes/_app/$org/$project/sessions/$sessionId/console'
 import { Route as AppOrgProjectSessionsSessionIdNetworkRouteImport } from './routes/_app/$org/$project/sessions/$sessionId/network'
 import { Route as AppOrgProjectSessionsSessionIdStepsRouteImport } from './routes/_app/$org/$project/sessions/$sessionId/steps'
+import { Route as AppOrgProjectSessionsSectionIndexRouteImport } from './routes/_app/$org/$project/sessions/_section/index'
+import { Route as AppOrgProjectSessionsSectionProfilesRouteImport } from './routes/_app/$org/$project/sessions/_section/profiles'
 import { Route as AppOrgProjectSettingsCiIndexRouteImport } from './routes/_app/$org/$project/settings/ci/index'
 import { Route as AppOrgProjectSettingsCiPolicyIdRouteImport } from './routes/_app/$org/$project/settings/ci/$policyId'
 import { Route as AppOrgProjectSettingsCiNewRouteImport } from './routes/_app/$org/$project/settings/ci/new'
@@ -730,11 +735,11 @@ const AppOrgRunsIndexRoute = AppOrgRunsIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AppOrgRunsRouteRoute,
 } as any)
-const AppOrgSessionsIndexRoute = AppOrgSessionsIndexRouteImport.update({
-  id: '/',
-  path: '/',
-  getParentRoute: () => AppOrgSessionsRouteRoute,
-} as any)
+const AppOrgSessionsSectionRouteRoute =
+  AppOrgSessionsSectionRouteRouteImport.update({
+    id: '/_section',
+    getParentRoute: () => AppOrgSessionsRouteRoute,
+  } as any)
 const AppOrgSettingsIndexRoute = AppOrgSettingsIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -908,16 +913,15 @@ const AppOrgProjectRunsRunIdRouteRoute =
     path: '/$runId',
     getParentRoute: () => AppOrgProjectRunsRouteRoute,
   } as any)
-const AppOrgProjectSessionsIndexRoute =
-  AppOrgProjectSessionsIndexRouteImport.update({
-    id: '/',
-    path: '/',
-    getParentRoute: () => AppOrgProjectSessionsRouteRoute,
-  } as any)
 const AppOrgProjectSessionsSessionIdRouteRoute =
   AppOrgProjectSessionsSessionIdRouteRouteImport.update({
     id: '/$sessionId',
     path: '/$sessionId',
+    getParentRoute: () => AppOrgProjectSessionsRouteRoute,
+  } as any)
+const AppOrgProjectSessionsSectionRouteRoute =
+  AppOrgProjectSessionsSectionRouteRouteImport.update({
+    id: '/_section',
     getParentRoute: () => AppOrgProjectSessionsRouteRoute,
   } as any)
 const AppOrgProjectSettingsIndexRoute =
@@ -1092,6 +1096,24 @@ const AppOrgLocationsLocationIdDetailRouteRoute =
   AppOrgLocationsLocationIdDetailRouteRouteImport.update({
     id: '/_detail',
     getParentRoute: () => AppOrgLocationsLocationIdRouteRoute,
+  } as any)
+const AppOrgSessionsSectionIndexRoute =
+  AppOrgSessionsSectionIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AppOrgSessionsSectionRouteRoute,
+  } as any)
+const AppOrgSessionsSectionSplatRoute =
+  AppOrgSessionsSectionSplatRouteImport.update({
+    id: '/$',
+    path: '/$',
+    getParentRoute: () => AppOrgSessionsSectionRouteRoute,
+  } as any)
+const AppOrgSessionsSectionProfilesRoute =
+  AppOrgSessionsSectionProfilesRouteImport.update({
+    id: '/profiles',
+    path: '/profiles',
+    getParentRoute: () => AppOrgSessionsSectionRouteRoute,
   } as any)
 const AppOrgSettingsSsoIndexRoute = AppOrgSettingsSsoIndexRouteImport.update({
   id: '/',
@@ -1316,6 +1338,18 @@ const AppOrgProjectSessionsSessionIdStepsRoute =
     id: '/steps',
     path: '/steps',
     getParentRoute: () => AppOrgProjectSessionsSessionIdRouteRoute,
+  } as any)
+const AppOrgProjectSessionsSectionIndexRoute =
+  AppOrgProjectSessionsSectionIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AppOrgProjectSessionsSectionRouteRoute,
+  } as any)
+const AppOrgProjectSessionsSectionProfilesRoute =
+  AppOrgProjectSessionsSectionProfilesRouteImport.update({
+    id: '/profiles',
+    path: '/profiles',
+    getParentRoute: () => AppOrgProjectSessionsSectionRouteRoute,
   } as any)
 const AppOrgProjectSettingsCiIndexRoute =
   AppOrgProjectSettingsCiIndexRouteImport.update({
@@ -1814,7 +1848,6 @@ export interface FileRoutesByFullPath {
   '/$org/locations/': typeof AppOrgLocationsIndexRoute
   '/$org/maintenance/': typeof AppOrgMaintenanceIndexRoute
   '/$org/runs/': typeof AppOrgRunsIndexRoute
-  '/$org/sessions/': typeof AppOrgSessionsIndexRoute
   '/$org/settings/': typeof AppOrgSettingsIndexRoute
   '/$org/status-pages/': typeof AppOrgStatusPagesIndexRoute
   '/$org/suites/': typeof AppOrgSuitesIndexRoute
@@ -1849,6 +1882,8 @@ export interface FileRoutesByFullPath {
   '/$org/go/$kind/$id': typeof AppOrgGoKindIdRoute
   '/$org/incidents/$': typeof AppOrgIncidentsListSplatRoute
   '/$org/incidents/follow-ups': typeof AppOrgIncidentsListFollowUpsRoute
+  '/$org/sessions/$': typeof AppOrgSessionsSectionSplatRoute
+  '/$org/sessions/profiles': typeof AppOrgSessionsSectionProfilesRoute
   '/$org/settings/sso/provider': typeof AppOrgSettingsSsoProviderRoute
   '/$org/variables/$': typeof AppOrgVariablesTabsSplatRoute
   '/$org/variables/environments': typeof AppOrgVariablesTabsEnvironmentsRoute
@@ -1860,13 +1895,13 @@ export interface FileRoutesByFullPath {
   '/$org/$project/locations/': typeof AppOrgProjectLocationsIndexRoute
   '/$org/$project/maintenance/': typeof AppOrgProjectMaintenanceIndexRoute
   '/$org/$project/runs/': typeof AppOrgProjectRunsIndexRoute
-  '/$org/$project/sessions/': typeof AppOrgProjectSessionsIndexRoute
   '/$org/$project/settings/': typeof AppOrgProjectSettingsIndexRoute
   '/$org/$project/status-pages/': typeof AppOrgProjectStatusPagesIndexRoute
   '/$org/$project/tunnels/': typeof AppOrgProjectTunnelsIndexRoute
   '/$org/$project/variables/': typeof AppOrgProjectVariablesIndexRoute
   '/$org/alerts/': typeof AppOrgAlertsTabsIndexRoute
   '/$org/incidents/': typeof AppOrgIncidentsListIndexRoute
+  '/$org/sessions/': typeof AppOrgSessionsSectionIndexRoute
   '/$org/settings/sso/': typeof AppOrgSettingsSsoIndexRoute
   '/$org/variables/': typeof AppOrgVariablesTabsIndexRoute
   '/$org/locations/$locationId/runners/$runnerId': typeof AppOrgLocationsLocationIdRunnersRunnerIdRouteRouteWithChildren
@@ -1893,6 +1928,7 @@ export interface FileRoutesByFullPath {
   '/$org/$project/sessions/$sessionId/console': typeof AppOrgProjectSessionsSessionIdConsoleRoute
   '/$org/$project/sessions/$sessionId/network': typeof AppOrgProjectSessionsSessionIdNetworkRoute
   '/$org/$project/sessions/$sessionId/steps': typeof AppOrgProjectSessionsSessionIdStepsRoute
+  '/$org/$project/sessions/profiles': typeof AppOrgProjectSessionsSectionProfilesRoute
   '/$org/$project/settings/ci/$policyId': typeof AppOrgProjectSettingsCiPolicyIdRoute
   '/$org/$project/settings/ci/new': typeof AppOrgProjectSettingsCiNewRoute
   '/$org/$project/suites/runs': typeof AppOrgProjectSuitesSectionRunsRoute
@@ -1914,6 +1950,7 @@ export interface FileRoutesByFullPath {
   '/$org/$project/incidents/': typeof AppOrgProjectIncidentsListIndexRoute
   '/$org/$project/runs/$runId/': typeof AppOrgProjectRunsRunIdIndexRoute
   '/$org/$project/sessions/$sessionId/': typeof AppOrgProjectSessionsSessionIdIndexRoute
+  '/$org/$project/sessions/': typeof AppOrgProjectSessionsSectionIndexRoute
   '/$org/$project/settings/ci/': typeof AppOrgProjectSettingsCiIndexRoute
   '/$org/$project/suites/': typeof AppOrgProjectSuitesSectionIndexRoute
   '/$org/locations/$locationId/': typeof AppOrgLocationsLocationIdDetailIndexRoute
@@ -1983,6 +2020,7 @@ export interface FileRoutesByTo {
   '/docs': typeof DocsIndexRoute
   '/$org/alerts': typeof AppOrgAlertsTabsIndexRoute
   '/$org/incidents': typeof AppOrgIncidentsListIndexRoute
+  '/$org/sessions': typeof AppOrgSessionsSectionIndexRoute
   '/$org/variables': typeof AppOrgVariablesTabsIndexRoute
   '/$org/admin': typeof AppOrgAdminRoute
   '/$org/reports': typeof AppOrgReportsRoute
@@ -2010,6 +2048,7 @@ export interface FileRoutesByTo {
   '/status/$slug': typeof StatusSlugIndexRoute
   '/$org/$project/alerts': typeof AppOrgProjectAlertsTabsIndexRoute
   '/$org/$project/incidents': typeof AppOrgProjectIncidentsListIndexRoute
+  '/$org/$project/sessions': typeof AppOrgProjectSessionsSectionIndexRoute
   '/$org/$project/suites': typeof AppOrgProjectSuitesSectionIndexRoute
   '/$org/locations/$locationId': typeof AppOrgLocationsLocationIdDetailIndexRoute
   '/$org/status-pages/$pageId': typeof AppOrgStatusPagesPageIdDetailIndexRoute
@@ -2034,7 +2073,6 @@ export interface FileRoutesByTo {
   '/$org/locations': typeof AppOrgLocationsIndexRoute
   '/$org/maintenance': typeof AppOrgMaintenanceIndexRoute
   '/$org/runs': typeof AppOrgRunsIndexRoute
-  '/$org/sessions': typeof AppOrgSessionsIndexRoute
   '/$org/settings': typeof AppOrgSettingsIndexRoute
   '/$org/status-pages': typeof AppOrgStatusPagesIndexRoute
   '/$org/suites': typeof AppOrgSuitesIndexRoute
@@ -2066,6 +2104,8 @@ export interface FileRoutesByTo {
   '/$org/go/$kind/$id': typeof AppOrgGoKindIdRoute
   '/$org/incidents/$': typeof AppOrgIncidentsListSplatRoute
   '/$org/incidents/follow-ups': typeof AppOrgIncidentsListFollowUpsRoute
+  '/$org/sessions/$': typeof AppOrgSessionsSectionSplatRoute
+  '/$org/sessions/profiles': typeof AppOrgSessionsSectionProfilesRoute
   '/$org/settings/sso/provider': typeof AppOrgSettingsSsoProviderRoute
   '/$org/variables/$': typeof AppOrgVariablesTabsSplatRoute
   '/$org/variables/environments': typeof AppOrgVariablesTabsEnvironmentsRoute
@@ -2077,7 +2117,6 @@ export interface FileRoutesByTo {
   '/$org/$project/locations': typeof AppOrgProjectLocationsIndexRoute
   '/$org/$project/maintenance': typeof AppOrgProjectMaintenanceIndexRoute
   '/$org/$project/runs': typeof AppOrgProjectRunsIndexRoute
-  '/$org/$project/sessions': typeof AppOrgProjectSessionsIndexRoute
   '/$org/$project/settings': typeof AppOrgProjectSettingsIndexRoute
   '/$org/$project/status-pages': typeof AppOrgProjectStatusPagesIndexRoute
   '/$org/$project/tunnels': typeof AppOrgProjectTunnelsIndexRoute
@@ -2106,6 +2145,7 @@ export interface FileRoutesByTo {
   '/$org/$project/sessions/$sessionId/console': typeof AppOrgProjectSessionsSessionIdConsoleRoute
   '/$org/$project/sessions/$sessionId/network': typeof AppOrgProjectSessionsSessionIdNetworkRoute
   '/$org/$project/sessions/$sessionId/steps': typeof AppOrgProjectSessionsSessionIdStepsRoute
+  '/$org/$project/sessions/profiles': typeof AppOrgProjectSessionsSectionProfilesRoute
   '/$org/$project/settings/ci/$policyId': typeof AppOrgProjectSettingsCiPolicyIdRoute
   '/$org/$project/settings/ci/new': typeof AppOrgProjectSettingsCiNewRoute
   '/$org/$project/suites/runs': typeof AppOrgProjectSuitesSectionRunsRoute
@@ -2242,6 +2282,7 @@ export interface FileRoutesById {
   '/_app/$org/alerts/_tabs': typeof AppOrgAlertsTabsRouteRouteWithChildren
   '/_app/$org/incidents/_list': typeof AppOrgIncidentsListRouteRouteWithChildren
   '/_app/$org/locations/$locationId': typeof AppOrgLocationsLocationIdRouteRouteWithChildren
+  '/_app/$org/sessions/_section': typeof AppOrgSessionsSectionRouteRouteWithChildren
   '/_app/$org/settings/sso': typeof AppOrgSettingsSsoRouteRouteWithChildren
   '/_app/$org/status-pages/$pageId': typeof AppOrgStatusPagesPageIdRouteRouteWithChildren
   '/_app/$org/variables/_tabs': typeof AppOrgVariablesTabsRouteRouteWithChildren
@@ -2266,7 +2307,6 @@ export interface FileRoutesById {
   '/_app/$org/locations/': typeof AppOrgLocationsIndexRoute
   '/_app/$org/maintenance/': typeof AppOrgMaintenanceIndexRoute
   '/_app/$org/runs/': typeof AppOrgRunsIndexRoute
-  '/_app/$org/sessions/': typeof AppOrgSessionsIndexRoute
   '/_app/$org/settings/': typeof AppOrgSettingsIndexRoute
   '/_app/$org/status-pages/': typeof AppOrgStatusPagesIndexRoute
   '/_app/$org/suites/': typeof AppOrgSuitesIndexRoute
@@ -2277,6 +2317,7 @@ export interface FileRoutesById {
   '/_app/$org/$project/incidents/_list': typeof AppOrgProjectIncidentsListRouteRouteWithChildren
   '/_app/$org/$project/runs/$runId': typeof AppOrgProjectRunsRunIdRouteRouteWithChildren
   '/_app/$org/$project/sessions/$sessionId': typeof AppOrgProjectSessionsSessionIdRouteRouteWithChildren
+  '/_app/$org/$project/sessions/_section': typeof AppOrgProjectSessionsSectionRouteRouteWithChildren
   '/_app/$org/$project/settings/ci': typeof AppOrgProjectSettingsCiRouteRouteWithChildren
   '/_app/$org/$project/suites/$suiteId': typeof AppOrgProjectSuitesSuiteIdRouteRouteWithChildren
   '/_app/$org/$project/suites/_section': typeof AppOrgProjectSuitesSectionRouteRouteWithChildren
@@ -2306,6 +2347,8 @@ export interface FileRoutesById {
   '/_app/$org/go/$kind/$id': typeof AppOrgGoKindIdRoute
   '/_app/$org/incidents/_list/$': typeof AppOrgIncidentsListSplatRoute
   '/_app/$org/incidents/_list/follow-ups': typeof AppOrgIncidentsListFollowUpsRoute
+  '/_app/$org/sessions/_section/$': typeof AppOrgSessionsSectionSplatRoute
+  '/_app/$org/sessions/_section/profiles': typeof AppOrgSessionsSectionProfilesRoute
   '/_app/$org/settings/sso/provider': typeof AppOrgSettingsSsoProviderRoute
   '/_app/$org/variables/_tabs/$': typeof AppOrgVariablesTabsSplatRoute
   '/_app/$org/variables/_tabs/environments': typeof AppOrgVariablesTabsEnvironmentsRoute
@@ -2317,13 +2360,13 @@ export interface FileRoutesById {
   '/_app/$org/$project/locations/': typeof AppOrgProjectLocationsIndexRoute
   '/_app/$org/$project/maintenance/': typeof AppOrgProjectMaintenanceIndexRoute
   '/_app/$org/$project/runs/': typeof AppOrgProjectRunsIndexRoute
-  '/_app/$org/$project/sessions/': typeof AppOrgProjectSessionsIndexRoute
   '/_app/$org/$project/settings/': typeof AppOrgProjectSettingsIndexRoute
   '/_app/$org/$project/status-pages/': typeof AppOrgProjectStatusPagesIndexRoute
   '/_app/$org/$project/tunnels/': typeof AppOrgProjectTunnelsIndexRoute
   '/_app/$org/$project/variables/': typeof AppOrgProjectVariablesIndexRoute
   '/_app/$org/alerts/_tabs/': typeof AppOrgAlertsTabsIndexRoute
   '/_app/$org/incidents/_list/': typeof AppOrgIncidentsListIndexRoute
+  '/_app/$org/sessions/_section/': typeof AppOrgSessionsSectionIndexRoute
   '/_app/$org/settings/sso/': typeof AppOrgSettingsSsoIndexRoute
   '/_app/$org/variables/_tabs/': typeof AppOrgVariablesTabsIndexRoute
   '/_app/$org/$project/checks/$checkId/_detail': typeof AppOrgProjectChecksCheckIdDetailRouteRouteWithChildren
@@ -2356,6 +2399,7 @@ export interface FileRoutesById {
   '/_app/$org/$project/sessions/$sessionId/console': typeof AppOrgProjectSessionsSessionIdConsoleRoute
   '/_app/$org/$project/sessions/$sessionId/network': typeof AppOrgProjectSessionsSessionIdNetworkRoute
   '/_app/$org/$project/sessions/$sessionId/steps': typeof AppOrgProjectSessionsSessionIdStepsRoute
+  '/_app/$org/$project/sessions/_section/profiles': typeof AppOrgProjectSessionsSectionProfilesRoute
   '/_app/$org/$project/settings/ci/$policyId': typeof AppOrgProjectSettingsCiPolicyIdRoute
   '/_app/$org/$project/settings/ci/new': typeof AppOrgProjectSettingsCiNewRoute
   '/_app/$org/$project/suites/_section/runs': typeof AppOrgProjectSuitesSectionRunsRoute
@@ -2377,6 +2421,7 @@ export interface FileRoutesById {
   '/_app/$org/$project/incidents/_list/': typeof AppOrgProjectIncidentsListIndexRoute
   '/_app/$org/$project/runs/$runId/': typeof AppOrgProjectRunsRunIdIndexRoute
   '/_app/$org/$project/sessions/$sessionId/': typeof AppOrgProjectSessionsSessionIdIndexRoute
+  '/_app/$org/$project/sessions/_section/': typeof AppOrgProjectSessionsSectionIndexRoute
   '/_app/$org/$project/settings/ci/': typeof AppOrgProjectSettingsCiIndexRoute
   '/_app/$org/$project/suites/_section/': typeof AppOrgProjectSuitesSectionIndexRoute
   '/_app/$org/locations/$locationId/_detail/': typeof AppOrgLocationsLocationIdDetailIndexRoute
@@ -2524,7 +2569,6 @@ export interface FileRouteTypes {
     | '/$org/locations/'
     | '/$org/maintenance/'
     | '/$org/runs/'
-    | '/$org/sessions/'
     | '/$org/settings/'
     | '/$org/status-pages/'
     | '/$org/suites/'
@@ -2559,6 +2603,8 @@ export interface FileRouteTypes {
     | '/$org/go/$kind/$id'
     | '/$org/incidents/$'
     | '/$org/incidents/follow-ups'
+    | '/$org/sessions/$'
+    | '/$org/sessions/profiles'
     | '/$org/settings/sso/provider'
     | '/$org/variables/$'
     | '/$org/variables/environments'
@@ -2570,13 +2616,13 @@ export interface FileRouteTypes {
     | '/$org/$project/locations/'
     | '/$org/$project/maintenance/'
     | '/$org/$project/runs/'
-    | '/$org/$project/sessions/'
     | '/$org/$project/settings/'
     | '/$org/$project/status-pages/'
     | '/$org/$project/tunnels/'
     | '/$org/$project/variables/'
     | '/$org/alerts/'
     | '/$org/incidents/'
+    | '/$org/sessions/'
     | '/$org/settings/sso/'
     | '/$org/variables/'
     | '/$org/locations/$locationId/runners/$runnerId'
@@ -2603,6 +2649,7 @@ export interface FileRouteTypes {
     | '/$org/$project/sessions/$sessionId/console'
     | '/$org/$project/sessions/$sessionId/network'
     | '/$org/$project/sessions/$sessionId/steps'
+    | '/$org/$project/sessions/profiles'
     | '/$org/$project/settings/ci/$policyId'
     | '/$org/$project/settings/ci/new'
     | '/$org/$project/suites/runs'
@@ -2624,6 +2671,7 @@ export interface FileRouteTypes {
     | '/$org/$project/incidents/'
     | '/$org/$project/runs/$runId/'
     | '/$org/$project/sessions/$sessionId/'
+    | '/$org/$project/sessions/'
     | '/$org/$project/settings/ci/'
     | '/$org/$project/suites/'
     | '/$org/locations/$locationId/'
@@ -2693,6 +2741,7 @@ export interface FileRouteTypes {
     | '/docs'
     | '/$org/alerts'
     | '/$org/incidents'
+    | '/$org/sessions'
     | '/$org/variables'
     | '/$org/admin'
     | '/$org/reports'
@@ -2720,6 +2769,7 @@ export interface FileRouteTypes {
     | '/status/$slug'
     | '/$org/$project/alerts'
     | '/$org/$project/incidents'
+    | '/$org/$project/sessions'
     | '/$org/$project/suites'
     | '/$org/locations/$locationId'
     | '/$org/status-pages/$pageId'
@@ -2744,7 +2794,6 @@ export interface FileRouteTypes {
     | '/$org/locations'
     | '/$org/maintenance'
     | '/$org/runs'
-    | '/$org/sessions'
     | '/$org/settings'
     | '/$org/status-pages'
     | '/$org/suites'
@@ -2776,6 +2825,8 @@ export interface FileRouteTypes {
     | '/$org/go/$kind/$id'
     | '/$org/incidents/$'
     | '/$org/incidents/follow-ups'
+    | '/$org/sessions/$'
+    | '/$org/sessions/profiles'
     | '/$org/settings/sso/provider'
     | '/$org/variables/$'
     | '/$org/variables/environments'
@@ -2787,7 +2838,6 @@ export interface FileRouteTypes {
     | '/$org/$project/locations'
     | '/$org/$project/maintenance'
     | '/$org/$project/runs'
-    | '/$org/$project/sessions'
     | '/$org/$project/settings'
     | '/$org/$project/status-pages'
     | '/$org/$project/tunnels'
@@ -2816,6 +2866,7 @@ export interface FileRouteTypes {
     | '/$org/$project/sessions/$sessionId/console'
     | '/$org/$project/sessions/$sessionId/network'
     | '/$org/$project/sessions/$sessionId/steps'
+    | '/$org/$project/sessions/profiles'
     | '/$org/$project/settings/ci/$policyId'
     | '/$org/$project/settings/ci/new'
     | '/$org/$project/suites/runs'
@@ -2951,6 +3002,7 @@ export interface FileRouteTypes {
     | '/_app/$org/alerts/_tabs'
     | '/_app/$org/incidents/_list'
     | '/_app/$org/locations/$locationId'
+    | '/_app/$org/sessions/_section'
     | '/_app/$org/settings/sso'
     | '/_app/$org/status-pages/$pageId'
     | '/_app/$org/variables/_tabs'
@@ -2975,7 +3027,6 @@ export interface FileRouteTypes {
     | '/_app/$org/locations/'
     | '/_app/$org/maintenance/'
     | '/_app/$org/runs/'
-    | '/_app/$org/sessions/'
     | '/_app/$org/settings/'
     | '/_app/$org/status-pages/'
     | '/_app/$org/suites/'
@@ -2986,6 +3037,7 @@ export interface FileRouteTypes {
     | '/_app/$org/$project/incidents/_list'
     | '/_app/$org/$project/runs/$runId'
     | '/_app/$org/$project/sessions/$sessionId'
+    | '/_app/$org/$project/sessions/_section'
     | '/_app/$org/$project/settings/ci'
     | '/_app/$org/$project/suites/$suiteId'
     | '/_app/$org/$project/suites/_section'
@@ -3015,6 +3067,8 @@ export interface FileRouteTypes {
     | '/_app/$org/go/$kind/$id'
     | '/_app/$org/incidents/_list/$'
     | '/_app/$org/incidents/_list/follow-ups'
+    | '/_app/$org/sessions/_section/$'
+    | '/_app/$org/sessions/_section/profiles'
     | '/_app/$org/settings/sso/provider'
     | '/_app/$org/variables/_tabs/$'
     | '/_app/$org/variables/_tabs/environments'
@@ -3026,13 +3080,13 @@ export interface FileRouteTypes {
     | '/_app/$org/$project/locations/'
     | '/_app/$org/$project/maintenance/'
     | '/_app/$org/$project/runs/'
-    | '/_app/$org/$project/sessions/'
     | '/_app/$org/$project/settings/'
     | '/_app/$org/$project/status-pages/'
     | '/_app/$org/$project/tunnels/'
     | '/_app/$org/$project/variables/'
     | '/_app/$org/alerts/_tabs/'
     | '/_app/$org/incidents/_list/'
+    | '/_app/$org/sessions/_section/'
     | '/_app/$org/settings/sso/'
     | '/_app/$org/variables/_tabs/'
     | '/_app/$org/$project/checks/$checkId/_detail'
@@ -3065,6 +3119,7 @@ export interface FileRouteTypes {
     | '/_app/$org/$project/sessions/$sessionId/console'
     | '/_app/$org/$project/sessions/$sessionId/network'
     | '/_app/$org/$project/sessions/$sessionId/steps'
+    | '/_app/$org/$project/sessions/_section/profiles'
     | '/_app/$org/$project/settings/ci/$policyId'
     | '/_app/$org/$project/settings/ci/new'
     | '/_app/$org/$project/suites/_section/runs'
@@ -3086,6 +3141,7 @@ export interface FileRouteTypes {
     | '/_app/$org/$project/incidents/_list/'
     | '/_app/$org/$project/runs/$runId/'
     | '/_app/$org/$project/sessions/$sessionId/'
+    | '/_app/$org/$project/sessions/_section/'
     | '/_app/$org/$project/settings/ci/'
     | '/_app/$org/$project/suites/_section/'
     | '/_app/$org/locations/$locationId/_detail/'
@@ -3780,11 +3836,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrgRunsIndexRouteImport
       parentRoute: typeof AppOrgRunsRouteRoute
     }
-    '/_app/$org/sessions/': {
-      id: '/_app/$org/sessions/'
-      path: '/'
-      fullPath: '/$org/sessions/'
-      preLoaderRoute: typeof AppOrgSessionsIndexRouteImport
+    '/_app/$org/sessions/_section': {
+      id: '/_app/$org/sessions/_section'
+      path: ''
+      fullPath: '/$org/sessions'
+      preLoaderRoute: typeof AppOrgSessionsSectionRouteRouteImport
       parentRoute: typeof AppOrgSessionsRouteRoute
     }
     '/_app/$org/settings/': {
@@ -4011,18 +4067,18 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrgProjectRunsRunIdRouteRouteImport
       parentRoute: typeof AppOrgProjectRunsRouteRoute
     }
-    '/_app/$org/$project/sessions/': {
-      id: '/_app/$org/$project/sessions/'
-      path: '/'
-      fullPath: '/$org/$project/sessions/'
-      preLoaderRoute: typeof AppOrgProjectSessionsIndexRouteImport
-      parentRoute: typeof AppOrgProjectSessionsRouteRoute
-    }
     '/_app/$org/$project/sessions/$sessionId': {
       id: '/_app/$org/$project/sessions/$sessionId'
       path: '/$sessionId'
       fullPath: '/$org/$project/sessions/$sessionId'
       preLoaderRoute: typeof AppOrgProjectSessionsSessionIdRouteRouteImport
+      parentRoute: typeof AppOrgProjectSessionsRouteRoute
+    }
+    '/_app/$org/$project/sessions/_section': {
+      id: '/_app/$org/$project/sessions/_section'
+      path: ''
+      fullPath: '/$org/$project/sessions'
+      preLoaderRoute: typeof AppOrgProjectSessionsSectionRouteRouteImport
       parentRoute: typeof AppOrgProjectSessionsRouteRoute
     }
     '/_app/$org/$project/settings/': {
@@ -4234,6 +4290,27 @@ declare module '@tanstack/react-router' {
       fullPath: '/$org/locations/$locationId'
       preLoaderRoute: typeof AppOrgLocationsLocationIdDetailRouteRouteImport
       parentRoute: typeof AppOrgLocationsLocationIdRouteRoute
+    }
+    '/_app/$org/sessions/_section/': {
+      id: '/_app/$org/sessions/_section/'
+      path: '/'
+      fullPath: '/$org/sessions/'
+      preLoaderRoute: typeof AppOrgSessionsSectionIndexRouteImport
+      parentRoute: typeof AppOrgSessionsSectionRouteRoute
+    }
+    '/_app/$org/sessions/_section/$': {
+      id: '/_app/$org/sessions/_section/$'
+      path: '/$'
+      fullPath: '/$org/sessions/$'
+      preLoaderRoute: typeof AppOrgSessionsSectionSplatRouteImport
+      parentRoute: typeof AppOrgSessionsSectionRouteRoute
+    }
+    '/_app/$org/sessions/_section/profiles': {
+      id: '/_app/$org/sessions/_section/profiles'
+      path: '/profiles'
+      fullPath: '/$org/sessions/profiles'
+      preLoaderRoute: typeof AppOrgSessionsSectionProfilesRouteImport
+      parentRoute: typeof AppOrgSessionsSectionRouteRoute
     }
     '/_app/$org/settings/sso/': {
       id: '/_app/$org/settings/sso/'
@@ -4500,6 +4577,20 @@ declare module '@tanstack/react-router' {
       fullPath: '/$org/$project/sessions/$sessionId/steps'
       preLoaderRoute: typeof AppOrgProjectSessionsSessionIdStepsRouteImport
       parentRoute: typeof AppOrgProjectSessionsSessionIdRouteRoute
+    }
+    '/_app/$org/$project/sessions/_section/': {
+      id: '/_app/$org/$project/sessions/_section/'
+      path: '/'
+      fullPath: '/$org/$project/sessions/'
+      preLoaderRoute: typeof AppOrgProjectSessionsSectionIndexRouteImport
+      parentRoute: typeof AppOrgProjectSessionsSectionRouteRoute
+    }
+    '/_app/$org/$project/sessions/_section/profiles': {
+      id: '/_app/$org/$project/sessions/_section/profiles'
+      path: '/profiles'
+      fullPath: '/$org/$project/sessions/profiles'
+      preLoaderRoute: typeof AppOrgProjectSessionsSectionProfilesRouteImport
+      parentRoute: typeof AppOrgProjectSessionsSectionRouteRoute
     }
     '/_app/$org/$project/settings/ci/': {
       id: '/_app/$org/$project/settings/ci/'
@@ -5300,16 +5391,35 @@ const AppOrgProjectSessionsSessionIdRouteRouteWithChildren =
     AppOrgProjectSessionsSessionIdRouteRouteChildren,
   )
 
+interface AppOrgProjectSessionsSectionRouteRouteChildren {
+  AppOrgProjectSessionsSectionProfilesRoute: typeof AppOrgProjectSessionsSectionProfilesRoute
+  AppOrgProjectSessionsSectionIndexRoute: typeof AppOrgProjectSessionsSectionIndexRoute
+}
+
+const AppOrgProjectSessionsSectionRouteRouteChildren: AppOrgProjectSessionsSectionRouteRouteChildren =
+  {
+    AppOrgProjectSessionsSectionProfilesRoute:
+      AppOrgProjectSessionsSectionProfilesRoute,
+    AppOrgProjectSessionsSectionIndexRoute:
+      AppOrgProjectSessionsSectionIndexRoute,
+  }
+
+const AppOrgProjectSessionsSectionRouteRouteWithChildren =
+  AppOrgProjectSessionsSectionRouteRoute._addFileChildren(
+    AppOrgProjectSessionsSectionRouteRouteChildren,
+  )
+
 interface AppOrgProjectSessionsRouteRouteChildren {
   AppOrgProjectSessionsSessionIdRouteRoute: typeof AppOrgProjectSessionsSessionIdRouteRouteWithChildren
-  AppOrgProjectSessionsIndexRoute: typeof AppOrgProjectSessionsIndexRoute
+  AppOrgProjectSessionsSectionRouteRoute: typeof AppOrgProjectSessionsSectionRouteRouteWithChildren
 }
 
 const AppOrgProjectSessionsRouteRouteChildren: AppOrgProjectSessionsRouteRouteChildren =
   {
     AppOrgProjectSessionsSessionIdRouteRoute:
       AppOrgProjectSessionsSessionIdRouteRouteWithChildren,
-    AppOrgProjectSessionsIndexRoute: AppOrgProjectSessionsIndexRoute,
+    AppOrgProjectSessionsSectionRouteRoute:
+      AppOrgProjectSessionsSectionRouteRouteWithChildren,
   }
 
 const AppOrgProjectSessionsRouteRouteWithChildren =
@@ -5900,12 +6010,30 @@ const AppOrgRunsRouteRouteWithChildren = AppOrgRunsRouteRoute._addFileChildren(
   AppOrgRunsRouteRouteChildren,
 )
 
+interface AppOrgSessionsSectionRouteRouteChildren {
+  AppOrgSessionsSectionSplatRoute: typeof AppOrgSessionsSectionSplatRoute
+  AppOrgSessionsSectionProfilesRoute: typeof AppOrgSessionsSectionProfilesRoute
+  AppOrgSessionsSectionIndexRoute: typeof AppOrgSessionsSectionIndexRoute
+}
+
+const AppOrgSessionsSectionRouteRouteChildren: AppOrgSessionsSectionRouteRouteChildren =
+  {
+    AppOrgSessionsSectionSplatRoute: AppOrgSessionsSectionSplatRoute,
+    AppOrgSessionsSectionProfilesRoute: AppOrgSessionsSectionProfilesRoute,
+    AppOrgSessionsSectionIndexRoute: AppOrgSessionsSectionIndexRoute,
+  }
+
+const AppOrgSessionsSectionRouteRouteWithChildren =
+  AppOrgSessionsSectionRouteRoute._addFileChildren(
+    AppOrgSessionsSectionRouteRouteChildren,
+  )
+
 interface AppOrgSessionsRouteRouteChildren {
-  AppOrgSessionsIndexRoute: typeof AppOrgSessionsIndexRoute
+  AppOrgSessionsSectionRouteRoute: typeof AppOrgSessionsSectionRouteRouteWithChildren
 }
 
 const AppOrgSessionsRouteRouteChildren: AppOrgSessionsRouteRouteChildren = {
-  AppOrgSessionsIndexRoute: AppOrgSessionsIndexRoute,
+  AppOrgSessionsSectionRouteRoute: AppOrgSessionsSectionRouteRouteWithChildren,
 }
 
 const AppOrgSessionsRouteRouteWithChildren =

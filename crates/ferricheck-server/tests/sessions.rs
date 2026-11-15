@@ -642,6 +642,13 @@ fn may(session: &Value, action: &str) -> bool {
 /// A runner that runs sessions claims the location's next job and
 /// acknowledges it; returns the job, its token and the task.
 async fn host(app: &TestApp, runner: &str) -> (String, String, Value) {
+  let (job, token, started) = hosted(app, runner).await;
+  (job, token, started["task"].clone())
+}
+
+/// A runner claims the location's next job and acknowledges it; returns
+/// the job, its token and the whole job, its values included.
+async fn hosted(app: &TestApp, runner: &str) -> (String, String, Value) {
   let claimed = app
     .post(
       "/runner/v1/claim",
@@ -658,7 +665,7 @@ async fn host(app: &TestApp, runner: &str) -> (String, String, Value) {
   let token = offer["token"].as_str().unwrap().to_owned();
   let started = app.post(&format!("/runner/v1/jobs/{job}/ack"), &token, json!({})).await;
   assert_eq!(started.status, StatusCode::OK, "{}", started.body);
-  (job, token, started.body["task"].clone())
+  (job, token, started.body)
 }
 
 /// A person who belongs to `org` with `role`, and their cookie.
@@ -1526,4 +1533,265 @@ async fn secrets_typed_while_recording_stay_sealed(pool: PgPool) {
     .await
     .unwrap();
   assert_eq!(kept, 0);
+}
+
+/// A session given a profile starts from what it holds and writes back
+/// what it ended with, so the next starts signed in; one session writes a
+/// profile at a time, and a read-only one starts from it meanwhile. The
+/// customer's proxy goes with the job by the name of its secret, whose
+/// value only the job carries.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn profiles_carry_a_sign_in_from_one_session_to_the_next(pool: PgPool) {
+  let app = TestApp::new(pool.clone());
+  let acme = org(&app, "salama@example.com", "Acme").await;
+  advertise(&app, &acme.runner, 4).await;
+  let base = format!("/api/v1/orgs/{}/projects/web/sessions", acme.slug);
+  let profiles = format!("/api/v1/orgs/{}/projects/web/browser-profiles", acme.slug);
+  let secret = app
+    .post(
+      &format!("/api/v1/orgs/{}/projects/web/variables", acme.slug),
+      &acme.cookie,
+      json!({ "kind": "secret", "name": "PROXY_LOGIN", "value": "salama:proxy-pass-1" }),
+    )
+    .await;
+  assert_eq!(secret.status, StatusCode::CREATED, "{}", secret.body);
+  let plain = app
+    .post(
+      &format!("/api/v1/orgs/{}/projects/web/variables", acme.slug),
+      &acme.cookie,
+      json!({ "kind": "plain", "name": "PROXY_PLAIN", "value": "salama:shown" }),
+    )
+    .await;
+  assert_eq!(plain.status, StatusCode::CREATED, "{}", plain.body);
+
+  let open = |extra: Value| {
+    let mut body = input(&acme, "cdp");
+    for (key, value) in extra.as_object().unwrap() {
+      body[key] = value.clone();
+    }
+    app.post(&base, &acme.cookie, body)
+  };
+  for (extra, field) in [
+    (
+      json!({ "proxy": { "server": "http://salama:pass@proxy.example.com:8080" } }),
+      "proxy.server",
+    ),
+    (
+      json!({ "proxy": { "server": "ftp://proxy.example.com:21" } }),
+      "proxy.server",
+    ),
+    (
+      json!({ "proxy": { "server": "http://proxy.example.com" } }),
+      "proxy.server",
+    ),
+    (
+      json!({ "proxy": { "server": "http://proxy.example.com:8080", "credentials": "PROXY_PLAIN" } }),
+      "proxy.credentials",
+    ),
+    (
+      json!({ "proxy": { "server": "http://proxy.example.com:8080", "credentials": "NOPE" } }),
+      "proxy.credentials",
+    ),
+    (json!({ "profile": "has space" }), "profile"),
+  ] {
+    let refused = open(extra.clone()).await;
+    assert_eq!(
+      refused.status,
+      StatusCode::UNPROCESSABLE_ENTITY,
+      "{extra}: {}",
+      refused.body
+    );
+    assert_eq!(refused.body["error"]["field"], field, "{extra}: {}", refused.body);
+  }
+
+  let first = open(json!({ "profile": "shop", "proxy": {
+    "server": "socks5://proxy.example.com:1080", "credentials": "PROXY_LOGIN" } }))
+  .await;
+  assert_eq!(first.status, StatusCode::CREATED, "{}", first.body);
+  assert!(!first.body.to_string().contains("proxy-pass-1"), "{}", first.body);
+  assert_eq!(first.body["profile"], json!({ "name": "shop", "readOnly": false }));
+  assert_eq!(
+    first.body["proxy"],
+    json!({ "server": "socks5://proxy.example.com:1080", "credentials": "PROXY_LOGIN" })
+  );
+  let first_id = first.body["id"].as_str().unwrap().to_owned();
+  let (job, token, claimed) = hosted(&app, &acme.runner).await;
+  assert_eq!(claimed["task"]["saveProfile"], true);
+  assert!(
+    claimed["task"].get("storageState").is_none(),
+    "a new profile starts empty"
+  );
+  assert_eq!(
+    claimed["task"]["proxy"],
+    json!({ "scheme": "socks5", "host": "proxy.example.com", "port": 1080, "credentials": "PROXY_LOGIN" })
+  );
+  assert_eq!(
+    claimed["env"],
+    json!([{ "name": "PROXY_LOGIN", "value": "salama:proxy-pass-1", "secret": true }]),
+    "the job carries the credentials and nothing else"
+  );
+
+  let listed = app.get(&profiles, &acme.cookie).await;
+  assert_eq!(listed.body["items"][0]["name"], "shop", "{}", listed.body);
+  assert_eq!(listed.body["items"][0]["inUseBy"]["sessionId"], first_id.as_str());
+  let profile = listed.body["items"][0]["id"].as_str().unwrap().to_owned();
+  let across = app
+    .get(&format!("/api/v1/orgs/{}/browser-profiles", acme.slug), &acme.cookie)
+    .await;
+  assert_eq!(across.body["items"][0]["projectSlug"], "web", "{}", across.body);
+
+  let second = open(json!({ "profile": "shop" })).await;
+  assert_eq!(second.status, StatusCode::CONFLICT, "{}", second.body);
+  assert!(
+    second.body["error"]["message"]
+      .as_str()
+      .unwrap()
+      .contains("profileReadOnly")
+  );
+  let reader = open(json!({ "profile": "shop", "profileReadOnly": true })).await;
+  assert_eq!(reader.status, StatusCode::CREATED, "{}", reader.body);
+  assert_eq!(reader.body["profile"]["readOnly"], true);
+  for refused in [
+    app
+      .post(&format!("{profiles}/{profile}/clear"), &acme.cookie, json!({}))
+      .await,
+    app
+      .request(
+        Method::DELETE,
+        &format!("{profiles}/{profile}"),
+        Some(&acme.cookie),
+        None,
+      )
+      .await,
+  ] {
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+  }
+
+  let signed_in = json!({ "cookies": [{ "name": "sid", "value": "cookie-value-1", "domain": "shop.example.com",
+    "path": "/", "expires": -1, "httpOnly": true, "secure": true, "sameSite": "Lax" }],
+    "origins": [{ "origin": "https://shop.example.com", "localStorage": [{ "name": "cart", "value": "3" }] }] });
+  let finished = app
+    .post(
+      &format!("/runner/v1/sessions/{job}/finish"),
+      &token,
+      json!({ "end": "stopped", "profileState": signed_in }),
+    )
+    .await;
+  assert_eq!(finished.status, StatusCode::NO_CONTENT, "{}", finished.body);
+  let saved = app.get(&profiles, &acme.cookie).await;
+  let shop = &saved.body["items"][0];
+  assert!(shop["inUseBy"].is_null(), "{}", saved.body);
+  assert_eq!(shop["summary"]["cookies"], 1, "{}", saved.body);
+  assert_eq!(shop["summary"]["origins"], 1);
+  assert!(shop["savedAt"].is_string());
+  assert!(!saved.body.to_string().contains("cookie-value-1"), "{}", saved.body);
+  let (sealed,): (Vec<u8>,) = sqlx::query_as("SELECT ciphertext FROM browser_profiles WHERE id = $1::uuid")
+    .bind(&profile)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+  assert!(
+    !String::from_utf8_lossy(&sealed).contains("cookie-value-1"),
+    "sealed at rest"
+  );
+
+  // The read-only session was opened second; the next writer starts from
+  // what the first wrote back.
+  let (_, _, reading) = hosted(&app, &acme.runner).await;
+  assert_eq!(reading["task"]["saveProfile"], false);
+  let next = open(json!({ "profile": "shop" })).await;
+  assert_eq!(next.status, StatusCode::CREATED, "{}", next.body);
+  let (_, _, resumed) = hosted(&app, &acme.runner).await;
+  assert_eq!(resumed["task"]["storageState"], signed_in);
+  assert_eq!(resumed["task"]["saveProfile"], true);
+  let next_id = next.body["id"].as_str().unwrap();
+  let ended = app
+    .post(
+      &format!("{base}/{next_id}/end"),
+      &acme.cookie,
+      json!({ "discard": true }),
+    )
+    .await;
+  assert_eq!(ended.status, StatusCode::OK, "{}", ended.body);
+
+  let renamed = app
+    .request(
+      Method::PATCH,
+      &format!("{profiles}/{profile}"),
+      Some(&acme.cookie),
+      Some(json!({ "name": "shop-admin" })),
+    )
+    .await;
+  assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.body);
+  assert_eq!(renamed.body["name"], "shop-admin");
+  let cleared = app
+    .post(&format!("{profiles}/{profile}/clear"), &acme.cookie, json!({}))
+    .await;
+  assert_eq!(cleared.status, StatusCode::OK, "{}", cleared.body);
+  assert_eq!(cleared.body["size"], 0);
+  assert_eq!(cleared.body["summary"]["cookies"], 0);
+
+  // The plan bounds how many an organization keeps.
+  let max = ferricheck_server::plans::limits("free").max_browser_profiles;
+  for n in 1..max {
+    let made = app
+      .post(&profiles, &acme.cookie, json!({ "name": format!("p{n}") }))
+      .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+  }
+  let over = app.post(&profiles, &acme.cookie, json!({ "name": "one-more" })).await;
+  assert_eq!(over.status, StatusCode::CONFLICT, "{}", over.body);
+  let deleted = app
+    .request(
+      Method::DELETE,
+      &format!("{profiles}/{profile}"),
+      Some(&acme.cookie),
+      None,
+    )
+    .await;
+  assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+
+  let audited: Vec<(String,)> = sqlx::query_as("SELECT action FROM audit_log WHERE action LIKE 'browser_profile.%'")
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+  let actions: Vec<&str> = audited.iter().map(|(action,)| action.as_str()).collect();
+  for action in [
+    "browser_profile.created",
+    "browser_profile.renamed",
+    "browser_profile.cleared",
+    "browser_profile.deleted",
+  ] {
+    assert!(actions.contains(&action), "{actions:?}");
+  }
+}
+
+/// A session leaves through a tunnel or a proxy, and starts from a browser
+/// file or a profile, never both of either.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_session_takes_one_way_out_and_one_starting_state(pool: PgPool) {
+  let app = TestApp::new(pool.clone());
+  let acme = org(&app, "salama@example.com", "Acme").await;
+  advertise(&app, &acme.runner, 4).await;
+  let base = format!("/api/v1/orgs/{}/projects/web/sessions", acme.slug);
+  let file = app
+    .post(
+      &format!("/api/v1/orgs/{}/projects/web/browser-files", acme.slug),
+      &acme.cookie,
+      json!({ "kind": "storage_state", "name": "signed-in", "content": "{\"cookies\":[],\"origins\":[]}" }),
+    )
+    .await;
+  assert_eq!(file.status, StatusCode::CREATED, "{}", file.body);
+  let mut both = input(&acme, "cdp");
+  both["browserFile"] = json!("signed-in");
+  both["profile"] = json!("shop");
+  let refused = app.post(&base, &acme.cookie, both).await;
+  assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", refused.body);
+  assert_eq!(refused.body["error"]["field"], "profile");
+  let mut out = input(&acme, "cdp");
+  out["tunnelId"] = json!("0192a3b4-0000-7000-8000-000000000000");
+  out["proxy"] = json!({ "server": "http://proxy.example.com:3128" });
+  let refused = app.post(&base, &acme.cookie, out).await;
+  assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", refused.body);
+  assert_eq!(refused.body["error"]["field"], "proxy");
 }

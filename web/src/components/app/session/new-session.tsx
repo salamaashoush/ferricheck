@@ -3,7 +3,15 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bot, MonitorPlay, Plug, Video } from "lucide-react";
 import { z } from "zod";
 import { api, unwrap } from "#/api/client";
-import { browserFilesQuery, keys, meQuery, projectLocationsQuery, tunnelsQuery } from "#/api/queries";
+import {
+  browserFilesQuery,
+  browserProfilesQuery,
+  keys,
+  meQuery,
+  projectLocationsQuery,
+  projectVariablesQuery,
+  tunnelsQuery,
+} from "#/api/queries";
 import { DevicePicker } from "#/components/app/check-form/browser-fields";
 import { FormDialog } from "#/components/app/dialog";
 import { Disclosure } from "#/components/app/disclosure";
@@ -34,6 +42,9 @@ export const PRESETS: RadioCardOption<Preset>[] = [
   },
   { value: "mcp", title: "MCP", description: "An agent drives it with ferridriver's tools.", icon: Bot },
 ];
+
+/** A proxy as the API takes one: scheme, host and port, nothing else. */
+const PROXY = /^(http|socks5):\/\/[^/@\s]+:\d+\/?$/;
 
 const LIMITS = [
   { value: "", label: "The plan's longest" },
@@ -69,6 +80,10 @@ export function NewSessionDialog({
   const files = (useQuery({ ...browserFilesQuery(org, project), enabled: open }).data ?? []).filter(
     (file) => file.kind === "storage_state",
   );
+  const profiles = useQuery({ ...browserProfilesQuery(org, project), enabled: open }).data ?? [];
+  const secrets = (useQuery({ ...projectVariablesQuery(org, project), enabled: open }).data ?? []).filter(
+    (variable) => variable.kind === "secret",
+  );
   const { data: me } = useQuery(meQuery);
   const online = locations.find((l) => l.status === "online") ?? locations[0];
   const form = useAppForm({
@@ -79,6 +94,10 @@ export function NewSessionDialog({
       url: preset === "recording" ? "https://" : "",
       tunnelId: "",
       browserFile: "",
+      profile: "",
+      profileReadOnly: false,
+      proxyServer: "",
+      proxyCredentials: "",
       maxSeconds: "",
       device: "",
     },
@@ -91,8 +110,20 @@ export function NewSessionDialog({
           url: z.string(),
           tunnelId: z.string(),
           browserFile: z.string(),
+          profile: z.string().regex(/^[A-Za-z0-9._-]*$/, "Use letters, digits, -, _ and ."),
+          profileReadOnly: z.boolean(),
+          proxyServer: z.string(),
+          proxyCredentials: z.string(),
           maxSeconds: z.string(),
           device: z.string(),
+        })
+        .refine((value) => value.proxyServer.trim() === "" || PROXY.test(value.proxyServer.trim()), {
+          message: "Enter http://host:port or socks5://host:port",
+          path: ["proxyServer"],
+        })
+        .refine((value) => !(value.profile.trim() && value.browserFile), {
+          message: "Start from a browser file or a profile, not both",
+          path: ["profile"],
         })
         .refine((value) => value.preset !== "recording" || URL.canParse(value.url), {
           message: "Enter the page to record from",
@@ -116,6 +147,11 @@ export function NewSessionDialog({
             url: value.url.trim() || null,
             tunnelId: value.tunnelId || null,
             browserFile: value.browserFile || null,
+            profile: value.profile.trim() || null,
+            profileReadOnly: value.profileReadOnly,
+            proxy: value.proxyServer.trim()
+              ? { server: value.proxyServer.trim(), credentials: value.proxyCredentials || undefined }
+              : null,
             maxSeconds: value.maxSeconds ? Number(value.maxSeconds) : null,
             device: value.device || null,
           },
@@ -263,6 +299,63 @@ export function NewSessionDialog({
         )}
         <Disclosure label="More options">
           <div className="grid gap-4 sm:grid-cols-2">
+            <form.AppField name="profile">
+              {(field) => (
+                <field.TextField
+                  label="Profile"
+                  list="session-profiles"
+                  autoComplete="off"
+                  placeholder={profiles[0]?.name ?? "shop-admin"}
+                  description="Starts signed in as it was left and writes the sign-in back when it ends; a new name makes one."
+                />
+              )}
+            </form.AppField>
+            <datalist id="session-profiles">
+              {profiles.map((profile) => (
+                <option key={profile.id} value={profile.name} />
+              ))}
+            </datalist>
+            <form.AppField name="profileReadOnly">
+              {(field) => (
+                <field.SwitchField
+                  label="Read only"
+                  description="Start from the profile and write nothing back, so another session may be writing it."
+                />
+              )}
+            </form.AppField>
+            <form.AppField name="proxyServer">
+              {(field) => (
+                <field.TextField
+                  label="Proxy"
+                  placeholder="http://proxy.example.com:8080"
+                  description="Every connection of the browser leaves through it."
+                />
+              )}
+            </form.AppField>
+            <form.Field name="proxyCredentials">
+              {(field) => (
+                <Field>
+                  <FieldLabel>Proxy credentials</FieldLabel>
+                  <Select
+                    value={field.state.value || NONE}
+                    onValueChange={(v) => field.handleChange(v === NONE ? "" : v)}
+                  >
+                    <SelectTrigger aria-label="Proxy credentials">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={NONE}>None</SelectItem>
+                      {secrets.map((secret) => (
+                        <SelectItem key={secret.id} value={secret.name}>
+                          {secret.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <FieldDescription>A secret holding user:password.</FieldDescription>
+                </Field>
+              )}
+            </form.Field>
             <form.Field name="maxSeconds">
               {(field) => (
                 <Field>

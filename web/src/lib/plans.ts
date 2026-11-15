@@ -96,6 +96,8 @@ export function comparison(catalogue: PlanCatalogue): ComparisonGroup[] {
         limit("Browser sessions at once", (l) => count(l.maxSessions)),
         limit("Longest session", (l) => span(l.maxSessionSeconds)),
         limit("Session replays", (l) => (l.sessionReplays ? "Included" : null)),
+        limit("Browser profiles kept signed in", (l) => count(l.maxBrowserProfiles)),
+        row("Sessions through your own proxy", () => "Included"),
       ],
     },
     {

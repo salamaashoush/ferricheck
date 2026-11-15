@@ -9,6 +9,7 @@
 
 use std::collections::HashMap;
 use std::convert::Infallible;
+use std::fmt::Write as _;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
@@ -49,6 +50,172 @@ pub enum Upstream {
   /// Straight out, refusing what the runner's policy refuses: private
   /// addresses, unless the runner may reach them.
   Direct(Context),
+  /// Through the customer's own proxy, which the runner's policy holds as
+  /// it would any host; the proxy resolves and reaches the target.
+  Proxy(Box<Chained>),
+}
+
+/// The customer's proxy a session's connections leave through.
+pub struct Chained {
+  pub ctx: Context,
+  pub proxy: ferricheck_core::session::SessionProxy,
+  /// `user:password`, when the proxy asks for them.
+  pub credentials: Option<String>,
+}
+
+impl Chained {
+  async fn connect(&self, host: &str, port: u16) -> Result<TcpStream, Refusal> {
+    let mut stream = direct(&self.ctx, &self.proxy.host, self.proxy.port)
+      .await
+      .map_err(|refusal| Refusal::new(refusal.opened, format!("the session's proxy: {}", refusal.reason)))?;
+    let handshake = async {
+      match self.proxy.scheme {
+        ferricheck_core::session::ProxyScheme::Http => {
+          http_connect(&mut stream, host, port, self.credentials.as_deref()).await
+        },
+        ferricheck_core::session::ProxyScheme::Socks5 => {
+          socks_connect(&mut stream, host, port, self.credentials.as_deref()).await
+        },
+      }
+    };
+    match tokio::time::timeout(TUNNEL_PATIENCE, handshake).await {
+      Ok(Ok(())) => Ok(stream),
+      Ok(Err(refusal)) => Err(refusal),
+      Err(_) => Err(Refusal::new(
+        Opened::TimedOut,
+        format!(
+          "the session's proxy did not open {host}:{port} within {} s",
+          TUNNEL_PATIENCE.as_secs()
+        ),
+      )),
+    }
+  }
+}
+
+/// The proxy's own trouble, as a refusal naming it.
+fn proxy_refused(opened: Opened, what: &str) -> Refusal {
+  Refusal::new(opened, format!("the session's proxy {what}"))
+}
+
+/// `CONNECT host:port` to an HTTP proxy, read up to the end of its answer's
+/// head and no further, so the target's first bytes stay on the stream.
+async fn http_connect(stream: &mut TcpStream, host: &str, port: u16, credentials: Option<&str>) -> Result<(), Refusal> {
+  let authority = if host.contains(':') {
+    format!("[{host}]:{port}")
+  } else {
+    format!("{host}:{port}")
+  };
+  let mut request = format!("CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n");
+  if let Some(credentials) = credentials {
+    let basic = base64::engine::general_purpose::STANDARD.encode(credentials);
+    let _ = write!(request, "Proxy-Authorization: Basic {basic}\r\n");
+  }
+  request.push_str("\r\n");
+  let lost = |error: std::io::Error| proxy_refused(Opened::Unreachable, &format!("dropped the connection: {error}"));
+  stream.write_all(request.as_bytes()).await.map_err(lost)?;
+  let mut head = Vec::new();
+  let mut byte = [0u8; 1];
+  while !head.ends_with(b"\r\n\r\n") {
+    if head.len() > 16 * 1024 {
+      return Err(proxy_refused(Opened::Unreachable, "answered with a head too long"));
+    }
+    if stream.read(&mut byte).await.map_err(lost)? == 0 {
+      return Err(proxy_refused(Opened::Unreachable, "closed the connection"));
+    }
+    head.push(byte[0]);
+  }
+  let line = String::from_utf8_lossy(&head);
+  let status = line
+    .split_whitespace()
+    .nth(1)
+    .and_then(|code| code.parse::<u16>().ok())
+    .unwrap_or(0);
+  match status {
+    200..=299 => Ok(()),
+    407 => Err(proxy_refused(Opened::Refused, "refused its credentials (407)")),
+    403 => Err(proxy_refused(Opened::Refused, &format!("refused {authority} (403)"))),
+    504 => Err(proxy_refused(
+      Opened::TimedOut,
+      &format!("timed out reaching {authority} (504)"),
+    )),
+    status => Err(proxy_refused(
+      Opened::Unreachable,
+      &format!("could not open {authority} ({status})"),
+    )),
+  }
+}
+
+/// A SOCKS5 `CONNECT` by name, so the proxy resolves it, with RFC 1929
+/// credentials when there are some.
+async fn socks_connect(
+  stream: &mut TcpStream,
+  host: &str,
+  port: u16,
+  credentials: Option<&str>,
+) -> Result<(), Refusal> {
+  let lost = |error: std::io::Error| proxy_refused(Opened::Unreachable, &format!("dropped the connection: {error}"));
+  let method = if credentials.is_some() { 2 } else { 0 };
+  stream.write_all(&[SOCKS_VERSION, 1, method]).await.map_err(lost)?;
+  let mut chosen = [0u8; 2];
+  stream.read_exact(&mut chosen).await.map_err(lost)?;
+  if chosen[0] != SOCKS_VERSION || chosen[1] != method {
+    return Err(proxy_refused(
+      Opened::Refused,
+      "would not take the session's way of signing in",
+    ));
+  }
+  if let Some(credentials) = credentials {
+    let (user, password) = credentials.split_once(':').unwrap_or((credentials, ""));
+    let (Ok(user_len), Ok(password_len)) = (u8::try_from(user.len()), u8::try_from(password.len())) else {
+      return Err(proxy_refused(
+        Opened::Refused,
+        "credentials are longer than SOCKS5 allows",
+      ));
+    };
+    let mut auth = vec![1, user_len];
+    auth.extend(user.as_bytes());
+    auth.push(password_len);
+    auth.extend(password.as_bytes());
+    stream.write_all(&auth).await.map_err(lost)?;
+    let mut verdict = [0u8; 2];
+    stream.read_exact(&mut verdict).await.map_err(lost)?;
+    if verdict[1] != 0 {
+      return Err(proxy_refused(Opened::Refused, "refused its credentials"));
+    }
+  }
+  let Ok(name_len) = u8::try_from(host.len()) else {
+    return Err(proxy_refused(Opened::Unreachable, "cannot be given a name that long"));
+  };
+  let mut request = vec![SOCKS_VERSION, 1, 0, 3, name_len];
+  request.extend(host.as_bytes());
+  request.extend(port.to_be_bytes());
+  stream.write_all(&request).await.map_err(lost)?;
+  let mut reply = [0u8; 4];
+  stream.read_exact(&mut reply).await.map_err(lost)?;
+  let bound = match reply[3] {
+    1 => 4,
+    4 => 16,
+    3 => usize::from(stream.read_u8().await.map_err(lost)?),
+    _ => {
+      return Err(proxy_refused(
+        Opened::Unreachable,
+        "answered in a form SOCKS5 does not have",
+      ));
+    },
+  };
+  read_vec(stream, bound + 2).await.map_err(lost)?;
+  match reply[1] {
+    0 => Ok(()),
+    2 => Err(proxy_refused(Opened::Refused, &format!("refused {host}:{port}"))),
+    6 => Err(proxy_refused(
+      Opened::TimedOut,
+      &format!("timed out reaching {host}:{port}"),
+    )),
+    code => Err(proxy_refused(
+      Opened::Unreachable,
+      &format!("could not reach {host}:{port} (SOCKS reply {code})"),
+    )),
+  }
 }
 
 /// A connection the upstream opened.
@@ -95,6 +262,7 @@ impl Upstream {
     match self {
       Self::Tunnel(socket) => socket.connect(host, port).await.map(Connection::Stream),
       Self::Direct(ctx) => direct(ctx, host, port).await.map(Connection::Tcp),
+      Self::Proxy(chained) => chained.connect(host, port).await.map(Connection::Tcp),
     }
   }
 }
@@ -321,7 +489,7 @@ impl Egress {
   pub async fn start(upstream: Upstream) -> std::io::Result<Self> {
     let tunnel = match &upstream {
       Upstream::Tunnel(socket) => Some(socket.clone()),
-      Upstream::Direct(_) => None,
+      Upstream::Direct(_) | Upstream::Proxy(_) => None,
     };
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let settings = Settings {
@@ -889,6 +1057,183 @@ mod tests {
     let refused = client.get(format!("http://{target}/")).send().await.unwrap();
     assert_eq!(refused.status(), reqwest::StatusCode::FORBIDDEN);
     assert!(refused.text().await.unwrap().contains("may not reach"));
+  }
+
+  /// A customer's HTTP proxy wanting `user:secret`: answers `CONNECT` by
+  /// joining the client to the target, and counts what it was asked.
+  async fn http_proxy() -> (SocketAddr, Arc<parking_lot::Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let asked = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let seen = asked.clone();
+    tokio::spawn(async move {
+      while let Ok((mut stream, _)) = listener.accept().await {
+        let seen = seen.clone();
+        tokio::spawn(async move {
+          let mut head = Vec::new();
+          let mut byte = [0u8; 1];
+          while !head.ends_with(b"\r\n\r\n") {
+            if stream.read(&mut byte).await.unwrap() == 0 {
+              return;
+            }
+            head.push(byte[0]);
+          }
+          let head = String::from_utf8_lossy(&head).into_owned();
+          let target = head.split_whitespace().nth(1).unwrap_or_default().to_owned();
+          seen.lock().push(target.clone());
+          let expected = base64::engine::general_purpose::STANDARD.encode("user:secret");
+          if !head.contains(&format!("Proxy-Authorization: Basic {expected}")) {
+            let _ = stream
+              .write_all(b"HTTP/1.1 407 Proxy Authentication Required\r\n\r\n")
+              .await;
+            return;
+          }
+          let Ok(mut upstream) = TcpStream::connect(target.as_str()).await else {
+            let _ = stream.write_all(b"HTTP/1.1 502 Bad Gateway\r\n\r\n").await;
+            return;
+          };
+          stream
+            .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
+            .await
+            .unwrap();
+          let _ = tokio::io::copy_bidirectional(&mut stream, &mut upstream).await;
+        });
+      }
+    });
+    (address, asked)
+  }
+
+  /// A customer's SOCKS5 proxy wanting `user:secret`, connecting by name.
+  async fn socks_proxy() -> SocketAddr {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+      while let Ok((mut stream, _)) = listener.accept().await {
+        tokio::spawn(async move {
+          let mut head = [0u8; 2];
+          stream.read_exact(&mut head).await.unwrap();
+          let methods = read_vec(&mut stream, usize::from(head[1])).await.unwrap();
+          if !methods.contains(&2) {
+            stream.write_all(&[SOCKS_VERSION, 0xff]).await.unwrap();
+            return;
+          }
+          stream.write_all(&[SOCKS_VERSION, 2]).await.unwrap();
+          let mut version = [0u8; 2];
+          stream.read_exact(&mut version).await.unwrap();
+          let user = read_vec(&mut stream, usize::from(version[1])).await.unwrap();
+          let length = stream.read_u8().await.unwrap();
+          let password = read_vec(&mut stream, usize::from(length)).await.unwrap();
+          if user != b"user" || password != b"secret" {
+            stream.write_all(&[1, 1]).await.unwrap();
+            return;
+          }
+          stream.write_all(&[1, 0]).await.unwrap();
+          let mut request = [0u8; 5];
+          stream.read_exact(&mut request).await.unwrap();
+          assert_eq!(request[3], 3, "the proxy is given the name to resolve");
+          let name = read_vec(&mut stream, usize::from(request[4])).await.unwrap();
+          let port = stream.read_u16().await.unwrap();
+          let host = String::from_utf8(name).unwrap();
+          let mut upstream = TcpStream::connect((host.as_str(), port)).await.unwrap();
+          stream
+            .write_all(&[SOCKS_VERSION, 0, 0, 1, 0, 0, 0, 0, 0, 0])
+            .await
+            .unwrap();
+          let _ = tokio::io::copy_bidirectional(&mut stream, &mut upstream).await;
+        });
+      }
+    });
+    address
+  }
+
+  async fn chained(scheme: ferricheck_core::session::ProxyScheme, proxy: SocketAddr, credentials: &str) -> Egress {
+    Egress::start(Upstream::Proxy(Box::new(Chained {
+      ctx: ctx(true, Proxies::none()),
+      proxy: ferricheck_core::session::SessionProxy {
+        scheme,
+        host: proxy.ip().to_string(),
+        port: proxy.port(),
+        credentials: Some("PROXY_LOGIN".into()),
+      },
+      credentials: Some(credentials.into()),
+    })))
+    .await
+    .unwrap()
+  }
+
+  async fn through_egress(settings: &Settings, target: &str) -> (String, TcpStream) {
+    let mut stream = TcpStream::connect(settings.address).await.unwrap();
+    let answer = head(
+      &mut stream,
+      &format!(
+        "CONNECT {target} HTTP/1.1\r\nProxy-Authorization: Basic {}\r\n\r\n",
+        basic(settings)
+      ),
+    )
+    .await;
+    (answer, stream)
+  }
+
+  #[tokio::test]
+  async fn a_session_leaves_through_the_customer_s_http_proxy() {
+    let target = echo().await;
+    let (proxy, asked) = http_proxy().await;
+    let egress = chained(ferricheck_core::session::ProxyScheme::Http, proxy, "user:secret").await;
+    let (answer, mut stream) = through_egress(egress.settings(), &format!("localhost:{}", target.port())).await;
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    stream.write_all(b"via proxy").await.unwrap();
+    let mut back = [0u8; 9];
+    stream.read_exact(&mut back).await.unwrap();
+    assert_eq!(&back, b"via proxy");
+    assert_eq!(
+      *asked.lock(),
+      [format!("localhost:{}", target.port())],
+      "the proxy resolved the name"
+    );
+
+    let wrong = chained(ferricheck_core::session::ProxyScheme::Http, proxy, "user:wrong").await;
+    let (answer, _) = through_egress(wrong.settings(), &target.to_string()).await;
+    assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
+  }
+
+  #[tokio::test]
+  async fn a_session_leaves_through_the_customer_s_socks5_proxy() {
+    let target = echo().await;
+    let proxy = socks_proxy().await;
+    let egress = chained(ferricheck_core::session::ProxyScheme::Socks5, proxy, "user:secret").await;
+    let (answer, mut stream) = through_egress(egress.settings(), &format!("localhost:{}", target.port())).await;
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    stream.write_all(b"over socks").await.unwrap();
+    let mut back = [0u8; 10];
+    stream.read_exact(&mut back).await.unwrap();
+    assert_eq!(&back, b"over socks");
+
+    let wrong = chained(ferricheck_core::session::ProxyScheme::Socks5, proxy, "user:wrong").await;
+    let (answer, _) = through_egress(wrong.settings(), &target.to_string()).await;
+    assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
+  }
+
+  /// The proxy is a host like any other to the runner's policy: a runner
+  /// that may not reach private addresses does not dial one named as a
+  /// proxy.
+  #[tokio::test]
+  async fn a_proxy_at_a_private_address_is_refused() {
+    let (proxy, asked) = http_proxy().await;
+    let egress = Egress::start(Upstream::Proxy(Box::new(Chained {
+      ctx: ctx(false, Proxies::none()),
+      proxy: ferricheck_core::session::SessionProxy {
+        scheme: ferricheck_core::session::ProxyScheme::Http,
+        host: proxy.ip().to_string(),
+        port: proxy.port(),
+        credentials: None,
+      },
+      credentials: None,
+    })))
+    .await
+    .unwrap();
+    let (answer, _) = through_egress(egress.settings(), "example.com:443").await;
+    assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
+    assert!(asked.lock().is_empty(), "the proxy was never dialled");
   }
 
   #[test]

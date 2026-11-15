@@ -289,6 +289,7 @@ fn taken(constraint: Option<&str>) -> (Option<&'static str>, String) {
       Some("name"),
       "the project already has a file of that kind with that name",
     ),
+    Some("browser_profiles_project_id_name_key") => (Some("name"), "the project already has a profile with that name"),
     Some("org_domains_org_id_domain_key") => (Some("domain"), "that domain is already listed"),
     Some("org_domains_verified") => (None, "another organization has already verified this domain"),
     Some("group_roles_unique") => (Some("groupName"), "that group already has a role there"),

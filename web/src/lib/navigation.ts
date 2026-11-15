@@ -86,6 +86,11 @@ export const SUITE_TABS: readonly Tab[] = [
   { key: "runs", label: "Runs", path: "runs" },
 ];
 
+export const SESSION_TABS: readonly Tab[] = [
+  { key: "sessions", label: "Sessions", path: "" },
+  { key: "profiles", label: "Profiles", path: "profiles" },
+];
+
 export const SIDEBAR: readonly Entry[] = [
   { key: "home", label: "Projects", projectLabel: "Overview", path: "", group: 0 },
   { key: "checks", label: "Checks", path: "checks", group: 1 },
@@ -94,7 +99,7 @@ export const SIDEBAR: readonly Entry[] = [
   { key: "maintenance", label: "Maintenance", path: "maintenance", group: 1 },
   { key: "alerts", label: "Alerts", path: "alerts", group: 1, tabs: ALERT_TABS },
   { key: "suites", label: "Suites", path: "suites", group: 2, tabs: SUITE_TABS },
-  { key: "sessions", label: "Sessions", path: "sessions", group: 2 },
+  { key: "sessions", label: "Sessions", path: "sessions", group: 2, tabs: SESSION_TABS },
   { key: "drafts", label: "AI drafts", path: "drafts", group: 2 },
   { key: "variables", label: "Variables", path: "variables", group: 3, tabs: VARIABLE_TABS },
   { key: "tunnels", label: "Tunnels", path: "tunnels", group: 3 },

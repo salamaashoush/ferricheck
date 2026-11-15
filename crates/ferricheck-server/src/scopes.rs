@@ -299,7 +299,7 @@ pub fn for_route(method: &Method, template: &str) -> Option<Need> {
     // Each project section's list across the projects the caller reaches.
     [
       "checks" | "runs" | "suites" | "suite-runs" | "sessions" | "drafts" | "tunnels" | "environments"
-      | "browser-files",
+      | "browser-files" | "browser-profiles",
     ] if read => Need::Scope(ChecksRead),
     ["projects"] => pick(ChecksRead, ProjectsWrite),
     ["locations" | "runners" | "billing", ..] => pick(ChecksRead, Admin),
@@ -346,7 +346,7 @@ fn in_project(segments: &[&str], read: bool) -> Option<Need> {
     ["visual", ..] => pick(ChecksRead, VisualApprove),
     // Connecting to a session, whatever the method, drives its browser.
     ["sessions", "{id}", "socket" | "cdp" | "mcp"] => Need::Scope(SessionsRun),
-    ["sessions", ..] => pick(ChecksRead, SessionsRun),
+    ["sessions" | "browser-profiles", ..] => pick(ChecksRead, SessionsRun),
     // A run's own tunnel opens with the run, as CI's `ferricheck run --tunnel` does.
     ["tunnels", "ephemeral", ..] if !read => Need::Scope(SuitesRun),
     ["tunnels", ..] => pick(ChecksRead, TunnelsWrite),

@@ -103,6 +103,8 @@ fn failed(error: impl Into<String>) -> SessionOutcome {
     snapshot: None,
     evidence: None,
     secrets: Vec::new(),
+    profile_state: None,
+    profile_error: None,
   }
 }
 
@@ -162,6 +164,14 @@ async fn run(
     },
     Err(error) => failed(format!("{error:#}")),
   };
+  // Read while the browser is still open; a discarded session writes
+  // nothing back.
+  if task.save_profile && outcome.end != SessionEnd::Cancelled {
+    match scripts::get_state(ctx, job, &served.inside_url).await {
+      Ok(state) => outcome.profile_state = Some(state),
+      Err(error) => outcome.profile_error = Some(format!("{error:#}")),
+    }
+  }
   if let Some(recorder) = recorder
     && outcome.end != SessionEnd::Cancelled
   {
@@ -790,6 +800,8 @@ impl Live {
           snapshot: Some(snapshot),
           evidence: None,
           secrets: Vec::new(),
+          profile_state: None,
+          profile_error: None,
         });
       },
       Ending::Failed(error) => return Err(error),
@@ -814,6 +826,8 @@ impl Live {
       snapshot: None,
       evidence: None,
       secrets,
+      profile_state: None,
+      profile_error: None,
     })
   }
 }

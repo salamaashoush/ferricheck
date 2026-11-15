@@ -329,6 +329,9 @@ async fn explore(
       labels: std::collections::BTreeMap::new(),
       record: None,
       browser_file: None,
+      profile: None,
+      profile_read_only: false,
+      proxy: None,
       draft: Some(draft),
     },
   )

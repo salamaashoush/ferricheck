@@ -1243,13 +1243,7 @@ async fn task_for(state: &AppState, kind: JobKind, row: &Claimed) -> anyhow::Res
       };
       (Task::Check { spec: Box::new(spec) }, values)
     },
-    JobKind::Session => {
-      let session = row
-        .browser_session_id
-        .ok_or_else(|| anyhow::anyhow!("session job without a session"))?;
-      let task = crate::api::sessions::task(state, session).await?;
-      (Task::Session(Box::new(task)), Values::default())
-    },
+    JobKind::Session => session_task(state, row).await?,
     JobKind::Listing => {
       let payload = row
         .payload
@@ -1279,6 +1273,28 @@ async fn task_for(state: &AppState, kind: JobKind, row: &Claimed) -> anyhow::Res
       )
     },
   })
+}
+
+/// A session's task, and the one value it reads: its proxy's credentials.
+async fn session_task(state: &AppState, row: &Claimed) -> anyhow::Result<(Task, Values)> {
+  let session = row
+    .browser_session_id
+    .ok_or_else(|| anyhow::anyhow!("session job without a session"))?;
+  let task = crate::api::sessions::task(state, session).await?;
+  let names = task
+    .proxy
+    .as_ref()
+    .and_then(|proxy| proxy.credentials.clone())
+    .into_iter()
+    .collect();
+  Ok((
+    Task::Session(Box::new(task)),
+    Values {
+      project: Some(row.project_id),
+      names,
+      ..Values::default()
+    },
+  ))
 }
 
 /// The tunnel the job's traffic leaves through, when it names one.
@@ -1341,6 +1357,7 @@ async fn build_job(state: &AppState, row: &Claimed, location_tls: &TlsOptions) -
   if !received.missing.is_empty() {
     let whose = match &task {
       Task::Suite(_) => "this suite run",
+      Task::Session(_) => "this session's proxy",
       _ => "this check",
     };
     return Err(crate::api::variables::Unconfigured::missing(&received.missing, whose).into());
@@ -1438,15 +1455,15 @@ struct Values {
 /// saved `reads` come from), a suite run the names it asked for.
 async fn values_for(state: &AppState, org: Uuid, task: &Task, values: Values) -> anyhow::Result<Received> {
   let (names, secrets) = match task {
-    Task::Suite(_) => (values.names.into_iter().collect(), true),
+    Task::Suite(_) | Task::Session(_) => (values.names.into_iter().collect(), true),
     // A page load's trace keeps its URL as loaded, so it never gets a
     // secret to fill in, whatever the definition says.
     Task::Check { spec } => (
       spec.config.references(),
       !matches!(spec.config, CheckConfig::Performance(_)),
     ),
-    // A session reads nothing, and a listing only names the tests in a suite.
-    Task::Session(_) | Task::Listing(_) => return Ok(Received::default()),
+    // A listing only names the tests in a suite.
+    Task::Listing(_) => return Ok(Received::default()),
   };
   let (readings, missing) = crate::api::variables::readings(
     &state.db,

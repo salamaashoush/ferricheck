@@ -1,24 +1,46 @@
-import { Outlet, createFileRoute } from "@tanstack/react-router";
+import { Outlet, createFileRoute, notFound } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { browserSessionQuery, meQuery } from "#/api/queries";
 import { DetailTabs } from "#/components/app/detail-tabs";
 import { DetailLayout, DetailMain, DetailRail, Page } from "#/components/app/page";
 import { SessionCondition, SessionHeader, SessionRail } from "#/components/app/session/header";
 import { LiveSession } from "#/components/app/session/live";
+import { NotFound } from "#/components/app/route-states";
+import { SectionPage } from "#/components/app/section-page";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { isOpen, sessionTitle } from "#/lib/browser-sessions";
 import { inProject } from "#/lib/moved";
+import { sectionEntry } from "#/lib/navigation";
+
+const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const Route = createFileRoute("/_app/$org/$project/sessions/$sessionId")({
   loader: async ({ context, params, location }) => {
+    // A session is named by its id, so anything else here is a tab Sessions lacks.
+    if (!ID.test(params.sessionId)) throw notFound();
     const session = await inProject(context, location, params, { kind: "session", id: params.sessionId }, () =>
       context.queryClient.ensureQueryData(browserSessionQuery(params.org, params.project, params.sessionId)),
     );
     return { crumb: sessionTitle(session) };
   },
   pendingComponent: () => <PageSkeleton template="detail" />,
+  notFoundComponent: SessionNotFound,
   component: SessionPage,
 });
+
+function SessionNotFound() {
+  const { org, project } = Route.useParams();
+  return (
+    <SectionPage
+      entry={sectionEntry("sessions")}
+      org={org}
+      project={project}
+      description="Browsers on your runners for someone elsewhere to drive, and the profiles that keep them signed in."
+    >
+      <NotFound />
+    </SectionPage>
+  );
+}
 
 function SessionPage() {
   const { org, project, sessionId } = Route.useParams();

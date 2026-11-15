@@ -1372,6 +1372,32 @@ export const browserSessionsQuery = (
     getNextPageParam: (page) => page.nextCursor ?? undefined,
   });
 
+/** A project's browser profiles, by name; under sessions, whose events say when one changed. */
+export const browserProfilesQuery = (org: string, project: string) =>
+  queryOptions({
+    queryKey: [...keys.sessions(org), "profiles", project],
+    queryFn: () =>
+      loadItems(
+        api.GET("/api/v1/orgs/{org}/projects/{project}/browser-profiles", {
+          params: { path: { org, project } },
+        }),
+      ),
+  });
+
+/** Every reached project's browser profiles, or of `projects`, newest first. */
+export const orgBrowserProfilesQuery = (org: string, projects: readonly string[] = []) =>
+  infiniteQueryOptions({
+    queryKey: [...keys.sessions(org), "profiles", "all", projects],
+    queryFn: ({ pageParam }) =>
+      load(
+        api.GET("/api/v1/orgs/{org}/browser-profiles", {
+          params: { path: { org }, query: { before: pageParam, limit: 50, project: [...projects] } },
+        }),
+      ),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
+  });
+
 export const browserSessionQuery = (org: string, project: string, id: string) =>
   queryOptions({
     queryKey: [...keys.sessions(org), "detail", id],

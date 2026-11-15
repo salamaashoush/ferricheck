@@ -516,6 +516,31 @@ ferricheck tunnel --name office`;
           artefact: { shot: "session" },
         },
         {
+          title: "Signed in from one run to the next",
+          body: (
+            <>
+              <p>
+                Give a session a profile and it starts signed in as the last session on that profile ended, then
+                writes its cookies and storage back when it ends. Profiles are sealed with your organization&rsquo;s
+                key; one session writes a profile at a time, and others may start from it read only.
+              </p>
+              <p>
+                Send the browser out through your own HTTP or SOCKS5 proxy, its credentials held in a secret the agent
+                only names.
+              </p>
+            </>
+          ),
+          artefact: {
+            code: {
+              title: "Terminal",
+              language: "shell",
+              prompt: true,
+              code: `ferricheck session open --kind mcp --location eu-west --profile shop-admin \\\n  --proxy http://proxy.example.com:8080 --proxy-credentials PROXY_LOGIN`,
+            },
+          },
+          more: { path: "/docs/monitor/browser-sessions", label: "Profiles and proxies" },
+        },
+        {
           title: "Signed in, and inside the network",
           body: (
             <p>
@@ -555,6 +580,15 @@ ferricheck tunnel --name office`;
         {
           name: "Labels",
           value: "Key and value pairs given at open, so a CI run finds its sessions and ends them together.",
+        },
+        {
+          name: "Profiles",
+          value:
+            "Named sign-ins per project that sessions start from and write back, listed, renamed, cleared and deleted.",
+        },
+        {
+          name: "Proxies",
+          value: "HTTP or SOCKS5, per session; the credentials stay in a secret and never come back from the API.",
         },
         {
           name: "Recorder",

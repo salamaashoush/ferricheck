@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.id FROM browser_profiles f JOIN browser_sessions s ON s.id = f.writer_session_id\n         WHERE f.id = $1 AND s.status IN ('queued', 'starting', 'active')",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "browser_sessions",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "ab7137d8ae1996705aab6cc3dcc5daa00bc066c5b3b0fa7367d43a63ba72b430"
+}

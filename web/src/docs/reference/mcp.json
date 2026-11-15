@@ -590,6 +590,180 @@
     "scope": "incidents:write"
   },
   {
+    "description": "Forget every cookie and origin a browser profile holds, so the next session on it starts signed out. Refused while a session writes it: end that session first.",
+    "destructive": true,
+    "idempotent": true,
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "name": {
+          "description": "The profile's name, from `list_browser_profiles`.",
+          "type": "string"
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project": {
+          "description": "The project, by slug, from `list_projects`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project",
+        "name"
+      ],
+      "type": "object"
+    },
+    "name": "clear_browser_profile",
+    "outputSchema": {
+      "$defs": {
+        "BrowserFileSummary": {
+          "description": "What a file's content says about itself, read once when it is saved;\nthe content is never shown again.",
+          "properties": {
+            "cookies": {
+              "description": "Cookies in a storage state.",
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "entries": {
+              "description": "Responses in a HAR archive.",
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "hosts": {
+              "description": "The hosts the cookies or responses belong to, at most ten.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "origins": {
+              "description": "Origins with local storage in a storage state.",
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "ProfileWriter": {
+          "description": "The session writing a profile now.",
+          "properties": {
+            "sessionId": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "sessionName": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "sessionId"
+          ],
+          "type": "object"
+        }
+      },
+      "properties": {
+        "createdAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "createdBy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "inUseBy": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ProfileWriter",
+              "description": "The open session that writes it back when it ends."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lastSessionId": {
+          "description": "The session that last started from it.",
+          "format": "uuid",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lastUsedAt": {
+          "description": "When a session last started from it.",
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "What a session's `profile` names it by.",
+          "type": "string"
+        },
+        "projectId": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "projectSlug": {
+          "type": "string"
+        },
+        "savedAt": {
+          "description": "When a session last wrote it back.",
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "size": {
+          "description": "Bytes of storage state it holds; 0 until a session first saves it.",
+          "format": "int32",
+          "type": "integer"
+        },
+        "summary": {
+          "$ref": "#/$defs/BrowserFileSummary",
+          "description": "What its storage state holds: cookies, origins and their hosts."
+        },
+        "updatedAt": {
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "projectId",
+        "projectSlug",
+        "name",
+        "size",
+        "summary",
+        "createdAt",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "readOnly": false,
+    "route": "POST /api/v1/orgs/{org}/projects/{project}/browser-profiles/{id}/clear",
+    "scope": "sessions:run"
+  },
+  {
     "description": "Add an update for the team to an incident's timeline. It stays internal: customers read status reports.",
     "destructive": false,
     "idempotent": false,
@@ -4935,9 +5109,37 @@
             "null"
           ]
         },
+        "profile": {
+          "description": "A browser profile, from `list_browser_profiles`, to start from and\nwrite back when the session ends, so your next session starts signed\nin as this one ended; made when the project has none of that name.\nOne session writes a profile at a time.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "profile_read_only": {
+          "description": "Start from the profile and write nothing back, so it can be used\nwhile another session writes it.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
           "type": "string"
+        },
+        "proxy": {
+          "description": "A proxy every connection of the browser leaves through,\n`http://host:port` or `socks5://host:port`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "proxy_credentials": {
+          "description": "The name of the project's secret variable holding the proxy's\n`user:password`, from `list_variables`.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "record": {
           "description": "Keep a replay of what the browser showed and logged (default true).",
@@ -5117,6 +5319,26 @@
           ],
           "type": "object"
         },
+        "ProxyInput": {
+          "description": "A session's outbound proxy: the customer's own.",
+          "properties": {
+            "credentials": {
+              "description": "The name of a secret variable holding `user:password`, when the proxy\nasks for them; its value is read only into the session's job.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "server": {
+              "description": "`http://host:port` (HTTP `CONNECT`) or `socks5://host:port`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "server"
+          ],
+          "type": "object"
+        },
         "RecordingOutput": {
           "description": "What a recording wrote, once it ended.",
           "properties": {
@@ -5224,6 +5446,23 @@
             "mcp"
           ],
           "type": "string"
+        },
+        "SessionProfile": {
+          "description": "The profile a session started from.",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "readOnly": {
+              "description": "It starts from the profile and writes nothing back.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "readOnly"
+          ],
+          "type": "object"
         },
         "SessionStatus": {
           "description": "What a session looks like to the people and tools around it, one word\nfor every screen: waiting for a runner (`queued`), `starting`, `live`,\n`ended` (by someone, idle or at its limit), `cancelled` before it\nstarted, `failed` (the browser or its runner broke) or `no_runner` (no\nrunner at its location took it).",
@@ -5490,12 +5729,34 @@
             "null"
           ]
         },
+        "profile": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/SessionProfile",
+              "description": "The profile it started from, and whether it writes it back."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "projectId": {
           "format": "uuid",
           "type": "string"
         },
         "projectSlug": {
           "type": "string"
+        },
+        "proxy": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ProxyInput",
+              "description": "The proxy its connections leave through."
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "record": {
           "description": "It keeps a replay.",
@@ -7804,6 +8065,26 @@
           ],
           "type": "object"
         },
+        "ProxyInput": {
+          "description": "A session's outbound proxy: the customer's own.",
+          "properties": {
+            "credentials": {
+              "description": "The name of a secret variable holding `user:password`, when the proxy\nasks for them; its value is read only into the session's job.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "server": {
+              "description": "`http://host:port` (HTTP `CONNECT`) or `socks5://host:port`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "server"
+          ],
+          "type": "object"
+        },
         "RecordingOutput": {
           "description": "What a recording wrote, once it ended.",
           "properties": {
@@ -7911,6 +8192,23 @@
             "mcp"
           ],
           "type": "string"
+        },
+        "SessionProfile": {
+          "description": "The profile a session started from.",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "readOnly": {
+              "description": "It starts from the profile and writes nothing back.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "readOnly"
+          ],
+          "type": "object"
         },
         "SessionStatus": {
           "description": "What a session looks like to the people and tools around it, one word\nfor every screen: waiting for a runner (`queued`), `starting`, `live`,\n`ended` (by someone, idle or at its limit), `cancelled` before it\nstarted, `failed` (the browser or its runner broke) or `no_runner` (no\nrunner at its location took it).",
@@ -8177,12 +8475,34 @@
             "null"
           ]
         },
+        "profile": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/SessionProfile",
+              "description": "The profile it started from, and whether it writes it back."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "projectId": {
           "format": "uuid",
           "type": "string"
         },
         "projectSlug": {
           "type": "string"
+        },
+        "proxy": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ProxyInput",
+              "description": "The proxy its connections leave through."
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "record": {
           "description": "It keeps a replay.",
@@ -8476,6 +8796,26 @@
           ],
           "type": "object"
         },
+        "ProxyInput": {
+          "description": "A session's outbound proxy: the customer's own.",
+          "properties": {
+            "credentials": {
+              "description": "The name of a secret variable holding `user:password`, when the proxy\nasks for them; its value is read only into the session's job.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "server": {
+              "description": "`http://host:port` (HTTP `CONNECT`) or `socks5://host:port`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "server"
+          ],
+          "type": "object"
+        },
         "RecordingOutput": {
           "description": "What a recording wrote, once it ended.",
           "properties": {
@@ -8583,6 +8923,23 @@
             "mcp"
           ],
           "type": "string"
+        },
+        "SessionProfile": {
+          "description": "The profile a session started from.",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "readOnly": {
+              "description": "It starts from the profile and writes nothing back.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "readOnly"
+          ],
+          "type": "object"
         },
         "SessionStatus": {
           "description": "What a session looks like to the people and tools around it, one word\nfor every screen: waiting for a runner (`queued`), `starting`, `live`,\n`ended` (by someone, idle or at its limit), `cancelled` before it\nstarted, `failed` (the browser or its runner broke) or `no_runner` (no\nrunner at its location took it).",
@@ -8849,12 +9206,34 @@
             "null"
           ]
         },
+        "profile": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/SessionProfile",
+              "description": "The profile it started from, and whether it writes it back."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "projectId": {
           "format": "uuid",
           "type": "string"
         },
         "projectSlug": {
           "type": "string"
+        },
+        "proxy": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ProxyInput",
+              "description": "The proxy its connections leave through."
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "record": {
           "description": "It keeps a replay.",
@@ -16847,6 +17226,26 @@
           ],
           "type": "object"
         },
+        "ProxyInput": {
+          "description": "A session's outbound proxy: the customer's own.",
+          "properties": {
+            "credentials": {
+              "description": "The name of a secret variable holding `user:password`, when the proxy\nasks for them; its value is read only into the session's job.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "server": {
+              "description": "`http://host:port` (HTTP `CONNECT`) or `socks5://host:port`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "server"
+          ],
+          "type": "object"
+        },
         "RecordingOutput": {
           "description": "What a recording wrote, once it ended.",
           "properties": {
@@ -16954,6 +17353,23 @@
             "mcp"
           ],
           "type": "string"
+        },
+        "SessionProfile": {
+          "description": "The profile a session started from.",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "readOnly": {
+              "description": "It starts from the profile and writes nothing back.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "readOnly"
+          ],
+          "type": "object"
         },
         "SessionStatus": {
           "description": "What a session looks like to the people and tools around it, one word\nfor every screen: waiting for a runner (`queued`), `starting`, `live`,\n`ended` (by someone, idle or at its limit), `cancelled` before it\nstarted, `failed` (the browser or its runner broke) or `no_runner` (no\nrunner at its location took it).",
@@ -17220,12 +17636,34 @@
             "null"
           ]
         },
+        "profile": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/SessionProfile",
+              "description": "The profile it started from, and whether it writes it back."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "projectId": {
           "format": "uuid",
           "type": "string"
         },
         "projectSlug": {
           "type": "string"
+        },
+        "proxy": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ProxyInput",
+              "description": "The proxy its connections leave through."
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "record": {
           "description": "It keeps a replay.",
@@ -19385,6 +19823,189 @@
     },
     "readOnly": true,
     "route": "GET /api/v1/orgs/{org}/projects/{project}/browser-files",
+    "scope": "checks:read"
+  },
+  {
+    "description": "A project's browser profiles: sign-ins a session given `profile` starts from and writes back when it ends, so an agent stays signed in from one session to the next. Each says what it holds (cookies, origins) and which open session writes it now; its content never leaves the server.",
+    "destructive": false,
+    "idempotent": false,
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project": {
+          "description": "The project, by slug, from `list_projects`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "type": "object"
+    },
+    "name": "list_browser_profiles",
+    "outputSchema": {
+      "$defs": {
+        "BrowserFileSummary": {
+          "description": "What a file's content says about itself, read once when it is saved;\nthe content is never shown again.",
+          "properties": {
+            "cookies": {
+              "description": "Cookies in a storage state.",
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "entries": {
+              "description": "Responses in a HAR archive.",
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "hosts": {
+              "description": "The hosts the cookies or responses belong to, at most ten.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "origins": {
+              "description": "Origins with local storage in a storage state.",
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "BrowserProfile": {
+          "properties": {
+            "createdAt": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "createdBy": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "inUseBy": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/ProfileWriter",
+                  "description": "The open session that writes it back when it ends."
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "lastSessionId": {
+              "description": "The session that last started from it.",
+              "format": "uuid",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "lastUsedAt": {
+              "description": "When a session last started from it.",
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "description": "What a session's `profile` names it by.",
+              "type": "string"
+            },
+            "projectId": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "projectSlug": {
+              "type": "string"
+            },
+            "savedAt": {
+              "description": "When a session last wrote it back.",
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "size": {
+              "description": "Bytes of storage state it holds; 0 until a session first saves it.",
+              "format": "int32",
+              "type": "integer"
+            },
+            "summary": {
+              "$ref": "#/$defs/BrowserFileSummary",
+              "description": "What its storage state holds: cookies, origins and their hosts."
+            },
+            "updatedAt": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "projectId",
+            "projectSlug",
+            "name",
+            "size",
+            "summary",
+            "createdAt",
+            "updatedAt"
+          ],
+          "type": "object"
+        },
+        "ProfileWriter": {
+          "description": "The session writing a profile now.",
+          "properties": {
+            "sessionId": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "sessionName": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "sessionId"
+          ],
+          "type": "object"
+        }
+      },
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/BrowserProfile"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "readOnly": true,
+    "route": "GET /api/v1/orgs/{org}/projects/{project}/browser-profiles",
     "scope": "checks:read"
   },
   {
@@ -22489,12 +23110,34 @@
                 "null"
               ]
             },
+            "profile": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/SessionProfile",
+                  "description": "The profile it started from, and whether it writes it back."
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "projectId": {
               "format": "uuid",
               "type": "string"
             },
             "projectSlug": {
               "type": "string"
+            },
+            "proxy": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/ProxyInput",
+                  "description": "The proxy its connections leave through."
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "record": {
               "description": "It keeps a replay.",
@@ -22745,6 +23388,26 @@
           ],
           "type": "object"
         },
+        "ProxyInput": {
+          "description": "A session's outbound proxy: the customer's own.",
+          "properties": {
+            "credentials": {
+              "description": "The name of a secret variable holding `user:password`, when the proxy\nasks for them; its value is read only into the session's job.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "server": {
+              "description": "`http://host:port` (HTTP `CONNECT`) or `socks5://host:port`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "server"
+          ],
+          "type": "object"
+        },
         "RecordingOutput": {
           "description": "What a recording wrote, once it ended.",
           "properties": {
@@ -22852,6 +23515,23 @@
             "mcp"
           ],
           "type": "string"
+        },
+        "SessionProfile": {
+          "description": "The profile a session started from.",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "readOnly": {
+              "description": "It starts from the profile and writes nothing back.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "readOnly"
+          ],
+          "type": "object"
         },
         "SessionStatus": {
           "description": "What a session looks like to the people and tools around it, one word\nfor every screen: waiting for a runner (`queued`), `starting`, `live`,\n`ended` (by someone, idle or at its limit), `cancelled` before it\nstarted, `failed` (the browser or its runner broke) or `no_runner` (no\nrunner at its location took it).",

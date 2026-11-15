@@ -8,11 +8,11 @@ import { browserSessionsQuery, keys, locationNamesQuery, projectLocationsQuery }
 import { useEachAction } from "#/components/app/bulk";
 import type { SessionFilter } from "#/api/queries";
 import { CopyButton } from "#/components/app/code-block";
+import { PanelToolbar } from "#/components/app/detail-tabs";
 import { DataTable, LoadMore, SelectionBar, TableNote, aboveRowLink, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { FacetFilter, FilterBar } from "#/components/app/filter-bar";
-import { Page, PageHeader } from "#/components/app/page";
 import { NewSessionDialog } from "#/components/app/session/new-session";
 import type { Preset } from "#/components/app/session/new-session";
 import { NewInProject, ProjectFilter, projectColumn, useProjectNames } from "#/components/app/scope";
@@ -130,16 +130,16 @@ export function SessionsSection({
       projectColumn(org, names, (session) => session.projectSlug),
     );
   return (
-    <Page>
-      <PageHeader
-        title="Sessions"
+    <>
+      <PanelToolbar
         description={
           project
-            ? "Browsers on your runners for someone elsewhere to drive: you, a CI suite or an agent."
+            ? "Every session in this project, newest first."
             : "Every project's sessions you can see, newest first. Each opens in its project."
         }
-        actions={newSession}
-      />
+      >
+        {newSession}
+      </PanelToolbar>
       {project && (
         <NewSessionDialog
           key={preset}
@@ -283,7 +283,7 @@ export function SessionsSection({
           <Square /> End
         </Button>
       </SelectionBar>
-    </Page>
+    </>
   );
 }
 

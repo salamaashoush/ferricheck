@@ -475,6 +475,8 @@ const EVENT: Record<string, (item: { actor?: string | null; data: Record<string,
   person_answered: (item) => `${item.actor} answered ${item.data.answer === "done" ? "Done" : "Give up"}`,
   ended: (item) => (item.actor ? `${item.actor} ended it` : "It ended"),
   secret_kept: (item) => `${item.actor} kept a typed value out of the spec as ${String(item.data.name)}`,
+  profile_saved: () => "Its sign-in was written back to its profile",
+  profile_not_saved: (item) => `Its profile kept what it held before: ${String(item.data.error)}`,
 };
 
 /** What happened to the session, beside its pages. */
@@ -515,6 +517,22 @@ export function SessionRail({ org, project, session }: { org: string; project: s
                 : []),
               ...(session.device ? [{ label: "Device", value: session.device }] : []),
               ...(session.browserFile ? [{ label: "Started from", value: session.browserFile }] : []),
+              ...(session.profile
+                ? [
+                    {
+                      label: "Profile",
+                      value: session.profile.readOnly ? `${session.profile.name}, read only` : session.profile.name,
+                    },
+                  ]
+                : []),
+              ...(session.proxy
+                ? [
+                    {
+                      label: "Proxy",
+                      value: <span className="font-mono type-meta break-all">{session.proxy.server}</span>,
+                    },
+                  ]
+                : []),
               { label: "Time limit", value: ms(session.maxSeconds * 1000) },
               { label: "Idle timeout", value: ms(session.idleSeconds * 1000) },
               ...(session.startedAt

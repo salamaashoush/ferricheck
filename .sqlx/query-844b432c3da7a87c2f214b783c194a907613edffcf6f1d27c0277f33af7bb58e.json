@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE browser_sessions s SET status = 'starting' WHERE id = $1 AND status IN ('queued', 'starting')\n       RETURNING org_id, project_id, kind, recorder, url, device, viewport, max_seconds, idle_seconds, script_style,\n                 record, browser_file_id,\n                 EXISTS (SELECT 1 FROM check_drafts d WHERE d.session_id = s.id) AS \"explore!\"",
+  "query": "UPDATE browser_sessions s SET status = 'starting' WHERE id = $1 AND status IN ('queued', 'starting')\n       RETURNING org_id, project_id, kind, recorder, url, device, viewport, max_seconds, idle_seconds, script_style,\n                 record, browser_file_id, profile_id, profile_write, proxy,\n                 EXISTS (SELECT 1 FROM check_drafts d WHERE d.session_id = s.id) AS \"explore!\"",
   "describe": {
     "columns": [
       {
@@ -137,6 +137,39 @@
       },
       {
         "ordinal": 12,
+        "name": "profile_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "browser_sessions",
+            "name": "profile_id"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "profile_write",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "browser_sessions",
+            "name": "profile_write"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "proxy",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "browser_sessions",
+            "name": "proxy"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
         "name": "explore!",
         "type_info": "Bool",
         "origin": "Expression"
@@ -160,8 +193,11 @@
       false,
       false,
       true,
+      true,
+      false,
+      true,
       null
     ]
   },
-  "hash": "a2ff11a897ca9379ae58e5ef65260c793c4e9eb2f62b14ba9ee340fd17ce0b13"
+  "hash": "844b432c3da7a87c2f214b783c194a907613edffcf6f1d27c0277f33af7bb58e"
 }

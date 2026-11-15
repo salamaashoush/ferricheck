@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE browser_profiles SET writer_session_id = NULL WHERE writer_session_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d562abcc8167418703d07a6581b55e82e27e8b436d1e6fcc933733764535ab99"
+}

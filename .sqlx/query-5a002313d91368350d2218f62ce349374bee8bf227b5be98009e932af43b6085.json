@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE browser_profiles SET writer_session_id = CASE WHEN $3 THEN $2 ELSE writer_session_id END,\n            last_session_id = $2, last_used_at = now()\n     WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5a002313d91368350d2218f62ce349374bee8bf227b5be98009e932af43b6085"
+}

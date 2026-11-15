@@ -238,8 +238,30 @@ pub struct CreateSession {
   /// One of the project's storage states, from `list_browser_files`, for
   /// the browser to start signed in.
   pub browser_file: Option<String>,
+  /// A browser profile, from `list_browser_profiles`, to start from and
+  /// write back when the session ends, so your next session starts signed
+  /// in as this one ended; made when the project has none of that name.
+  /// One session writes a profile at a time.
+  pub profile: Option<String>,
+  /// Start from the profile and write nothing back, so it can be used
+  /// while another session writes it.
+  pub profile_read_only: Option<bool>,
+  /// A proxy every connection of the browser leaves through,
+  /// `http://host:port` or `socks5://host:port`.
+  pub proxy: Option<String>,
+  /// The name of the project's secret variable holding the proxy's
+  /// `user:password`, from `list_variables`.
+  pub proxy_credentials: Option<String>,
   /// Keep a replay of what the browser showed and logged (default true).
   pub record: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ProfileByName {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// The profile's name, from `list_browser_profiles`.
+  pub name: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1815,6 +1837,16 @@ const TOOL_ROUTES: &[(&str, Method, &str)] = &[
     "list_browser_files",
     Method::GET,
     "/api/v1/orgs/{org}/projects/{project}/browser-files",
+  ),
+  (
+    "list_browser_profiles",
+    Method::GET,
+    "/api/v1/orgs/{org}/projects/{project}/browser-profiles",
+  ),
+  (
+    "clear_browser_profile",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/browser-profiles/{id}/clear",
   ),
   (
     "list_sessions",
@@ -4247,6 +4279,62 @@ impl Mcp {
   }
 
   #[tool(
+    description = "A project's browser profiles: sign-ins a session given `profile` starts from and writes back when it ends, so an agent stays signed in from one session to the next. Each says what it holds (cookies, origins) and which open session writes it now; its content never leaves the server.",
+    output_schema = output_items("BrowserProfile"),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn list_browser_profiles(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<InProject>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        Ok(items(self.every(&parts, &format!("{base}/browser-profiles")).await?))
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Forget every cookie and origin a browser profile holds, so the next session on it starts signed out. Refused while a session writes it: end that session first.",
+    output_schema = output("BrowserProfile"),
+    annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = false)
+  )]
+  async fn clear_browser_profile(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<ProfileByName>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        let all = self.every(&parts, &format!("{base}/browser-profiles")).await?;
+        let id = all
+          .as_array()
+          .into_iter()
+          .flatten()
+          .find(|profile| profile["name"] == p.name.as_str())
+          .and_then(|profile| profile["id"].as_str().map(str::to_owned))
+          .ok_or_else(|| Failure {
+            field: Some("name".to_owned()),
+            ..Failure::new("invalid", format!("the project has no profile called {}", p.name))
+          })?;
+        self
+          .call(
+            &parts,
+            Method::POST,
+            &format!("{base}/browser-profiles/{id}/clear"),
+            Some(json!({})),
+          )
+          .await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
     description = "Locations checks can run from, with their ids, slugs, how many runners are online and their grant: the projects whose work each runs (every project, or the ones named). Pass project to list only the locations that project may use; a check, test, suite run or session naming another is refused.",
     output_schema = output_items("Location"),
     annotations(read_only_hint = true, open_world_hint = false)
@@ -4316,6 +4404,9 @@ impl Mcp {
         let body = json!({ "kind": p.kind, "locationId": p.location_id, "url": p.url,
                            "name": p.name, "idleSeconds": p.idle_seconds, "maxSeconds": p.max_seconds,
                            "tunnelId": p.tunnel_id, "labels": p.labels, "browserFile": p.browser_file,
+                           "profile": p.profile, "profileReadOnly": p.profile_read_only.unwrap_or(false),
+                           "proxy": p.proxy.as_ref().map(|server| json!({ "server": server,
+                                                                          "credentials": p.proxy_credentials })),
                            "record": p.record });
         let budget = Duration::from_secs(u64::from(p.timeout_seconds.unwrap_or(30)));
         let deadline = Instant::now() + budget;

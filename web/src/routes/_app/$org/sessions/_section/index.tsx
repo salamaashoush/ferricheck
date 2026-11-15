@@ -1,13 +1,14 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { locationNamesQuery } from "#/api/queries";
 import { SessionsSection } from "#/components/app/sections/sessions";
-import { PageSkeleton } from "#/components/app/skeletons";
+import { PanelSkeleton, tabTitle } from "#/components/app/detail-tabs";
 import { sessionsSearch } from "#/lib/search";
 
-export const Route = createFileRoute("/_app/$org/sessions/")({
+export const Route = createFileRoute("/_app/$org/sessions/_section/")({
   validateSearch: sessionsSearch,
   loader: ({ context, params }) => context.queryClient.ensureQueryData(locationNamesQuery(params.org)),
-  pendingComponent: () => <PageSkeleton template="list" />,
+  head: ({ matches }) => ({ meta: [{ title: tabTitle(matches) }] }),
+  pendingComponent: () => <PanelSkeleton />,
   component: Sessions,
 });
 

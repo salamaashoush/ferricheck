@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT f.name, s.id AS \"writer?\"\n       FROM browser_profiles f\n       LEFT JOIN browser_sessions s ON s.id = f.writer_session_id AND s.status IN ('queued', 'starting', 'active')\n       WHERE f.id = $1 AND f.project_id = $2 FOR UPDATE OF f",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "browser_profiles",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "writer?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "browser_sessions",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "c0e2bf3e7c90a03dd61070afa5043b4e937a1e5387c74089b06bf6c8cf34384b"
+}

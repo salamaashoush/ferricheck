@@ -33,7 +33,8 @@ enum SessionCommand {
   ferricheck session open --kind cdp --location eu-west
   ferricheck session open --kind cdp --location office --detach --output json --label ci_run=1234
   ferricheck session open --kind mcp --location eu-west --name 'checkout agent'
-  ferricheck session open --kind cdp --location eu-west --tunnel office --browser-file signed-in")]
+  ferricheck session open --kind cdp --location eu-west --tunnel office --browser-file signed-in
+  ferricheck session open --kind mcp --location eu-west --profile shop-admin --proxy http://proxy.example.com:8080 --proxy-credentials PROXY_LOGIN")]
   Open(OpenArgs),
   /// End a session: its browser closes and its connections drop. With
   /// `--all`, ends every open session of these credentials' carrying each
@@ -42,6 +43,56 @@ enum SessionCommand {
   ferricheck session end 0192a3b4-0000-7000-8000-000000000000
   ferricheck session end --all --label ci_run=1234")]
   End(EndArgs),
+  /// The project's browser profiles: sign-ins a session starts from and
+  /// writes back when it ends, so the next one starts signed in.
+  #[command(subcommand)]
+  Profiles(ProfilesCommand),
+}
+
+#[derive(Debug, clap::Subcommand)]
+enum ProfilesCommand {
+  /// List the project's profiles: what each holds, and the session
+  /// writing it now.
+  List(ProfilesArgs),
+  /// Make an empty profile; a session naming one the project lacks makes
+  /// it too.
+  Create(ProfileNamed),
+  /// Rename a profile.
+  Rename(ProfileRenamed),
+  /// Forget every cookie and origin a profile holds.
+  Clear(ProfileNamed),
+  /// Delete a profile.
+  Delete(ProfileNamed),
+}
+
+#[derive(Debug, clap::Args)]
+struct ProfilesArgs {
+  #[command(flatten)]
+  project: ProjectArg,
+  #[command(flatten)]
+  remote: Remote,
+}
+
+#[derive(Debug, clap::Args)]
+struct ProfileNamed {
+  /// The profile's name.
+  name: String,
+  #[command(flatten)]
+  project: ProjectArg,
+  #[command(flatten)]
+  remote: Remote,
+}
+
+#[derive(Debug, clap::Args)]
+struct ProfileRenamed {
+  /// The profile's name now.
+  name: String,
+  /// Its new name.
+  to: String,
+  #[command(flatten)]
+  project: ProjectArg,
+  #[command(flatten)]
+  remote: Remote,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -93,8 +144,22 @@ struct OpenArgs {
   #[arg(long = "label", value_name = "KEY=VALUE", value_parser = label)]
   labels: Vec<(String, String)>,
   /// One of the project's storage states for the browser to start from.
-  #[arg(long, value_name = "NAME")]
+  #[arg(long, value_name = "NAME", conflicts_with = "profile")]
   browser_file: Option<String>,
+  /// A browser profile to start from and write back when the session
+  /// ends; made when the project has none of that name.
+  #[arg(long, value_name = "NAME")]
+  profile: Option<String>,
+  /// Start from the profile and write nothing back.
+  #[arg(long, requires = "profile")]
+  profile_read_only: bool,
+  /// A proxy every connection of the browser leaves through:
+  /// `http://host:port` or `socks5://host:port`.
+  #[arg(long, value_name = "URL", conflicts_with = "tunnel")]
+  proxy: Option<String>,
+  /// The secret variable holding the proxy's `user:password`.
+  #[arg(long, value_name = "SECRET", requires = "proxy")]
+  proxy_credentials: Option<String>,
   /// Keep no replay of the session.
   #[arg(long)]
   no_record: bool,
@@ -144,6 +209,7 @@ fn labels(pairs: &[(String, String)]) -> Value {
 pub async fn run(args: SessionArgs, out: Output) -> anyhow::Result<Value> {
   match args.command {
     SessionCommand::Open(args) => open(args, out).await,
+    SessionCommand::Profiles(command) => profiles(command, out).await,
     SessionCommand::End(args) => {
       let project = args.project.resolve(&args.remote).await?;
       if let Some(id) = args.id {
@@ -173,6 +239,103 @@ pub async fn run(args: SessionArgs, out: Output) -> anyhow::Result<Value> {
         n => format!("{n} sessions are ending"),
       });
       Ok(ended)
+    },
+  }
+}
+
+/// The id of the project's profile called `name`.
+async fn profile_id(remote: &Remote, project: &str, name: &str) -> anyhow::Result<String> {
+  let all = remote.every(&projects::path(project, "browser-profiles")).await?;
+  all
+    .as_array()
+    .into_iter()
+    .flatten()
+    .find(|profile| profile["name"] == name)
+    .and_then(|profile| profile["id"].as_str().map(str::to_owned))
+    .with_context(|| format!("project {project} has no profile {name}"))
+}
+
+async fn profiles(command: ProfilesCommand, out: Output) -> anyhow::Result<Value> {
+  match command {
+    ProfilesCommand::List(args) => {
+      let project = args.project.resolve(&args.remote).await?;
+      let all = args.remote.every(&projects::path(&project, "browser-profiles")).await?;
+      for profile in all.as_array().into_iter().flatten() {
+        let summary = &profile["summary"];
+        let state = if profile["size"].as_i64().unwrap_or(0) == 0 {
+          "empty".to_owned()
+        } else {
+          format!(
+            "{} cookies, {} origins",
+            summary["cookies"].as_u64().unwrap_or(0),
+            summary["origins"].as_u64().unwrap_or(0)
+          )
+        };
+        let writer = profile["inUseBy"]["sessionId"]
+          .as_str()
+          .map(|session| format!(", in use by session {session}"))
+          .unwrap_or_default();
+        out.line(format!(
+          "{}\t{state}{writer}",
+          profile["name"].as_str().unwrap_or_default()
+        ));
+      }
+      Ok(all)
+    },
+    ProfilesCommand::Create(args) => {
+      let project = args.project.resolve(&args.remote).await?;
+      let made = args
+        .remote
+        .send(
+          Method::POST,
+          &projects::path(&project, "browser-profiles"),
+          Some(&json!({ "name": args.name })),
+        )
+        .await?;
+      out.line(format!("profile {} made in {project}", args.name));
+      Ok(made)
+    },
+    ProfilesCommand::Rename(args) => {
+      let project = args.project.resolve(&args.remote).await?;
+      let id = profile_id(&args.remote, &project, &args.name).await?;
+      let renamed = args
+        .remote
+        .send(
+          Method::PATCH,
+          &projects::path(&project, &format!("browser-profiles/{id}")),
+          Some(&json!({ "name": args.to })),
+        )
+        .await?;
+      out.line(format!("profile {} is now {}", args.name, args.to));
+      Ok(renamed)
+    },
+    ProfilesCommand::Clear(args) => {
+      let project = args.project.resolve(&args.remote).await?;
+      let id = profile_id(&args.remote, &project, &args.name).await?;
+      let cleared = args
+        .remote
+        .send(
+          Method::POST,
+          &projects::path(&project, &format!("browser-profiles/{id}/clear")),
+          Some(&json!({})),
+        )
+        .await?;
+      out.line(format!("profile {} holds nothing now", args.name));
+      Ok(cleared)
+    },
+    ProfilesCommand::Delete(args) => {
+      let project = args.project.resolve(&args.remote).await?;
+      let id = profile_id(&args.remote, &project, &args.name).await?;
+      args
+        .remote
+        .send(
+          Method::DELETE,
+          &projects::path(&project, &format!("browser-profiles/{id}")),
+          None,
+        )
+        .await?;
+      out.line(format!("profile {} deleted", args.name));
+      Ok(json!({ "deleted": id }))
     },
   }
 }
@@ -212,6 +375,9 @@ async fn open(args: OpenArgs, out: Output) -> anyhow::Result<Value> {
                      "name": args.name.as_deref().unwrap_or("ferricheck session open"),
                      "idleSeconds": args.idle_seconds, "maxSeconds": args.max_seconds, "tunnelId": tunnel,
                      "labels": labels(&args.labels), "browserFile": args.browser_file,
+                     "profile": args.profile, "profileReadOnly": args.profile_read_only,
+                     "proxy": args.proxy.as_ref().map(|server| json!({ "server": server,
+                                                                       "credentials": args.proxy_credentials })),
                      "record": !args.no_record });
   let deadline = tokio::time::Instant::now() + Duration::from_secs(args.timeout);
   let created = admitted(remote, &projects::path(&project, "sessions"), &body, deadline).await?;
