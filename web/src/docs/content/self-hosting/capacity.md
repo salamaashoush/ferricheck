@@ -69,6 +69,17 @@ treat them as a floor rather than a ceiling.
   replicas held 187 and 149 MiB in the first minute and 132 and 134 MiB in
   the last.
 
+- **Busy browser sessions beside the API** (`traffic`). Four CDP
+  sessions, each screencasting an animated page and taking screenshots
+  back to back, 58 MiB/s between them, while a probe read an organization
+  through the first replica, 20 ms apart. Carried by the replicas, they
+  took them from 0.03 to 0.10 cores and from 314 to 344 MiB between them;
+  with a session gateway (`--gateway <port>`) the replicas stayed at 0.03
+  cores and 312 to 320 MiB, and the gateway took 0.05 cores and 40 MiB (17
+  MiB idle). The probe went from 3.2 to 5.1 ms at p50 (4.7 to 7.5 ms at p99)
+  either way: the browsers on the same machine, not the replicas, slowed
+  it. A replica carries about 800 MiB/s of session traffic a core.
+
 The scenarios take their sizes as flags (`--tests`, `--sessions`,
 `--monitors`, `--tunnel-minutes`, ...); `ferricheck-load --help` lists
 them.

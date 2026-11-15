@@ -42,6 +42,11 @@ docker compose up -d
   replicas start after it. Each replica is a service of its own so it can
   name itself in `FERRICHECK_INTERNAL_URL`, which the other relays browser
   sessions to.
+- `gateway` carries browser session traffic (`ferricheck gateway`). Caddy
+  sends the session endpoints and runners' session sockets on
+  `FERRICHECK_DOMAIN` to it, the replicas' `FERRICHECK_SESSION_URL` names
+  that domain, and the web app relays live views to it, so restarting a
+  replica for an upgrade leaves sessions connected.
 - Caddy serves `FERRICHECK_DOMAIN` with a certificate from Let's Encrypt and
   every other name on demand, asking
   `/api/v1/public/domains/check` first, so a status page's custom domain gets
@@ -93,6 +98,13 @@ helm install ferricheck deploy/helm/ferricheck \
   Service also lists for scraping: a Deployment's pods have no stable name,
   and the relay needs the address only while the pod holding the session
   lives.
+- **Session gateway**: `gateway.enabled` runs `ferricheck gateway` as a
+  Deployment of its own (two replicas, a PodDisruptionBudget keeping one)
+  and sets the control plane's `FERRICHECK_SESSION_URL` to `gateway.url`,
+  a host of its own that the Ingress sends to it (`/api/` and `/runner/`
+  only; the relay between pods stays inside the cluster). The web app
+  relays live views to its Service. Off by default: the replicas carry
+  sessions themselves.
 - **Migrations**: a Job before every install and upgrade
   (`helm.sh/hook: pre-install,pre-upgrade`). The rollout starts only once it
   has succeeded, and old and new replicas run side by side on the migrated

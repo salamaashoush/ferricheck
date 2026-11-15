@@ -29,6 +29,16 @@ A refused request answers with its status and one body:
 
 `field` names the request field at fault, when one is. A message is written for logs; show it with a capital and a full stop.
 
+## Lists
+
+Every list answers one shape:
+
+```json
+{ "items": [{ "id": "..." }], "nextCursor": "..." }
+```
+
+`nextCursor` is set when more items follow. Send it back as `before` for the next page, with `limit` for its size (50 by default, at most 200); the list of checks takes it as `cursor` instead. A list that is always short answers whole, with `nextCursor` null.
+
 ## Retries and confirmations
 
 A request that starts work or creates something takes an `Idempotency-Key` header: the same key and body within 24 hours answers the first response again instead of repeating the work. A change made with an API key that deletes or touches many things at once (a deploy that deletes checks, a bulk delete) answers 428 with its plan and a `confirmation` token; send the request again with the token once a person approves.

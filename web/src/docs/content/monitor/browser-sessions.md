@@ -178,6 +178,16 @@ them.
   purpose, but the path need not be public, so route it only between
   replicas. A replica without the address cannot relay, and the client is
   told so.
+- A session gateway carries session traffic apart from the replicas, so
+  deploying them drops no session's clients. Run `ferricheck gateway` with
+  the replicas' settings and an internal address of its own, after a
+  replica of the same release has migrated the database. Route
+  `/api/v1/orgs/{org}/projects/{project}/sessions/{id}/cdp`, `.../mcp` and
+  `.../socket` and `/runner/v1/sessions/{job}/socket` to it, set
+  `FERRICHECK_SESSION_URL` on every replica to where those paths reach it
+  from outside, and `FERRICHECK_GATEWAY_URL` on the web app to its address.
+  Connect URLs then name the gateway and runners open their sockets there.
+  Without one, each replica carries its own sessions.
 - The starting URL is held to `FERRICHECK_ALLOW_PRIVATE_TARGETS` like a
   check's. Once the browser is open, whoever drives it can go wherever the
   runner's network reaches, as a browser check's script can, unless the

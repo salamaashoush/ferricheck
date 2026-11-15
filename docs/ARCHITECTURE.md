@@ -1519,6 +1519,26 @@ everything meets locally. The holding replica counts who is connected
 (viewers, CDP and MCP clients) every two seconds and writes it on the row's
 `clients` when it changes, publishing `session.updated`.
 
+**The session gateway.** `ferricheck gateway` serves only the routes above:
+the runner's socket, the live view, the CDP and MCP endpoints and the
+internal relay, with the same handlers and the same row, so it is one more
+place sockets can meet rather than a second design. With
+`FERRICHECK_SESSION_URL` set on the replicas, a connect URL names the
+gateway, and the session task tells the runner to open its socket there;
+the web app's relay sends live views to `FERRICHECK_GATEWAY_URL`. Session
+bytes then never pass through a replica, so a replica's deploy no longer
+drops the clients it held and a slow route shares no process with a
+screencast. The gateway migrates nothing and runs no loop; it starts only
+when the schema is at least its own release's, which a replica applies. A
+client that still reaches a replica's endpoint is relayed to the gateway as
+to any other holder. Measured with `ferricheck-load traffic` (four CDP
+clients streaming a screencast and screenshots, 58 MiB/s): carried by the
+replicas, they cost 0.07 cores and 30 MiB more between them, and the
+gateway carried the same for 0.05 cores and 40 MiB. The cost is small, so
+the gateway is optional and `serve` alone stays the single-node install;
+what it buys is a session that survives an API deploy, and room to scale
+the two apart.
+
 **Control.** One person drives at a time: `POST .../control` takes it
 (refused with `409` while someone else holds it, unless a project admin
 takes it over) and `DELETE` gives it back, each recorded in
