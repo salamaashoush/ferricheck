@@ -28,7 +28,7 @@ CREATE INDEX share_links_object ON share_links (object_id);
 ALTER TABLE audit_log DROP CONSTRAINT audit_log_auth_method_check;
 ALTER TABLE audit_log ADD CONSTRAINT audit_log_auth_method_check
   CHECK (auth_method IN ('session', 'api_key', 'mcp', 'password', 'github', 'google', 'sso', 'scim', 'system', 'oidc',
-                         'share_link'));
+                         'link', 'inbound', 'share_link'));
 
 -- The public page of a link lives at /shared/{token}, so no organization
 -- may be called that. One already called so moves aside, as in 0111.
