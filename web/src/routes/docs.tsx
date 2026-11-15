@@ -2,6 +2,7 @@ import { Outlet, createFileRoute } from "@tanstack/react-router";
 import { createMiddleware } from "@tanstack/react-start";
 import { DocsShell } from "#/components/app/docs/shell";
 import { CACHE_CONTROL, markdownOf, wantsMarkdown } from "#/docs/serve";
+import { Chrome } from "#/components/app/chrome";
 
 /**
  * Every docs page answers as Markdown at its path with `.md`, or to
@@ -29,6 +30,14 @@ export const Route = createFileRoute("/docs")({
 });
 
 function DocsLayout() {
+  return (
+    <Chrome>
+      <DocsLayoutPage />
+    </Chrome>
+  );
+}
+
+function DocsLayoutPage() {
   return (
     <DocsShell>
       <Outlet />

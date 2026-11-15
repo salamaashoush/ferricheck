@@ -5,6 +5,7 @@ import { sharedQuery } from "#/api/queries";
 import { EmptyState } from "#/components/app/empty-state";
 import { SharedPage } from "#/components/app/shared";
 import { PageSkeleton } from "#/components/app/skeletons";
+import { Chrome } from "#/components/app/chrome";
 
 // Rendered in the browser alone: opening the link sets the cookie the
 // object's routes are read with, which a server render would not carry.
@@ -15,6 +16,14 @@ export const Route = createFileRoute("/shared/$token")({
 });
 
 function Shared() {
+  return (
+    <Chrome>
+      <SharedView />
+    </Chrome>
+  );
+}
+
+function SharedView() {
   const { token } = Route.useParams();
   const shared = useQuery(sharedQuery(token));
   if (shared.isPending) return <PageSkeleton template="detail" />;

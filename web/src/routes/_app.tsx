@@ -2,6 +2,7 @@ import { Outlet, createFileRoute, redirect } from "@tanstack/react-router";
 import { ApiError } from "#/api/client";
 import { meQuery } from "#/api/queries";
 import { ConnectAgentProvider } from "#/components/app/connect-agent";
+import { Chrome } from "#/components/app/chrome";
 
 export const Route = createFileRoute("/_app")({
   beforeLoad: async ({ context, location }) => {
@@ -19,6 +20,14 @@ export const Route = createFileRoute("/_app")({
 });
 
 function App() {
+  return (
+    <Chrome>
+      <AppPage />
+    </Chrome>
+  );
+}
+
+function AppPage() {
   return (
     <ConnectAgentProvider>
       <Outlet />

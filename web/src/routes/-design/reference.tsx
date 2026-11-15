@@ -47,6 +47,7 @@ import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { Switch } from "#/components/ui/switch";
 import { Trail } from "#/components/app/trail";
+import { Chrome } from "#/components/app/chrome";
 
 function rng(seed: number) {
   let s = seed >>> 0;
@@ -388,6 +389,14 @@ function Block({ title, children, note }: { title: string; children: ReactNode; 
 }
 
 export function DesignReference() {
+  return (
+    <Chrome>
+      <DesignReferencePage />
+    </Chrome>
+  );
+}
+
+function DesignReferencePage() {
   const [kinds, setKinds] = useState<string[]>(["http"]);
   const [days7, setDays7] = useState<DayRange>({});
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());

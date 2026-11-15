@@ -4,6 +4,7 @@ import { plansQuery } from "#/api/queries";
 import { SITE_META } from "#/components/site/meta";
 import { Pricing } from "#/components/site/pricing";
 import { seo } from "#/lib/site";
+import { Tooltips } from "#/components/app/chrome";
 
 const PATH = "/pricing";
 
@@ -20,6 +21,14 @@ export const Route = createFileRoute("/_site/pricing")({
 });
 
 function Page() {
+  return (
+    <Tooltips>
+      <PagePage />
+    </Tooltips>
+  );
+}
+
+function PagePage() {
   const site = Route.useLoaderData();
   const { data: catalogue } = useSuspenseQuery(plansQuery);
   return <Pricing catalogue={catalogue} origin={site.origin} />;

@@ -2,8 +2,6 @@ import { HeadContent, Scripts, createRootRouteWithContext } from "@tanstack/reac
 import { Fragment, Suspense, lazy, useEffect, useSyncExternalStore } from "react";
 import { ThemeProvider } from "next-themes";
 import type { QueryClient } from "@tanstack/react-query";
-import { Toaster } from "#/components/ui/sonner";
-import { TooltipProvider } from "#/components/ui/tooltip";
 import { clockChanges, rememberTimeZone } from "#/lib/clock";
 import { customHost } from "#/lib/custom-host";
 import appCss from "../styles.css?url";
@@ -61,10 +59,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
       </head>
       <body>
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
-          <TooltipProvider delayDuration={300}>
-            <Fragment key={clock}>{children}</Fragment>
-            <Toaster richColors closeButton position="bottom-right" />
-          </TooltipProvider>
+          <Fragment key={clock}>{children}</Fragment>
         </ThemeProvider>
         <Suspense>
           <Devtools />

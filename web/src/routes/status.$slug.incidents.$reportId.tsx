@@ -5,6 +5,7 @@ import { publicReportQuery, publicStatusQuery } from "#/api/queries";
 import { PublicFrame } from "#/components/app/public-status";
 import { StatusBadge, statusLabel } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
+import { Tooltips } from "#/components/app/chrome";
 
 export const Route = createFileRoute("/status/$slug/incidents/$reportId")({
   validateSearch: z.object({ preview: z.boolean().optional() }),
@@ -21,6 +22,14 @@ export const Route = createFileRoute("/status/$slug/incidents/$reportId")({
 });
 
 function Report() {
+  return (
+    <Tooltips>
+      <ReportPage />
+    </Tooltips>
+  );
+}
+
+function ReportPage() {
   const { slug, reportId } = Route.useParams();
   const { preview = false } = Route.useSearch();
   const { data: page } = useSuspenseQuery(publicStatusQuery(slug, preview));

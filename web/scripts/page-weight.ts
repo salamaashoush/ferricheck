@@ -19,9 +19,9 @@ import { freePort, listening, output, start } from "./built-server";
 // root or a layout fails here rather than on every visitor's first load.
 // A page outside the site's product pages loads none of their copy.
 const BUDGETS: { path: string; chunks: number; gzipKb: number; siteCopy: boolean }[] = [
-  { path: "/", chunks: 54, gzipKb: 320, siteCopy: true },
-  { path: "/login", chunks: 64, gzipKb: 340, siteCopy: false },
-  { path: "/docs", chunks: 68, gzipKb: 415, siteCopy: false },
+  { path: "/", chunks: 56, gzipKb: 300, siteCopy: true },
+  { path: "/login", chunks: 73, gzipKb: 335, siteCopy: false },
+  { path: "/docs", chunks: 76, gzipKb: 415, siteCopy: false },
 ];
 const SITE_TITLES = Object.values(sitePages("")).map((page) => page.title);
 

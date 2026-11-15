@@ -13,6 +13,7 @@ import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
 import { Checkbox } from "#/components/ui/checkbox";
 import { RadioGroup, RadioGroupItem } from "#/components/ui/radio-group";
+import { Chrome } from "#/components/app/chrome";
 
 export const Route = createFileRoute("/status/$slug/subscription")({
   validateSearch: z.object({ token: z.string().optional() }),
@@ -39,6 +40,14 @@ function Gone() {
 
 /** Where every email's link lands: confirm, choose components, or unsubscribe. */
 function Manage() {
+  return (
+    <Chrome>
+      <ManagePage />
+    </Chrome>
+  );
+}
+
+function ManagePage() {
   const { slug } = Route.useParams();
   const { token = "" } = Route.useSearch();
   const navigate = useNavigate();

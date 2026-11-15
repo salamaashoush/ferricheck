@@ -11,6 +11,7 @@ import { PastReport, PublicFrame, ReportCard, StatusBanner } from "#/components/
 import { StatusDot, TEXT, statusLabel, toneOf } from "#/components/app/status";
 import { Skeleton } from "#/components/ui/skeleton";
 import { percent } from "#/lib/format";
+import { Tooltips } from "#/components/app/chrome";
 
 export const Route = createFileRoute("/status/$slug/")({
   validateSearch: z.object({ preview: z.boolean().optional() }),
@@ -48,6 +49,14 @@ export const Route = createFileRoute("/status/$slug/")({
 });
 
 function PublicStatus() {
+  return (
+    <Tooltips>
+      <PublicStatusPage />
+    </Tooltips>
+  );
+}
+
+function PublicStatusPage() {
   const { slug } = Route.useParams();
   const { preview = false } = Route.useSearch();
   const { data } = useSuspenseQuery(publicStatusQuery(slug, preview));

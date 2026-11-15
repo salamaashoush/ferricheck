@@ -6,6 +6,7 @@ import { PastReport, PublicFrame } from "#/components/app/public-status";
 import type { PublicReport } from "#/components/app/public-status";
 import { Button } from "#/components/ui/button";
 import { month } from "#/lib/format";
+import { Tooltips } from "#/components/app/chrome";
 
 export const Route = createFileRoute("/status/$slug/history")({
   validateSearch: z.object({ preview: z.boolean().optional() }),
@@ -23,6 +24,14 @@ export const Route = createFileRoute("/status/$slug/history")({
 const monthOf = (report: PublicReport, timeZone: string) => month(report.resolvedAt ?? report.publishedAt, timeZone);
 
 function History() {
+  return (
+    <Tooltips>
+      <HistoryPage />
+    </Tooltips>
+  );
+}
+
+function HistoryPage() {
   const { slug } = Route.useParams();
   const { preview = false } = Route.useSearch();
   const { data: page } = useSuspenseQuery(publicStatusQuery(slug, preview));
