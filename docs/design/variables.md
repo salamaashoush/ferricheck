@@ -96,7 +96,7 @@ documentation, October 2026).
 3. **Key ring and envelope encryption.** Landed: per-organization data keys
    wrapped by the operator key, purpose-bound sealing, the previous-keys
    list and rotation loop, `/readyz` refusing a replica missing a key,
-   `ferricheck keys status`, an organization's own rotation on Settings,
+   `ferricheck-server keys status`, an organization's own rotation on Settings,
    Data, and the one-off re-seal of older values.
 4. **External stores.** Landed: ferricheck as an OIDC issuer, Vault KV v2
    (JWT role or a kept token), AWS Secrets Manager (web identity role), GCP

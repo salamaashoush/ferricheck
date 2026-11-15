@@ -261,7 +261,7 @@ the check (`core/model.rs:102-109`, `core/protocol.rs:215-221`).
   (`:347-362`); their runners take jobs of every org. Private locations
   belong to one org and their runners only ever see that org's jobs
   (`server/api/runner.rs:80-82,230`).
-- `ferricheck serve --embedded-runner` upserts a public location `local`,
+- `ferricheck-server serve --embedded-runner` upserts a public location `local`,
   revokes the previous embedded runner and inserts a new one
   (`cli/main.rs:186-211`), running with 16 slots, 2 browsers and
   `allow_private_targets: true` (`cli/main.rs:114-124`).
