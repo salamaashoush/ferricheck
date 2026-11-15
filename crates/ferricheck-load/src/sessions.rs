@@ -16,6 +16,8 @@ use crate::stats::summary;
 pub struct Opened {
   pub id: String,
   pub token: String,
+  /// The connect URL the API answered with.
+  pub url: String,
   /// From the request to the 201, waits after refusals included.
   pub admitted: Duration,
   pub refusals: usize,
@@ -56,6 +58,7 @@ pub async fn open(org: &Org, location: &str, name: &str, page: &str) -> anyhow::
     return Ok(Opened {
       id: body["id"].as_str().context("session id")?.to_owned(),
       token,
+      url: url.to_owned(),
       admitted,
       refusals,
     });
@@ -71,7 +74,7 @@ pub async fn active(org: &Org, id: &str) -> anyhow::Result<Duration> {
       .await?
       .ok("session")?;
     match session["status"].as_str() {
-      Some("active") => return Ok(started.elapsed()),
+      Some("live") => return Ok(started.elapsed()),
       Some("queued" | "starting") => {},
       other => anyhow::bail!("session {id} ended before it started: {other:?} {session}"),
     }

@@ -66,10 +66,20 @@ impl Org {
       .and_then(|value| value.split(';').next())
       .map(str::to_owned)
       .context("signing up set no cookie")?;
-    let body: Value = signup.json().await?;
-    let slug = body["organizations"][0]["slug"]
+    // Signing up makes the account; the organization and its first project
+    // are made as onboarding makes them.
+    let made: Value = http
+      .post(base.join("api/v1/orgs")?)
+      .header("cookie", &cookie)
+      .header("origin", PUBLIC_URL)
+      .json(&json!({ "name": format!("{name} {id}"), "project": { "name": "Web", "slug": "web" } }))
+      .send()
+      .await?
+      .json()
+      .await?;
+    let slug = made["slug"]
       .as_str()
-      .with_context(|| format!("signing up: {body}"))?
+      .with_context(|| format!("making the organization: {made}"))?
       .to_owned();
     set_plan(database_url, &slug, plan).await?;
     let created: Value = http
@@ -93,7 +103,7 @@ impl Org {
       project: String::new(),
     };
     let projects = org.get("projects").await?.ok("projects")?;
-    projects[0]["slug"]
+    projects["items"][0]["slug"]
       .as_str()
       .context("no project")?
       .clone_into(&mut org.project);
@@ -180,7 +190,7 @@ impl Org {
         .ok("runners")?;
       // Online, and every browser asked for its version: until then a
       // runner does not say it can host a browser job.
-      let online = runners.as_array().map_or(0, |all| {
+      let online = runners["items"].as_array().map_or(0, |all| {
         all
           .iter()
           .filter(|r| r["online"] == true && r["capabilities"]["browsersProbed"] == true)

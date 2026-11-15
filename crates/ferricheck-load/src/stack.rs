@@ -73,6 +73,8 @@ pub struct Stack {
   pub replicas: Vec<Replica>,
   balancer: SocketAddr,
   processes: Vec<Process>,
+  /// The session gateway's port and process, when the stack runs one.
+  gateway: Option<(u16, Child)>,
 }
 
 fn url_of(text: &str) -> url::Url {
@@ -106,7 +108,11 @@ impl Stack {
         .collect(),
       balancer: SocketAddr::from(([127, 0, 0, 1], 0)),
       processes: Vec::new(),
+      gateway: None,
     };
+    if let Some(port) = args.gateway {
+      stack.start_gateway(port).await?;
+    }
     for index in 0..stack.replicas.len() {
       stack.start_replica(index).await?;
     }
@@ -120,12 +126,35 @@ impl Stack {
     url_of(&format!("http://{}/", self.balancer))
   }
 
-  pub async fn start_replica(&mut self, index: usize) -> anyhow::Result<()> {
-    let ports: Vec<u16> = self.replicas.iter().map(|r| r.port).collect();
-    let port = ports[index];
-    let log = std::fs::File::create(self.work.join(format!("logs/replica-{port}.log")))?;
-    let child = Command::new(&self.bin)
-      .arg("serve")
+  /// `ferricheck gateway` on `port`, which session URLs then name: every
+  /// session's runner socket and client meet there, not on a replica.
+  async fn start_gateway(&mut self, port: u16) -> anyhow::Result<()> {
+    let log = std::fs::File::create(self.work.join(format!("logs/gateway-{port}.log")))?;
+    let mut command = Command::new(&self.bin);
+    command.arg("gateway");
+    self.server_env(&mut command, port);
+    let child = command
+      .stdin(Stdio::null())
+      .stdout(log.try_clone()?)
+      .stderr(log)
+      .kill_on_drop(true)
+      .spawn()
+      .with_context(|| format!("starting the gateway from {}", self.bin.display()))?;
+    self.gateway = Some((port, child));
+    wait_ready(port).await
+  }
+
+  pub fn gateway_port(&self) -> Option<u16> {
+    self.gateway.as_ref().map(|(port, _)| *port)
+  }
+
+  pub fn gateway_pid(&self) -> Option<u32> {
+    self.gateway.as_ref().and_then(|(_, child)| child.id())
+  }
+
+  /// What every control-plane process of the stack is started with.
+  fn server_env(&self, command: &mut Command, port: u16) {
+    command
       .env_clear()
       .env("PATH", std::env::var("PATH").unwrap_or_default())
       .env("HOME", std::env::var("HOME").unwrap_or_default())
@@ -141,7 +170,20 @@ impl Stack {
       .env("FERRICHECK_ALLOW_PRIVATE_EGRESS", "true")
       .env("FERRICHECK_AUTH_ATTEMPTS", "1000000")
       .env("FERRICHECK_EMAIL", "off")
-      .env("RUST_LOG", "warn")
+      .env("RUST_LOG", "warn");
+    if let Some(gateway) = self.gateway_port() {
+      command.env("FERRICHECK_SESSION_URL", format!("http://127.0.0.1:{gateway}"));
+    }
+  }
+
+  pub async fn start_replica(&mut self, index: usize) -> anyhow::Result<()> {
+    let ports: Vec<u16> = self.replicas.iter().map(|r| r.port).collect();
+    let port = ports[index];
+    let log = std::fs::File::create(self.work.join(format!("logs/replica-{port}.log")))?;
+    let mut command = Command::new(&self.bin);
+    command.arg("serve");
+    self.server_env(&mut command, port);
+    let child = command
       .stdin(Stdio::null())
       .stdout(log.try_clone()?)
       .stderr(log)
@@ -234,6 +276,13 @@ impl Stack {
         let _ = tokio::time::timeout(Duration::from_secs(20), child.wait()).await;
         let _ = child.start_kill();
       }
+    }
+    if let Some((_, child)) = self.gateway.as_mut() {
+      if let Some(pid) = child.id() {
+        let _ = Command::new("kill").arg("-TERM").arg(pid.to_string()).status().await;
+      }
+      let _ = tokio::time::timeout(Duration::from_secs(20), child.wait()).await;
+      let _ = child.start_kill();
     }
   }
 

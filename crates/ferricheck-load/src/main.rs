@@ -12,6 +12,7 @@ mod sessions;
 mod stack;
 mod stats;
 mod suite;
+mod traffic;
 mod tunnel;
 
 use std::path::PathBuf;
@@ -34,6 +35,9 @@ enum Scenario {
   Failover,
   /// Monitors keeping their schedule while a CI burst fills the pool.
   Monitors,
+  /// Busy browser sessions against an unrelated route's latency and the
+  /// replicas' CPU and memory.
+  Traffic,
   All,
 }
 
@@ -83,6 +87,15 @@ pub struct Args {
   monitor_interval: u32,
   #[arg(long, default_value_t = 2000)]
   burst_tests: usize,
+  /// Busy sessions in the traffic scenario, and how long each phase lasts.
+  #[arg(long, default_value_t = 4)]
+  traffic_sessions: usize,
+  #[arg(long, default_value_t = 20)]
+  traffic_seconds: u64,
+  /// Starts a session gateway on this port and points the replicas'
+  /// session URLs at it.
+  #[arg(long)]
+  gateway: Option<u16>,
   #[arg(value_enum, required = true)]
   scenarios: Vec<Scenario>,
 }
@@ -145,6 +158,7 @@ async fn run_all(
       Scenario::Tunnel => tunnel::run(args, stack).await,
       Scenario::Failover => failover::run(args, stack).await,
       Scenario::Monitors => monitors::run(args, stack).await,
+      Scenario::Traffic => traffic::run(args, stack).await,
       Scenario::All => continue,
     };
     let mut measured = result.with_context(|| format!("scenario {name}"))?;
