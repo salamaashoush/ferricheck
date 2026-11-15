@@ -15,6 +15,9 @@ runner:
     createRuntimeClass: true
   autoscaling:
     enabled: true
+gateway:
+  enabled: true
+  url: https://sessions.ferricheck.example.com
 tunnel:
   enabled: true
   keySecret: ferricheck-tunnel

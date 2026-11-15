@@ -37,6 +37,9 @@ spec:
           env:
             - { name: FERRICHECK_API_URL, value: "http://{{ include "ferricheck.fullname" . }}-controlplane:8080" }
             - { name: FERRICHECK_PUBLIC_URL, value: {{ .Values.publicUrl | quote }} }
+            {{- if .Values.gateway.enabled }}
+            - { name: FERRICHECK_GATEWAY_URL, value: "http://{{ include "ferricheck.fullname" . }}-gateway:8080" }
+            {{- end }}
           readinessProbe:
             httpGet: { path: /login, port: http }
             periodSeconds: 5
@@ -95,12 +98,31 @@ spec:
   {{- with .Values.ingress.className }}
   ingressClassName: {{ . }}
   {{- end }}
+  {{- $gatewayHost := "" }}
+  {{- if .Values.gateway.enabled }}
+  {{- $gatewayHost = (urlParse .Values.gateway.url).host }}
+  {{- end }}
   {{- if .Values.ingress.tls.secretName }}
   tls:
-    - hosts: [{{ .Values.ingress.host | quote }}]
+    - hosts: [{{ .Values.ingress.host | quote }}{{ with $gatewayHost }}, {{ . | quote }}{{ end }}]
       secretName: {{ .Values.ingress.tls.secretName }}
   {{- end }}
   rules:
+    {{- with $gatewayHost }}
+    # Clients' CDP and MCP endpoints and runners' session sockets; the
+    # sockets replicas open to the gateway stay inside the cluster.
+    - host: {{ . | quote }}
+      http:
+        paths:
+          {{- range list "/api/" "/runner/" }}
+          - path: {{ . }}
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "ferricheck.fullname" $ }}-gateway
+                port: { name: http }
+          {{- end }}
+    {{- end }}
     - host: {{ .Values.ingress.host | quote }}
       http:
         paths:

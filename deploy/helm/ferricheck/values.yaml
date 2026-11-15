@@ -96,6 +96,26 @@ controlPlane:
   affinity: {}
   podAnnotations: {}
 
+# Browser session traffic on pods of its own (`ferricheck gateway`) rather
+# than the control plane's replicas. Clients' connect URLs and runners'
+# session sockets name `url`, a host of its own that the Ingress below
+# sends to the gateway; off, the replicas carry sessions themselves.
+gateway:
+  enabled: false
+  url: https://sessions.ferricheck.example.com
+  replicas: 2
+  # The gateway reads sessions and tokens; it runs no background loop.
+  databasePool: 10
+  databaseBackgroundPool: 2
+  resources:
+    requests: { cpu: 100m, memory: 64Mi }
+    limits: { memory: 512Mi }
+  podDisruptionBudget:
+    minAvailable: 1
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
 migrations:
   # A Job before each install and upgrade. Migrations follow expand then
   # contract (web/src/docs/content/self-hosting/upgrading.md), so the

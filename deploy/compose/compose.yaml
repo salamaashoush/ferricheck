@@ -3,8 +3,9 @@
 #   cp .env.example .env    # then fill it in
 #   docker compose up -d
 #
-# Two control plane replicas behind Caddy, the web app, Postgres, and
-# RustFS for artifacts; runner.yaml adds a runner, on this host or another.
+# Two control plane replicas and a session gateway behind Caddy, the web
+# app, Postgres, and RustFS for artifacts; runner.yaml adds a runner, on
+# this host or another.
 # Caddy terminates TLS for FERRICHECK_DOMAIN and, on demand, for each status
 # page custom domain ferricheck says is verified.
 #
@@ -65,6 +66,8 @@ x-control-plane: &control-plane
     FERRICHECK_TRUST_PROXY: "true"
     FERRICHECK_RUNNER_IMAGE: ${FERRICHECK_IMAGE:-ghcr.io/salamaashoush/ferricheck}:${FERRICHECK_VERSION}
     ANTHROPIC_API_KEY:
+    # Caddy sends this domain's session paths to the gateway below.
+    FERRICHECK_SESSION_URL: ${FERRICHECK_PUBLIC_URL:-https://${FERRICHECK_DOMAIN}}
   # 90 to 120 MiB idle and under a burst of browser checks and a suite;
   # 190 MiB in a 30-minute tunnel load test (Capacity).
   deploy:
@@ -163,6 +166,25 @@ services:
       <<: *control-plane-env
       FERRICHECK_INTERNAL_URL: http://controlplane-2:8080
 
+  # Browser session traffic, apart from the replicas: they deploy and
+  # answer requests whatever the sessions carry.
+  gateway:
+    <<: *control-plane
+    command: ["gateway"]
+    environment:
+      <<: *control-plane-env
+      FERRICHECK_INTERNAL_URL: http://gateway:8080
+      FERRICHECK_DATABASE_POOL: "10"
+      FERRICHECK_DATABASE_BACKGROUND_POOL: "2"
+    depends_on:
+      controlplane-1:
+        condition: service_healthy
+    # 17 MiB idle and 40 MiB carrying four busy sessions (Capacity).
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+
   web:
     image: ${FERRICHECK_WEB_IMAGE:-ghcr.io/salamaashoush/ferricheck-web}:${FERRICHECK_VERSION}
     restart: unless-stopped
@@ -172,6 +194,7 @@ services:
     environment:
       # Caddy's internal listener, which balances the replicas.
       FERRICHECK_API_URL: http://caddy:8080
+      FERRICHECK_GATEWAY_URL: http://gateway:8080
       FERRICHECK_PUBLIC_URL: ${FERRICHECK_PUBLIC_URL:-https://${FERRICHECK_DOMAIN}}
     # 50 to 75 MiB measured.
     oom_score_adj: 200

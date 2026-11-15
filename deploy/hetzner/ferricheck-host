@@ -219,7 +219,7 @@ cmd_upgrade() {
   env_set "$ETC/ferricheck.env" FERRICHECK_VERSION "$version"
   printf '%s\n' "$previous" >"$ETC/previous-version"
   if [ "$rolling" = yes ]; then
-    for replica in controlplane-1 controlplane-2; do
+    for replica in controlplane-1 controlplane-2 gateway; do
       compose up -d --no-deps "$replica"
       wait_healthy "$replica"
     done
@@ -504,7 +504,7 @@ cmd_restore_db() {
   [ "$target" = latest ] || args=(--type=time "--target=$target" --target-action=promote)
   backup_access
   confirm "This deletes the database on this host and restores it from the Storage Box ($target)."
-  compose stop controlplane-1 controlplane-2 web
+  compose stop controlplane-1 controlplane-2 gateway web
   compose rm -fs postgres
   docker volume rm -f ferricheck_postgres
   compose run --rm --no-deps -u postgres --entrypoint bash postgres -c \
@@ -531,7 +531,7 @@ cmd_restore_dump() {
   work=$(mktemp -d "$DUMPS/restore.XXXXXX")
   rclone_ copy "vault:db/$day" "$work"
   (cd "$work" && sha256sum --check SHA256SUMS)
-  compose stop controlplane-1 controlplane-2 web
+  compose stop controlplane-1 controlplane-2 gateway web
   compose exec -T postgres psql -U ferricheck -d postgres -v ON_ERROR_STOP=1 <<'SQL'
 SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'ferricheck' AND pid <> pg_backend_pid();
 DROP DATABASE IF EXISTS ferricheck_before_restore;

@@ -246,7 +246,7 @@ echo "== Services"
 check "every unit and timer is enabled" bash -c '
   systemctl is-enabled ferricheck.service &&
   for job in base wal dump offsite check; do systemctl is-enabled "ferricheck-backup-$job.timer" || exit 1; done'
-for service in postgres caddy controlplane-1 controlplane-2 web; do
+for service in postgres caddy controlplane-1 controlplane-2 gateway web; do
   check "$service is healthy or running" bash -c "
     state=\$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' ferricheck-$service-1)
     echo \$state; [ \"\$state\" = healthy ] || [ \"\$state\" = running ]"
@@ -470,7 +470,7 @@ check "restore-artifacts puts back a screenshot the bucket lost" artifacts_resto
 
 echo "== Memory ceilings"
 check "every service has its ceiling, and Postgres goes last" bash -c '
-  for pair in postgres:2147483648:-900 controlplane-1:1073741824:0 controlplane-2:1073741824:0 web:536870912:200 \
+  for pair in postgres:2147483648:-900 controlplane-1:1073741824:0 controlplane-2:1073741824:0 gateway:536870912:0 web:536870912:200 \
     caddy:536870912:-500 runner:536870912:-500; do
     name=${pair%%:*}; rest=${pair#*:}
     container=ferricheck-$name-1; [ $name = runner ] && container=ferricheck-runner-runner-1

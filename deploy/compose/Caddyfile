@@ -39,8 +39,21 @@
 	}
 }
 
+# The session gateway, for browser session traffic: clients' CDP, MCP and
+# live view endpoints and runners' session sockets.
+(to-gateway) {
+	reverse_proxy gateway:8080 {
+		header_up X-Forwarded-For {client_ip}
+		lb_try_duration 10s
+	}
+}
+
 {$FERRICHECK_DOMAIN} {
 	encode zstd gzip
+	@sessions path_regexp ^/(api/v1/orgs/[^/]+/projects/[^/]+/sessions/[^/]+/(cdp|mcp|socket)|runner/v1/sessions/[^/]+/socket)$
+	handle @sessions {
+		import to-gateway
+	}
 	@agents path /runner/* /tunnel/*
 	handle @agents {
 		import to-control-plane

@@ -28,3 +28,8 @@ services:
       <<: *trust
       FERRICHECK_ALLOW_PRIVATE_EGRESS: "true"
     volumes: [*trust-volume]
+  gateway:
+    extra_hosts: *hosts
+    environment:
+      <<: *trust
+    volumes: [*trust-volume]

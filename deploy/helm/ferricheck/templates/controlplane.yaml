@@ -59,6 +59,9 @@ spec:
             - { name: FERRICHECK_DATABASE_POOL, value: {{ .Values.controlPlane.databasePool | quote }} }
             - { name: FERRICHECK_DATABASE_BACKGROUND_POOL, value: {{ .Values.controlPlane.databaseBackgroundPool | quote }} }
             - { name: FERRICHECK_TRUST_PROXY, value: {{ .Values.trustProxy | quote }} }
+            {{- if .Values.gateway.enabled }}
+            - { name: FERRICHECK_SESSION_URL, value: {{ required "gateway.url names where clients and runners reach the gateway" .Values.gateway.url | quote }} }
+            {{- end }}
             {{- with .Values.operatorOrg }}
             - { name: FERRICHECK_OPERATOR_ORG, value: {{ . | quote }} }
             {{- end }}

@@ -1,0 +1,128 @@
+{{- if .Values.gateway.enabled }}
+{{- $name := printf "%s-gateway" (include "ferricheck.fullname" .) }}
+# Browser session traffic (live views, CDP and MCP endpoints, runners'
+# session sockets) on pods of its own, so the control plane's replicas
+# deploy and answer requests apart from it.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "ferricheck.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+spec:
+  replicas: {{ .Values.gateway.replicas }}
+  selector:
+    matchLabels:
+      {{- include "ferricheck.selector" (dict "root" . "component" "gateway") | nindent 6 }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
+  template:
+    metadata:
+      labels:
+        {{- include "ferricheck.selector" (dict "root" . "component" "gateway") | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      # A session's runner reconnects to another pod when this one goes;
+      # its clients reconnect to their connect URL.
+      terminationGracePeriodSeconds: 30
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: gateway
+          image: {{ include "ferricheck.image" (dict "root" . "image" .Values.image) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["gateway"]
+          ports:
+            - { name: http, containerPort: 8080 }
+          env:
+            {{- include "ferricheck.controlPlaneEnv" . | nindent 12 }}
+            {{- include "ferricheck.secretEnv" (dict "root" . "name" "AWS_ACCESS_KEY_ID" "key" "awsAccessKeyId" "optional" true) | nindent 12 }}
+            {{- include "ferricheck.secretEnv" (dict "root" . "name" "AWS_SECRET_ACCESS_KEY" "key" "awsSecretAccessKey" "optional" true) | nindent 12 }}
+            - { name: FERRICHECK_BIND, value: "0.0.0.0:8080" }
+            - { name: FERRICHECK_PUBLIC_URL, value: {{ .Values.publicUrl | quote }} }
+            - { name: FERRICHECK_STORAGE, value: {{ .Values.storage.url | quote }} }
+            - { name: FERRICHECK_DATABASE_POOL, value: {{ .Values.gateway.databasePool | quote }} }
+            - { name: FERRICHECK_DATABASE_BACKGROUND_POOL, value: {{ .Values.gateway.databaseBackgroundPool | quote }} }
+            - { name: FERRICHECK_TRUST_PROXY, value: {{ .Values.trustProxy | quote }} }
+            - { name: AWS_REGION, value: {{ .Values.storage.region | quote }} }
+            {{- with .Values.storage.endpoint }}
+            - { name: AWS_ENDPOINT, value: {{ . | quote }} }
+            {{- end }}
+            - { name: AWS_ALLOW_HTTP, value: {{ .Values.storage.allowHttp | quote }} }
+            - name: POD_IP
+              valueFrom: { fieldRef: { fieldPath: status.podIP } }
+            - { name: FERRICHECK_INTERNAL_URL, value: "http://$(POD_IP):8080" }
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 5
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+            failureThreshold: 6
+          startupProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 2
+            failureThreshold: 60
+          resources: {{- toYaml .Values.gateway.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: {}
+      {{- with .Values.gateway.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.gateway.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      affinity:
+        {{- if .Values.gateway.affinity }}
+        {{- toYaml .Values.gateway.affinity | nindent 8 }}
+        {{- else }}
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    {{- include "ferricheck.selector" (dict "root" . "component" "gateway") | nindent 20 }}
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "ferricheck.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+spec:
+  selector:
+    {{- include "ferricheck.selector" (dict "root" . "component" "gateway") | nindent 4 }}
+  ports:
+    - { name: http, port: 8080, targetPort: http }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "ferricheck.labels" . | nindent 4 }}
+spec:
+  minAvailable: {{ .Values.gateway.podDisruptionBudget.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "ferricheck.selector" (dict "root" . "component" "gateway") | nindent 6 }}
+{{- end }}
