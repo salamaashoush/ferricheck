@@ -26,6 +26,7 @@ pub mod notify;
 pub mod oauth_client;
 pub mod oidc;
 pub mod oncall;
+pub mod phone;
 pub mod plans;
 pub mod relay;
 pub mod resource;

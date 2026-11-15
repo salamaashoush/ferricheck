@@ -3673,6 +3673,290 @@
         "x-ferricheck-internal": true
       }
     },
+    "/api/v1/me/paging/phone": {
+      "put": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Set your phone number",
+        "description": "Texts a code to the number, which verifying it with takes; a number already verified for the caller is left as it is.",
+        "operationId": "auth_set_phone",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhoneInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyPaging"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "x-ferricheck-internal": true
+      },
+      "delete": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Remove your phone number",
+        "description": "Texts and calls stop paging the caller; a rule left with no other way to reach them falls back to email.",
+        "operationId": "auth_remove_phone",
+        "responses": {
+          "204": {},
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {},
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "x-ferricheck-internal": true
+      }
+    },
+    "/api/v1/me/paging/phone/verify": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Verify your phone number",
+        "description": "Takes the code texted to the number; texts and calls can then page you.",
+        "operationId": "auth_verify_phone",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CodeInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyPaging"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "x-ferricheck-internal": true
+      }
+    },
     "/api/v1/me/paging/rules": {
       "put": {
         "tags": [
@@ -53567,6 +53851,356 @@
         ]
       }
     },
+    "/api/v1/twilio/pages/{id}/status": {
+      "post": {
+        "tags": [
+          "incidents"
+        ],
+        "summary": "A page's text or call changed status",
+        "description": "Twilio's status callback for a text or a call that paged someone. A text that was not delivered or a call nobody took goes on the incident's timeline.",
+        "operationId": "incidents_status",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/twilio/pages/{id}/voice": {
+      "post": {
+        "tags": [
+          "incidents"
+        ],
+        "summary": "A key pressed in a page's call",
+        "description": "The action of the page's `<Gather>`: 1 acknowledges the incident.",
+        "operationId": "incidents_keypress",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "TwiML",
+            "content": {
+              "text/xml": {}
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/twilio/sms": {
+      "post": {
+        "tags": [
+          "incidents"
+        ],
+        "summary": "A text to the paging number",
+        "description": "Twilio's incoming message webhook for the number pages come from. A reply carrying a page's code, or ACK for the latest page, acknowledges its incident; STOP and START stop and resume texts to the number.",
+        "operationId": "incidents_incoming",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "TwiML",
+            "content": {
+              "text/xml": {}
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/whoami": {
       "get": {
         "tags": [
@@ -58709,6 +59343,17 @@
           }
         }
       },
+      "CodeInput": {
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          }
+        }
+      },
       "CodeRequest": {
         "type": "object",
         "required": [
@@ -63454,7 +64099,8 @@
           "maxTunnels",
           "sessionReplays",
           "maxBrowserProfiles",
-          "maxShareLinkDays"
+          "maxShareLinkDays",
+          "maxPhonePages"
         ],
         "properties": {
           "maxChecks": {
@@ -63572,6 +64218,11 @@
             "format": "int32",
             "description": "The longest a share link may stay open, in days.",
             "minimum": 0
+          },
+          "maxPhonePages": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Texts and calls paging people in a calendar month (UTC), where the\nserver pages by phone. Past it, pages go by email."
           }
         }
       },
@@ -65160,7 +65811,8 @@
           "rules",
           "browsers",
           "pushKey",
-          "email"
+          "email",
+          "phonePaging"
         ],
         "properties": {
           "rules": {
@@ -65179,6 +65831,21 @@
           },
           "email": {
             "type": "string"
+          },
+          "phonePaging": {
+            "type": "boolean",
+            "description": "This server pages by SMS and voice call."
+          },
+          "phone": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Phone",
+                "description": "The number texts and calls go to, when this server pages by phone and\none was given."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -71873,6 +72540,40 @@
           }
         }
       },
+      "Phone": {
+        "type": "object",
+        "required": [
+          "number",
+          "verified",
+          "optedOut"
+        ],
+        "properties": {
+          "number": {
+            "type": "string",
+            "description": "E.164: `+15551234567`."
+          },
+          "verified": {
+            "type": "boolean",
+            "description": "The code texted to it was entered; until then nothing is sent to it\nbut codes."
+          },
+          "optedOut": {
+            "type": "boolean",
+            "description": "It texted STOP, so it is called but not texted until it texts START."
+          }
+        }
+      },
+      "PhoneInput": {
+        "type": "object",
+        "required": [
+          "number"
+        ],
+        "properties": {
+          "number": {
+            "type": "string",
+            "description": "In international form: `+`, the country code and the number."
+          }
+        }
+      },
       "Picker": {
         "type": "object",
         "description": "A dropdown the person pressed on in the live view. The browser draws its\nlist apart from the page, where no screencast sees it, so the viewer\noffers the options instead.",
@@ -71967,6 +72668,7 @@
         "required": [
           "billing",
           "trialDays",
+          "phonePaging",
           "plans"
         ],
         "properties": {
@@ -71986,6 +72688,10 @@
               "null"
             ],
             "description": "Where to ask about a plan arranged with the operator: a `mailto:` or\n`https:` address."
+          },
+          "phonePaging": {
+            "type": "boolean",
+            "description": "This server pages people by SMS and voice call."
           },
           "plans": {
             "type": "array",
@@ -75359,7 +76065,7 @@
         "properties": {
           "method": {
             "type": "string",
-            "description": "`email` or `push`."
+            "description": "`email`, `push`, `sms` or `voice`."
           },
           "afterMinutes": {
             "type": "integer",

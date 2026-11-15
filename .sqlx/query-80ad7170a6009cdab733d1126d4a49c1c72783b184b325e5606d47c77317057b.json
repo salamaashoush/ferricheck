@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE phone_numbers SET opted_out_at = CASE WHEN $2 THEN coalesce(opted_out_at, now()) END\n     WHERE number = $1 AND verified_at IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "80ad7170a6009cdab733d1126d4a49c1c72783b184b325e5606d47c77317057b"
+}

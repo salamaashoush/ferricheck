@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO phone_usage (org_id, month, pages) SELECT $1, $2, 1 WHERE $3 > 0\n     ON CONFLICT (org_id, month) DO UPDATE SET pages = phone_usage.pages + 1 WHERE phone_usage.pages < $3\n     RETURNING pages",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "pages",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "phone_usage",
+            "name": "pages"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Date",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "ae8054a73f74f8139a8a2480029a981023982e4d6d27722e21032a77df89d775"
+}

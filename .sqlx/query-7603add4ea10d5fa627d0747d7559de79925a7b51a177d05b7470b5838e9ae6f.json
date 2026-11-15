@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM notification_rules WHERE user_id = $1 AND method IN ('sms', 'voice')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7603add4ea10d5fa627d0747d7559de79925a7b51a177d05b7470b5838e9ae6f"
+}

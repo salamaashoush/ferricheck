@@ -1,21 +1,25 @@
 //! How the caller is paged when an escalation policy or a schedule reaches
 //! them: email to their account's address, push to each browser they turn
-//! it on in, and rules saying which and after how long for urgent
-//! (critical and major) and not urgent (minor) incidents.
+//! it on in, texts and calls to a phone number they proved by a code
+//! (where the server pages by phone), and rules saying which and after how
+//! long for urgent (critical and major) and not urgent (minor) incidents.
 
 use axum::extract::State;
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
+use rand::RngExt;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
-use crate::auth::Auth;
+use crate::api::audit;
+use crate::auth::{Auth, Client};
 use crate::crypto::Purpose;
 use crate::error::{ApiError, ApiResult};
 use crate::extract::{Json, Path};
+use crate::limiter::{self, Quota};
 use crate::notify::push;
 use crate::state::AppState;
 
@@ -26,12 +30,24 @@ pub fn router() -> OpenApiRouter<AppState> {
     .routes(routes!(add_browser))
     .routes(routes!(remove_browser))
     .routes(routes!(test_push))
+    .routes(routes!(set_phone, remove_phone))
+    .routes(routes!(verify_phone))
 }
+
+/// A code is good for ten minutes and five tries.
+const CODE_MINUTES: i32 = 10;
+const CODE_TRIES: i16 = 5;
+/// Codes texted to one person in an hour.
+const CODES: Quota = Quota {
+  name: "phone-codes",
+  limit: 5,
+  window: std::time::Duration::from_hours(1),
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Rule {
-  /// `email` or `push`.
+  /// `email`, `push`, `sms` or `voice`.
   pub method: String,
   /// 0 to 60.
   pub after_minutes: u32,
@@ -57,6 +73,18 @@ pub struct Browser {
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
+pub struct Phone {
+  /// E.164: `+15551234567`.
+  pub number: String,
+  /// The code texted to it was entered; until then nothing is sent to it
+  /// but codes.
+  pub verified: bool,
+  /// It texted STOP, so it is called but not texted until it texts START.
+  pub opted_out: bool,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct MyPaging {
   /// With none of its own for an urgency, a person is emailed at once.
   pub rules: Rules,
@@ -64,6 +92,11 @@ pub struct MyPaging {
   /// The server's key, for a browser's `applicationServerKey`.
   pub push_key: String,
   pub email: String,
+  /// This server pages by SMS and voice call.
+  pub phone_paging: bool,
+  /// The number texts and calls go to, when this server pages by phone and
+  /// one was given.
+  pub phone: Option<Phone>,
 }
 
 fn default_rules() -> Vec<Rule> {
@@ -101,6 +134,22 @@ async fn load(state: &AppState, user: Uuid) -> ApiResult<MyPaging> {
   let email = sqlx::query_scalar!(r#"SELECT email::text AS "email!" FROM users WHERE id = $1"#, user)
     .fetch_one(&state.db)
     .await?;
+  let phone = if state.twilio.is_some() {
+    sqlx::query!(
+      "SELECT number, verified_at IS NOT NULL AS \"verified!\", opted_out_at IS NOT NULL AS \"opted_out!\"
+       FROM phone_numbers WHERE user_id = $1",
+      user
+    )
+    .fetch_optional(&state.db)
+    .await?
+    .map(|row| Phone {
+      number: row.number,
+      verified: row.verified,
+      opted_out: row.opted_out,
+    })
+  } else {
+    None
+  };
   Ok(MyPaging {
     rules: Rules {
       urgent: of("urgent"),
@@ -109,6 +158,8 @@ async fn load(state: &AppState, user: Uuid) -> ApiResult<MyPaging> {
     browsers,
     push_key: push::public_key(state.push.key(state).await?),
     email,
+    phone_paging: state.twilio.is_some(),
+    phone,
   })
 }
 
@@ -118,22 +169,36 @@ async fn get_paging(State(state): State<AppState>, auth: Auth) -> ApiResult<Json
   Ok(Json(load(&state, auth.user()?).await?))
 }
 
-fn check(rules: &[Rule], field: &str, browsers: i64) -> ApiResult<()> {
+/// What reaches the person: their browsers with push on, and whether they
+/// have a verified number on a server that pages by phone.
+struct Reach {
+  browsers: i64,
+  phone: bool,
+}
+
+fn check(rules: &[Rule], field: &str, reach: &Reach) -> ApiResult<()> {
   if rules.is_empty() || rules.len() > 4 {
     return Err(ApiError::invalid(field, "between 1 and 4 ways to be reached"));
   }
   if let Some(rule) = rules
     .iter()
-    .find(|r| !matches!(r.method.as_str(), "email" | "push") || r.after_minutes > 60)
+    .find(|r| !matches!(r.method.as_str(), "email" | "push" | "sms" | "voice") || r.after_minutes > 60)
   {
     return Err(ApiError::invalid(
       field,
       format!(
-        "{} after {} minutes is not a way to be reached: email or push, within an hour",
+        "{} after {} minutes is not a way to be reached: email, push, sms or voice, within an hour",
         rule.method, rule.after_minutes
       ),
     ));
   }
+  if !reach.phone && rules.iter().any(|r| matches!(r.method.as_str(), "sms" | "voice")) {
+    return Err(ApiError::invalid(
+      field,
+      "texts and calls need a verified phone number: add yours and enter the code it is sent",
+    ));
+  }
+  let browsers = reach.browsers;
   if browsers == 0 && rules.iter().all(|r| r.method == "push") {
     return Err(ApiError::invalid(
       field,
@@ -156,8 +221,16 @@ async fn set_rules(State(state): State<AppState>, auth: Auth, Json(input): Json<
   )
   .fetch_one(&state.db)
   .await?;
-  check(&input.urgent, "urgent", browsers)?;
-  check(&input.not_urgent, "notUrgent", browsers)?;
+  let phone = state.twilio.is_some()
+    && sqlx::query_scalar!(
+      r#"SELECT EXISTS (SELECT 1 FROM phone_numbers WHERE user_id = $1 AND verified_at IS NOT NULL) AS "x!""#,
+      user
+    )
+    .fetch_one(&state.db)
+    .await?;
+  let reach = Reach { browsers, phone };
+  check(&input.urgent, "urgent", &reach)?;
+  check(&input.not_urgent, "notUrgent", &reach)?;
   let mut tx = state.db.begin().await?;
   sqlx::query!("DELETE FROM notification_rules WHERE user_id = $1", user)
     .execute(&mut *tx)
@@ -316,4 +389,212 @@ async fn test_push(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<
     }
   }
   Ok(Json(result))
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct PhoneInput {
+  /// In international form: `+`, the country code and the number.
+  pub number: String,
+}
+
+fn twilio(state: &AppState) -> ApiResult<&crate::phone::Twilio> {
+  state.twilio.as_ref().ok_or(ApiError::NotFound("route"))
+}
+
+/// Pages that would reach nobody once the number is no longer verified
+/// fall back to email: texts and calls come off the rules.
+async fn drop_phone_rules(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, user: Uuid) -> sqlx::Result<()> {
+  sqlx::query!(
+    "DELETE FROM notification_rules WHERE user_id = $1 AND method IN ('sms', 'voice')",
+    user
+  )
+  .execute(&mut **tx)
+  .await?;
+  Ok(())
+}
+
+/// Set your phone number.
+///
+/// Texts a code to the number, which verifying it with takes; a number
+/// already verified for the caller is left as it is.
+#[utoipa::path(put, path = "/api/v1/me/paging/phone", tag = "auth", request_body = PhoneInput,
+  responses((status = 200, body = MyPaging), (status = 409), (status = 429)))]
+async fn set_phone(
+  State(state): State<AppState>,
+  auth: Auth,
+  client: Client,
+  Json(input): Json<PhoneInput>,
+) -> ApiResult<Json<MyPaging>> {
+  let user = auth.user()?;
+  let twilio = twilio(&state)?;
+  let number = crate::phone::normalize(&input.number).ok_or_else(|| {
+    ApiError::invalid(
+      "number",
+      "a number in international form: + and the country code, then the number",
+    )
+  })?;
+  let taken = sqlx::query_scalar!(
+    r#"SELECT EXISTS (SELECT 1 FROM phone_numbers WHERE number = $1 AND verified_at IS NOT NULL AND user_id <> $2) AS "x!""#,
+    number,
+    user
+  )
+  .fetch_one(&state.db)
+  .await?;
+  if taken {
+    return Err(ApiError::Conflict(
+      "that number is verified for another account".to_owned(),
+    ));
+  }
+  let kept = sqlx::query_scalar!(
+    r#"SELECT EXISTS (SELECT 1 FROM phone_numbers WHERE user_id = $1 AND number = $2 AND verified_at IS NOT NULL) AS "x!""#,
+    user,
+    number
+  )
+  .fetch_one(&state.db)
+  .await?;
+  if kept {
+    return Ok(Json(load(&state, user).await?));
+  }
+  if !limiter::take(&state.db, &[(format!("phone-code:{user}"), CODES)])
+    .await?
+    .allowed
+  {
+    return Err(ApiError::TooMany("five codes an hour: try again later"));
+  }
+  let code = format!("{:06}", rand::rng().random_range(0..1_000_000_u32));
+  let mut tx = state.db.begin().await?;
+  sqlx::query!(
+    "INSERT INTO phone_numbers (user_id, number, code_hash, code_expires_at)
+     VALUES ($1, $2, $3, now() + make_interval(mins => $4))
+     ON CONFLICT (user_id) DO UPDATE SET number = EXCLUDED.number, verified_at = NULL, opted_out_at = NULL,
+       code_hash = EXCLUDED.code_hash, code_expires_at = EXCLUDED.code_expires_at, code_attempts = 0",
+    user,
+    number,
+    crate::crypto::hash_token(&code),
+    CODE_MINUTES,
+  )
+  .execute(&mut *tx)
+  .await?;
+  drop_phone_rules(&mut tx, user).await?;
+  audit::write(
+    &mut *tx,
+    audit::Scope::MemberOrgs(user),
+    crate::api::auth::person(user, "session", &client),
+    "phone.added",
+    user,
+    json!({ "number": number }),
+  )
+  .await?;
+  twilio
+    .text(
+      &number,
+      &format!("Your ferricheck code is {code}. It expires in {CODE_MINUTES} minutes."),
+      None,
+    )
+    .await
+    .map_err(|refused| ApiError::invalid("number", format!("the code could not be texted: {refused}")))?;
+  tx.commit().await?;
+  Ok(Json(load(&state, user).await?))
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct CodeInput {
+  pub code: String,
+}
+
+/// Verify your phone number.
+///
+/// Takes the code texted to the number; texts and calls can then page you.
+#[utoipa::path(post, path = "/api/v1/me/paging/phone/verify", tag = "auth", request_body = CodeInput,
+  responses((status = 200, body = MyPaging), (status = 409)))]
+async fn verify_phone(
+  State(state): State<AppState>,
+  auth: Auth,
+  client: Client,
+  Json(input): Json<CodeInput>,
+) -> ApiResult<Json<MyPaging>> {
+  let user = auth.user()?;
+  twilio(&state)?;
+  let mut tx = state.db.begin().await?;
+  let row = sqlx::query!(
+    r#"SELECT number, verified_at IS NOT NULL AS "verified!", code_hash,
+              code_expires_at > now() AS "live?", code_attempts
+       FROM phone_numbers WHERE user_id = $1 FOR UPDATE"#,
+    user
+  )
+  .fetch_optional(&mut *tx)
+  .await?
+  .ok_or_else(|| ApiError::invalid("code", "add a phone number first"))?;
+  if row.verified {
+    return Ok(Json(load(&state, user).await?));
+  }
+  let Some(hash) = row
+    .code_hash
+    .filter(|_| row.live == Some(true) && row.code_attempts < CODE_TRIES)
+  else {
+    return Err(ApiError::invalid("code", "that code has expired: send a new one"));
+  };
+  if crate::crypto::hash_token(input.code.trim()) != hash {
+    sqlx::query!(
+      "UPDATE phone_numbers SET code_attempts = code_attempts + 1 WHERE user_id = $1",
+      user
+    )
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    return Err(ApiError::invalid("code", "that is not the code the number was sent"));
+  }
+  let verified = sqlx::query!(
+    "UPDATE phone_numbers SET verified_at = now(), code_hash = NULL, code_expires_at = NULL, code_attempts = 0
+     WHERE user_id = $1",
+    user
+  )
+  .execute(&mut *tx)
+  .await;
+  match verified {
+    Err(sqlx::Error::Database(error)) if error.is_unique_violation() => {
+      return Err(ApiError::Conflict(
+        "that number is verified for another account".to_owned(),
+      ));
+    },
+    other => other?,
+  };
+  audit::write(
+    &mut *tx,
+    audit::Scope::MemberOrgs(user),
+    crate::api::auth::person(user, "session", &client),
+    "phone.verified",
+    user,
+    json!({ "number": row.number }),
+  )
+  .await?;
+  tx.commit().await?;
+  Ok(Json(load(&state, user).await?))
+}
+
+/// Remove your phone number.
+///
+/// Texts and calls stop paging the caller; a rule left with no other way
+/// to reach them falls back to email.
+#[utoipa::path(delete, path = "/api/v1/me/paging/phone", tag = "auth", responses((status = 204), (status = 404)))]
+async fn remove_phone(State(state): State<AppState>, auth: Auth, client: Client) -> ApiResult<StatusCode> {
+  let user = auth.user()?;
+  twilio(&state)?;
+  let mut tx = state.db.begin().await?;
+  let removed = sqlx::query_scalar!("DELETE FROM phone_numbers WHERE user_id = $1 RETURNING number", user)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(ApiError::NotFound("phone number"))?;
+  drop_phone_rules(&mut tx, user).await?;
+  audit::write(
+    &mut *tx,
+    audit::Scope::MemberOrgs(user),
+    crate::api::auth::person(user, "session", &client),
+    "phone.removed",
+    user,
+    json!({ "number": removed }),
+  )
+  .await?;
+  tx.commit().await?;
+  Ok(StatusCode::NO_CONTENT)
 }

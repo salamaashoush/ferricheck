@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE phone_numbers SET code_attempts = code_attempts + 1 WHERE user_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "24dec627d7f4022b59f3536bbfea9c178a08b5593cdecdb66c7db075de0478ef"
+}

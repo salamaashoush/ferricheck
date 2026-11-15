@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT number, opted_out_at FROM phone_numbers WHERE user_id = $1 AND verified_at IS NOT NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "number",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "phone_numbers",
+            "name": "number"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "opted_out_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "phone_numbers",
+            "name": "opted_out_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "f68e85d77fb65e97ddcf0b6df207b7dfb4be4c80d06c5316f9d17e42796c3a39"
+}

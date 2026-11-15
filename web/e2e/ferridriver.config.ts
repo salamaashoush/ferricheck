@@ -11,10 +11,12 @@ import {
   sitePort,
   siteUrl,
   stripeUrl,
+  twilioUrl,
   webPort,
   webUrl,
   INVITATION_SECONDS,
   STRIPE_WEBHOOK_SECRET,
+  TWILIO_AUTH_TOKEN,
 } from "./stack";
 
 // Servers already answering are reused; otherwise both are started here.
@@ -75,6 +77,15 @@ export default {
         timeout: 300000,
       },
       {
+        name: "twilio",
+        command: `bun scripts/fake-twilio.ts ${Number(mailPort) + 7}`,
+        cwd: "..",
+        url: `${twilioUrl}/health`,
+        reuseExistingServer: true,
+        timeout: 30000,
+        env: { TWILIO_AUTH_TOKEN, FERRICHECK_PUBLIC_URL: webUrl },
+      },
+      {
         // Started before the control plane, which reads its plans' prices here.
         name: "stripe",
         command: `bun scripts/fake-stripe.ts ${Number(mailPort) + 5}`,
@@ -118,6 +129,11 @@ export default {
           STRIPE_TEAM_PRICE: "price_team",
           STRIPE_TEAM_USAGE_PRICE: "price_team_usage",
           FERRICHECK_SALES_CONTACT: "sales@example.com",
+          // Pages by text and call, through the stand-in for Twilio.
+          TWILIO_ACCOUNT_SID: "AC00000000000000000000000000000000",
+          TWILIO_AUTH_TOKEN,
+          TWILIO_FROM_NUMBER: "+15005550006",
+          TWILIO_API_BASE: twilioUrl,
         },
       },
       {

@@ -67,6 +67,7 @@ pub mod suites;
 pub mod trace_viewer;
 pub mod trust_policies;
 pub mod tunnels;
+pub mod twilio;
 pub mod types;
 pub mod usage;
 pub mod variables;
@@ -191,6 +192,7 @@ fn request_router() -> OpenApiRouter<AppState> {
     .merge(paging_me::router())
     .merge(respond::router())
     .merge(inbound::router())
+    .merge(twilio::router())
     .merge(schedules::router())
     .merge(alert_routes::router())
     .merge(escalation::router())

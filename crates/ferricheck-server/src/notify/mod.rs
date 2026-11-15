@@ -7,6 +7,7 @@ pub mod alerts;
 pub mod channels;
 pub mod deliver;
 pub mod otlp;
+pub mod phone;
 pub mod platform;
 pub mod push;
 
@@ -126,7 +127,7 @@ struct Claimed {
   /// alert about a location that names no channel, which goes to admins.
   channel_id: Option<Uuid>,
   incident_id: Option<Uuid>,
-  /// A person paged, and how: by `email` or `push`.
+  /// A person paged, and how: by `email`, `push`, `sms` or `voice`.
   user_id: Option<Uuid>,
   method: Option<String>,
   event: String,
@@ -548,9 +549,10 @@ async fn deliver_row(state: &AppState, row: &Claimed, request: &mut Option<Value
   };
   let payload = with_respond_link(state, row, &config, payload).await?;
   *request = Some(logged(state, &payload));
-  if let (Some(user), Some("push"), Payload::Incident(message)) = (row.user_id, row.method.as_deref(), &payload) {
-    return push_person(state, user, message).await;
-  }
+  let emailed_instead = match personal(state, row, &payload).await {
+    Personal::Done(result) => return result,
+    Personal::Email { instead } => instead,
+  };
   let link = match (row.incident_id, row.channel_id) {
     (Some(incident), Some(channel)) => sqlx::query_scalar!(
       "SELECT external_key FROM incident_links WHERE incident_id = $1 AND channel_id = $2",
@@ -567,7 +569,11 @@ async fn deliver_row(state: &AppState, row: &Claimed, request: &mut Option<Value
     payload,
     link,
   };
-  let receipt = send_checked(state, &config, &envelope).await?;
+  let mut receipt = send_checked(state, &config, &envelope).await?;
+  if emailed_instead {
+    receipt.excerpt =
+      Some("the organization's texts and calls for the month are used up, so this went by email".to_owned());
+  }
   if let (Some(key), Some(incident), Some(channel)) = (&receipt.link, row.incident_id, row.channel_id) {
     sqlx::query!(
       "INSERT INTO incident_links (incident_id, channel_id, external_key) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
@@ -580,6 +586,38 @@ async fn deliver_row(state: &AppState, row: &Claimed, request: &mut Option<Value
     .map_err(|e| failed(&e))?;
   }
   Ok(receipt)
+}
+
+/// How a page to a person goes when not by email.
+enum Personal {
+  Done(Result<Receipt, Failure>),
+  /// By email after all; `instead` of a text or call over the allowance.
+  Email {
+    instead: bool,
+  },
+}
+
+async fn personal(state: &AppState, row: &Claimed, payload: &Payload) -> Personal {
+  let (Some(user), Payload::Incident(message)) = (row.user_id, payload) else {
+    return Personal::Email { instead: false };
+  };
+  match (row.method.as_deref(), row.incident_id) {
+    (Some("push"), _) => Personal::Done(push_person(state, user, message).await),
+    (Some(kind @ ("sms" | "voice")), Some(incident)) => {
+      let page = phone::Page {
+        notification: row.id,
+        org: row.org_id,
+        incident,
+        user,
+        kind,
+      };
+      match phone::page(state, &page, message).await {
+        phone::Outcome::Sent(result) => Personal::Done(result),
+        phone::Outcome::OverAllowance => Personal::Email { instead: true },
+      }
+    },
+    _ => Personal::Email { instead: false },
+  }
 }
 
 /// Whom a message's respond link acts as.

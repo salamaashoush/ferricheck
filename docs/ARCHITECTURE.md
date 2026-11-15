@@ -2007,8 +2007,8 @@ the old rows and starts new ones from then, so past shifts stay as they
 were. A step paging a schedule reaches whoever is on call when it runs;
 nobody on call is a `page_failed` entry on the timeline, and the rest of
 the step still pages. A person paged is queued one outbox row per way
-their rules name (email to their account's address, or web push to each
-browser they turned it on in) after its delay, for urgent (critical and
+their rules name (email to their account's address, web push to each
+browser they turned it on in, or a text or call to their verified number) after its delay, for urgent (critical and
 major) or not urgent (minor) incidents, and emailed at once without
 rules; acknowledging or resolving withdraws pages still waiting on their
 delay. Someone paged again by the same run is reminded. Web push is
@@ -2016,7 +2016,32 @@ encrypted per RFC 8291 and signed with a VAPID key made once
 (`web_push_keys`) and sealed under the operator keys, like each browser's
 push keys, so every replica signs alike and an operator key rotation
 re-seals the key without changing it, which would leave every
-subscription deaf. Someone leaving the
+subscription deaf.
+
+A page by text or call (`notify/phone.rs`, through Twilio's Messages and
+Calls resources with `TWILIO_API_BASE` as the seam a test points at a
+stand-in) goes to a number the person proved with a six-digit code
+(`phone_numbers`; a proved number is one account's, so a reply names its
+sender). Each becomes a `phone_pages` row before Twilio is asked, which
+counts once against the organization's month in `phone_usage` (an upsert
+that refuses past the plan's `max_phone_pages`, so replicas cannot
+overshoot it together) and carries a four-digit code; a retry of the same
+notification reuses the row. Past the allowance the page goes by email.
+A call carries its TwiML inline: the incident read out in a `<Gather>`
+whose action is the page's own URL. Twilio's requests (`api/twilio.rs`: a
+reply to the number, the key pressed, every status callback) are refused
+unless `X-Twilio-Signature` is the HMAC-SHA1 under the auth token of the
+public URL called and the sorted form; the key and the status must also
+name the page's own call or message SID. A reply with a page's code, or a
+1 in its call, acknowledges as the person through `incidents::acknowledge`
+with the audit method `phone`, while their role still lets them respond
+(`respond::may_respond`, shared with respond links). STOP, by Twilio's
+`OptOutType` or the keyword, marks the number opted out, and a page is not
+texted to it until START; Twilio's error 21610 does the same. A text not
+delivered, or a call busy, unanswered or failed, is a `page_failed` entry
+and fails the notification.
+
+Someone leaving the
 organization leaves its rotations, overrides and steps, by a trigger that
 tells the owners and admins once per schedule (`schedule.left`). Each
 person's shifts are a calendar feed at `/api/v1/calendar/{token}`, the

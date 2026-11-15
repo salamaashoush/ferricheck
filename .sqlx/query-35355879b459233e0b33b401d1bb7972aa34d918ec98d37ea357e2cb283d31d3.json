@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.id FROM phone_pages p JOIN incidents i ON i.id = p.incident_id\n         WHERE p.user_id = $1 AND p.kind = 'sms' AND ($2::text IS NULL OR p.ack_code = $2)\n           AND p.created_at > now() - interval '1 day'\n         ORDER BY (i.status = 'open') DESC, p.created_at DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "phone_pages",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "35355879b459233e0b33b401d1bb7972aa34d918ec98d37ea357e2cb283d31d3"
+}

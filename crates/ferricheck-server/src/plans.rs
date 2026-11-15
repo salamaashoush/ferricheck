@@ -52,6 +52,9 @@ pub struct Limits {
   pub max_browser_profiles: i64,
   /// The longest a share link may stay open, in days.
   pub max_share_link_days: u32,
+  /// Texts and calls paging people in a calendar month (UTC), where the
+  /// server pages by phone. Past it, pages go by email.
+  pub max_phone_pages: i64,
 }
 
 /// How far a plan lets a check keep an artifact.
@@ -165,6 +168,7 @@ const FREE: Limits = Limits {
   session_replays: true,
   max_browser_profiles: 3,
   max_share_link_days: 7,
+  max_phone_pages: 20,
 };
 
 const PRO: Limits = Limits {
@@ -191,6 +195,7 @@ const PRO: Limits = Limits {
   session_replays: true,
   max_browser_profiles: 25,
   max_share_link_days: 30,
+  max_phone_pages: 200,
 };
 
 const TEAM: Limits = Limits {
@@ -217,6 +222,7 @@ const TEAM: Limits = Limits {
   session_replays: true,
   max_browser_profiles: 100,
   max_share_link_days: 90,
+  max_phone_pages: 1_000,
 };
 
 const ENTERPRISE: Limits = Limits {
@@ -243,6 +249,7 @@ const ENTERPRISE: Limits = Limits {
   session_replays: true,
   max_browser_profiles: 10_000,
   max_share_link_days: 365,
+  max_phone_pages: 10_000,
 };
 
 #[must_use]
@@ -548,6 +555,7 @@ mod tests {
       assert!(less.max_tunnels <= more.max_tunnels, "{pair:?}");
       assert!(less.max_browser_profiles < more.max_browser_profiles, "{pair:?}");
       assert!(less.max_share_link_days < more.max_share_link_days, "{pair:?}");
+      assert!(less.max_phone_pages < more.max_phone_pages, "{pair:?}");
     }
     assert_eq!(Plan::named("pro"), Some(Plan::Pro));
     assert_eq!(Plan::named("gold"), None);

@@ -187,6 +187,8 @@ pub struct ServerConfig {
   pub sales_contact: Option<String>,
   #[arg(long, env = "STRIPE_API_BASE", default_value = "https://api.stripe.com", hide = true)]
   pub stripe_api_base: url::Url,
+  #[command(flatten)]
+  pub twilio: TwilioConfig,
 
   /// Days of raw runs to keep; whole monthly partitions older than this go.
   #[arg(long, env = "FERRICHECK_RETENTION_DAYS", default_value_t = 90)]
@@ -321,6 +323,36 @@ pub struct ServerConfig {
   /// `serve` sets it from its own `FERRICHECK_SANDBOX_IMAGE`.
   #[arg(skip)]
   pub sandbox_image: Option<String>,
+}
+
+/// Twilio, for paging people by SMS and voice call. Without the account,
+/// its auth token and a number to send from, nobody is offered either.
+#[derive(Clone, Default, clap::Args)]
+pub struct TwilioConfig {
+  /// The account's SID, `AC` and 32 hex digits.
+  #[arg(long = "twilio-account-sid", env = "TWILIO_ACCOUNT_SID")]
+  pub account_sid: Option<String>,
+  /// The account's auth token, which signs requests to Twilio and verifies
+  /// the webhooks it sends.
+  #[arg(long = "twilio-auth-token", env = "TWILIO_AUTH_TOKEN", hide_env_values = true)]
+  pub auth_token: Option<String>,
+  /// The Twilio number pages are texted and called from, in E.164
+  /// (`+15551234567`). Replies to it acknowledge, so its messaging webhook
+  /// must be `{public URL}/api/v1/twilio/sms`.
+  #[arg(long = "twilio-from-number", env = "TWILIO_FROM_NUMBER")]
+  pub from_number: Option<String>,
+  /// Where the Twilio API is, `https://api.twilio.com` unless set.
+  #[arg(long = "twilio-api-base", env = "TWILIO_API_BASE", hide = true)]
+  pub api_base: Option<url::Url>,
+}
+
+impl std::fmt::Debug for TwilioConfig {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.debug_struct("TwilioConfig")
+      .field("account_sid", &self.account_sid)
+      .field("from_number", &self.from_number)
+      .finish_non_exhaustive()
+  }
 }
 
 /// A public location the platform's runners serve and the key they join it

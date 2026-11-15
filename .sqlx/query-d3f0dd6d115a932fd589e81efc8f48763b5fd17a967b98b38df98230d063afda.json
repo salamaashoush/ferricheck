@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE phone_pages SET status = $2, error_code = coalesce($3, error_code), updated_at = now() WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d3f0dd6d115a932fd589e81efc8f48763b5fd17a967b98b38df98230d063afda"
+}

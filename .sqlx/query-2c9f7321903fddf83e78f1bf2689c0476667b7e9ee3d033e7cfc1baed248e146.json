@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE phone_numbers SET verified_at = now(), code_hash = NULL, code_expires_at = NULL, code_attempts = 0\n     WHERE user_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2c9f7321903fddf83e78f1bf2689c0476667b7e9ee3d033e7cfc1baed248e146"
+}

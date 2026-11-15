@@ -148,6 +148,28 @@ pub struct RespondInput {
   pub note: Option<String>,
 }
 
+/// Refuses someone paged who may no longer respond in the project: no
+/// longer a member, suspended, or below the role responding takes.
+pub(crate) async fn may_respond(state: &AppState, org: Uuid, project: Uuid, user: Uuid) -> ApiResult<()> {
+  let role = sqlx::query_scalar!(
+    "SELECT role FROM memberships WHERE org_id = $1 AND user_id = $2 AND suspended_at IS NULL",
+    org,
+    user,
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .and_then(|role| role.parse::<ferricheck_core::Role>().ok())
+  .ok_or(ApiError::Forbidden("you are no longer a member of the organization"))?;
+  let reach = access::person_reach(&state.db, org, user, role).await?;
+  if !reach
+    .role_in(project)
+    .is_some_and(|held| held.at_least(ProjectAction::IncidentsRespond.role()))
+  {
+    return Err(ApiError::Forbidden(ProjectAction::IncidentsRespond.denial()));
+  }
+  Ok(())
+}
+
 /// Respond to an incident by link.
 ///
 /// Acknowledges or resolves the incident as the person the link was sent
@@ -165,22 +187,7 @@ async fn respond(
       "this link was posted to a room and acts as nobody: sign in to respond",
     ));
   };
-  let role = sqlx::query_scalar!(
-    "SELECT role FROM memberships WHERE org_id = $1 AND user_id = $2 AND suspended_at IS NULL",
-    found.org_id,
-    user,
-  )
-  .fetch_optional(&state.db)
-  .await?
-  .and_then(|role| role.parse::<ferricheck_core::Role>().ok())
-  .ok_or(ApiError::Forbidden("you are no longer a member of the organization"))?;
-  let reach = access::person_reach(&state.db, found.org_id, user, role).await?;
-  if !reach
-    .role_in(found.project_id)
-    .is_some_and(|held| held.at_least(ProjectAction::IncidentsRespond.role()))
-  {
-    return Err(ApiError::Forbidden(ProjectAction::IncidentsRespond.denial()));
-  }
+  may_respond(&state, found.org_id, found.project_id, user).await?;
   let actor = audit::Actor {
     user: Some(user),
     key: None,

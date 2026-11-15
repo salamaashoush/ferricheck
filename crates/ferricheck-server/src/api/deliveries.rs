@@ -125,7 +125,8 @@ pub(crate) async fn page(
                 d.sent_at AS "sent_at?"
          FROM (
            SELECT n.id, n.channel_id,
-                  coalesce(c.name, u.name || ' by ' || n.method, 'Owners and admins') AS destination, n.kind, n.event,
+                  coalesce(c.name, u.name || ' by ' || CASE n.method WHEN 'sms' THEN 'text' WHEN 'voice' THEN 'call' ELSE n.method END,
+                           'Owners and admins') AS destination, n.kind, n.event,
                   CASE WHEN n.status = 'pending' AND n.attempts = 0 THEN 'queued'
                        WHEN n.status = 'pending' THEN 'retrying'
                        WHEN n.status = 'sent' THEN 'delivered' ELSE n.status END AS status,

@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { myPagingQuery, myShiftsQuery } from "#/api/queries";
 import { PageHeader } from "#/components/app/page";
-import { MyOnCall, PagingRules, PushBrowsers } from "#/components/app/paging-settings";
+import { MyOnCall, PagingRules, PhoneNumber, PushBrowsers } from "#/components/app/paging-settings";
 import { PageSkeleton } from "#/components/app/skeletons";
 
 export const Route = createFileRoute("/_app/account/paging")({
@@ -24,6 +24,7 @@ function Paging() {
       />
       <PagingRules />
       <PushBrowsers />
+      <PhoneNumber />
       <MyOnCall />
     </>
   );

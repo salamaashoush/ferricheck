@@ -39,6 +39,8 @@ pub struct Inner {
   pub egress: crate::egress::Egress,
   pub ai: Option<Ai>,
   pub billing: crate::billing::Billing,
+  /// Paging by SMS and voice call, when Twilio is configured.
+  pub twilio: Option<crate::phone::Twilio>,
   pub status_cache: crate::api::status::StatusCache,
   /// Sessions whose runner is connected to this replica.
   pub relay: crate::relay::Relay,
@@ -98,6 +100,7 @@ impl AppState {
       .clone()
       .map(|key| Ai::new(http.clone(), db.clone(), key, &config));
     let billing = crate::billing::Billing::new(http.clone(), &config);
+    let twilio = crate::phone::Twilio::from_config(http.clone(), &config.twilio);
     Ok(Self {
       db: db.clone(),
       inner: Arc::new(Inner {
@@ -116,6 +119,7 @@ impl AppState {
         egress,
         ai,
         billing,
+        twilio,
         status_cache: parking_lot::Mutex::default(),
         relay: crate::relay::Relay::new()?,
         ci_keys: crate::federation::KeyCache::default(),

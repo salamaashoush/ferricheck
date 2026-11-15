@@ -2,7 +2,7 @@ import { shiftTime } from "#/lib/format";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { BellRing, CalendarDays, Trash2 } from "lucide-react";
+import { BellRing, CalendarDays, Phone, Trash2 } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { myPagingQuery, myShiftsQuery } from "#/api/queries";
@@ -14,14 +14,18 @@ import { SettingsCard, useDraft } from "#/components/app/settings";
 import { Timestamp } from "#/components/app/time";
 import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
+import { Badge } from "#/components/ui/badge";
 import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 
 type Rule = Schemas["Rule"];
 
+const METHODS = ["email", "push", "sms", "voice"] as const;
+type Method = (typeof METHODS)[number];
+
 /** One urgency's ways as the card edits them: minutes after the page, or off. */
-type Ways = { email: string; push: string };
+type Ways = Record<Method, string>;
 type Draft = { urgent: Ways; notUrgent: Ways };
 
 const DELAYS = [
@@ -40,13 +44,14 @@ function waysOf(rules: Rule[]): Ways {
     const rule = rules.find((r) => r.method === method);
     return rule ? String(rule.afterMinutes) : "off";
   };
-  return { email: at("email"), push: at("push") };
+  return { email: at("email"), push: at("push"), sms: at("sms"), voice: at("voice") };
 }
 
 function rulesOf(ways: Ways): Rule[] {
-  return (["email", "push"] as const)
-    .filter((method) => ways[method] !== "off")
-    .map((method) => ({ method, afterMinutes: Number(ways[method]) }));
+  return METHODS.filter((method) => ways[method] !== "off").map((method) => ({
+    method,
+    afterMinutes: Number(ways[method]),
+  }));
 }
 
 function DelaySelect({
@@ -81,8 +86,9 @@ function DelaySelect({
 
 /**
  * How the person is reached when an escalation policy or a schedule pages
- * them: by email and by push, each at once or after a while, apart for
- * urgent and not urgent incidents.
+ * them: by email, push and, where the server pages by phone, text and
+ * call, each at once or after a while, apart for urgent and not urgent
+ * incidents.
  */
 export function PagingRules() {
   const paging = useQuery(myPagingQuery);
@@ -91,7 +97,10 @@ export function PagingRules() {
     notUrgent: waysOf(paging.data.rules.notUrgent),
   };
   const { draft, setDraft, dirty, commit } = useDraft<Draft>(
-    saved ?? { urgent: { email: "0", push: "off" }, notUrgent: { email: "0", push: "off" } },
+    saved ?? {
+      urgent: { email: "0", push: "off", sms: "off", voice: "off" },
+      notUrgent: { email: "0", push: "off", sms: "off", voice: "off" },
+    },
   );
   const save = useAction(
     () =>
@@ -108,6 +117,18 @@ export function PagingRules() {
     },
   );
   const browsers = paging.data?.browsers.length ?? 0;
+  const phone = paging.data?.phone?.verified === true;
+  const way = (key: keyof Draft, title: string, method: Method, label: string, usable: boolean) => (
+    <Field orientation="horizontal" className="justify-between gap-4">
+      <FieldLabel className="w-28">{label}</FieldLabel>
+      <DelaySelect
+        label={`${title}: ${label.toLowerCase()}`}
+        value={draft[key][method]}
+        onChange={(value) => setDraft({ ...draft, [key]: { ...draft[key], [method]: value } })}
+        disabled={!paging.data || (!usable && draft[key][method] === "off")}
+      />
+    </Field>
+  );
   const row = (key: keyof Draft, title: string, description: string) => (
     <div className="flex flex-col gap-3 border-b py-4 first:pt-0 last:border-b-0 last:pb-0 @xl:flex-row @xl:items-start">
       <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -115,24 +136,10 @@ export function PagingRules() {
         <span className="type-meta text-muted-foreground">{description}</span>
       </div>
       <div className="flex flex-col gap-2">
-        <Field orientation="horizontal" className="justify-between gap-4">
-          <FieldLabel className="w-28">Email</FieldLabel>
-          <DelaySelect
-            label={`${title}: email`}
-            value={draft[key].email}
-            onChange={(email) => setDraft({ ...draft, [key]: { ...draft[key], email } })}
-            disabled={!paging.data}
-          />
-        </Field>
-        <Field orientation="horizontal" className="justify-between gap-4">
-          <FieldLabel className="w-28">Push</FieldLabel>
-          <DelaySelect
-            label={`${title}: push`}
-            value={draft[key].push}
-            onChange={(push) => setDraft({ ...draft, [key]: { ...draft[key], push } })}
-            disabled={!paging.data || (browsers === 0 && draft[key].push === "off")}
-          />
-        </Field>
+        {way(key, title, "email", "Email", true)}
+        {way(key, title, "push", "Push", browsers > 0)}
+        {paging.data?.phonePaging && way(key, title, "sms", "Text", phone && !paging.data.phone?.optedOut)}
+        {paging.data?.phonePaging && way(key, title, "voice", "Call", phone)}
       </div>
     </div>
   );
@@ -148,7 +155,9 @@ export function PagingRules() {
       hint={
         browsers === 0
           ? "Turn push on in a browser below to be paged there."
-          : "Acknowledging stops the pages still waiting on their delay."
+          : paging.data?.phonePaging && !phone
+            ? "Verify a phone number below to be texted and called."
+            : "Acknowledging stops the pages still waiting on their delay."
       }
       save={{ dirty, pending: save.isPending, onSave: () => save.mutate(undefined) }}
       error={save.error}
@@ -330,6 +339,133 @@ export function PushBrowsers() {
         />
       }
     />
+  );
+}
+
+/**
+ * The number texts and calls page, proved by a code texted to it. Shown
+ * only where the server pages by phone.
+ */
+export function PhoneNumber() {
+  const paging = useQuery(myPagingQuery);
+  const phone = paging.data?.phone;
+  const [number, setNumber] = useState("");
+  const [code, setCode] = useState("");
+  const send = useAction(
+    () => unwrap(api.PUT("/api/v1/me/paging/phone", { body: { number: number.trim() || (phone?.number ?? "") } })),
+    {
+      success: (next) =>
+        next.phone?.verified ? "Number saved" : `Code texted to ${next.phone?.number ?? "the number"}`,
+      invalidates: [myPagingQuery.queryKey],
+      onSuccess: () => setNumber(""),
+      inline: true,
+    },
+  );
+  const verify = useAction(() => unwrap(api.POST("/api/v1/me/paging/phone/verify", { body: { code: code.trim() } })), {
+    success: "Number verified",
+    invalidates: [myPagingQuery.queryKey],
+    onSuccess: () => setCode(""),
+    inline: true,
+  });
+  const remove = useAction(() => unwrap(api.DELETE("/api/v1/me/paging/phone")), {
+    success: "Number removed",
+    invalidates: [myPagingQuery.queryKey],
+  });
+  if (!paging.data?.phonePaging) return null;
+  return (
+    <SettingsCard
+      id="phone"
+      title="Texts and calls"
+      description="Pages are texted and called to this number. Reply to a text with its code, or press 1 in a call, to acknowledge."
+      headerActions={
+        phone && (
+          <Button variant="ghost" size="sm" disabled={remove.isPending} onClick={() => remove.mutate(undefined)}>
+            <Trash2 /> Remove number
+          </Button>
+        )
+      }
+      hint={
+        phone?.optedOut
+          ? "This number texted STOP, so it is called but not texted. Text START to it to be texted again."
+          : "Standard message and call rates from your carrier may apply."
+      }
+      error={send.error ?? verify.error ?? remove.error}
+      errorTitle="Number not saved"
+    >
+      <div className="flex flex-col gap-4">
+        {phone && (
+          <div className="flex items-center gap-2">
+            <Phone className="size-4 text-muted-foreground" aria-hidden />
+            <span className="font-mono type-body">{phone.number}</span>
+            <Badge variant={phone.verified ? "secondary" : "outline"}>
+              {phone.verified ? "Verified" : "Not verified"}
+            </Badge>
+          </div>
+        )}
+        {phone && !phone.verified && (
+          <form
+            className="flex flex-col gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              verify.mutate(undefined);
+            }}
+          >
+            <Field>
+              <FieldLabel htmlFor="phone-code">Code</FieldLabel>
+              <div className="flex gap-2">
+                <Input
+                  id="phone-code"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  value={code}
+                  onChange={(event) => setCode(event.target.value)}
+                  className="w-40 font-mono"
+                />
+                <Button type="submit" size="sm" disabled={verify.isPending || code.trim().length === 0}>
+                  Verify
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={send.isPending}
+                  onClick={() => send.mutate(undefined)}
+                >
+                  Text a new code
+                </Button>
+              </div>
+              <FieldDescription>The code texted to {phone.number}, good for ten minutes.</FieldDescription>
+            </Field>
+          </form>
+        )}
+        <form
+          className="flex flex-col gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            send.mutate(undefined);
+          }}
+        >
+          <Field>
+            <FieldLabel htmlFor="phone-number">{phone ? "Change number" : "Phone number"}</FieldLabel>
+            <div className="flex gap-2">
+              <Input
+                id="phone-number"
+                type="tel"
+                autoComplete="tel"
+                placeholder="+1 555 010 0000"
+                value={number}
+                onChange={(event) => setNumber(event.target.value)}
+                className="w-56 font-mono"
+              />
+              <Button type="submit" size="sm" disabled={send.isPending || number.trim().length === 0}>
+                Text me a code
+              </Button>
+            </div>
+            <FieldDescription>In international form: + and the country code, then the number.</FieldDescription>
+          </Field>
+        </form>
+      </div>
+    </SettingsCard>
   );
 }
 

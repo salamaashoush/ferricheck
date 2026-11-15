@@ -131,6 +131,7 @@ export function comparison(catalogue: PlanCatalogue): ComparisonGroup[] {
           l.aiMonthlyCents > 0 ? `${money(l.aiMonthlyCents, "usd")} of model usage a month` : null,
         ),
         limit("API requests a minute, per key", (l) => count(l.keyRequestsPerMinute)),
+        limit("Texts and calls paging people a month", (l) => (catalogue.phonePaging ? count(l.maxPhonePages) : null)),
       ],
     },
   ];

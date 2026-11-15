@@ -22,6 +22,10 @@ A policy pages in steps: each step waits after the one before, then pages people
 
 A schedule has a time zone, rotations of people with a shift length and optional weekly hours, and overrides on top. **Take cover** puts you on call over someone's shift. Each person sets how they are paged, by email and browser push, at once or after a delay, under their account.
 
+## Texts and calls
+
+Where the server pages by phone, each person can add their number under **Account**, **Paging** and enter the code texted to it; their rules then offer a text and a call beside email and push. Reply to a page's text with the four-digit code it carries, or ACK for the latest, and the incident is acknowledged as you; in a call, press 1. A text that was not delivered or a call nobody answered shows on the incident's timeline. Texting STOP to the number stops texts to you (calls still come) until you text START. Each plan includes a number of texts and calls a month for the organization; past it, those pages go by email.
+
 ## Maintenance and mutes
 
 Alerts that fall in a [maintenance window](/docs/respond/maintenance) or a mute are held, not dropped: they go out when the window ends if the incident is still open.

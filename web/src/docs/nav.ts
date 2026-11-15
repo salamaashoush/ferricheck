@@ -96,6 +96,7 @@ export const DOCS = [
       { slug: "overview", title: "Overview" },
       { slug: "configuration", title: "Configuration" },
       { slug: "billing", title: "Billing with Stripe" },
+      { slug: "phone-paging", title: "Paging by SMS and voice" },
       { slug: "deploying", title: "Deploying" },
       { slug: "hetzner", title: "Deploy on Hetzner" },
       { slug: "regions", title: "Add a region" },

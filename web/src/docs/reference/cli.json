@@ -523,6 +523,45 @@
           "values": []
         },
         {
+          "default": null,
+          "env": "TWILIO_ACCOUNT_SID",
+          "help": "The account's SID, `AC` and 32 hex digits.",
+          "long": "twilio-account-sid",
+          "name": "--twilio-account-sid",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "ACCOUNT_SID",
+          "values": []
+        },
+        {
+          "default": null,
+          "env": "TWILIO_AUTH_TOKEN",
+          "help": "The account's auth token, which signs requests to Twilio and verifies the webhooks it sends.",
+          "long": "twilio-auth-token",
+          "name": "--twilio-auth-token",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "AUTH_TOKEN",
+          "values": []
+        },
+        {
+          "default": null,
+          "env": "TWILIO_FROM_NUMBER",
+          "help": "The Twilio number pages are texted and called from, in E.164 (`+15551234567`). Replies to it acknowledge, so its messaging webhook must be `{public URL}/api/v1/twilio/sms`.",
+          "long": "twilio-from-number",
+          "name": "--twilio-from-number",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "FROM_NUMBER",
+          "values": []
+        },
+        {
           "default": "90",
           "env": "FERRICHECK_RETENTION_DAYS",
           "help": "Days of raw runs to keep; whole monthly partitions older than this go.",
@@ -1332,6 +1371,45 @@
           "required": false,
           "short": null,
           "value": "SALES_CONTACT",
+          "values": []
+        },
+        {
+          "default": null,
+          "env": "TWILIO_ACCOUNT_SID",
+          "help": "The account's SID, `AC` and 32 hex digits.",
+          "long": "twilio-account-sid",
+          "name": "--twilio-account-sid",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "ACCOUNT_SID",
+          "values": []
+        },
+        {
+          "default": null,
+          "env": "TWILIO_AUTH_TOKEN",
+          "help": "The account's auth token, which signs requests to Twilio and verifies the webhooks it sends.",
+          "long": "twilio-auth-token",
+          "name": "--twilio-auth-token",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "AUTH_TOKEN",
+          "values": []
+        },
+        {
+          "default": null,
+          "env": "TWILIO_FROM_NUMBER",
+          "help": "The Twilio number pages are texted and called from, in E.164 (`+15551234567`). Replies to it acknowledge, so its messaging webhook must be `{public URL}/api/v1/twilio/sms`.",
+          "long": "twilio-from-number",
+          "name": "--twilio-from-number",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "FROM_NUMBER",
           "values": []
         },
         {

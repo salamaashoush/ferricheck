@@ -64,6 +64,7 @@ fn config(storage: &Path) -> ServerConfig {
     stripe_trial_days: 14,
     sales_contact: None,
     stripe_api_base: "https://api.stripe.com".parse().unwrap(),
+    twilio: ferricheck_server::config::TwilioConfig::default(),
     signup: Signup::Open,
     trust_proxy: false,
     auth_attempts: 20,

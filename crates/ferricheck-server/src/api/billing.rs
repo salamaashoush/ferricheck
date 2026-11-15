@@ -91,6 +91,8 @@ pub struct PlanCatalogue {
   /// Where to ask about a plan arranged with the operator: a `mailto:` or
   /// `https:` address.
   pub contact: Option<String>,
+  /// This server pages people by SMS and voice call.
+  pub phone_paging: bool,
   pub plans: Vec<PlanEntry>,
 }
 
@@ -117,6 +119,7 @@ async fn catalogue_view(state: &AppState) -> PlanCatalogue {
         format!("mailto:{contact}")
       }
     }),
+    phone_paging: state.twilio.is_some(),
     plans: Plan::ALL
       .into_iter()
       .map(|plan| {
