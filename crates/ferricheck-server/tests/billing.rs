@@ -1511,6 +1511,40 @@ async fn a_lost_answer_is_settled_by_stripes_summary_not_by_what_it_refuses(pool
   assert_eq!(stripe.events[0]["payload[value]"], "1.5000");
 }
 
+/// A job that ended moments before the organization was deleted, which the
+/// meter has not counted yet, is in the final report all the same.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_job_the_meter_has_not_counted_is_in_the_final_report(pool: PgPool) {
+  let world = world(pool).await;
+  world
+    .subscribe("sub_1", "team", "active", this_hour() - Duration::days(2))
+    .await;
+  world
+    .work(world.public, Some("chromium"), this_hour() - Duration::seconds(90), 60)
+    .await;
+  let deleted = world
+    .app
+    .request(
+      Method::DELETE,
+      &format!("/api/v1/orgs/{}", world.slug),
+      Some(&world.cookie),
+      None,
+    )
+    .await;
+  assert_eq!(deleted.status, StatusCode::ACCEPTED, "{}", deleted.body);
+  assert_eq!(
+    world.reports().await,
+    [(world.org, this_hour() - Duration::hours(1), 60, "pending".to_owned(), 0)],
+    "the last full hour's report has the job's minute"
+  );
+  let uncounted: i64 = sqlx::query_scalar("SELECT count(*) FROM jobs WHERE org_id = $1 AND metered_at IS NULL")
+    .bind(world.org)
+    .fetch_one(&world.app.state.db)
+    .await
+    .unwrap();
+  assert_eq!(uncounted, 0, "counted once, so the meter does not count it again");
+}
+
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn deleting_an_organization_cancels_its_subscription_once_its_last_hours_are_reported(pool: PgPool) {
   use ferricheck_server::billing::report::cancel_next;

@@ -105,8 +105,8 @@ pub async fn enqueue(
 }
 
 /// Ends a deleted organization's subscription, in the transaction that
-/// deletes it: its browser time up to the last full hour is handed to
-/// billing, the subscription is queued for cancelling in Stripe, and the
+/// deletes it: its jobs not yet counted are counted, its browser time up to
+/// the last full hour is handed to billing, the subscription is queued for cancelling in Stripe, and the
 /// organization stops being a subscriber. Returns the subscription, if it
 /// had one.
 pub async fn end_subscription(
@@ -125,6 +125,7 @@ pub async fn end_subscription(
   let last_full_hour = sqlx::query_scalar!(r#"SELECT date_trunc('hour', now()) - interval '1 hour' AS "hour!""#)
     .fetch_one(&mut **tx)
     .await?;
+  crate::engine::metering::accrue_org(tx, org).await?;
   enqueue(tx, last_full_hour, Some(org)).await?;
   sqlx::query!(
     "INSERT INTO billing_cancellations (subscription, org_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",

@@ -51,10 +51,43 @@ pub async fn meter(state: &AppState) -> sqlx::Result<()> {
 /// organization whose browser time on a public location grew has its
 /// allowance and spend limit judged again.
 pub async fn accrue_jobs(state: &AppState) -> sqlx::Result<i64> {
+  let (claimed, metered) = accrue(&state.db, BATCH, None).await?;
+  if state.billing.configured() {
+    for org in metered {
+      if let Err(error) = crate::billing::meter::recompute(state, org).await {
+        tracing::error!(%org, error = %format!("{error:#}"), "judging an organization's usage failed");
+      }
+    }
+  }
+  Ok(claimed)
+}
+
+/// Counts every finished job of `org` not yet counted, in the transaction
+/// that deletes it, so its final report has the time of a job that ended
+/// moments before. Jobs another replica's meter is counting are waited
+/// for, so their time is in the rollup before the report reads it.
+pub async fn accrue_org(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, org: uuid::Uuid) -> sqlx::Result<()> {
+  sqlx::query!(
+    "SELECT id FROM jobs WHERE org_id = $1 AND finished_at IS NOT NULL AND metered_at IS NULL FOR UPDATE",
+    org
+  )
+  .fetch_all(&mut **tx)
+  .await?;
+  accrue(&mut **tx, i64::MAX, Some(org)).await?;
+  Ok(())
+}
+
+/// Counts up to `limit` finished jobs, of `org` alone when given: how many
+/// it claimed, and the organizations whose browser time on a public
+/// location grew.
+async fn accrue<'e, E>(executor: E, limit: i64, org: Option<uuid::Uuid>) -> sqlx::Result<(i64, Vec<uuid::Uuid>)>
+where
+  E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
   let counted = sqlx::query!(
     r#"WITH claimed AS (
          SELECT id FROM jobs
-         WHERE finished_at IS NOT NULL AND metered_at IS NULL
+         WHERE finished_at IS NOT NULL AND metered_at IS NULL AND ($2::uuid IS NULL OR org_id = $2)
          ORDER BY finished_at
          LIMIT $1
          FOR UPDATE SKIP LOCKED
@@ -100,18 +133,12 @@ pub async fn accrue_jobs(state: &AppState) -> sqlx::Result<i64> {
        SELECT (SELECT count(*) FROM marked) AS "claimed!",
               (SELECT array_agg(DISTINCT m.org_id) FROM marked m JOIN locations l ON l.id = m.location_id
                WHERE m.browser <> '' AND l.org_id IS NULL AND NOT m.platform_error) AS metered"#,
-    BATCH,
+    limit,
+    org,
   )
-  .fetch_one(&state.db)
+  .fetch_one(executor)
   .await?;
-  if state.billing.configured() {
-    for org in counted.metered.unwrap_or_default() {
-      if let Err(error) = crate::billing::meter::recompute(state, org).await {
-        tracing::error!(%org, error = %format!("{error:#}"), "judging an organization's usage failed");
-      }
-    }
-  }
-  Ok(counted.claimed)
+  Ok((counted.claimed, counted.metered.unwrap_or_default()))
 }
 
 /// Closes the oldest hour that is due and not closed; returns it.
