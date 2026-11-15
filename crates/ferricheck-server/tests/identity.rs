@@ -201,13 +201,14 @@ async fn reached(app: &TestApp, cookie: &str, org: &str) -> BTreeMap<String, Str
     .collect()
 }
 
-const MEMBER_ACTIONS: [&str; 6] = [
+const MEMBER_ACTIONS: [&str; 7] = [
   "checks.edit",
   "checks.run",
   "incidents.respond",
   "suites.run",
   "sessions.run",
   "visual.review",
+  "share_links.manage",
 ];
 const ADMIN_ACTIONS: [&str; 8] = [
   "values.edit",
@@ -1541,6 +1542,8 @@ struct Fixture {
   window: String,
   channel: String,
   route: String,
+  profile: String,
+  share: String,
 }
 
 async fn created_id(app: &TestApp, cookie: &str, path: &str, body: Value) -> Value {
@@ -1549,8 +1552,9 @@ async fn created_id(app: &TestApp, cookie: &str, path: &str, body: Value) -> Val
   created.body
 }
 
-/// A channel of the organization and a route of the project sending to it.
-async fn routed(app: &TestApp, owner: &str, base: &str, project: &str) -> (String, String) {
+/// A channel of the organization, a route of the project sending to it
+/// and a maintenance window of the project.
+async fn routed(app: &TestApp, owner: &str, base: &str, project: &str) -> (String, String, String) {
   let channel = created_id(
     app,
     owner,
@@ -1571,7 +1575,31 @@ async fn routed(app: &TestApp, owner: &str, base: &str, project: &str) -> (Strin
     .as_str()
     .unwrap()
     .to_owned();
-  (channel, route)
+  let window = created_id(
+    app,
+    owner,
+    &format!("{base}/projects/{project}/maintenance"),
+    json!({ "name": "Deploy", "startsAt": "2030-01-01T00:00:00Z", "endsAt": "2030-01-01T01:00:00Z" }),
+  )
+  .await["id"]
+    .as_str()
+    .unwrap()
+    .to_owned();
+  (channel, route, window)
+}
+
+/// A browser profile of the project, and a link sharing `run`.
+async fn profile_and_share(app: &TestApp, owner: &str, base: &str, project: &str, run: Uuid) -> (String, String) {
+  let made = |path: &'static str, body: Value| async move {
+    created_id(app, owner, &format!("{base}/projects/{project}/{path}"), body).await["id"]
+      .as_str()
+      .unwrap()
+      .to_owned()
+  };
+  (
+    made("browser-profiles", json!({ "name": "shop" })).await,
+    made("share-links", json!({ "kind": "run", "objectId": run })).await,
+  )
 }
 
 async fn fixture(app: &TestApp, label: &str) -> (String, Fixture) {
@@ -1625,17 +1653,8 @@ async fn fixture(app: &TestApp, label: &str) -> (String, Fixture) {
     .get(&format!("{base}/projects/{project}/visual/settings"), &owner)
     .await
     .body;
-  let window = created_id(
-    app,
-    &owner,
-    &format!("{base}/projects/{project}/maintenance"),
-    json!({ "name": "Deploy", "startsAt": "2030-01-01T00:00:00Z", "endsAt": "2030-01-01T01:00:00Z" }),
-  )
-  .await["id"]
-    .as_str()
-    .unwrap()
-    .to_owned();
-  let (channel, route) = routed(app, &owner, &base, &project).await;
+  let (channel, route, window) = routed(app, &owner, &base, &project).await;
+  let (profile, share) = profile_and_share(app, &owner, &base, &project, run).await;
   (
     owner,
     Fixture {
@@ -1669,6 +1688,8 @@ async fn fixture(app: &TestApp, label: &str) -> (String, Fixture) {
       window,
       channel,
       route,
+      profile,
+      share,
     },
   )
 }
@@ -2321,6 +2342,34 @@ const ROWS: &[Row] = &[
   (
     Some("sessions.run"),
     "POST",
+    "/projects/{project}/browser-profiles",
+    "/projects/{project}/browser-profiles",
+    Some(r#"{"name": "admin"}"#),
+  ),
+  (
+    Some("sessions.run"),
+    "PATCH",
+    "/projects/{project}/browser-profiles/{id}",
+    "/projects/{project}/browser-profiles/{profile}",
+    Some(r#"{"name": "storefront"}"#),
+  ),
+  (
+    Some("sessions.run"),
+    "POST",
+    "/projects/{project}/browser-profiles/{id}/clear",
+    "/projects/{project}/browser-profiles/{profile}/clear",
+    None,
+  ),
+  (
+    Some("share_links.manage"),
+    "POST",
+    "/projects/{project}/share-links",
+    "/projects/{project}/share-links",
+    Some(r#"{"kind": "incident", "objectId": "{incident}"}"#),
+  ),
+  (
+    Some("sessions.run"),
+    "POST",
     "/projects/{project}/sessions/{id}/connect",
     "/projects/{project}/sessions/{session}/connect",
     Some("{}"),
@@ -2554,6 +2603,20 @@ const ROWS: &[Row] = &[
     None,
   ),
   (
+    Some("sessions.run"),
+    "DELETE",
+    "/projects/{project}/browser-profiles/{id}",
+    "/projects/{project}/browser-profiles/{profile}",
+    None,
+  ),
+  (
+    Some("share_links.manage"),
+    "DELETE",
+    "/projects/{project}/share-links/{id}",
+    "/projects/{project}/share-links/{share}",
+    None,
+  ),
+  (
     Some("tunnels.edit"),
     "DELETE",
     "/projects/{project}/tunnels/{id}",
@@ -2654,6 +2717,8 @@ fn fill(text: &str, fx: &Fixture, opened: &Opened) -> String {
     ("storage", serde_json::to_string(STORAGE_STATE).unwrap()),
     ("visual", fx.visual.to_string()),
     ("trust", trust_policy().to_string()),
+    ("profile", fx.profile.clone()),
+    ("share", fx.share.clone()),
   ];
   ids.iter().fold(text.to_owned(), |text, (name, value)| {
     text.replace(&format!("{{{name}}}"), value)

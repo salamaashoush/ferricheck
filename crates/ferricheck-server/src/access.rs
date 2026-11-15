@@ -375,6 +375,7 @@ impl ProjectAction {
     Self::SuitesRun,
     Self::SessionsRun,
     Self::VisualReview,
+    Self::ShareLinks,
     Self::ValuesEdit,
     Self::TunnelsEdit,
     Self::AlertsEdit,
@@ -383,7 +384,6 @@ impl ProjectAction {
     Self::AccessEdit,
     Self::ProjectDelete,
     Self::AuditRead,
-    Self::ShareLinks,
   ];
 
   #[must_use]
