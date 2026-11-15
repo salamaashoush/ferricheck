@@ -1372,6 +1372,18 @@ export const browserSessionsQuery = (
     getNextPageParam: (page) => page.nextCursor ?? undefined,
   });
 
+/** A list's saved views the reader sees: their own and those shared with the project. */
+export const savedViewsQuery = (org: string, project: string | null, list: Schemas["ViewList"]) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "views", list, project ?? ""],
+    queryFn: () =>
+      loadItems(
+        api.GET("/api/v1/orgs/{org}/views", {
+          params: { path: { org }, query: { list, project: project ?? undefined } },
+        }),
+      ),
+  });
+
 /** What a share link opens; the answer sets the cookie the object's own routes read it with. */
 export const sharedQuery = (token: string) =>
   queryOptions({

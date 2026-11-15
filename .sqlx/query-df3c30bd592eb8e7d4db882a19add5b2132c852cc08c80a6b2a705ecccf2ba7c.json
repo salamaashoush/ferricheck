@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM saved_view_defaults d USING saved_views v\n       WHERE d.view_id = v.id AND v.id = $1 AND d.user_id <> v.owner_id",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "df3c30bd592eb8e7d4db882a19add5b2132c852cc08c80a6b2a705ecccf2ba7c"
+}

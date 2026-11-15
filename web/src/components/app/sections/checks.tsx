@@ -7,6 +7,7 @@ import { checkColumns } from "#/components/app/check-columns";
 import { DataTable, LoadMore } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { FacetFilter, FilterBar } from "#/components/app/filter-bar";
+import { SavedViews, hideable, replacing } from "#/components/app/saved-views";
 import { Page, PageHeader } from "#/components/app/page";
 import { NewInProject, ProjectFilter, projectColumn, useProjectNames } from "#/components/app/scope";
 import { KindIcon, kindLabel } from "#/components/app/status";
@@ -15,7 +16,7 @@ import { SearchField, SegmentedControl } from "#/components/app/toolbar";
 import { useRights } from "#/hooks/use-rights";
 import { CHECK_KINDS } from "#/lib/check-kinds";
 import { Button } from "#/components/ui/button";
-import { checksPageFilter, facetOf } from "#/lib/search";
+import { checksPageFilter, checksSearch, facetOf } from "#/lib/search";
 import type { ChecksSearch } from "#/lib/search";
 
 /** Checks: a project's, or with `project` null every project's the caller reaches, with a Project facet. */
@@ -93,7 +94,24 @@ export function ChecksSection({
       />
 
       {(total > 0 || facet.length > 0) && (
-        <FilterBar active={active} onClear={clear}>
+        <FilterBar
+          active={active}
+          onClear={clear}
+          end={
+            <SavedViews
+              org={org}
+              project={project}
+              list="checks"
+              search={filters}
+              blank={checksSearch.parse({})}
+              onApply={(next) => {
+                setQuery(typeof next.q === "string" ? next.q : "");
+                set(replacing(filters, next));
+              }}
+              columns={hideable(columns)}
+            />
+          }
+        >
           <SegmentedControl
             label="Status"
             value={filters.status === "pending" ? "all" : filters.status}
@@ -147,6 +165,7 @@ export function ChecksSection({
         onRetry={() => void pages.refetch()}
         rowKey={(check) => check.id}
         columns={columns}
+        hidden={filters.cols}
         sort={filters.sort && { id: filters.sort, desc: filters.desc ?? false }}
         onSort={(sort) => set({ sort: sort.id as ChecksSearch["sort"], desc: sort.desc })}
         footer={

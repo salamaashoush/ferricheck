@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE saved_views SET name = $2, shared = $3, state = coalesce($4, state), updated_at = now() WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Bool",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f0b9f9b085d9120c67e15683bfe3b5eb7916e2d06a50ab22f1407beca78f989a"
+}

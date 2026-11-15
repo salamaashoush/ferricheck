@@ -294,7 +294,7 @@ pub fn for_route(method: &Method, template: &str) -> Option<Need> {
   let need = match segments.as_slice() {
     ["projects", "{project}", inner @ ..] => return in_project(inner, read),
     [] if read => Need::Nothing,
-    ["overview" | "events" | "resolve"] | ["usage", ..] | ["reports", _] => Need::Scope(ChecksRead),
+    ["overview" | "events" | "resolve"] | ["usage" | "views", ..] | ["reports", _] => Need::Scope(ChecksRead),
     ["incidents" | "follow-ups"] if read => Need::Scope(IncidentsRead),
     // Each project section's list across the projects the caller reaches.
     [

@@ -6,11 +6,12 @@ import { CodeBlock } from "#/components/app/code-block";
 import { PanelToolbar } from "#/components/app/detail-tabs";
 import { EmptyState } from "#/components/app/empty-state";
 import { FilterBar } from "#/components/app/filter-bar";
+import { SavedViews, replacing } from "#/components/app/saved-views";
 import { NewInProject, ProjectFilter, projectColumn, useProjectNames } from "#/components/app/scope";
-import { SuiteRunsTable, SuitesTable } from "#/components/app/suites";
+import { SUITE_RUN_COLUMNS, SuiteRunsTable, SuitesTable } from "#/components/app/suites";
 import { SearchField, SegmentedControl } from "#/components/app/toolbar";
 import { Button } from "#/components/ui/button";
-import { facetOf } from "#/lib/search";
+import { facetOf, suiteRunsSearch } from "#/lib/search";
 import type { SuiteRunsSearch, SuitesSearch } from "#/lib/search";
 
 /** A text search that asks the server once typing settles, not per key. */
@@ -174,7 +175,26 @@ export function SuiteRunsPanel({
     <>
       <PanelToolbar description={description} />
       <div className="mb-3">
-        <FilterBar active={(search.branch ? 1 : 0) + facet.length} onClear={clear}>
+        <FilterBar
+          active={(search.branch ? 1 : 0) + facet.length}
+          onClear={clear}
+          end={
+            !suite && (
+              <SavedViews
+                org={org}
+                project={project}
+                list="suite_runs"
+                search={search}
+                blank={suiteRunsSearch.parse({})}
+                onApply={(next) => {
+                  onBranch(typeof next.branch === "string" ? next.branch : "");
+                  set(replacing(search, next));
+                }}
+                columns={project ? SUITE_RUN_COLUMNS : [...SUITE_RUN_COLUMNS, { id: "project", label: "Project" }]}
+              />
+            )
+          }
+        >
           <SegmentedControl
             label="Status"
             value={search.status}
@@ -196,6 +216,7 @@ export function SuiteRunsPanel({
         org={org}
         showSuite={!suite}
         projectColumn={project ? undefined : projectColumn(org, names, (run) => run.projectSlug)}
+        hidden={suite ? undefined : search.cols}
         runs={runs.data?.pages.flatMap((page) => page.items)}
         loading={runs.isPending}
         error={runs.error}

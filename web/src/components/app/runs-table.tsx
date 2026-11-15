@@ -15,6 +15,14 @@ function trigger(run: RunSummary) {
   return parts.join(", ");
 }
 
+/** The run history's columns a reader may hide; the check and when it ran name the row. */
+export const RUN_COLUMNS = [
+  { id: "result", label: "Result" },
+  { id: "location", label: "Location" },
+  { id: "trigger", label: "Trigger" },
+  { id: "duration", label: "Duration" },
+];
+
 /** Run history: newest first, one row per result, the row opens the run. */
 export function RunsTable({
   org,
@@ -28,6 +36,7 @@ export function RunsTable({
   pages,
   bare = false,
   projectColumn,
+  hidden,
 }: {
   org: string;
   runs: RunSummary[] | undefined;
@@ -42,6 +51,8 @@ export function RunsTable({
   bare?: boolean;
   /** At organization level, the run's project after its check. */
   projectColumn?: Column<RunSummary>;
+  /** Columns the reader chose not to see, by id. */
+  hidden?: readonly string[];
 }) {
   const columns: Column<RunSummary>[] = [
     {
@@ -130,6 +141,7 @@ export function RunsTable({
       error={error}
       onRetry={onRetry}
       columns={columns}
+      hidden={hidden}
       empty={empty}
       skeletonRows={8}
       footer={

@@ -217,6 +217,11 @@ ferricheck tunnel --name office`;
           value:
             "At each location in turn or all at once, with maintenance windows and mutes that hold alerts rather than drop them.",
         },
+        {
+          name: "Saved views",
+          value:
+            "Checks, runs, incidents, suite runs and sessions saved with their filters, sort and columns, yours or the project's, one of them your default.",
+        },
       ],
 
       closing: "Put a check on the journey that matters.",

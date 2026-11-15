@@ -67,6 +67,7 @@ export function stale(org: string, type: EventKind, data: Payload): QueryKey[] {
         [...keys.org(org), "trust-policies"],
         [...keys.org(org), "browser-files"],
         [...keys.org(org), "setup"],
+        [...keys.org(org), "views"],
       ];
     case "agent.updated":
       return [

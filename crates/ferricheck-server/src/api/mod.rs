@@ -70,6 +70,7 @@ pub mod tunnels;
 pub mod types;
 pub mod usage;
 pub mod variables;
+pub mod views;
 pub mod visual;
 pub mod wait;
 
@@ -197,6 +198,7 @@ fn request_router() -> OpenApiRouter<AppState> {
     .merge(browser_files::router())
     .merge(browser_profiles::router())
     .merge(variables::router())
+    .merge(views::router())
     .merge(encryption::router())
     .merge(secret_stores::router())
     .merge(environments::router())

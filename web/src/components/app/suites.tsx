@@ -179,6 +179,15 @@ export function testsSummary(counts: Schemas["SuiteCounts"]): string {
   return `${count(counts.passed + counts.flaky)} passed`;
 }
 
+/** The suite runs list's columns a reader may hide; the run's name and status name the row. */
+export const SUITE_RUN_COLUMNS = [
+  { id: "commit", label: "Commit" },
+  { id: "branch", label: "Branch" },
+  { id: "suite", label: "Suite" },
+  { id: "tests", label: "Tests" },
+  { id: "duration", label: "Duration" },
+];
+
 export function SuiteRunsTable({
   org,
   runs,
@@ -189,6 +198,7 @@ export function SuiteRunsTable({
   pages,
   projectColumn,
   showSuite = true,
+  hidden,
 }: {
   org: string;
   runs: SuiteRunSummary[] | undefined;
@@ -201,6 +211,8 @@ export function SuiteRunsTable({
   projectColumn?: Column<SuiteRunSummary>;
   /** Off on a suite's own page, which names the suite already. */
   showSuite?: boolean;
+  /** Columns the reader chose not to see, by id. */
+  hidden?: readonly string[];
 }) {
   const columns: Column<SuiteRunSummary>[] = [
     {
@@ -284,6 +296,7 @@ export function SuiteRunsTable({
       error={error}
       onRetry={onRetry}
       columns={columns}
+      hidden={hidden}
       empty={empty}
       skeletonRows={8}
       footer={

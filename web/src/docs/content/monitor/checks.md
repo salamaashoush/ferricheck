@@ -31,3 +31,7 @@ A check runs every interval at each of its locations in turn (round robin) or at
 A run passes when every assertion holds. It is degraded when it passes but takes longer than the check's degraded threshold. A failed attempt can be retried, after a delay and optionally from another location, before the run counts as failed.
 
 A check opens an incident after its failure threshold of consecutive failed runs, at as many locations as its location quorum asks, and resolves it after its recovery threshold of passes. Muting a check keeps it running and recording but tells no one.
+
+## Saved views
+
+The lists that filter (Checks, Runs, Incidents, Suite runs and Sessions) save what they show as a view: **Views**, **Save as a new view** keeps the list's filters, its sort and the columns chosen under **Columns** under a name. A view is yours alone, or shared with the project it was saved in, where everyone in the project finds it in their Views menu; a list across every project keeps views of your own. **Open the list on it** makes a view the one the list opens on when its address names nothing, for you alone. **Update** saves the list as it is set up now into the view open, **Copy link** gives an address that opens the view, and whoever saved a view, or an admin of its project, renames, shares or deletes it. Views are kept on the server (`/api/v1/orgs/{org}/views`), so they follow you to any browser; the audit log records `saved_view.created`, `.updated` and `.deleted`.

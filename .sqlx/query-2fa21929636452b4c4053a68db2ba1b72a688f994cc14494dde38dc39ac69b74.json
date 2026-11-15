@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO saved_view_defaults (user_id, org_id, scope, list, view_id)\n     VALUES ($1, $2, coalesce($3, '00000000-0000-0000-0000-000000000000'::uuid), $4, $5)\n     ON CONFLICT (user_id, org_id, scope, list) DO UPDATE SET view_id = EXCLUDED.view_id",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2fa21929636452b4c4053a68db2ba1b72a688f994cc14494dde38dc39ac69b74"
+}

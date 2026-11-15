@@ -26,7 +26,8 @@ import { useCreateDialog } from "#/hooks/use-create-dialog";
 import { useRights } from "#/hooks/use-rights";
 import { endedWhy, isOpen, kindLabel, may, sessionTitle, startedBy } from "#/lib/browser-sessions";
 import type { BrowserSession } from "#/lib/browser-sessions";
-import { facetOf, SESSION_KINDS } from "#/lib/search";
+import { facetOf, SESSION_KINDS, sessionsSearch } from "#/lib/search";
+import { SavedViews, hideable, replacing } from "#/components/app/saved-views";
 import type { SessionsSearch } from "#/lib/search";
 
 type Kind = (typeof SESSION_KINDS)[number];
@@ -156,6 +157,17 @@ export function SessionsSection({
         onClear={() =>
           set({ kind: undefined, location: undefined, mine: undefined, label: undefined, project: undefined })
         }
+        end={
+          <SavedViews
+            org={org}
+            project={project}
+            list="sessions"
+            search={search}
+            blank={sessionsSearch.parse({})}
+            onApply={(next) => set(replacing(search, next))}
+            columns={hideable(shown)}
+          />
+        }
       >
         <SegmentedControl
           label="Status"
@@ -212,6 +224,7 @@ export function SessionsSection({
         rowKey={(session) => session.id}
         selection={run ? { selected, onChange: setSelected } : undefined}
         columns={shown}
+        hidden={search.cols}
         footer={
           rows && (
             <>

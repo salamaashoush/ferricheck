@@ -4,10 +4,11 @@ import { locationNamesQuery, projectRunsQuery } from "#/api/queries";
 import { EmptyState } from "#/components/app/empty-state";
 import { FilterBar } from "#/components/app/filter-bar";
 import { Page, PageHeader } from "#/components/app/page";
-import { RunsTable } from "#/components/app/runs-table";
+import { RUN_COLUMNS, RunsTable } from "#/components/app/runs-table";
+import { SavedViews, replacing } from "#/components/app/saved-views";
 import { ProjectFilter, projectColumn, useProjectNames } from "#/components/app/scope";
 import { SegmentedControl } from "#/components/app/toolbar";
-import { facetOf } from "#/lib/search";
+import { facetOf, runsSearch } from "#/lib/search";
 import type { RunsSearch } from "#/lib/search";
 
 const EMPTY = {
@@ -49,7 +50,21 @@ export function RunsSection({
             : "Every result from every project's checks you can see, newest first."
         }
       />
-      <FilterBar active={facet.length} onClear={() => set({ project: undefined })}>
+      <FilterBar
+        active={facet.length}
+        onClear={() => set({ project: undefined })}
+        end={
+          <SavedViews
+            org={org}
+            project={project}
+            list="runs"
+            search={search}
+            blank={runsSearch.parse({})}
+            onApply={(next) => set(replacing(search, next))}
+            columns={project ? RUN_COLUMNS : [...RUN_COLUMNS, { id: "project", label: "Project" }]}
+          />
+        }
+      >
         <SegmentedControl
           label="Runs"
           value={status}
@@ -67,6 +82,7 @@ export function RunsSection({
         showCheck
         projectColumn={project ? undefined : projectColumn(org, names, (run) => run.projectSlug, { hideBelow: "lg" })}
         runs={runs.data?.pages.flatMap((page) => page.items)}
+        hidden={search.cols}
         locationName={new Map(locations.map((l) => [l.id, l.name]))}
         loading={runs.isPending}
         error={runs.error}

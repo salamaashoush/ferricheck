@@ -114,7 +114,7 @@ export function Truncate({ children, className }: { children: ReactNode; classNa
  */
 export function DataTable<T>({
   label,
-  columns,
+  columns: given,
   rows,
   rowKey,
   loading,
@@ -129,6 +129,7 @@ export function DataTable<T>({
   selection,
   activeKey,
   bare = false,
+  hidden,
 }: {
   /** Accessible name of the table. */
   label: string;
@@ -152,7 +153,10 @@ export function DataTable<T>({
   activeKey?: string;
   /** Drops the table's own border, for a table that fills a card which has one. */
   bare?: boolean;
+  /** Columns the reader chose not to see, by id. */
+  hidden?: readonly string[];
 }) {
+  const columns = hidden?.length ? given.filter((column) => !hidden.includes(column.id)) : given;
   const height = ROW[density];
   // `overflow-clip` rounds the corners without becoming a scroll container,
   // which would stop the header sticking to the viewport, and inline-size

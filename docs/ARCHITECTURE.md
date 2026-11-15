@@ -100,6 +100,12 @@ for the platform it is deployed on; the control plane never calls it.
   row's sort key, so a project of thousands of checks answers its first
   page as fast as one of ten. Status comes from `check_status`, which the
   filters, the counts and every sort read alike.
+- **Saved views.** A list's view (`saved_views`, `api/views.rs`) is the
+  list's own URL state kept under a name, the owner's or shared with the
+  project, and `saved_view_defaults` names the one each person's list
+  opens on per project. The web app applies a view by replacing the
+  address with it, so a view filters through the same query the list
+  always makes.
 - **Waiting on work.** `GET` on a job or batch with `waitSeconds` holds the
   request on the same broadcast channel. It reads again only when a
   `job.completed` or `run.completed` event names one of its jobs, or every

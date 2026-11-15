@@ -27,6 +27,18 @@ export function parseDay(day: string | undefined): Date | undefined {
 
 const list = z.array(z.string()).optional().catch(undefined);
 
+/**
+ * What a list that saves views keeps beside its filters: the saved view it
+ * shows, and the columns hidden from it.
+ */
+const viewed = {
+  view: z.string().optional().catch(undefined),
+  cols: list,
+};
+
+/** The parts of a list's address that are not its view: one-off dialogs and the view's own name. */
+export const NOT_VIEWED = ["view", "create", "preset"] as const;
+
 export const CHECK_STATUSES = ["all", "failing", "degraded", "passing", "paused", "pending"] as const;
 
 export const checksSearch = z.object({
@@ -37,6 +49,7 @@ export const checksSearch = z.object({
   project: projectFacet,
   sort: z.enum(["name", "uptime", "last"]).optional(),
   desc: z.boolean().optional(),
+  ...viewed,
 });
 export type ChecksSearch = z.infer<typeof checksSearch>;
 
@@ -55,6 +68,7 @@ export function checksPageFilter(search: ChecksSearch) {
 export const runsSearch = z.object({
   status: z.enum(["all", "failures", "flaky"]).default("failures"),
   project: projectFacet,
+  ...viewed,
 });
 export type RunsSearch = z.infer<typeof runsSearch>;
 
@@ -72,6 +86,7 @@ export const sessionsSearch = z.object({
   create: z.boolean().optional(),
   preset: z.enum(["ferridriver", "cdp", "mcp", "recording"]).optional().catch(undefined),
   project: projectFacet,
+  ...viewed,
 });
 export type SessionsSearch = z.infer<typeof sessionsSearch>;
 
@@ -97,6 +112,7 @@ export const suiteRunsSearch = z.object({
   status: z.enum(SUITE_RUN_STATUSES).default("all"),
   branch: z.string().optional(),
   project: projectFacet,
+  ...viewed,
 });
 export type SuiteRunsSearch = z.infer<typeof suiteRunsSearch>;
 
@@ -148,6 +164,7 @@ export const incidentsSearch = z.object({
     .catch(undefined),
   project: z.array(z.string()).optional().catch(undefined),
   create: z.boolean().optional(),
+  ...viewed,
 });
 export type IncidentsSearch = z.infer<typeof incidentsSearch>;
 

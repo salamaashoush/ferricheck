@@ -16,6 +16,7 @@ import { KindIcon, SEVERITIES, StatusBadge, statusLabel } from "#/components/app
 import type { CheckKind, Severity } from "#/components/app/status";
 import { Elapsed, Timestamp } from "#/components/app/time";
 import { FacetFilter, FilterBar } from "#/components/app/filter-bar";
+import { SavedViews, hideable, replacing } from "#/components/app/saved-views";
 import { SearchField, SegmentedControl } from "#/components/app/toolbar";
 import { useCreateDialog } from "#/hooks/use-create-dialog";
 import { useCheckChoices } from "#/hooks/use-check-choices";
@@ -25,6 +26,7 @@ import { Button } from "#/components/ui/button";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
+import { incidentsSearch } from "#/lib/search";
 import type { IncidentsSearch } from "#/lib/search";
 
 type Incident = Schemas["Incident"];
@@ -453,6 +455,7 @@ export function IncidentList({
   const unresolved = mine.filter((i) => i.status !== "resolved");
   const busy = acknowledge.isPending || resolve.isPending;
   const after = { onSuccess: () => setSelected(new Set()) };
+  const shownColumns = columns(org, project ? null : new Map(projects.map((p) => [p.slug, p.name])));
   return (
     <>
       <PanelToolbar
@@ -478,7 +481,24 @@ export function IncidentList({
           onOpenChange={setOpening}
         />
       )}
-      <FilterBar active={active} onClear={clear}>
+      <FilterBar
+        active={active}
+        onClear={clear}
+        end={
+          <SavedViews
+            org={org}
+            project={project}
+            list="incidents"
+            search={search}
+            blank={incidentsSearch.parse({})}
+            onApply={(next) => {
+              setQuery(typeof next.q === "string" ? next.q : "");
+              set(replacing(search, next));
+            }}
+            columns={hideable(shownColumns)}
+          />
+        }
+      >
         <SegmentedControl
           label="Status"
           value={status}
@@ -513,7 +533,8 @@ export function IncidentList({
         loading={incidents.isPending}
         error={incidents.error}
         onRetry={() => void incidents.refetch()}
-        columns={columns(org, project ? null : new Map(projects.map((p) => [p.slug, p.name])))}
+        columns={shownColumns}
+        hidden={search.cols}
         footer={
           items && (
             <LoadMore
