@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { Images, Keyboard } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { api, errorMessage, unwrap } from "#/api/client";
-import { keys, visualComparisonsQuery } from "#/api/queries";
+import { keys, suiteRunVisualQuery, visualComparisonsQuery } from "#/api/queries";
 import type { VisualComparison, VisualComparisons, VisualScope } from "#/api/queries";
 import { ConfirmDialog } from "#/components/app/dialog";
 import { EmptyState } from "#/components/app/empty-state";
@@ -191,7 +191,9 @@ function facts(item: VisualComparison): ReactNode[] {
 /**
  * The review of a suite run's or a browser check's screenshots: where it
  * stands, then the screenshots beside the diff viewer, with single and bulk
- * decisions and keyboard navigation.
+ * decisions and keyboard navigation. `shared` reads a suite run's through
+ * the run's own routes, which a link shared to it covers, inside the page
+ * that link opened.
  */
 export function VisualReview({
   org,
@@ -205,6 +207,7 @@ export function VisualReview({
   search,
   onSearch,
   emptyDescription,
+  shared,
 }: {
   org: string;
   project: string;
@@ -217,8 +220,11 @@ export function VisualReview({
   search: ReviewSearch;
   onSearch: (next: Partial<ReviewSearch>) => void;
   emptyDescription: ReactNode;
+  shared?: { suiteRun: string };
 }) {
-  const query = useQuery(visualComparisonsQuery(org, project, scope));
+  const query = useQuery(
+    shared ? suiteRunVisualQuery(org, project, shared.suiteRun) : visualComparisonsQuery(org, project, scope),
+  );
   const data = query.data;
   const items = data?.items ?? [];
   const managed = items.some((item) => item.managed);
@@ -229,7 +235,11 @@ export function VisualReview({
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [shortcuts, setShortcuts] = useState(false);
   const imageUrl = (kind: "actual" | "expected" | "diff") =>
-    current ? `/api/v1/orgs/${org}/projects/${project}/visual/comparisons/${current.id}/images/${kind}` : "";
+    !current
+      ? ""
+      : shared
+        ? `/api/v1/orgs/${org}/projects/${project}/suite-runs/${shared.suiteRun}/visual/${current.id}/images/${kind}`
+        : `/api/v1/orgs/${org}/projects/${project}/visual/comparisons/${current.id}/images/${kind}`;
   const size = useNaturalSize(
     current?.width,
     current?.height,
@@ -313,40 +323,46 @@ export function VisualReview({
   const chosen = [...selected].filter((id) => items.some((item) => item.id === id));
   const approvable = items.filter((item) => chosen.includes(item.id) && item.managed);
 
+  // A shared run's page has its own header; the review is one of its tabs.
+  const Frame = shared ? Fragment : Page;
   if (!data) {
     return (
-      <Page>
-        <PageHeader title={title} meta={meta} />
-        <InlineAlert tone="bad" title="Couldn't load the screenshots">
-          {query.error && errorMessage(query.error)}
-        </InlineAlert>
-      </Page>
+      <Frame>
+        {!shared && <PageHeader title={title} meta={meta} />}
+        {query.isPending ? null : (
+          <InlineAlert tone="bad" title="Couldn't load the screenshots">
+            {query.error && errorMessage(query.error)}
+          </InlineAlert>
+        )}
+      </Frame>
     );
   }
 
   return (
-    <Page>
-      <PageHeader
-        lead={data.summary.total > 0 ? <StatusDot tone={leadTone(data)} className="size-2.5" /> : undefined}
-        title={title}
-        meta={meta}
-        actions={
-          <>
-            {canReview && managed && pending.length > 1 && (
-              <ConfirmDialog
-                title={`Approve ${count(pending.length)} screenshots?`}
-                description="Each becomes the baseline for its branch, so the next run compares against it. Rejected ones stay as they are."
-                action="Approve screenshots"
-                destructive={false}
-                onConfirm={() => decide.mutate({ ids: pending.map((item) => item.id), decision: "approve" })}
-              >
-                <Button disabled={decide.isPending}>Approve all {count(pending.length)}</Button>
-              </ConfirmDialog>
-            )}
-            {actions}
-          </>
-        }
-      />
+    <Frame>
+      {!shared && (
+        <PageHeader
+          lead={data.summary.total > 0 ? <StatusDot tone={leadTone(data)} className="size-2.5" /> : undefined}
+          title={title}
+          meta={meta}
+          actions={
+            <>
+              {canReview && managed && pending.length > 1 && (
+                <ConfirmDialog
+                  title={`Approve ${count(pending.length)} screenshots?`}
+                  description="Each becomes the baseline for its branch, so the next run compares against it. Rejected ones stay as they are."
+                  action="Approve screenshots"
+                  destructive={false}
+                  onConfirm={() => decide.mutate({ ids: pending.map((item) => item.id), decision: "approve" })}
+                >
+                  <Button disabled={decide.isPending}>Approve all {count(pending.length)}</Button>
+                </ConfirmDialog>
+              )}
+              {actions}
+            </>
+          }
+        />
+      )}
       {data.summary.total === 0 ? (
         <Panel>
           <EmptyState icon={Images} title="No screenshots compared" description={emptyDescription} />
@@ -528,6 +544,6 @@ export function VisualReview({
           </Section>
         </>
       )}
-    </Page>
+    </Frame>
   );
 }

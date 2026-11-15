@@ -2,7 +2,7 @@
 summary: Links that open a run, a suite run, an incident or a session's recording for someone outside the organization.
 ---
 
-A share link opens one run, suite run, incident or ended session's recording for someone outside the organization: a vendor whose API failed, a customer who asked what happened, a contractor fixing a test. It opens without signing in, read only, and shows what the project's own page shows of that object, with secrets redacted exactly as they are there. Nothing else of the project is reachable from it: not the check, not other runs, not the project's lists.
+A share link opens one run, suite run, incident or ended session's recording for someone outside the organization: a vendor whose API failed, a customer who asked what happened, a contractor fixing a test. It opens without signing in, read only, and shows what the project's own page shows of that object, with secrets redacted exactly as they are there. Nothing else of the project is reachable from it: not the check, not other runs, not the project's lists. A shared suite run shows its tests and, under **Visual**, its screenshots beside their baselines and diffs, to look at but not to approve or reject.
 
 **Share** on a run's, a suite run's, an incident's or an ended session's page makes one; choose how many days it opens for, up to your plan's longest (7 days on Free, 30 on Pro, 90 on Team, 365 on Enterprise). The link is shown once, when it is made. A session is shared once it has ended, as its recording.
 

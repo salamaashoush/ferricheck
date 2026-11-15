@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { test, expect } from "./support";
-import type { Page } from "@ferridriver/test";
+import type { Page, Request } from "@ferridriver/test";
 import { open, signUp } from "./support";
 
 const sha = (algorithm: "sha1" | "sha256", text: string) => createHash(algorithm).update(text).digest("hex");
@@ -154,4 +154,41 @@ test("screenshots are reviewed in the diff viewer and approved into baselines", 
   expect(approved.status).toBe("passed");
   await open(page, `/${org}/web/suites/${approved.suite}/runs/${approved.id}`);
   await expect(page.getByText("The screenshot matches its baseline")).toBeVisible();
+});
+
+test("a shared suite run shows its screenshots read only, through the link alone", async ({ page, browser }) => {
+  const org = await signUp(page, "Shared visual");
+  const headers = { origin: new URL(page.url()).origin };
+  const settings = await page.request.put(`/api/v1/orgs/${org}/projects/web/visual/settings`, {
+    headers,
+    data: { baselines: "managed", branch: "main", missing: "new" },
+  });
+  expect(settings.status()).toBe(200);
+  const run = await runSuite(page, org, spec("#1e3a8a"));
+  const made = await page.request.post(`/api/v1/orgs/${org}/projects/web/share-links`, {
+    headers,
+    data: { kind: "suite_run", objectId: run.id },
+  });
+  expect(made.status()).toBe(201);
+  const { url } = (await made.json()) as { url: string };
+
+  const context = await browser.newContext();
+  const outside = await context.newPage();
+  const read: string[] = [];
+  outside.on("request", (event) => {
+    const request = event as Request;
+    if (request.url().includes("/api/")) read.push(new URL(request.url()).pathname);
+  });
+  await outside.goto(url);
+  await expect(outside.getByText(/Shared from Shared visual/)).toBeVisible({ timeout: 30000 });
+  await outside.getByRole("tab", { name: /^Visual/ }).click();
+  const actual = outside.getByRole("img", { name: "Actual banner.png" });
+  await expect(actual).toBeVisible();
+  await expect.poll(() => actual.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(400);
+  await expect(outside.getByRole("button", { name: "Approve", exact: true })).toHaveCount(0);
+  await expect(outside.getByRole("button", { name: "Reject", exact: true })).toHaveCount(0);
+  const visual = read.filter((path) => path.includes("/visual"));
+  expect(visual.length).toBeGreaterThan(0);
+  for (const path of visual) expect(path).toContain(`/suite-runs/${run.id}/visual`);
+  await context.close();
 });

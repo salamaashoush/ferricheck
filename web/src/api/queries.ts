@@ -1636,6 +1636,20 @@ export const visualComparisonsQuery = (org: string, project: string, scope: Visu
       ),
   });
 
+/** A suite run's comparisons through the run's own route, which a link shared to the run reads too. */
+export const suiteRunVisualQuery = (org: string, project: string, id: string) => {
+  const queryKey: (string | VisualScope)[] = [...keys.visual(org), "suite-run", { suiteRun: id }];
+  return queryOptions({
+    queryKey,
+    queryFn: () =>
+      load(
+        api.GET("/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/visual", {
+          params: { path: { org, project, id }, query: { status: "passed,changed,new,missing" } },
+        }),
+      ),
+  });
+};
+
 export const visualSettingsQuery = (org: string, project: string) =>
   queryOptions({
     queryKey: [...keys.visual(org), "settings", project],

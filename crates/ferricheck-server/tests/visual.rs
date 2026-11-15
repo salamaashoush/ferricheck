@@ -939,3 +939,105 @@ async fn agents_list_changes_and_approve_them_only_once_confirmed(pool: PgPool) 
     .await;
   assert_eq!(audit.body["items"][0]["authMethod"], "mcp", "{}", audit.body);
 }
+
+/// A link shared to a suite run shows its screenshots read only: the list
+/// and each image come through the run's own routes, which the link covers,
+/// and nothing of the project's visual review, nor any decision.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_shared_suite_run_shows_its_screenshots_read_only(pool: PgPool) {
+  let place = place(pool).await;
+  set_settings(&place, "managed", "new").await;
+  let suite = ship(&place).await;
+  let (run, job, token) = run_on(&place, &suite, "main").await;
+  let hero: &[u8] = b"hero, as shared";
+  keep(&place, &job, &token, &[hero]).await;
+  finish(
+    &place,
+    &job,
+    &token,
+    vec![record("hero.png", VisualStatus::New, Some(hero), None)],
+  )
+  .await;
+  let made = place
+    .app
+    .post(
+      &format!("/api/v1/orgs/{}/projects/web/share-links", place.slug),
+      &place.cookie,
+      json!({ "kind": "suite_run", "objectId": run }),
+    )
+    .await;
+  assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+  let token = made.body["url"]
+    .as_str()
+    .unwrap()
+    .rsplit('/')
+    .next()
+    .unwrap()
+    .to_owned();
+  let opened = place
+    .app
+    .request(Method::GET, &format!("/api/v1/shared?token={token}"), None, None)
+    .await;
+  assert_eq!(opened.status, StatusCode::OK, "{}", opened.body);
+  let shared = opened.headers["set-cookie"]
+    .to_str()
+    .unwrap()
+    .split(';')
+    .next()
+    .unwrap()
+    .to_owned();
+
+  let base = format!("/api/v1/orgs/{}/projects/web", place.slug);
+  let listed = place.app.get(&format!("{base}/suite-runs/{run}/visual"), &shared).await;
+  assert_eq!(listed.status, StatusCode::OK, "{}", listed.body);
+  assert_eq!(
+    listed.body,
+    place
+      .app
+      .get(&format!("{base}/suite-runs/{run}/visual"), &place.cookie)
+      .await
+      .body,
+    "the link reads what a member reads"
+  );
+  assert_eq!(listed.body["items"][0]["status"], "new");
+  let id = listed.body["items"][0]["id"].as_str().unwrap().to_owned();
+  let (status, _, bytes) = place
+    .app
+    .raw(
+      &format!("{base}/suite-runs/{run}/visual/{id}/images/actual"),
+      &shared,
+      None,
+    )
+    .await;
+  assert_eq!(status, StatusCode::OK);
+  assert_eq!(&bytes[..], hero);
+
+  // Not through the project's own visual routes, not another run's, and no
+  // decision.
+  for refused in [
+    format!("{base}/visual/comparisons?suiteRun={run}"),
+    format!("{base}/visual/comparisons/{id}/images/actual"),
+    format!("{base}/visual/baselines?branch=main"),
+    format!("{base}/visual/settings"),
+  ] {
+    let (status, _, _) = place.app.raw(&refused, &shared, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{refused}");
+  }
+  let (other, _, _) = run_on(&place, &suite, "main").await;
+  let (status, _, _) = place
+    .app
+    .raw(
+      &format!("{base}/suite-runs/{other}/visual/{id}/images/actual"),
+      &place.cookie,
+      None,
+    )
+    .await;
+  assert_eq!(status, StatusCode::NOT_FOUND, "an image is read through its own run");
+  let (status, _, _) = place
+    .app
+    .raw(&format!("{base}/suite-runs/{other}/visual"), &shared, None)
+    .await;
+  assert_eq!(status, StatusCode::UNAUTHORIZED, "the link covers its run alone");
+  let decided = review(&place, &shared, &[&id], "approve").await;
+  assert_eq!(decided.status, StatusCode::UNAUTHORIZED, "{}", decided.body);
+}

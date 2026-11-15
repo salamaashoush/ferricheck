@@ -103,6 +103,8 @@ impl ShareKind {
           | "suite-runs/{id}/results/{result}/artifacts/{name}"
           | "suite-runs/{id}/tests"
           | "suite-runs/{id}/units/{unit}/events"
+          | "suite-runs/{id}/visual"
+          | "suite-runs/{id}/visual/{comparison}/images/{kind}"
       ),
       Self::Incident => matches!(route, "incidents/{id}" | "incidents/{id}/postmortem"),
       Self::Session => matches!(

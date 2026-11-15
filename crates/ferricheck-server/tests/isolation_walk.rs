@@ -84,6 +84,7 @@ const UNMADE: &[&str] = &[
   "updates",
   "versions",
   "views",
+  "visual",
 ];
 
 struct Victim {

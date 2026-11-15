@@ -38,6 +38,8 @@ pub fn router() -> OpenApiRouter<AppState> {
     .routes(routes!(list_comparisons))
     .routes(routes!(get_comparison))
     .routes(routes!(comparison_image))
+    .routes(routes!(suite_run_comparisons))
+    .routes(routes!(suite_run_image))
     .routes(routes!(review))
     .routes(routes!(list_baselines))
     .routes(routes!(merge_baselines))
@@ -137,6 +139,18 @@ pub struct VisualComparisons {
   pub summary: VisualSummary,
   /// The page reviewing them in the web app.
   pub url: Option<String>,
+}
+
+/// Which of a suite run's comparisons to list.
+#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+#[serde(rename_all = "camelCase")]
+#[into_params(parameter_in = Query)]
+pub struct RunComparisonFilter {
+  /// Comma-separated: `passed`, `changed`, `new`, `missing`. Defaults to
+  /// everything but `passed`.
+  pub status: Option<String>,
+  /// `unreviewed`, `approved` or `rejected`.
+  pub review: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
@@ -379,10 +393,107 @@ async fn comparison_image(
   .fetch_optional(&state.db)
   .await?
   .ok_or(ApiError::NotFound("comparison"))?;
-  let digest = match kind.as_str() {
-    "actual" => row.actual_digest,
-    "expected" => row.expected_digest,
-    "diff" => row.diff_digest,
+  image(
+    &state,
+    &access,
+    &kind,
+    [row.actual_digest, row.expected_digest, row.diff_digest],
+    &headers,
+  )
+  .await
+}
+
+/// List a suite run's screenshot comparisons.
+///
+/// The screenshot comparisons of one suite run, with counts of all of them:
+/// what its visual review shows, and what a link shared to the run reads.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/visual", tag = "visual",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), RunComparisonFilter),
+  responses((status = 200, body = VisualComparisons)))]
+async fn suite_run_comparisons(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
+  Query(filter): Query<RunComparisonFilter>,
+) -> ApiResult<Json<VisualComparisons>> {
+  let (_, _, id) = path;
+  suite_run_of(&state, &access, id).await?;
+  list_comparisons(
+    State(state),
+    access,
+    Query(ComparisonFilter {
+      suite_run: Some(id),
+      status: filter.status,
+      review: filter.review,
+      ..ComparisonFilter::default()
+    }),
+  )
+  .await
+}
+
+/// Get a suite run's comparison image.
+///
+/// One of the images of a comparison the suite run made: `actual`,
+/// `expected` (the baseline) or `diff`.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/visual/{comparison}/images/{kind}", tag = "visual",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), ("comparison" = Uuid, Path), ("kind" = String, Path)),
+  responses((status = 200, content_type = "image/png"), (status = 304)))]
+async fn suite_run_image(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid, Uuid, String)>,
+  headers: HeaderMap,
+) -> ApiResult<Response> {
+  let (_, _, id, comparison, kind) = path;
+  let row = sqlx::query!(
+    "SELECT actual_digest, expected_digest, diff_digest FROM visual_comparisons
+     WHERE id = $1 AND project_id = $2 AND suite_run_id = $3",
+    comparison,
+    access.project_id,
+    id,
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .ok_or(ApiError::NotFound("comparison"))?;
+  image(
+    &state,
+    &access,
+    &kind,
+    [row.actual_digest, row.expected_digest, row.diff_digest],
+    &headers,
+  )
+  .await
+}
+
+/// The suite run `id` of the project, or not found.
+async fn suite_run_of(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<()> {
+  let found = sqlx::query_scalar!(
+    r#"SELECT EXISTS (SELECT 1 FROM suite_runs WHERE id = $1 AND project_id = $2) AS "found!""#,
+    id,
+    access.project_id,
+  )
+  .fetch_one(&state.db)
+  .await?;
+  if found {
+    Ok(())
+  } else {
+    Err(ApiError::NotFound("suite run"))
+  }
+}
+
+/// Serves the comparison image `kind` names, of the digests of its actual,
+/// expected and diff images.
+async fn image(
+  state: &AppState,
+  access: &ProjectAccess,
+  kind: &str,
+  [actual, expected, diff]: [Option<String>; 3],
+  headers: &HeaderMap,
+) -> ApiResult<Response> {
+  let digest = match kind {
+    "actual" => actual,
+    "expected" => expected,
+    "diff" => diff,
     _ => return Err(ApiError::NotFound("image")),
   }
   .ok_or(ApiError::NotFound("image"))?;

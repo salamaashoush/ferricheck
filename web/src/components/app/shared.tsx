@@ -30,12 +30,14 @@ import { Attempts, SuiteDuration, SuiteProgress, suiteRunStatus } from "#/compon
 import { Timestamp } from "#/components/app/time";
 import { Timeline } from "#/components/app/timeline";
 import { SegmentedControl } from "#/components/app/toolbar";
+import { VisualReview } from "#/components/app/visual/review";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "#/components/ui/sheet";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "#/components/ui/tabs";
 import { kindLabel, sessionTitle } from "#/lib/browser-sessions";
 import { ms } from "#/lib/format";
 import { incidentRef, incidentState } from "#/lib/incidents";
 import { runStatus } from "#/lib/runs";
+import type { ReviewSearch } from "#/lib/search";
 import { suiteRunName, testTitle } from "#/lib/suites";
 import { EVENTS } from "#/routes/_app/$org/$project/incidents/$incidentId/-incident";
 import { BrowserEvidence, NetworkSection } from "#/routes/_app/$org/$project/runs/$runId/-evidence";
@@ -354,6 +356,7 @@ function SharedSuiteRun({ org, project, id }: { org: string; project: string; id
     run.counts.failed > 0 ? "failed" : run.counts.flaky > 0 ? "flaky" : "all",
   );
   const [selected, setSelected] = useState<SuiteTest | null>(null);
+  const [review, setReview] = useState<ReviewSearch>({});
   const rows = tests.data?.filter((test) =>
     filter === "failed"
       ? test.outcome === "failed" || test.outcome === "muted"
@@ -416,28 +419,60 @@ function SharedSuiteRun({ org, project, id }: { org: string; project: string; id
       <div className="mb-6">
         <SuiteProgress counts={run.counts} />
       </div>
-      <div className="mb-3 flex justify-end">
-        <SegmentedControl
-          label="Tests"
-          size="sm"
-          value={filter}
-          onChange={setFilter}
-          items={[
-            { value: "failed", label: "Failed", tone: "bad", count: run.counts.failed },
-            { value: "flaky", label: "Flaky", tone: "warn", count: run.counts.flaky },
-            { value: "all", label: "All", count: run.counts.total },
-          ]}
-        />
-      </div>
-      <DataTable
-        label="Tests"
-        rows={rows}
-        rowKey={(test) => test.testId}
-        loading={tests.isPending}
-        error={tests.error}
-        onRetry={() => void tests.refetch()}
-        columns={columns}
-        empty={<EmptyState icon={ListChecks} title="No tests here" />}
+      <PanelTabs
+        label="Suite run"
+        tabs={[
+          {
+            value: "tests",
+            label: "Tests",
+            content: (
+              <>
+                <div className="mb-3 flex justify-end">
+                  <SegmentedControl
+                    label="Tests"
+                    size="sm"
+                    value={filter}
+                    onChange={setFilter}
+                    items={[
+                      { value: "failed", label: "Failed", tone: "bad", count: run.counts.failed },
+                      { value: "flaky", label: "Flaky", tone: "warn", count: run.counts.flaky },
+                      { value: "all", label: "All", count: run.counts.total },
+                    ]}
+                  />
+                </div>
+                <DataTable
+                  label="Tests"
+                  rows={rows}
+                  rowKey={(test) => test.testId}
+                  loading={tests.isPending}
+                  error={tests.error}
+                  onRetry={() => void tests.refetch()}
+                  columns={columns}
+                  empty={<EmptyState icon={ListChecks} title="No tests here" />}
+                />
+              </>
+            ),
+          },
+          {
+            value: "visual",
+            label: run.visual?.total ? `Visual (${run.visual.total})` : "Visual",
+            content: (
+              <VisualReview
+                org={org}
+                project={project}
+                scope={{ suiteRun: id }}
+                shared={{ suiteRun: id }}
+                title="Visual review"
+                meta={[]}
+                canReview={false}
+                defaultBranch={run.ci.branch ?? "its branch"}
+                search={review}
+                onSearch={(next) => setReview((previous) => ({ ...previous, ...next }))}
+                emptyDescription="This run took no screenshots."
+              />
+            ),
+          },
+        ]}
       />
       <Sheet open={!!selected} onOpenChange={(open) => !open && setSelected(null)}>
         <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
