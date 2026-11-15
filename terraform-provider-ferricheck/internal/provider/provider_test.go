@@ -1,0 +1,167 @@
+package provider
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hashicorp/terraform-plugin-framework/providerserver"
+	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
+)
+
+var protoV6ProviderFactories = map[string]func() (tfprotov6.ProviderServer, error){
+	"ferricheck": providerserver.NewProtocol6WithError(New("test")()),
+}
+
+// TestMain starts a control plane for the acceptance tests when they run
+// (TF_ACC) and none is named (FERRICHECK_URL): FERRICHECK_BIN serving on a
+// free port against FERRICHECK_ACC_DATABASE_URL, with an organization, a
+// project `web` and an admin API key of its own.
+func TestMain(m *testing.M) {
+	stop := func() {}
+	if os.Getenv("TF_ACC") != "" && os.Getenv("FERRICHECK_URL") == "" {
+		var err error
+		stop, err = startControlPlane()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "starting the control plane:", err)
+			os.Exit(1)
+		}
+	}
+	code := m.Run()
+	stop()
+	os.Exit(code)
+}
+
+func startControlPlane() (func(), error) {
+	binary := os.Getenv("FERRICHECK_BIN")
+	database := os.Getenv("FERRICHECK_ACC_DATABASE_URL")
+	if binary == "" || database == "" {
+		return nil, fmt.Errorf("set FERRICHECK_URL, or FERRICHECK_BIN and FERRICHECK_ACC_DATABASE_URL to start one")
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
+	}
+	address := listener.Addr().String()
+	_ = listener.Close()
+	base := "http://" + address
+	server := exec.Command(binary, "serve")
+	server.Env = append(os.Environ(),
+		"DATABASE_URL="+database,
+		"FERRICHECK_BIND="+address,
+		"FERRICHECK_PUBLIC_URL="+base,
+		"FERRICHECK_SECRET_KEY=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+		"FERRICHECK_EMAIL=off",
+		"FERRICHECK_AUTH_ATTEMPTS=100000",
+	)
+	var output bytes.Buffer
+	server.Stdout = &output
+	server.Stderr = &output
+	if err := server.Start(); err != nil {
+		return nil, err
+	}
+	stop := func() {
+		_ = server.Process.Signal(os.Interrupt)
+		done := make(chan struct{})
+		go func() { _ = server.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(15 * time.Second):
+			_ = server.Process.Kill()
+		}
+	}
+	deadline := time.Now().Add(120 * time.Second)
+	for {
+		response, err := http.Get(base + "/readyz")
+		if err == nil {
+			_ = response.Body.Close()
+			if response.StatusCode == http.StatusOK {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			stop()
+			return nil, fmt.Errorf("the control plane did not become ready:\n%s", output.String())
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	org, key, err := bootstrap(base)
+	if err != nil {
+		stop()
+		return nil, fmt.Errorf("%w\n%s", err, output.String())
+	}
+	_ = os.Setenv("FERRICHECK_URL", base)
+	_ = os.Setenv("FERRICHECK_ORG", org)
+	_ = os.Setenv("FERRICHECK_API_KEY", key)
+	return stop, nil
+}
+
+// bootstrap signs someone up, makes their organization with a project
+// `web`, and an admin key for it.
+func bootstrap(base string) (string, string, error) {
+	cookie := ""
+	send := func(path string, body any, out any) error {
+		encoded, _ := json.Marshal(body)
+		request, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, base+path, bytes.NewReader(encoded))
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Origin", base)
+		if cookie != "" {
+			request.Header.Set("Cookie", cookie)
+		}
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			return err
+		}
+		defer response.Body.Close()
+		if response.StatusCode > 299 {
+			var text bytes.Buffer
+			_, _ = text.ReadFrom(response.Body)
+			return fmt.Errorf("%s answered %d: %s", path, response.StatusCode, text.String())
+		}
+		if set := response.Header.Get("Set-Cookie"); set != "" && cookie == "" {
+			cookie = strings.SplitN(set, ";", 2)[0]
+		}
+		if out != nil {
+			return json.NewDecoder(response.Body).Decode(out)
+		}
+		return nil
+	}
+	if err := send("/api/v1/auth/signup", map[string]string{
+		"name": "Salama", "email": fmt.Sprintf("terraform-%d@example.com", time.Now().UnixNano()),
+		"password": "correct horse battery",
+	}, nil); err != nil {
+		return "", "", err
+	}
+	var org struct {
+		Slug string `json:"slug"`
+	}
+	if err := send("/api/v1/orgs", map[string]any{
+		"name": "Acme", "project": map[string]string{"name": "Web", "slug": "web"},
+	}, &org); err != nil {
+		return "", "", err
+	}
+	var key struct {
+		Token string `json:"token"`
+	}
+	if err := send("/api/v1/orgs/"+org.Slug+"/api-keys", map[string]any{"name": "terraform", "role": "admin"}, &key); err != nil {
+		return "", "", err
+	}
+	return org.Slug, key.Token, nil
+}
+
+func preCheck(t *testing.T) {
+	t.Helper()
+	for _, name := range []string{"FERRICHECK_URL", "FERRICHECK_API_KEY", "FERRICHECK_ORG"} {
+		if os.Getenv(name) == "" {
+			t.Fatalf("%s is not set", name)
+		}
+	}
+}

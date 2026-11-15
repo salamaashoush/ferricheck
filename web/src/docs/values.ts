@@ -25,5 +25,7 @@ export const FENCE_LANGUAGES: Record<string, string> = {
   html: "html",
   // Shown plain: no highlighter of ours reads them.
   sql: "text",
+  terraform: "text",
+  hcl: "text",
   text: "text",
 };

@@ -142,6 +142,24 @@ jobs:
           cargo run -q --locked -p ferricheck -- reference file > web/src/docs/reference/ferricheck-toml.json
           (cd web && bun run api)
           git diff --exit-code -- web/src/api web/src/docs/reference
+      # The Terraform provider against the control plane this job just
+      # built, on a database of its own.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: terraform-provider-ferricheck/go.mod
+          cache-dependency-path: terraform-provider-ferricheck/go.sum
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+      - name: Terraform provider acceptance tests
+        working-directory: terraform-provider-ferricheck
+        env:
+          TF_ACC: "1"
+          FERRICHECK_BIN: ${{ github.workspace }}/target/debug/ferricheck
+          FERRICHECK_ACC_DATABASE_URL: postgres://ferricheck:ferricheck@localhost:5432/ferricheck_tf
+        run: |
+          docker exec postgres createdb -U ferricheck ferricheck_tf
+          go test ./... -count=1 -timeout 20m
       - name: Web end-to-end
         env:
           # The stack starts its control plane only on a database named here.
@@ -263,7 +281,7 @@ jobs:
   # SHA and `main`; a version tag publishes its own (images.yml).
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [lint, test, deploy, web, smoke]
+    needs: [lint, test, deploy, web, smoke, terraform]
     permissions:
       contents: read
       packages: write
@@ -296,3 +314,28 @@ jobs:
       - run: git diff --exit-code -- src/routeTree.gen.ts
       - run: bun run test:server
       - run: bun run page-weight
+
+  # The Terraform provider: it builds, its unit tests pass, and its docs
+  # are what tfplugindocs makes of its schema and examples.
+  terraform:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: terraform-provider-ferricheck
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: terraform-provider-ferricheck/go.mod
+          cache-dependency-path: terraform-provider-ferricheck/go.sum
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+      - run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - run: go build ./...
+      - run: go test ./...
+      - run: terraform fmt -check -recursive examples
+      - run: go tool tfplugindocs generate --provider-name ferricheck && git diff --exit-code -- docs
+      - run: go tool tfplugindocs validate --provider-name ferricheck

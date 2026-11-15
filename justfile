@@ -105,4 +105,17 @@ load *args:
 ai-eval *scenarios:
   cargo run -q -p ferricheck-server --example ai_eval -- {{scenarios}}
 
+# The Terraform provider (terraform-provider-ferricheck): its build, unit
+# tests and the docs tfplugindocs writes from its schema and examples.
+terraform:
+  cd terraform-provider-ferricheck && go vet ./... && go test ./...
+  cd terraform-provider-ferricheck && go tool tfplugindocs generate --provider-name ferricheck
+
+# Its acceptance tests against a control plane they start from this
+# workspace's build, on the database FERRICHECK_ACC_DATABASE_URL names,
+# which must be one of its own.
+terraform-acc:
+  cargo build -p ferricheck
+  cd terraform-provider-ferricheck && TF_ACC=1 FERRICHECK_BIN=../target/debug/ferricheck go test ./... -count=1
+
 ready: check test

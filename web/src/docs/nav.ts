@@ -59,6 +59,7 @@ export const DOCS = [
       { slug: "ci-without-api-keys", title: "CI without API keys" },
       { slug: "agents", title: "Agents and MCP" },
       { slug: "scripting", title: "Scripting and JSON output" },
+      { slug: "terraform", title: "Terraform" },
     ],
   },
   {

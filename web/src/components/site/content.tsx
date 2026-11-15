@@ -694,7 +694,8 @@ ferricheck tunnel --name office`;
             <p>
               <C>ferricheck deploy</C> makes a project match a <C>ferricheck.toml</C>: checks, variables, alert routes
               and maintenance windows. <C>--dry-run</C> prints what would change, and <C>ferricheck export</C> writes
-              the file from a project that already exists.
+              the file from a project that already exists. Teams on Terraform manage the same, and status pages and
+              locations, with the ferricheck provider.
             </p>
           ),
           artefact: { code: { title: "ferricheck.toml", language: "toml", code: DECLARATION } },
