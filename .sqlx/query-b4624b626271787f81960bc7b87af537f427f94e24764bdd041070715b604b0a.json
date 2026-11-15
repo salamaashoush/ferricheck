@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE checks SET enabled = false WHERE kind = 'http'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "b4624b626271787f81960bc7b87af537f427f94e24764bdd041070715b604b0a"
+}

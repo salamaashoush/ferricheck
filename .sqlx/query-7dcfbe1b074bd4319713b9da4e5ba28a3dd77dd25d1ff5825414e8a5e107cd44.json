@@ -1,0 +1,33 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT c.name, count(r.id) FILTER (WHERE r.error IS NULL OR r.error NOT LIKE 'Not run%') AS \"ran!\"\n           FROM checks c LEFT JOIN runs r ON r.check_id = c.id WHERE c.kind = 'http' GROUP BY c.name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "ran!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "7dcfbe1b074bd4319713b9da4e5ba28a3dd77dd25d1ff5825414e8a5e107cd44"
+}

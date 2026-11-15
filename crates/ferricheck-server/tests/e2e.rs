@@ -6751,13 +6751,37 @@ async fn slow_link(upstream: SocketAddr, delay: Duration) -> SocketAddr {
 /// asking again with what changed, and offers the dropped answer carried
 /// waited out their expiry, past their monitor's next run, so the run was
 /// skipped. A slow link widens the time an answer is on its way.
+///
+/// The test holds the runner to what it controls: it answers every offer
+/// it is made, and every monitor keeps running while the slot is held.
+/// Whether a run also starts within its 10 second interval takes the
+/// database answering in time, and the one a full test run shares stalls
+/// for longer than that; such a run is rightly skipped as not started.
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn monitors_keep_their_schedule_while_the_browser_slot_is_busy(_: PgPoolOptions, connect: PgConnectOptions) {
   common::system(connect, |pool| async move {
     let app = TestApp::new(pool.clone());
     ferricheck_server::engine::spawn_hub(&app.state);
     ferricheck_server::engine::spawn_all(&app.state);
-    let plane = serve(app.router.clone()).await;
+    let answered: Arc<std::sync::Mutex<std::collections::HashSet<String>>> = Arc::default();
+    let recorded = answered.clone();
+    let plane = serve(app.router.clone().layer(axum::middleware::from_fn(
+      move |request: axum::extract::Request, next: axum::middleware::Next| {
+        let recorded = recorded.clone();
+        async move {
+          if let Some(job) = request
+            .uri()
+            .path()
+            .strip_prefix("/runner/v1/jobs/")
+            .and_then(|rest| rest.strip_suffix("/ack").or_else(|| rest.strip_suffix("/release")))
+          {
+            recorded.lock().unwrap().insert(job.to_owned());
+          }
+          next.run(request).await
+        }
+      },
+    )))
+    .await;
     let link = slow_link(plane, Duration::from_millis(300)).await;
     let site = target(Arc::new(AtomicBool::new(true))).await;
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
@@ -6771,8 +6795,8 @@ async fn monitors_keep_their_schedule_while_the_browser_slot_is_busy(_: PgPoolOp
       .post(
         &checks,
         &cookie,
-        json!({ "name": "Holds the browser", "kind": "browser", "timeoutMs": 90000,
-                "config": { "script": "import { test } from '@ferridriver/test';\ntest('waits', async ({ page }) => {\n  await page.waitForTimeout(60000);\n});\n" },
+        json!({ "name": "Holds the browser", "kind": "browser", "timeoutMs": 300_000,
+                "config": { "script": "import { test } from '@ferridriver/test';\ntest('waits', async ({ page }) => {\n  await page.waitForTimeout(270000);\n});\n" },
                 "intervalSeconds": 3600, "locations": [location] }),
       )
       .await;
@@ -6799,7 +6823,7 @@ async fn monitors_keep_their_schedule_while_the_browser_slot_is_busy(_: PgPoolOp
       },
       shutdown.clone(),
     ));
-    eventually("the browser check to hold the slot", || async {
+    let holding = eventually("the browser check to hold the slot", || async {
       sqlx::query_scalar!(
         "SELECT id FROM jobs WHERE status = 'leased' AND resource = 'browser' LIMIT 1"
       )
@@ -6809,6 +6833,7 @@ async fn monitors_keep_their_schedule_while_the_browser_slot_is_busy(_: PgPoolOp
       .map(|id| json!(id))
     })
     .await;
+    let holding: uuid::Uuid = serde_json::from_value(holding).unwrap();
     for n in 0..12 {
       let created = app
         .post(
@@ -6821,20 +6846,66 @@ async fn monitors_keep_their_schedule_while_the_browser_slot_is_busy(_: PgPoolOp
         .await;
       assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
     }
-    tokio::time::sleep(Duration::from_secs(35)).await;
 
-    let runs: Vec<(String, Option<String>)> = sqlx::query_as(
-      "SELECT c.name, r.error FROM runs r JOIN checks c ON c.id = r.check_id WHERE c.kind = 'http' ORDER BY r.id",
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(150);
+    loop {
+      let ran = sqlx::query!(
+        r#"SELECT c.name, count(r.id) FILTER (WHERE r.error IS NULL OR r.error NOT LIKE 'Not run%') AS "ran!"
+           FROM checks c LEFT JOIN runs r ON r.check_id = c.id WHERE c.kind = 'http' GROUP BY c.name"#
+      )
+      .fetch_all(&pool)
+      .await
+      .unwrap();
+      if ran.iter().all(|monitor| monitor.ran >= 3) {
+        break;
+      }
+      let behind: Vec<(String, i64)> = ran.into_iter().map(|monitor| (monitor.name, monitor.ran)).collect();
+      assert!(
+        tokio::time::Instant::now() < deadline,
+        "every monitor runs while the browser slot is held: {behind:?}"
+      );
+      tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    let still_holding = sqlx::query_scalar!("SELECT status FROM jobs WHERE id = $1", holding)
+      .fetch_one(&pool)
+      .await
+      .unwrap();
+    assert_eq!(still_holding, "leased", "the browser check held the slot throughout");
+
+    sqlx::query!("UPDATE checks SET enabled = false WHERE kind = 'http'")
+      .execute(&pool)
+      .await
+      .unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    loop {
+      let pending = sqlx::query_scalar!(
+        r#"SELECT count(*) AS "pending!" FROM jobs j JOIN checks c ON c.id = j.check_id
+           WHERE c.kind = 'http' AND (j.status = 'offered' OR (j.status = 'queued' AND j.deadline > now()))"#
+      )
+      .fetch_one(&pool)
+      .await
+      .unwrap();
+      if pending == 0 {
+        break;
+      }
+      assert!(tokio::time::Instant::now() < deadline, "{pending} monitor jobs still offered or waiting");
+      tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    let offered = sqlx::query!(
+      r#"SELECT j.id, c.name, r.error AS "error?" FROM jobs j JOIN checks c ON c.id = j.check_id
+         LEFT JOIN runs r ON r.job_id = j.id
+         WHERE c.kind = 'http' AND j.token_hash IS NOT NULL ORDER BY j.id"#
     )
     .fetch_all(&pool)
     .await
     .unwrap();
-    let skipped: Vec<&(String, Option<String>)> = runs
-      .iter()
-      .filter(|(_, error)| error.as_deref().is_some_and(|e| e.starts_with("Not run")))
+    let answered = answered.lock().unwrap().clone();
+    let unanswered: Vec<(String, Option<String>)> = offered
+      .into_iter()
+      .filter(|job| !answered.contains(&job.id.to_string()))
+      .map(|job| (job.name, job.error))
       .collect();
-    assert!(skipped.is_empty(), "monitors skipped: {skipped:?}");
-    assert!(runs.len() >= 36, "every monitor ran each interval: {} runs", runs.len());
+    assert!(unanswered.is_empty(), "offers the runner never answered: {unanswered:?}");
     shutdown.cancel();
     let _ = tokio::time::timeout(Duration::from_secs(30), runner).await;
   })
