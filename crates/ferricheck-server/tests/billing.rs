@@ -1511,6 +1511,55 @@ async fn a_lost_answer_is_settled_by_stripes_summary_not_by_what_it_refuses(pool
   assert_eq!(stripe.events[0]["payload[value]"], "1.5000");
 }
 
+/// A deleted organization whose last report is still waiting holds up the
+/// cancellation of no other's subscription behind it.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_cancellation_waiting_on_its_report_holds_up_no_other(pool: PgPool) {
+  use ferricheck_server::billing::report::cancel_next;
+  let world = world(pool).await;
+  world
+    .subscribe("sub_1", "team", "active", this_hour() - Duration::days(2))
+    .await;
+  let (_, other) = world.app.signup("other@example.com", "Other").await;
+  let other: Uuid = sqlx::query_scalar("SELECT id FROM organizations WHERE slug = $1")
+    .bind(&other)
+    .fetch_one(&world.app.state.db)
+    .await
+    .unwrap();
+  for statement in [
+    "INSERT INTO billing_usage_reports (org_id, hour, seconds, customer) VALUES ($1, date_trunc('hour', now()), 60, 'cus_x')",
+    "INSERT INTO billing_cancellations (subscription, org_id, next_attempt_at) VALUES ('sub_waiting', $1, now() - interval '1 minute')",
+  ] {
+    sqlx::query(statement)
+      .bind(other)
+      .execute(&world.app.state.db)
+      .await
+      .unwrap();
+  }
+  sqlx::query(
+    "INSERT INTO billing_cancellations (subscription, org_id, next_attempt_at) VALUES ('sub_1', $1, now() - interval '30 seconds')",
+  )
+  .bind(world.org)
+  .execute(&world.app.state.db)
+  .await
+  .unwrap();
+
+  assert!(
+    cancel_next(&world.app.state).await.unwrap(),
+    "the one not waiting is tried"
+  );
+  assert_eq!(
+    world.stripe.lock().unwrap().cancelled,
+    [("sub_1".to_owned(), "invoice_now=true".to_owned())]
+  );
+  let waiting: String =
+    sqlx::query_scalar("SELECT status FROM billing_cancellations WHERE subscription = 'sub_waiting'")
+      .fetch_one(&world.app.state.db)
+      .await
+      .unwrap();
+  assert_eq!(waiting, "pending", "still waiting on its report");
+}
+
 /// A job that ended moments before the organization was deleted, which the
 /// meter has not counted yet, is in the final report all the same.
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]

@@ -177,14 +177,31 @@ pub async fn run_reporter(state: AppState) {
   }
 }
 
+/// Puts off every due cancellation still waiting on its organization's
+/// reports.
+async fn put_off_waiting(state: &AppState) -> sqlx::Result<()> {
+  sqlx::query!(
+    "UPDATE billing_cancellations c SET next_attempt_at = now() + interval '15 seconds'
+     WHERE c.status = 'pending' AND c.next_attempt_at <= now()
+       AND c.requested_at > now() - make_interval(secs => $1)
+       AND EXISTS (SELECT 1 FROM billing_usage_reports r WHERE r.org_id = c.org_id AND r.status = 'pending')",
+    CANCEL_WAIT_SECONDS,
+  )
+  .execute(&state.db)
+  .await?;
+  Ok(())
+}
+
 /// Cancels the subscription of a deleted organization that has waited
 /// longest, if one is due; returns whether it tried one. It waits for the
 /// organization's reports to go first, since the final invoice Stripe
-/// draws up on cancelling carries only usage it has by then.
+/// draws up on cancelling carries only usage it has by then. Those still
+/// waiting are put off first, so one waiting holds up none behind it.
 pub async fn cancel_next(state: &AppState) -> anyhow::Result<bool> {
   let Some(stripe) = state.billing.stripe() else {
     return Ok(false);
   };
+  put_off_waiting(state).await?;
   let mut tx = state.db.begin().await?;
   let Some(row) = sqlx::query!(
     r#"SELECT c.subscription, c.org_id, c.attempts,

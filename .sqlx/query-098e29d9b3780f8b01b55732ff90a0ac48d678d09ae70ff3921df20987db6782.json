@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE billing_cancellations c SET next_attempt_at = now() + interval '15 seconds'\n     WHERE c.status = 'pending' AND c.next_attempt_at <= now()\n       AND c.requested_at > now() - make_interval(secs => $1)\n       AND EXISTS (SELECT 1 FROM billing_usage_reports r WHERE r.org_id = c.org_id AND r.status = 'pending')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "098e29d9b3780f8b01b55732ff90a0ac48d678d09ae70ff3921df20987db6782"
+}
