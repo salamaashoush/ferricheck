@@ -235,6 +235,16 @@ pub async fn load(
   Ok((layers, overrides))
 }
 
+/// The moment by the database's clock, which stamps when a rotation takes
+/// effect and when an override was made. Who is on call now is asked at
+/// that moment, not this server's own: a server running behind would find
+/// a schedule made a moment ago not yet begun, and nobody to page.
+pub async fn now(conn: &mut sqlx::PgConnection) -> sqlx::Result<DateTime<Utc>> {
+  sqlx::query_scalar!(r#"SELECT clock_timestamp() AS "now!""#)
+    .fetch_one(conn)
+    .await
+}
+
 /// Who is on call for the schedule at `at`, if anyone.
 pub async fn on_call_at(
   conn: &mut sqlx::PgConnection,

@@ -529,13 +529,17 @@ struct Phase {
 async fn build(state: &AppState, page: Uuid, preview: bool) -> ApiResult<PublicStatus> {
   let row = sqlx::query!(
     r#"SELECT slug, title, description, email_subscriptions, webhook_subscriptions, feeds, logo_updated_at, accent,
-              timezone, CASE WHEN domain_verified_at IS NOT NULL THEN custom_domain END AS domain
+              timezone, CASE WHEN domain_verified_at IS NOT NULL THEN custom_domain END AS domain,
+              clock_timestamp() AS "now!"
        FROM status_pages WHERE id = $1"#,
     page
   )
   .fetch_one(&state.db)
   .await?;
-  let now = Utc::now();
+  // The database's clock, which stamped every phase and report read below:
+  // this server's own may run behind it, and a report published a moment
+  // ago would then start in the future and be left out of today.
+  let now = row.now;
   let components = components(state, page, &row.timezone, now).await?;
   let status = components
     .iter()

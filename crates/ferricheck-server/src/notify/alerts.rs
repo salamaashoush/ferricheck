@@ -569,14 +569,17 @@ async fn reached<'a>(
       PlanTarget::Channel(id) => channels.push(id),
       PlanTarget::Member(id) => people.push(id),
       PlanTarget::Admins => admins = true,
-      PlanTarget::Schedule(id) => match crate::oncall::on_call_at(tx, id, chrono::Utc::now()).await? {
-        Some(user) => people.push(user),
-        None => nobody.push(
-          sqlx::query_scalar!("SELECT name FROM on_call_schedules WHERE id = $1", id)
-            .fetch_optional(&mut **tx)
-            .await?
-            .unwrap_or_default(),
-        ),
+      PlanTarget::Schedule(id) => {
+        let now = crate::oncall::now(tx).await?;
+        match crate::oncall::on_call_at(tx, id, now).await? {
+          Some(user) => people.push(user),
+          None => nobody.push(
+            sqlx::query_scalar!("SELECT name FROM on_call_schedules WHERE id = $1", id)
+              .fetch_optional(&mut **tx)
+              .await?
+              .unwrap_or_default(),
+          ),
+        }
       },
     }
   }

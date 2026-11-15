@@ -94,7 +94,10 @@ async fn names(state: &AppState, targets: &[PlanTarget], due_at: Option<DateTime
           .fetch_optional(&mut *conn)
           .await?
           .unwrap_or_default();
-        let at = due_at.unwrap_or_else(chrono::Utc::now);
+        let at = match due_at {
+          Some(at) => at,
+          None => crate::oncall::now(&mut conn).await?,
+        };
         match crate::oncall::on_call_at(&mut conn, id, at).await? {
           Some(user) => sqlx::query_scalar!("SELECT name FROM users WHERE id = $1", user)
             .fetch_optional(&mut *conn)

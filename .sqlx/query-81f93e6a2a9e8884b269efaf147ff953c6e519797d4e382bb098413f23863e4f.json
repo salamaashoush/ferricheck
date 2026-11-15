@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT slug, title, description, email_subscriptions, webhook_subscriptions, feeds, logo_updated_at, accent,\n              timezone, CASE WHEN domain_verified_at IS NOT NULL THEN custom_domain END AS domain\n       FROM status_pages WHERE id = $1",
+  "query": "SELECT slug, title, description, email_subscriptions, webhook_subscriptions, feeds, logo_updated_at, accent,\n              timezone, CASE WHEN domain_verified_at IS NOT NULL THEN custom_domain END AS domain,\n              clock_timestamp() AS \"now!\"\n       FROM status_pages WHERE id = $1",
   "describe": {
     "columns": [
       {
@@ -107,6 +107,12 @@
         "name": "domain",
         "type_info": "Text",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 10,
+        "name": "now!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -124,8 +130,9 @@
       true,
       true,
       false,
+      null,
       null
     ]
   },
-  "hash": "41569cf3473a7f201f48fadc0a322b61e0355bde85606f0066cccf647cfbe57b"
+  "hash": "81f93e6a2a9e8884b269efaf147ff953c6e519797d4e382bb098413f23863e4f"
 }
