@@ -36,6 +36,8 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(30);
 /// The largest frame the session may send.
 const MAX_SESSION_FRAME: usize = 32 * 1024 * 1024;
 const MAX_LOG: usize = 16 * 1024;
+/// The session registry inside a sandbox, on its scratch file system.
+const SANDBOX_REGISTRY: &str = "/tmp/ferridriver-sessions";
 
 // ── the ferridriver session ──
 
@@ -112,8 +114,15 @@ impl Session {
   /// nothing of the runner's beyond what the browser needs to start.
   fn command(&self, cwd: &Path) -> Ferridriver {
     let mut command = command(&self.ctx, cwd, &Secrets::default());
+    // ferridriver refuses a registry another user owns, and a sandbox's
+    // view of the runner's mount can show the host's owner rather than the
+    // container's user: there the registry is the container's own.
+    let registry = match &self.ctx.sandbox {
+      Some(_) => Path::new(SANDBOX_REGISTRY),
+      None => self.registry.as_path(),
+    };
     command
-      .env("FERRIDRIVER_SESSION_DIR", &self.registry)
+      .env("FERRIDRIVER_SESSION_DIR", registry)
       .env("FERRIDRIVER_SESSION_TOKEN", &self.token);
     command
   }

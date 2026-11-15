@@ -59,6 +59,9 @@ pub(crate) struct Served {
   pub(crate) inside_url: String,
   /// What clients of the session connect to; none for a live view alone.
   endpoint: Option<Endpoint>,
+  /// The MCP server a `WebKit` live view session is watched through, which
+  /// no client reaches.
+  view: Option<Endpoint>,
 }
 
 /// A process's output, line by line from both its streams, read for as
@@ -190,6 +193,7 @@ impl Served {
       cdp_url: String::new(),
       inside_url: String::new(),
       endpoint: None,
+      view: None,
     };
     match served.launch(ctx, job, &dir, task).await {
       Ok(()) => Ok(served),
@@ -209,7 +213,24 @@ impl Served {
   ) -> anyhow::Result<()> {
     if task.browser != BrowserName::Chromium {
       return match task.kind {
-        SessionKind::Mcp => self.launch_engine(ctx, dir, task).await,
+        SessionKind::Mcp => {
+          self.endpoint = Some(self.launch_engine(ctx, dir, task).await?);
+          Ok(())
+        },
+        // ferridriver 0.6.0's session host hands a WebKit launch's proxy to
+        // the browser as a Chromium switch, which WebKit refuses (or, on
+        // macOS, ignores), so a WebKit live view leaving through a proxy is
+        // watched through the MCP server, which gives each context the
+        // proxy. A recording needs the session host's recorder.
+        SessionKind::Ferridriver if task.browser == BrowserName::Webkit && ctx.egress.is_some() => {
+          if task.recorder {
+            anyhow::bail!(
+              "a WebKit recording through a proxy, a tunnel or the runner's egress policy needs a ferridriver newer than 0.6.0"
+            );
+          }
+          self.view = Some(self.launch_engine(ctx, dir, task).await?);
+          Ok(())
+        },
         SessionKind::Ferridriver => {
           let host = super::ferridriver::Session::open(ctx, job, task, &self.registry, Bind::Launch).await?;
           self.host = Some(host);
@@ -296,7 +317,12 @@ impl Served {
   /// device come in a config file; the proxy, its credentials included,
   /// as a `FERRIDRIVER_MCP__*` variable, so they are on no command line or
   /// in any file a script could read.
-  async fn launch_engine(&mut self, ctx: &Context, dir: &std::path::Path, task: &SessionTask) -> anyhow::Result<()> {
+  async fn launch_engine(
+    &mut self,
+    ctx: &Context,
+    dir: &std::path::Path,
+    task: &SessionTask,
+  ) -> anyhow::Result<Endpoint> {
     let token = session_token();
     tokio::fs::write(dir.join("mcp.json"), super::ferridriver::host_config(task).to_string()).await?;
     let mut mcp = command(ctx, dir, &Secrets::default());
@@ -328,8 +354,7 @@ impl Served {
     self.remember(ctx).await;
     let url = wait_for(&mut output, "the MCP server", mcp_endpoint).await?;
     let url = reached(ctx, &url).await?;
-    self.endpoint = Some(Endpoint::Mcp { url, token });
-    Ok(())
+    Ok(Endpoint::Mcp { url, token })
   }
 
   /// Notes the processes started, for a runner that starts after this one
@@ -354,6 +379,12 @@ impl Served {
   /// What clients of the session connect to.
   pub(crate) fn endpoint(&self) -> Option<Endpoint> {
     self.endpoint.clone()
+  }
+
+  /// What the live view of a Firefox or `WebKit` session watches through
+  /// besides a session host: the clients' MCP server, or one of its own.
+  pub(crate) fn view(&self) -> Option<Endpoint> {
+    self.view.clone().or_else(|| self.endpoint.clone())
   }
 
   /// Ends the session host, the MCP server and the browser, each asked

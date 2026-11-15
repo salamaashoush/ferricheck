@@ -6490,11 +6490,36 @@ return text;";
     app.post(&format!("{sessions}/{live_id}/end"), &cookie, json!({})).await;
     ended(&app, &org, &live_id, &cookie).await;
 
+    // Firefox and WebKit, an MCP session and a live view each, reach the
+    // site through the container's one way out, the job's proxy.
+    for browser in ["firefox", "webkit"] {
+      for kind in ["mcp", "ferridriver"] {
+        let before = visits.load(Ordering::SeqCst);
+        let created = app
+          .post(
+            &sessions,
+            &cookie,
+            json!({ "locationId": location, "kind": kind, "browser": browser, "url": format!("http://{site}/") }),
+          )
+          .await;
+        assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+        let id = created.body["id"].as_str().unwrap().to_owned();
+        let session = settled(&app, &org, &id, &cookie).await;
+        assert_eq!(session["status"], "live", "{browser} {kind}: {session}");
+        eventually("the engine's page", || async {
+          (visits.load(Ordering::SeqCst) > before).then_some(Value::Null)
+        })
+        .await;
+        app.post(&format!("{sessions}/{id}/end"), &cookie, json!({})).await;
+        ended(&app, &org, &id, &cookie).await;
+      }
+    }
+
     let jobs: Vec<uuid::Uuid> = sqlx::query_scalar("SELECT id FROM jobs WHERE kind = 'session'")
       .fetch_all(&pool)
       .await
       .unwrap();
-    assert_eq!(jobs.len(), 3);
+    assert_eq!(jobs.len(), 7);
     let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     for job in jobs {
       while !containers_of(job).await.is_empty() {
@@ -8514,12 +8539,13 @@ async fn who_is_signed_in(headers: HeaderMap) -> axum::response::Html<String> {
   axum::response::Html(format!("<!doctype html><title>Signed in as {who}</title>"))
 }
 
-/// A runner hosting two sessions at once through its egress proxy, as a
-/// production runner does.
+/// A runner hosting two sessions at once, through its egress proxy when
+/// `egress` says so, as a production runner does.
 fn engine_runner(
   plane: SocketAddr,
   key: String,
   shutdown: &CancellationToken,
+  egress: bool,
 ) -> tokio::task::JoinHandle<anyhow::Result<()>> {
   tokio::spawn(common::run_runner(
     RunnerConfig {
@@ -8535,7 +8561,7 @@ fn engine_runner(
       ca_file: None,
       listen: None,
       labels: Vec::new(),
-      egress_proxy: true,
+      egress_proxy: egress,
       sessions: ferricheck_runner::session::SessionConfig::default(),
       sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
     },
@@ -8565,7 +8591,7 @@ async fn firefox_and_webkit_mcp_sessions_are_watched_signed_in_and_replayed(
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
     let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let shutdown = CancellationToken::new();
-    let runner = engine_runner(plane, runner_key, &shutdown);
+    let runner = engine_runner(plane, runner_key, &shutdown, true);
     let state = json!({ "cookies": [{ "name": "sid", "value": "from-file", "domain": "127.0.0.1", "path": "/",
                                       "expires": -1, "httpOnly": false, "secure": false, "sameSite": "Lax" }],
                         "origins": [] });
@@ -8874,7 +8900,7 @@ async fn firefox_and_webkit_live_view_sessions_record_and_keep_profiles(_: PgPoo
       .await;
     assert_eq!(secret.status, StatusCode::CREATED, "{}", secret.body);
     let shutdown = CancellationToken::new();
-    let runner = engine_runner(plane, runner_key, &shutdown);
+    let runner = engine_runner(plane, runner_key, &shutdown, false);
     let sessions = format!("/api/v1/orgs/{org}/projects/web/sessions");
     let proxied = json!({ "server": format!("http://{proxy}"), "credentials": "PROXY_LOGIN" });
     for browser in ["firefox", "webkit"] {

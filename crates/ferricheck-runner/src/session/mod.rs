@@ -213,7 +213,7 @@ async fn engine_link(served: &served::Served, local: &reqwest::Client) -> anyhow
   if let Some(host) = &served.host {
     return Ok(engine::Link::Host(host.connect().await?));
   }
-  match served.endpoint() {
+  match served.view() {
     Some(bridge::Endpoint::Mcp { url, token }) => engine::Link::mcp(&url, &token, local).await,
     _ => anyhow::bail!("the session's browser has nothing to watch it through"),
   }
