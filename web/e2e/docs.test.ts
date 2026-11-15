@@ -258,6 +258,33 @@ test("the CLI reference lists every command and every option the CLI defines", a
   await expect(trail.getByRole("link", { name: "ferricheck projects" })).toBeVisible();
 });
 
+test("the operator reference lists every command of ferricheck-server, apart from the CLI's", async ({ page }) => {
+  const reference = (await import("../src/docs/reference/server.json")).default as unknown as { commands: Command[] };
+  const cli = (await import("../src/docs/reference/cli.json")).default as unknown as { commands: Command[] };
+  await open(page, "/docs/server");
+  await expect(page.getByRole("heading", { level: 1, name: "ferricheck-server" })).toBeVisible();
+  for (const command of reference.commands) {
+    await expect(
+      page.getByRole("link", { name: `ferricheck-server ${command.path.join(" ")}`, exact: true }),
+    ).toBeVisible();
+    expect(
+      cli.commands.map((c) => c.path[0]),
+      "the CLI leaves it to the server",
+    ).not.toContain(command.path[0]);
+  }
+  await page.getByRole("link", { name: "ferricheck-server keys", exact: true }).click();
+  await expect(page).toHaveURL(/\/docs\/server\/keys$/);
+  await expect(page.getByRole("heading", { level: 1, name: "ferricheck-server keys" })).toBeVisible();
+  await page.getByRole("link", { name: "ferricheck-server keys status", exact: true }).click();
+  const trail = page.getByRole("navigation", { name: "Breadcrumb" });
+  await expect(trail.locator('[aria-current="page"]')).toHaveText("ferricheck-server keys status");
+  await expect(trail.getByRole("link", { name: "ferricheck-server keys" })).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "Examples" })).toContainText("ferricheck-server keys status");
+  await open(page, "/docs/cli");
+  await page.getByRole("link", { name: "ferricheck-server", exact: true }).first().click();
+  await expect(page).toHaveURL(/\/docs\/server$/);
+});
+
 test("the API reference lists every published operation with the scope it needs", async ({ page }) => {
   const doc = (await import("../src/api/openapi.json")).default as unknown as {
     paths: Record<string, Record<string, { tags?: string[]; summary: string; "x-ferricheck-internal"?: boolean }>>;

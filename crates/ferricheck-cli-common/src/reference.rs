@@ -136,7 +136,14 @@ fn examples(command: &Command) -> Vec<String> {
     .unwrap_or_default()
 }
 
-fn command(command: &mut Command, binary: &str, path: &[String], operating: bool) -> CommandDoc {
+/// The binary a reference is of: its name, and the options its root gives
+/// every command, which the reference lists once.
+struct Root {
+  binary: String,
+  global: Vec<String>,
+}
+
+fn command(command: &mut Command, root: &Root, path: &[String], operating: bool) -> CommandDoc {
   let path: Vec<String> = path.iter().cloned().chain([command.get_name().to_owned()]).collect();
   let usage = command
     .render_usage()
@@ -145,12 +152,15 @@ fn command(command: &mut Command, binary: &str, path: &[String], operating: bool
     .trim()
     .replacen(
       command.get_bin_name().unwrap_or(command.get_name()),
-      &format!("{binary} {}", path.join(" ")),
+      &format!("{} {}", root.binary, path.join(" ")),
       1,
     );
   let args = command
     .get_arguments()
-    .filter(|arg| !arg.is_hide_set() && !arg.is_global_set() && !matches!(arg.get_id().as_str(), "help" | "version"))
+    .filter(|arg| {
+      let id = arg.get_id().as_str();
+      !arg.is_hide_set() && !root.global.iter().any(|global| global == id) && !matches!(id, "help" | "version")
+    })
     .map(arg)
     .collect();
   let about = command.get_about().map(|about| sentence(&about.to_string()));
@@ -168,7 +178,7 @@ fn command(command: &mut Command, binary: &str, path: &[String], operating: bool
     .filter_map(|name| {
       command
         .find_subcommand_mut(name)
-        .map(|sub| self::command(sub, binary, &path, operating))
+        .map(|sub| self::command(sub, root, &path, operating))
     })
     .collect();
   CommandDoc {
@@ -189,12 +199,15 @@ fn command(command: &mut Command, binary: &str, path: &[String], operating: bool
 pub fn cli_reference(cli: &Command, operating: &[&str]) -> Cli {
   let mut cli = cli.clone();
   cli.build();
-  let binary = cli.get_name().to_owned();
-  let global = cli
+  let global: Vec<&clap::Arg> = cli
     .get_arguments()
     .filter(|arg| arg.is_global_set() && !arg.is_hide_set())
-    .map(arg)
     .collect();
+  let root = Root {
+    binary: cli.get_name().to_owned(),
+    global: global.iter().map(|arg| arg.get_id().to_string()).collect(),
+  };
+  let global = global.into_iter().map(arg).collect();
   let names: Vec<String> = cli
     .get_subcommands()
     .filter(|sub| sub.get_name() != "help" && !sub.is_hide_set())
@@ -206,7 +219,7 @@ pub fn cli_reference(cli: &Command, operating: &[&str]) -> Cli {
       let operating = operating.contains(&name.as_str());
       cli
         .find_subcommand_mut(name)
-        .map(|sub| command(sub, &binary, &[], operating))
+        .map(|sub| command(sub, &root, &[], operating))
     })
     .collect();
   Cli { global, commands }

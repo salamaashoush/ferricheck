@@ -19,7 +19,7 @@
         {
           "default": null,
           "env": "FERRICHECK_SESSION_URL",
-          "help": "Where browser session traffic goes, when a session gateway (`ferricheck gateway`) carries it: the base URL that clients' connect URLs and runners' session sockets name, so CDP, MCP and live view bytes never pass through the API. Unset, every replica carries its sessions itself.",
+          "help": "Where browser session traffic goes, when a session gateway (`ferricheck-server gateway`) carries it: the base URL that clients' connect URLs and runners' session sockets name, so CDP, MCP and live view bytes never pass through the API. Unset, every replica carries its sessions itself.",
           "long": "session-url",
           "name": "--session-url",
           "positional": false,
@@ -1131,7 +1131,7 @@
         {
           "default": null,
           "env": "FERRICHECK_SESSION_URL",
-          "help": "Where browser session traffic goes, when a session gateway (`ferricheck gateway`) carries it: the base URL that clients' connect URLs and runners' session sockets name, so CDP, MCP and live view bytes never pass through the API. Unset, every replica carries its sessions itself.",
+          "help": "Where browser session traffic goes, when a session gateway (`ferricheck-server gateway`) carries it: the base URL that clients' connect URLs and runners' session sockets name, so CDP, MCP and live view bytes never pass through the API. Unset, every replica carries its sessions itself.",
           "long": "session-url",
           "name": "--session-url",
           "positional": false,
@@ -2088,7 +2088,34 @@
     },
     {
       "about": "Grant or revoke staff and roles in the operator's organization. Runs where the control plane's database is; no account can do it.",
-      "args": [],
+      "args": [
+        {
+          "default": null,
+          "env": "DATABASE_URL",
+          "help": null,
+          "long": "database-url",
+          "name": "--database-url",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "DATABASE_URL",
+          "values": []
+        },
+        {
+          "default": null,
+          "env": "FERRICHECK_OPERATOR_ORG",
+          "help": "The operator's organization, as the control plane names it.",
+          "long": "operator-org",
+          "name": "--operator-org",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "OPERATOR_ORG",
+          "values": []
+        }
+      ],
       "examples": [
         "ferricheck-server operator grant ops@example.com --staff --role owner",
         "ferricheck-server operator list"
@@ -2157,6 +2184,32 @@
                   "name": "viewer"
                 }
               ]
+            },
+            {
+              "default": null,
+              "env": "DATABASE_URL",
+              "help": null,
+              "long": "database-url",
+              "name": "--database-url",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "DATABASE_URL",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_OPERATOR_ORG",
+              "help": "The operator's organization, as the control plane names it.",
+              "long": "operator-org",
+              "name": "--operator-org",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "OPERATOR_ORG",
+              "values": []
             }
           ],
           "examples": [
@@ -2213,6 +2266,32 @@
               "short": null,
               "value": null,
               "values": []
+            },
+            {
+              "default": null,
+              "env": "DATABASE_URL",
+              "help": null,
+              "long": "database-url",
+              "name": "--database-url",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "DATABASE_URL",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_OPERATOR_ORG",
+              "help": "The operator's organization, as the control plane names it.",
+              "long": "operator-org",
+              "name": "--operator-org",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "OPERATOR_ORG",
+              "values": []
             }
           ],
           "examples": [
@@ -2230,7 +2309,34 @@
         },
         {
           "about": "Everyone who is staff or has a role in the operator's organization.",
-          "args": [],
+          "args": [
+            {
+              "default": null,
+              "env": "DATABASE_URL",
+              "help": null,
+              "long": "database-url",
+              "name": "--database-url",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "DATABASE_URL",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_OPERATOR_ORG",
+              "help": "The operator's organization, as the control plane names it.",
+              "long": "operator-org",
+              "name": "--operator-org",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "OPERATOR_ORG",
+              "values": []
+            }
+          ],
           "examples": [],
           "longAbout": null,
           "operating": false,

@@ -42,6 +42,18 @@ mod tests {
     let reference = ferricheck_cli_common::reference::cli_reference(&crate::Cli::command(), &super::OPERATING);
     let names: Vec<&str> = reference.commands.iter().map(|c| c.path[0].as_str()).collect();
     assert_eq!(names, ["serve", "gateway", "migrate", "keys", "operator", "openapi"]);
+    let operator = reference.commands.iter().find(|c| c.path == ["operator"]).unwrap();
+    for command in std::iter::once(operator).chain(&operator.subcommands) {
+      assert!(
+        command.args.iter().any(|a| a.name == "--database-url"),
+        "{:?} names the database it runs against",
+        command.path
+      );
+    }
+    assert!(
+      operator.args.iter().all(|a| a.name != "--output"),
+      "the options every command takes are listed once"
+    );
     let serve = &reference.commands[0];
     assert!(
       serve.operating && serve.usage.starts_with("ferricheck-server serve"),
