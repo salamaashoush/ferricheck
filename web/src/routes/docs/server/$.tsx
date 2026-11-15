@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { CommandArticle, loadCommandPage } from "#/components/app/docs/command-page";
+import { CommandArticle } from "#/components/app/docs/command-page";
 import { PageSkeleton } from "#/components/app/skeletons";
+import { loadCommandPage } from "#/docs/command-route";
 import { SERVER_BINARY } from "#/docs/shared";
 
 export const Route = createFileRoute("/docs/server/$")({
