@@ -19,7 +19,7 @@ export function kindLabel(session: BrowserSession): string {
     case "cdp":
       return "CDP";
     case "mcp":
-      return "MCP";
+      return session.browser === "firefox" ? "MCP on Firefox" : session.browser === "webkit" ? "MCP on WebKit" : "MCP";
     default:
       return "Live view";
   }

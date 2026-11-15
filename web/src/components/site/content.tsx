@@ -476,7 +476,7 @@ ferricheck tunnel --name office`;
       ...SITE_META["/product/browser-sessions"]!,
       eyebrow: "Browser sessions",
       title: "A browser for your agent, that your team can watch.",
-      lede: "A session is a Chromium browser on a runner, handed to a client over CDP or MCP. People see it live, take over when the agent asks, and replay it afterwards. It is built for your own and internal apps, QA agents and CI.",
+      lede: "A session is a browser on a runner, Chromium over CDP or MCP, or Firefox and WebKit over MCP. People see it live, take over when the agent asks, and replay it afterwards. It is built for your own and internal apps, QA agents and CI.",
       docs: { path: "/docs/monitor/browser-sessions", label: "How sessions work" },
       opening: { shot: "session" },
       features: [

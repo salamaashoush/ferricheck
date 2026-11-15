@@ -212,6 +212,9 @@ pub struct CreateSession {
   /// `connectOverCDP`, `ferridriver test --connect`, any CDP client), or
   /// `mcp` for ferridriver's MCP tools driving the browser.
   pub kind: String,
+  /// `chromium` (the default), `firefox` or `webkit`. Firefox and `WebKit`
+  /// take `kind` `mcp`: only Chromium serves the `DevTools` Protocol.
+  pub browser: Option<String>,
   /// The project, by slug, from `list_projects`.
   pub project: String,
   /// Where the browser runs: a location id from `list_locations`.
@@ -4495,7 +4498,8 @@ impl Mcp {
     plain(
       async {
         let base = self.in_project(&parts, &p.project).await?;
-        let body = json!({ "kind": p.kind, "locationId": p.location_id, "url": p.url,
+        let body = json!({ "kind": p.kind, "browser": p.browser.as_deref().unwrap_or("chromium"),
+                           "locationId": p.location_id, "url": p.url,
                            "name": p.name, "idleSeconds": p.idle_seconds, "maxSeconds": p.max_seconds,
                            "tunnelId": p.tunnel_id, "labels": p.labels, "browserFile": p.browser_file,
                            "profile": p.profile, "profileReadOnly": p.profile_read_only.unwrap_or(false),

@@ -149,7 +149,7 @@ pub(crate) async fn task(state: &AppState, id: Uuid) -> anyhow::Result<SessionTa
   let row = sqlx::query!(
     r#"UPDATE browser_sessions s SET status = 'starting' WHERE id = $1 AND status IN ('queued', 'starting')
        RETURNING org_id, project_id, kind, recorder, url, device, viewport, max_seconds, idle_seconds, script_style,
-                 record, browser_file_id, profile_id, profile_write, proxy,
+                 record, browser_file_id, profile_id, profile_write, proxy, browser,
                  EXISTS (SELECT 1 FROM check_drafts d WHERE d.session_id = s.id) AS "explore!""#,
     id,
   )
@@ -231,6 +231,7 @@ pub(crate) async fn task(state: &AppState, id: Uuid) -> anyhow::Result<SessionTa
     socket_url: state.config.session_url.as_ref().map(ToString::to_string),
     proxy,
     save_profile: row.profile_id.is_some() && row.profile_write,
+    browser: row.browser.parse()?,
   })
 }
 

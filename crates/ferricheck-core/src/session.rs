@@ -78,6 +78,11 @@ pub struct SessionTask {
   /// for the profile it writes back to.
   #[serde(default)]
   pub save_profile: bool,
+  /// The engine the browser is. Chromium is served over the `DevTools`
+  /// Protocol; Firefox and `WebKit` are driven by ferridriver's MCP server,
+  /// which launches them itself.
+  #[serde(default)]
+  pub browser: crate::BrowserName,
 }
 
 /// How a proxy is spoken to.

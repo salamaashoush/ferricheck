@@ -1380,7 +1380,7 @@ writes the same sections back, so its output deploys unchanged.
 
 ## Browser sessions
 
-A session is a headless Chromium kept on one of the organization's runners
+A session is a headless browser kept on one of the organization's runners
 for someone elsewhere to drive: a person recording a check, a CI suite that
 runs where CI does and only needs a browser, an agent, an AI draft reading
 its start page. It is a row in `browser_sessions` (`sessions` holds
@@ -1390,6 +1390,21 @@ sign-ins) and a job of kind `session`, and its kind says what it offers:
 `recorder` on, and a draft's session is the one its `check_drafts` row
 names. There is one resource, `/projects/{project}/sessions`;
 `docs/design/sessions.md` is the product design it serves.
+
+**Browsers.** `browser_sessions.browser` is `chromium`, `firefox` or
+`webkit`, and the job carries it in its payload, so `job_browser` sends it
+to a runner whose advertised browsers include it. ferridriver's `browser
+serve` serves Chromium alone and neither other engine speaks CDP, so a
+Firefox or WebKit session is an `mcp` session whose `ferridriver mcp
+--browser` launches the browser itself, its proxy, viewport and agent given
+as `FERRIDRIVER_MCP__BROWSER__*` variables rather than a file a script could
+read. The live view (`session/mcp_view.rs`) is an MCP client of that
+server: it screenshots the agent's default page every 400 ms while someone
+watches or a replay is kept, plays input as `run_script` calls with the
+input bound as arguments, and offers no dropdown picker (the engines draw
+their lists into the page). The replay keeps those frames and, with no
+DevTools connection, no pages, console or network. The API refuses a `cdp`
+session, a storage state or a profile on either engine.
 
 **Admission.** A session is wanted now or not at all. Opening one counts the
 organization's open sessions against its plan (`max_sessions` in
@@ -1417,8 +1432,8 @@ and for ending by label.
 against `FERRICHECK_ALLOW_PRIVATE_TARGETS` and starts the browser with the
 environment a browser check gets (nothing of the runner's beyond what the
 browser needs). Every kind runs `ferridriver browser serve` on loopback
-behind a random token, with the device's window and agent and the
-operator's `FERRICHECK_SESSION_BROWSER_ARGS`, which accepts only
+behind a random token (Chromium; Firefox and WebKit below), with the
+device's window and agent and the operator's `FERRICHECK_SESSION_BROWSER_ARGS`, which accepts only
 `--site-per-process`: any other switch could undo the browser's sandbox,
 its token or the egress proxy. A `cdp` session hands clients that endpoint; an
 `mcp` session adds `ferridriver mcp --transport http --connect` to it behind

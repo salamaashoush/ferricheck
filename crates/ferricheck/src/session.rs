@@ -116,11 +116,32 @@ impl Kind {
   }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum Browser {
+  Chromium,
+  Firefox,
+  Webkit,
+}
+
+impl Browser {
+  const fn as_str(self) -> &'static str {
+    match self {
+      Self::Chromium => "chromium",
+      Self::Firefox => "firefox",
+      Self::Webkit => "webkit",
+    }
+  }
+}
+
 #[derive(Debug, clap::Args)]
 struct OpenArgs {
   /// What the session offers.
   #[arg(long, value_enum, default_value_t = Kind::Cdp)]
   kind: Kind,
+  /// The browser. Only chromium serves the `DevTools` Protocol a `cdp`
+  /// session hands out, so firefox and webkit take `--kind mcp`.
+  #[arg(long, value_enum, default_value_t = Browser::Chromium)]
+  browser: Browser,
   /// Where the browser runs: a location's slug or id.
   #[arg(long)]
   location: String,
@@ -371,7 +392,8 @@ async fn open(args: OpenArgs, out: Output) -> anyhow::Result<Value> {
     },
     None => None,
   };
-  let body = json!({ "kind": args.kind.as_str(), "locationId": location, "url": args.start_url,
+  let body = json!({ "kind": args.kind.as_str(), "browser": args.browser.as_str(), "locationId": location,
+                     "url": args.start_url,
                      "name": args.name.as_deref().unwrap_or("ferricheck session open"),
                      "idleSeconds": args.idle_seconds, "maxSeconds": args.max_seconds, "tunnelId": tunnel,
                      "labels": labels(&args.labels), "browserFile": args.browser_file,

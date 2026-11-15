@@ -169,7 +169,11 @@ test("every way into a session opens the dialog on its mode, and a session nobod
   await expect(modes.getByRole("radio", { name: /^MCP/ })).toBeChecked();
   await expect(dialog.getByLabel("Name")).toHaveAttribute("placeholder", /^MCP session by Salama, /);
   await dialog.getByLabel("Name").fill("Checkout agent");
+  // An agent's session may run Firefox or WebKit; it says which.
+  await dialog.getByRole("combobox", { name: "Browser" }).click();
+  await page.getByRole("option", { name: "Firefox" }).click();
   const id = await openFromDialog(page, page.getByRole("heading", { level: 1, name: "Checkout agent" }));
+  await expect(page.getByText("MCP on Firefox")).toBeVisible();
   await page.request.post(`/api/v1/orgs/${org}/projects/web/sessions/${id}/end`, { headers: origin(page) });
 
   const unnamed = await openThroughApi(page, org, { kind: "cdp" });

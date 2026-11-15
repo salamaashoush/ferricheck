@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE browser_sessions s SET status = 'starting' WHERE id = $1 AND status IN ('queued', 'starting')\n       RETURNING org_id, project_id, kind, recorder, url, device, viewport, max_seconds, idle_seconds, script_style,\n                 record, browser_file_id, profile_id, profile_write, proxy,\n                 EXISTS (SELECT 1 FROM check_drafts d WHERE d.session_id = s.id) AS \"explore!\"",
+  "query": "UPDATE browser_sessions s SET status = 'starting' WHERE id = $1 AND status IN ('queued', 'starting')\n       RETURNING org_id, project_id, kind, recorder, url, device, viewport, max_seconds, idle_seconds, script_style,\n                 record, browser_file_id, profile_id, profile_write, proxy, browser,\n                 EXISTS (SELECT 1 FROM check_drafts d WHERE d.session_id = s.id) AS \"explore!\"",
   "describe": {
     "columns": [
       {
@@ -170,6 +170,17 @@
       },
       {
         "ordinal": 15,
+        "name": "browser",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "browser_sessions",
+            "name": "browser"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
         "name": "explore!",
         "type_info": "Bool",
         "origin": "Expression"
@@ -196,8 +207,9 @@
       true,
       false,
       true,
+      false,
       null
     ]
   },
-  "hash": "844b432c3da7a87c2f214b783c194a907613edffcf6f1d27c0277f33af7bb58e"
+  "hash": "173362b43dbc18bc09ac26e03aea2f8c03c88e7e80f01c2d126cf709625d1b99"
 }

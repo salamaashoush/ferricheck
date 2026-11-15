@@ -20,7 +20,7 @@ import { RadioCards } from "#/components/app/radio-cards";
 import type { RadioCardOption } from "#/components/app/radio-cards";
 import { statusLabel } from "#/components/app/status";
 import { defaultTitle } from "#/lib/browser-sessions";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "#/components/ui/field";
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "#/components/ui/field";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 
 const NONE = "none";
@@ -45,6 +45,14 @@ export const PRESETS: RadioCardOption<Preset>[] = [
 
 /** A proxy as the API takes one: scheme, host and port, nothing else. */
 const PROXY = /^(http|socks5):\/\/[^/@\s]+:\d+\/?$/;
+
+/** The browsers an MCP session runs; the other modes are Chromium's. */
+const BROWSERS = [
+  { value: "chromium", label: "Chromium" },
+  { value: "firefox", label: "Firefox" },
+  { value: "webkit", label: "WebKit" },
+] as const;
+type Browser = (typeof BROWSERS)[number]["value"];
 
 const LIMITS = [
   { value: "", label: "The plan's longest" },
@@ -89,6 +97,7 @@ export function NewSessionDialog({
   const form = useAppForm({
     defaultValues: {
       preset: preset as Preset,
+      browser: "chromium" as Browser,
       name: "",
       locationId: online?.id ?? "",
       url: preset === "recording" ? "https://" : "",
@@ -105,6 +114,7 @@ export function NewSessionDialog({
       onSubmit: z
         .object({
           preset: z.enum(["ferridriver", "cdp", "mcp", "recording"]),
+          browser: z.enum(["chromium", "firefox", "webkit"]),
           name: z.string().max(200, "Use 200 characters at most."),
           locationId: z.string().min(1, "Pick a location"),
           url: z.string(),
@@ -125,6 +135,11 @@ export function NewSessionDialog({
           message: "Start from a browser file or a profile, not both",
           path: ["profile"],
         })
+        .refine(
+          (value) =>
+            value.preset !== "mcp" || value.browser === "chromium" || !(value.profile.trim() || value.browserFile),
+          { message: "Firefox and WebKit sessions start without a sign-in", path: ["browser"] },
+        )
         .refine((value) => value.preset !== "recording" || URL.canParse(value.url), {
           message: "Enter the page to record from",
           path: ["url"],
@@ -142,6 +157,7 @@ export function NewSessionDialog({
           body: {
             locationId: value.locationId,
             kind: value.preset === "recording" ? "ferridriver" : value.preset,
+            browser: value.preset === "mcp" ? value.browser : "chromium",
             recorder: recording,
             name: value.name.trim() || null,
             url: value.url.trim() || null,
@@ -231,6 +247,35 @@ export function NewSessionDialog({
             </Field>
           )}
         </form.Field>
+        <form.Subscribe selector={(state) => state.values.preset}>
+          {(chosen) =>
+            chosen === "mcp" && (
+              <form.Field name="browser">
+                {(field) => (
+                  <Field>
+                    <FieldLabel>Browser</FieldLabel>
+                    <Select value={field.state.value} onValueChange={(v) => field.handleChange(v as Browser)}>
+                      <SelectTrigger aria-label="Browser">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {BROWSERS.map((browser) => (
+                          <SelectItem key={browser.value} value={browser.value}>
+                            {browser.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <FieldDescription>The engine the agent drives.</FieldDescription>
+                    {field.state.meta.errors.length > 0 && (
+                      <FieldError errors={field.state.meta.errors as Array<{ message?: string } | undefined>} />
+                    )}
+                  </Field>
+                )}
+              </form.Field>
+            )
+          }
+        </form.Subscribe>
         <form.Subscribe selector={(state) => state.values.preset}>
           {(chosen) => (
             <form.AppField name="url">

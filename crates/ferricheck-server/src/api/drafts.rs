@@ -319,6 +319,7 @@ async fn explore(
       location_id: location,
       tunnel_id: None,
       kind: ferricheck_core::SessionKind::Ferridriver,
+      browser: ferricheck_core::BrowserName::Chromium,
       recorder: false,
       url: Some(url.as_str().to_owned()),
       device: None,

@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO jobs (org_id, project_id, location_id, kind, trigger, browser_session_id, created_by, deadline,\n                       payload)\n     VALUES ($1, $3, $2, 'session', 'manual', $4, $5, now() + make_interval(secs => $6), $7)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Float8",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3b0e799f9066eb17f85b760ebc36af7ae14019e09ddae49a3bf628ec6efe66ed"
+}

@@ -2,7 +2,7 @@
 summary: Remote browsers on a location's runners, for people, CI and agents, with replays and recordings.
 ---
 
-A session is a headless Chromium kept on one of the organization's runners
+A session is a headless browser kept on one of the organization's runners
 for someone elsewhere to drive. It offers one endpoint, its kind:
 
 - `ferridriver`: the live view in the web app, and with the recorder on, a
@@ -10,6 +10,19 @@ for someone elsewhere to drive. It offers one endpoint, its kind:
 - `cdp`: a Chrome DevTools Protocol WebSocket for Playwright-compatible
   clients, `ferridriver test --connect` and agent frameworks.
 - `mcp`: ferridriver's MCP server for that browser, over streamable HTTP.
+
+## Browsers
+
+A session runs Chromium unless it asks for `firefox` or `webkit`
+(`browser` in the API, `--browser` on `ferricheck session open`, `browser`
+on the MCP tool, **Browser** in the dialog for an MCP session). A Firefox or
+WebKit session is an `mcp` session: ferridriver's tools drive it like a
+Chromium one, the live view shows and drives its page, and its replay keeps
+the frames. Only Chromium serves the Chrome DevTools Protocol, so a `cdp`
+session, a recording and an AI draft run Chromium, and storage states and
+profiles load into Chromium sessions. A session goes to a runner at the
+location that has the browser it asks for; the job image carries all
+three.
 
 Each session holds one of the runner's browser slots
 (`FERRICHECK_RUNNER_BROWSERS`) while it is open. It is wanted now or not at

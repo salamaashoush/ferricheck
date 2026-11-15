@@ -5055,6 +5055,13 @@
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "browser": {
+          "description": "`chromium` (the default), `firefox` or `webkit`. Firefox and `WebKit`\ntake `kind` `mcp`: only Chromium serves the `DevTools` Protocol.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "browser_file": {
           "description": "One of the project's storage states, from `list_browser_files`, for\nthe browser to start signed in.",
           "type": [
@@ -5183,6 +5190,14 @@
     "name": "create_session",
     "outputSchema": {
       "$defs": {
+        "BrowserName": {
+          "enum": [
+            "chromium",
+            "firefox",
+            "webkit"
+          ],
+          "type": "string"
+        },
         "Clients": {
           "description": "Who is connected to a session now, as the replica holding it counts.",
           "properties": {
@@ -5567,6 +5582,10 @@
         }
       },
       "properties": {
+        "browser": {
+          "$ref": "#/$defs/BrowserName",
+          "description": "The browser: `chromium`, `firefox` or `webkit`."
+        },
         "browserFile": {
           "description": "The storage state it started from.",
           "type": [
@@ -5857,6 +5876,7 @@
         "locationId",
         "locationName",
         "kind",
+        "browser",
         "recorder",
         "status",
         "maxSeconds",
@@ -8080,6 +8100,14 @@
     "name": "end_session",
     "outputSchema": {
       "$defs": {
+        "BrowserName": {
+          "enum": [
+            "chromium",
+            "firefox",
+            "webkit"
+          ],
+          "type": "string"
+        },
         "Clients": {
           "description": "Who is connected to a session now, as the replica holding it counts.",
           "properties": {
@@ -8464,6 +8492,10 @@
         }
       },
       "properties": {
+        "browser": {
+          "$ref": "#/$defs/BrowserName",
+          "description": "The browser: `chromium`, `firefox` or `webkit`."
+        },
         "browserFile": {
           "description": "The storage state it started from.",
           "type": [
@@ -8754,6 +8786,7 @@
         "locationId",
         "locationName",
         "kind",
+        "browser",
         "recorder",
         "status",
         "maxSeconds",
@@ -8811,6 +8844,14 @@
     "name": "extend_session",
     "outputSchema": {
       "$defs": {
+        "BrowserName": {
+          "enum": [
+            "chromium",
+            "firefox",
+            "webkit"
+          ],
+          "type": "string"
+        },
         "Clients": {
           "description": "Who is connected to a session now, as the replica holding it counts.",
           "properties": {
@@ -9195,6 +9236,10 @@
         }
       },
       "properties": {
+        "browser": {
+          "$ref": "#/$defs/BrowserName",
+          "description": "The browser: `chromium`, `firefox` or `webkit`."
+        },
         "browserFile": {
           "description": "The storage state it started from.",
           "type": [
@@ -9485,6 +9530,7 @@
         "locationId",
         "locationName",
         "kind",
+        "browser",
         "recorder",
         "status",
         "maxSeconds",
@@ -17242,6 +17288,14 @@
     "name": "get_session",
     "outputSchema": {
       "$defs": {
+        "BrowserName": {
+          "enum": [
+            "chromium",
+            "firefox",
+            "webkit"
+          ],
+          "type": "string"
+        },
         "Clients": {
           "description": "Who is connected to a session now, as the replica holding it counts.",
           "properties": {
@@ -17626,6 +17680,10 @@
         }
       },
       "properties": {
+        "browser": {
+          "$ref": "#/$defs/BrowserName",
+          "description": "The browser: `chromium`, `firefox` or `webkit`."
+        },
         "browserFile": {
           "description": "The storage state it started from.",
           "type": [
@@ -17916,6 +17974,7 @@
         "locationId",
         "locationName",
         "kind",
+        "browser",
         "recorder",
         "status",
         "maxSeconds",
@@ -23100,8 +23159,20 @@
     "name": "list_sessions",
     "outputSchema": {
       "$defs": {
+        "BrowserName": {
+          "enum": [
+            "chromium",
+            "firefox",
+            "webkit"
+          ],
+          "type": "string"
+        },
         "BrowserSession": {
           "properties": {
+            "browser": {
+              "$ref": "#/$defs/BrowserName",
+              "description": "The browser: `chromium`, `firefox` or `webkit`."
+            },
             "browserFile": {
               "description": "The storage state it started from.",
               "type": [
@@ -23392,6 +23463,7 @@
             "locationId",
             "locationName",
             "kind",
+            "browser",
             "recorder",
             "status",
             "maxSeconds",

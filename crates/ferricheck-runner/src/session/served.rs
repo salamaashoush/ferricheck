@@ -1,16 +1,23 @@
-//! The browser every session runs: Chromium served by `ferridriver browser
-//! serve` on loopback behind a token. A `cdp` session hands clients that
-//! endpoint; an `mcp` session adds `ferridriver mcp` over HTTP connected to
-//! the browser, on loopback behind a token of its own; a recording adds a
-//! ferridriver session host connected to it, whose recorder writes the
-//! steps. The live view and the replay watch whatever page was opened
-//! last, through `DevTools` connections of the runner's own.
+//! The browser every session runs. Chromium is served by `ferridriver
+//! browser serve` on loopback behind a token. A `cdp` session hands clients
+//! that endpoint; an `mcp` session adds `ferridriver mcp` over HTTP
+//! connected to the browser, on loopback behind a token of its own; a
+//! recording adds a ferridriver session host connected to it, whose
+//! recorder writes the steps. The live view and the replay watch whatever
+//! page was opened last, through `DevTools` connections of the runner's
+//! own.
+//!
+//! Firefox and `WebKit` serve no `DevTools` endpoint, and `browser serve`
+//! serves Chromium alone, so their sessions are `mcp` sessions whose
+//! `ferridriver mcp` launches the browser itself, through the job's proxy
+//! as `browser serve` would; the live view and the replay go through that
+//! server too (`mcp_view`).
 
 use std::path::PathBuf;
 use std::time::Duration;
 
-use ferricheck_core::SessionKind;
 use ferricheck_core::session::SessionTask;
+use ferricheck_core::{BrowserName, SessionKind};
 use tokio::io::{AsyncBufReadExt as _, AsyncRead, BufReader};
 use tokio::process::Child;
 use tokio::sync::mpsc;
@@ -198,6 +205,9 @@ impl Served {
     dir: &std::path::Path,
     task: &SessionTask,
   ) -> anyhow::Result<()> {
+    if task.browser != BrowserName::Chromium {
+      return self.launch_engine(ctx, dir, task).await;
+    }
     let browser_token = session_token();
     let mut serve = command(ctx, dir, &Secrets::default());
     serve.env("FERRIDRIVER_BROWSER_TOKEN", &browser_token).args([
@@ -264,6 +274,55 @@ impl Served {
     if task.recorder {
       self.recorder = Some(super::ferridriver::Session::open(ctx, job, task, &self.registry, &self.inside_url).await?);
     }
+    Ok(())
+  }
+
+  /// Firefox or `WebKit`, launched by ferridriver's MCP server, which every
+  /// client of the session and the live view reach. Its settings come as
+  /// `FERRIDRIVER_MCP__*` variables, the proxy's credentials among them,
+  /// so none is on the command line or in a file a script could read.
+  async fn launch_engine(&mut self, ctx: &Context, dir: &std::path::Path, task: &SessionTask) -> anyhow::Result<()> {
+    if task.kind != SessionKind::Mcp {
+      anyhow::bail!("a {} session is driven over MCP", task.browser.as_str());
+    }
+    let token = session_token();
+    let mut mcp = command(ctx, dir, &Secrets::default());
+    mcp.env("FERRIDRIVER_MCP_TOKEN", &token).args([
+      "mcp",
+      "--no-inherit",
+      "--transport",
+      "http",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "0",
+      "--headless",
+      "--browser",
+      task.browser.as_str(),
+    ]);
+    if let Some(egress) = &ctx.egress {
+      mcp.env("FERRIDRIVER_MCP__BROWSER__PROXY", egress.context_proxy().to_string());
+    }
+    if let Some(viewport) = task.viewport {
+      mcp.env(
+        "FERRIDRIVER_MCP__BROWSER__VIEWPORT",
+        serde_json::json!({ "width": viewport.width, "height": viewport.height }).to_string(),
+      );
+    }
+    if let Some(agent) = &task.user_agent {
+      mcp.env("FERRIDRIVER_MCP__BROWSER__USER_AGENT", agent);
+    }
+    self.ties.extend(mcp.tie()?);
+    let mut child = mcp
+      .command()
+      .and_then(|mut command| command.spawn())
+      .map_err(|error| anyhow::anyhow!("could not start ferridriver's MCP server: {error}"))?;
+    let mut output = lines(&mut child);
+    self.mcp = Some(child);
+    self.remember(ctx).await;
+    let url = wait_for(&mut output, "the MCP server", mcp_endpoint).await?;
+    let url = reached(ctx, &url).await?;
+    self.endpoint = Some(Endpoint::Mcp { url, token });
     Ok(())
   }
 

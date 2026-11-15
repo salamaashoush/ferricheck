@@ -7496,6 +7496,8 @@ export interface components {
              *     recorder for a recording), `cdp` or `mcp`.
              */
             kind: components["schemas"]["SessionKind"];
+            /** @description The browser: `chromium`, `firefox` or `webkit`. */
+            browser: components["schemas"]["BrowserName"];
             /** @description ferridriver's recorder runs on it: a recording. */
             recorder: boolean;
             name?: string | null;
@@ -15275,6 +15277,12 @@ export interface components {
              *     `ferridriver` for the live view alone.
              */
             kind?: components["schemas"]["SessionKind"];
+            /**
+             * @description The browser: `chromium` (the default), `firefox` or `webkit`. Firefox
+             *     and `WebKit` sessions are `mcp` sessions: neither speaks the Chrome
+             *     `DevTools` Protocol a `cdp` session hands out.
+             */
+            browser?: components["schemas"]["BrowserName"];
             /**
              * @description Run ferridriver's recorder: what is done in the live view becomes a
              *     browser check. Only a `ferridriver` session with a starting URL

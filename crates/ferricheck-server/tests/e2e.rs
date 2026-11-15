@@ -8456,3 +8456,164 @@ async fn a_session_is_opened_and_driven_through_the_gateway(_: PgPoolOptions, co
   })
   .await;
 }
+
+const TYPING_PAGE: &str = r#"<!doctype html><title>Typing</title>
+<style>body { margin: 0 } input { position: absolute; left: 20px; top: 20px; width: 300px; height: 40px }</style>
+<input id="field">"#;
+
+/// What an MCP tool answered, as text.
+async fn tool_text(mcp: &str, session: &str, id: u64, tool: &str, arguments: Value) -> String {
+  let (_, answer) = mcp_call(
+    mcp,
+    Some(session),
+    json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": { "name": tool, "arguments": arguments } }),
+  )
+  .await;
+  answer["result"]["content"][0]["text"]
+    .as_str()
+    .unwrap_or_default()
+    .to_owned()
+}
+
+/// Firefox and `WebKit` sessions are MCP sessions: ferridriver's tools drive
+/// the engine asked for, the live view shows its page at the session's
+/// viewport and types into it, and the replay keeps its frames. A `cdp`
+/// session on either is refused.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn firefox_and_webkit_sessions_are_driven_over_mcp_and_watched(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let app = TestApp::with(pool.clone(), |_| {});
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    let plane = serve(app.router.clone()).await;
+    let site = serve(Router::new().route("/", get(|| async { axum::response::Html(TYPING_PAGE) }))).await;
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let (location, runner_key) = app.location_with_key(&cookie, &org).await;
+    let shutdown = CancellationToken::new();
+    let runner = tokio::spawn(common::run_runner(
+      RunnerConfig {
+        url: format!("http://{plane}").parse().unwrap(),
+        location_key: Some(runner_key),
+        token: None,
+        name: Some("runner-1".to_owned()),
+        concurrency: 2,
+        browsers: 2,
+        ferridriver: ferridriver(),
+        work_dir: Some(common::runner_dir()),
+        allow_private_targets: true,
+        ca_file: None,
+        listen: None,
+        labels: Vec::new(),
+        egress_proxy: true,
+        sessions: ferricheck_runner::session::SessionConfig::default(),
+        sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
+      },
+      shutdown.clone(),
+    ));
+    let sessions = format!("/api/v1/orgs/{org}/projects/web/sessions");
+    for (browser, agent) in [("firefox", "Firefox/"), ("webkit", "AppleWebKit/")] {
+      let refused = app
+        .post(
+          &sessions,
+          &cookie,
+          json!({ "locationId": location, "kind": "cdp", "browser": browser }),
+        )
+        .await;
+      assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", refused.body);
+      assert_eq!(refused.body["error"]["field"], "browser");
+
+      let created = app
+        .post(
+          &sessions,
+          &cookie,
+          json!({ "locationId": location, "kind": "mcp", "browser": browser, "url": format!("http://{site}/"),
+                  "viewport": { "width": 800, "height": 600 } }),
+        )
+        .await;
+      assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+      assert_eq!(created.body["browser"], browser);
+      let id = created.body["id"].as_str().unwrap().to_owned();
+      let mcp = on_replica(created.body["connect"]["url"].as_str().unwrap(), plane);
+      assert_eq!(settled(&app, &org, &id, &cookie).await["status"], "live", "{browser}");
+
+      let (session, _) = mcp_call(
+        &mcp,
+        None,
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": { "protocolVersion": "2025-06-18", "capabilities": {},
+                            "clientInfo": { "name": "e2e", "version": "1" } } }),
+      )
+      .await;
+      let session = session.expect("the MCP server names its session");
+      mcp_call(
+        &mcp,
+        Some(&session),
+        json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+      )
+      .await;
+      let engine = tool_text(
+        &mcp,
+        &session,
+        2,
+        "evaluate",
+        json!({ "expression": "navigator.userAgent" }),
+      )
+      .await;
+      assert!(
+        engine.contains(agent) && !engine.contains("Chrome/"),
+        "{browser}: {engine}"
+      );
+
+      let mut viewer = Viewer::connect(plane, &org, &id, &cookie, common::ORIGIN).await;
+      viewer
+        .send(json!({ "type": "view", "width": 800, "height": 600 }))
+        .await;
+      viewer.until("the page's frames", |viewer| viewer.frames > 0).await;
+      assert_eq!(
+        viewer.jpeg,
+        Some((800, 600)),
+        "{browser}: the frame is the session's viewport"
+      );
+      let taken = app.post(&format!("{sessions}/{id}/control"), &cookie, json!({})).await;
+      assert_eq!(taken.status, StatusCode::OK, "{}", taken.body);
+      viewer.click(100.0, 40.0).await;
+      viewer
+        .send(json!({ "type": "insert_text", "text": "typed in the live view" }))
+        .await;
+      let asked = std::sync::atomic::AtomicU64::new(10);
+      eventually("the live view's typing to reach the page", || {
+        let id = asked.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let (mcp, session) = (mcp.clone(), session.clone());
+        async move {
+          let value = tool_text(
+            &mcp,
+            &session,
+            id,
+            "evaluate",
+            json!({ "expression": "document.querySelector('#field').value" }),
+          )
+          .await;
+          value.contains("typed in the live view").then_some(Value::Null)
+        }
+      })
+      .await;
+      drop(viewer);
+
+      let ended_now = app.post(&format!("{sessions}/{id}/end"), &cookie, json!({})).await;
+      assert_eq!(ended_now.status, StatusCode::OK, "{}", ended_now.body);
+      let finished = eventually("the replay to be kept", || async {
+        let session = app.get(&format!("{sessions}/{id}"), &cookie).await.body;
+        session["replay"].is_object().then_some(session)
+      })
+      .await;
+      assert!(
+        finished["replay"]["frames"].as_u64().unwrap() >= 1,
+        "{browser}: {finished}"
+      );
+    }
+    shutdown.cancel();
+    runner.await.unwrap().unwrap();
+  })
+  .await;
+}

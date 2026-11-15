@@ -30,7 +30,7 @@ use anyhow::Context as _;
 use axum::extract::State;
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
-use ferricheck_core::{ProjectRole, ScriptStyle, SessionKind, Viewport};
+use ferricheck_core::{BrowserName, ProjectRole, ScriptStyle, SessionKind, Viewport};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use utoipa_axum::router::OpenApiRouter;
@@ -292,6 +292,8 @@ pub struct BrowserSession {
   /// What the session offers: `ferridriver` (the live view, and the
   /// recorder for a recording), `cdp` or `mcp`.
   pub kind: SessionKind,
+  /// The browser: `chromium`, `firefox` or `webkit`.
+  pub browser: BrowserName,
   /// ferridriver's recorder runs on it: a recording.
   pub recorder: bool,
   pub name: Option<String>,
@@ -372,6 +374,7 @@ struct Row {
   tunnel_name: Option<String>,
   tunnel_ephemeral: Option<bool>,
   kind: String,
+  browser: String,
   recorder: bool,
   name: Option<String>,
   url: Option<String>,
@@ -437,11 +440,11 @@ fn replay_of(evidence: Option<serde_json::Value>) -> Option<ReplaySummary> {
   })
 }
 
+type Deadlines = (Option<DateTime<Utc>>, Option<DateTime<Utc>>, Option<DateTime<Utc>>);
+
 impl Row {
-  fn into_session(self, access: &ProjectAccess) -> anyhow::Result<BrowserSession> {
-    let status = SessionStatus::of(&self.status, self.ended_reason.as_deref());
-    let now = Utc::now();
-    let live = status == SessionStatus::Live;
+  /// When a live session ends: its time limit, going idle, and the sooner.
+  fn deadlines(&self, live: bool) -> Deadlines {
     let limit_at = self
       .started_at
       .map(|started| started + chrono::Duration::seconds(i64::from(self.max_seconds)))
@@ -451,6 +454,13 @@ impl Row {
       (Some(limit), Some(idle)) => Some(limit.min(idle)),
       (limit, idle) => limit.or(idle),
     };
+    (limit_at, idle_at, ends_at)
+  }
+
+  fn into_session(self, access: &ProjectAccess) -> anyhow::Result<BrowserSession> {
+    let status = SessionStatus::of(&self.status, self.ended_reason.as_deref());
+    let now = Utc::now();
+    let (limit_at, idle_at, ends_at) = self.deadlines(status == SessionStatus::Live);
     let recording = if self.recorder {
       Some(RecordingOutput::read(
         self.spec,
@@ -476,6 +486,7 @@ impl Row {
           ephemeral: self.tunnel_ephemeral.unwrap_or(false),
         }),
       kind: self.kind.parse().unwrap_or_default(),
+      browser: self.browser.parse().unwrap_or_default(),
       recorder: self.recorder,
       name: self.name,
       url: self.url,
@@ -612,7 +623,7 @@ pub(crate) async fn load(state: &AppState, access: &ProjectAccess, id: Uuid) -> 
               (SELECT coalesce(jsonb_agg(jsonb_build_object('name', k.name, 'field', k.field, 'host', k.host)
                                          ORDER BY k.created_at, k.name), '[]')
                FROM browser_session_secrets k WHERE k.session_id = s.id) AS "secrets!",
-              s.script_style,
+              s.script_style, s.browser,
               d.id AS "draft_id?", d.goal AS "draft_goal?"
        FROM browser_sessions s JOIN projects p ON p.id = s.project_id JOIN locations l ON l.id = s.location_id
        LEFT JOIN tunnels t ON t.id = s.tunnel_id LEFT JOIN check_drafts d ON d.session_id = s.id
@@ -823,7 +834,7 @@ async fn sessions(
               (SELECT coalesce(jsonb_agg(jsonb_build_object('name', k.name, 'field', k.field, 'host', k.host)
                                          ORDER BY k.created_at, k.name), '[]')
                FROM browser_session_secrets k WHERE k.session_id = s.id) AS "secrets!",
-              s.script_style,
+              s.script_style, s.browser,
               d.id AS "draft_id?", d.goal AS "draft_goal?"
        FROM browser_sessions s JOIN projects p ON p.id = s.project_id JOIN locations l ON l.id = s.location_id
        LEFT JOIN tunnels t ON t.id = s.tunnel_id LEFT JOIN check_drafts d ON d.session_id = s.id
@@ -926,6 +937,11 @@ pub struct SessionInput {
   /// `ferridriver` for the live view alone.
   #[serde(default)]
   pub kind: SessionKind,
+  /// The browser: `chromium` (the default), `firefox` or `webkit`. Firefox
+  /// and `WebKit` sessions are `mcp` sessions: neither speaks the Chrome
+  /// `DevTools` Protocol a `cdp` session hands out.
+  #[serde(default)]
+  pub browser: BrowserName,
   /// Run ferridriver's recorder: what is done in the live view becomes a
   /// browser check. Only a `ferridriver` session with a starting URL
   /// records, and it takes the right to edit checks.
@@ -995,6 +1011,7 @@ pub(crate) struct NewSession {
   pub location_id: Uuid,
   pub tunnel_id: Option<Uuid>,
   pub kind: SessionKind,
+  pub browser: BrowserName,
   pub recorder: bool,
   pub url: Option<String>,
   pub device: Option<String>,
@@ -1094,7 +1111,7 @@ fn busy(code: &'static str, message: String, retry_after: u64) -> ApiError {
 /// Free browser slots at the location for a session: what the runners
 /// there that can host one last said they had, less the browser work
 /// already waiting for them.
-async fn room(state: &AppState, location: Uuid) -> sqlx::Result<i64> {
+async fn room(state: &AppState, location: Uuid, browser: BrowserName) -> sqlx::Result<i64> {
   sqlx::query_scalar!(
     r#"SELECT (coalesce((
                SELECT sum(least((r.capabilities->'slots'->'browser'->>'free')::int,
@@ -1102,11 +1119,12 @@ async fn room(state: &AppState, location: Uuid) -> sqlx::Result<i64> {
                FROM runners r
                WHERE r.location_id = $1 AND r.revoked_at IS NULL AND r.capabilities IS NOT NULL
                  AND r.last_seen_at > now() - interval '1 minute'
-                 AND job_fits(r.capabilities, 'session', 'browser', 'chromium', '{}', '{}', 'process', true)), 0)
+                 AND job_fits(r.capabilities, 'session', 'browser', $2, '{}', '{}', 'process', true)), 0)
              - (SELECT count(*) FROM jobs j
                 WHERE j.location_id = $1 AND j.status IN ('queued', 'offered') AND j.resource = 'browser'
                   AND j.scheduled_at <= now()))::bigint AS "room!""#,
     location,
+    browser.as_str(),
   )
   .fetch_one(&state.db)
   .await
@@ -1217,15 +1235,15 @@ fn lifetime(state: &AppState, new: &NewSession, limits: &crate::plans::Limits) -
 
 /// Refuses a session the plan's quota has no room for, or that no runner
 /// at the location can take within a few seconds, rather than queueing it.
-async fn admit(state: &AppState, org: Uuid, location: Uuid, max_sessions: i64) -> ApiResult<()> {
+async fn admit(state: &AppState, org: Uuid, location: Uuid, browser: BrowserName, max_sessions: i64) -> ApiResult<()> {
   crate::billing::meter::admit_browser(state, org, location).await?;
   if open_count(&state.db, org).await? >= max_sessions {
     return Err(over_quota(max_sessions));
   }
   let waited = tokio::time::Instant::now() + ADMISSION_WAIT;
-  while room(state, location).await? <= 0 {
+  while room(state, location, browser).await? <= 0 {
     if tokio::time::Instant::now() >= waited {
-      return Err(busy("no_capacity", no_room(state, location).await?, 10));
+      return Err(busy("no_capacity", no_room(state, location, browser).await?, 10));
     }
     tokio::time::sleep(ADMISSION_POLL).await;
   }
@@ -1234,15 +1252,16 @@ async fn admit(state: &AppState, org: Uuid, location: Uuid, max_sessions: i64) -
 
 /// Why no runner at the location took a session, and what would help: one
 /// started there, one that runs sessions, or a browser freed.
-async fn no_room(state: &AppState, location: Uuid) -> sqlx::Result<String> {
+async fn no_room(state: &AppState, location: Uuid, browser: BrowserName) -> sqlx::Result<String> {
   let runners = sqlx::query!(
     r#"SELECT count(*) FILTER (WHERE r.last_seen_at > now() - interval '1 minute') AS "online!",
               count(*) FILTER (WHERE r.last_seen_at > now() - interval '1 minute' AND r.capabilities IS NOT NULL
-                                 AND job_fits(r.capabilities, 'session', 'browser', 'chromium', '{}', '{}',
+                                 AND job_fits(r.capabilities, 'session', 'browser', $2, '{}', '{}',
                                               'process', true)) AS "hosting!",
               (SELECT l.name FROM locations l WHERE l.id = $1) AS "name"
        FROM runners r WHERE r.location_id = $1 AND r.revoked_at IS NULL"#,
     location,
+    browser.as_str(),
   )
   .fetch_one(&state.db)
   .await?;
@@ -1251,7 +1270,12 @@ async fn no_room(state: &AppState, location: Uuid) -> sqlx::Result<String> {
     format!("no runner at {name} is online; start one there from its location page, or pick another location")
   } else if runners.hosting == 0 {
     format!(
-      "the runners at {name} do not run browser sessions (they need Chromium and sessions allowed); pick another location"
+      "the runners at {name} do not run browser sessions on {} (they need it installed and sessions allowed); pick another location",
+      match browser {
+        BrowserName::Chromium => "Chromium",
+        BrowserName::Firefox => "Firefox",
+        BrowserName::Webkit => "WebKit",
+      }
     )
   } else {
     format!("every browser at {name} is in use; try again shortly, end a session there, or pick another location")
@@ -1307,6 +1331,39 @@ struct Checked {
   record: bool,
 }
 
+/// What a Firefox or `WebKit` session can be: ferridriver's MCP server
+/// launches the browser and drives it, so there is no `DevTools` endpoint
+/// to hand out, and nothing else attaches to the browser to load a storage
+/// state or a profile into it before the agent does, or read one back.
+fn engine_allows(new: &NewSession) -> ApiResult<()> {
+  let engine = match new.browser {
+    BrowserName::Firefox => "Firefox",
+    BrowserName::Webkit => "WebKit",
+    BrowserName::Chromium => return Ok(()),
+  };
+  if new.kind != SessionKind::Mcp {
+    return Err(ApiError::invalid(
+      "browser",
+      format!(
+        "a {engine} session is an mcp session: only Chromium serves the DevTools Protocol a cdp session hands out"
+      ),
+    ));
+  }
+  if new.browser_file.as_deref().is_some_and(|name| !name.trim().is_empty()) {
+    return Err(ApiError::invalid(
+      "browserFile",
+      format!("a {engine} session starts empty; storage states and profiles load into Chromium sessions"),
+    ));
+  }
+  if new.profile.as_deref().is_some_and(|name| !name.trim().is_empty()) {
+    return Err(ApiError::invalid(
+      "profile",
+      format!("a {engine} session starts empty; storage states and profiles load into Chromium sessions"),
+    ));
+  }
+  Ok(())
+}
+
 /// Checks a session to open against the caller's rights, the project and
 /// the plan.
 async fn check(state: &AppState, access: &ProjectAccess, new: &NewSession) -> ApiResult<Checked> {
@@ -1319,6 +1376,9 @@ async fn check(state: &AppState, access: &ProjectAccess, new: &NewSession) -> Ap
   })?;
   if new.recorder && new.kind != SessionKind::Ferridriver {
     return Err(ApiError::invalid("recorder", "only a live view session records"));
+  }
+  if new.browser != BrowserName::Chromium {
+    engine_allows(new)?;
   }
   let project = access.project_id;
   let (url, device) = validate_page(new.url.as_deref(), new.device.as_deref(), new.viewport, new.recorder)?;
@@ -1470,7 +1530,7 @@ pub(crate) async fn open(state: &AppState, access: &ProjectAccess, new: NewSessi
   let checked = check(state, access, &new).await?;
   let project = access.project_id;
   let max_sessions = checked.limits.max_sessions;
-  admit(state, access.org_id, new.location_id, max_sessions).await?;
+  admit(state, access.org_id, new.location_id, new.browser, max_sessions).await?;
   let starter_name = actor_name(state, access).await?;
 
   let mut tx = state.db.begin().await?;
@@ -1494,14 +1554,16 @@ pub(crate) async fn open(state: &AppState, access: &ProjectAccess, new: NewSessi
       .await?;
   }
   sqlx::query!(
-    "INSERT INTO jobs (org_id, project_id, location_id, kind, trigger, browser_session_id, created_by, deadline)
-     VALUES ($1, $3, $2, 'session', 'manual', $4, $5, now() + make_interval(secs => $6))",
+    "INSERT INTO jobs (org_id, project_id, location_id, kind, trigger, browser_session_id, created_by, deadline,
+                       payload)
+     VALUES ($1, $3, $2, 'session', 'manual', $4, $5, now() + make_interval(secs => $6), $7)",
     access.org_id,
     new.location_id,
     project,
     id,
     access.actor.user_id(),
     START_DEADLINE_SECONDS,
+    json!({ "browser": new.browser.as_str() }),
   )
   .execute(&mut *tx)
   .await?;
@@ -1544,7 +1606,8 @@ pub(crate) async fn open(state: &AppState, access: &ProjectAccess, new: NewSessi
       "session.created"
     },
     id,
-    json!({ "kind": new.kind, "url": checked.url.as_ref().map(url::Url::as_str), "locationId": new.location_id,
+    json!({ "kind": new.kind, "browser": new.browser, "url": checked.url.as_ref().map(url::Url::as_str),
+            "locationId": new.location_id,
             "device": checked.device, "name": checked.name, "tunnelId": new.tunnel_id, "labels": new.labels,
             "record": checked.record, "browserFile": checked.browser_file.as_ref().map(|(_, name)| name),
             "profile": checked.profile.as_ref().map(|(name, _)| name),
@@ -1578,9 +1641,9 @@ async fn insert_row(
     "INSERT INTO browser_sessions (org_id, project_id, location_id, kind, recorder, name, url, device, viewport,
                                    max_seconds, idle_seconds, created_by, api_key_id, agent_grant_id, started_via,
                                    client, tunnel_id, script_style, labels, record, browser_file_id,
-                                   browser_file_name, profile_name, profile_write, proxy)
+                                   browser_file_name, profile_name, profile_write, proxy, browser)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22,
-             $23, $24, $25)
+             $23, $24, $25, $26)
      RETURNING id",
     access.org_id,
     access.project_id,
@@ -1610,6 +1673,7 @@ async fn insert_row(
     checked.profile.as_ref().map(|(name, _)| name.as_str()),
     checked.profile.as_ref().is_some_and(|(_, write)| *write),
     checked.proxy.as_ref().map(|proxy| json!(proxy)),
+    new.browser.as_str(),
   )
   .fetch_one(&mut *tx)
   .await
@@ -1639,6 +1703,7 @@ async fn create(
       location_id: input.location_id,
       tunnel_id: input.tunnel_id,
       kind,
+      browser: input.browser,
       recorder: input.recorder,
       url: input.url,
       device: input.device,

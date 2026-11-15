@@ -17,6 +17,7 @@ mod bridge;
 mod cdp;
 mod evidence;
 mod ferridriver;
+mod mcp_view;
 mod scripts;
 mod served;
 
@@ -25,12 +26,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use ferricheck_core::SessionKind;
 use ferricheck_core::mux::{Chunk, Control, Outgoing, Streams};
 use ferricheck_core::recording::{MouseButton, PageList, RecordedStep, RecorderCommand, RecorderMode, RunnerEvent};
 use ferricheck_core::session::{
   Binary, MAX_STREAMS, SavedState, SessionEnd, SessionOutcome, SessionTask, decode_binary,
 };
+use ferricheck_core::{BrowserName, SessionKind};
 use futures::{SinkExt as _, StreamExt as _};
 use parking_lot::Mutex;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -140,7 +141,8 @@ async fn run(
     Some(limits) => {
       let secrets = crate::secrets::Secrets::new(Vec::new()).redacting("STORAGE_STATE", redacted);
       let dir = crate::exec::files::private_dir(&ctx.work_dir, job).join("replay");
-      match evidence::Recorder::start(&served.cdp_url, &local, &dir, limits, secrets, (plane.clone(), job)).await {
+      let pages = (task.browser == BrowserName::Chromium).then_some(served.cdp_url.as_str());
+      match evidence::Recorder::start(pages, &local, &dir, limits, secrets, (plane.clone(), job)).await {
         Ok(recorder) => Some(recorder),
         Err(error) => {
           tracing::warn!(%job, error = %format!("{error:#}"), "the session keeps no replay");
@@ -166,7 +168,7 @@ async fn run(
   };
   // Read while the browser is still open; a discarded session writes
   // nothing back.
-  if task.save_profile && outcome.end != SessionEnd::Cancelled {
+  if task.save_profile && task.browser == BrowserName::Chromium && outcome.end != SessionEnd::Cancelled {
     match scripts::get_state(ctx, job, &served.inside_url).await {
       Ok(state) => outcome.profile_state = Some(state),
       Err(error) => outcome.profile_error = Some(format!("{error:#}")),
@@ -199,6 +201,30 @@ async fn live(
   let notices = updates_tx.clone();
   // A recording's page is the recorder's to open, so its spec starts with it.
   let url = task.url.as_deref().filter(|_| !task.recorder);
+  if task.browser != BrowserName::Chromium {
+    let Some(bridge::Endpoint::Mcp { url: mcp_url, token }) = served.endpoint() else {
+      anyhow::bail!("a {} session has no MCP server to watch through", task.browser.as_str());
+    };
+    let input = mcp_view::watch(
+      (&mcp_url, &token),
+      local,
+      (frames_tx, pages_tx),
+      (url, recorder.map(evidence::Recorder::tap)),
+      watched_tx,
+    )
+    .await?;
+    let mut live = Live::new(
+      task,
+      (frames, pages),
+      history,
+      (notices, updates),
+      Driver { input, session: None },
+      Some(watched),
+      served.endpoint(),
+    );
+    live.mark = recorder.map(evidence::Recorder::marker);
+    return Ok(live);
+  }
   let input = cdp::watch(
     &served.cdp_url,
     local,

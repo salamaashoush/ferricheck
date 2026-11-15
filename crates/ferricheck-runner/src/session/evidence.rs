@@ -289,9 +289,10 @@ impl Recorder {
   /// Starts recording into `dir`, watching every page of the browser at
   /// `endpoint` over a connection of its own and uploading what it kept as
   /// `job`'s artifacts at every checkpoint. `secrets` are the values it
-  /// redacts.
+  /// redacts. Without a `DevTools` endpoint (Firefox and `WebKit`) it keeps
+  /// the frames the live view hands it and no pages, console or network.
   pub(crate) async fn start(
-    endpoint: &str,
+    endpoint: Option<&str>,
     local: &reqwest::Client,
     dir: &Path,
     limits: ReplayLimits,
@@ -309,9 +310,18 @@ impl Recorder {
     let started = Instant::now();
     let started_at = chrono::Utc::now();
     let secrets = Arc::new(RwLock::new(secrets));
-    let socket = ferricheck_core::recording::websocket(local.get(endpoint.replacen("ws://", "http://", 1))).await?;
-    let (settle, asked) = oneshot::channel();
-    let watcher = tokio::spawn(watch(socket, kept.clone(), started, secrets.clone(), asked));
+    let (settle, asked) = oneshot::channel::<oneshot::Sender<()>>();
+    let watcher = match endpoint {
+      Some(endpoint) => {
+        let socket = ferricheck_core::recording::websocket(local.get(endpoint.replacen("ws://", "http://", 1))).await?;
+        tokio::spawn(watch(socket, kept.clone(), started, secrets.clone(), asked))
+      },
+      None => tokio::spawn(async move {
+        if let Ok(settled) = asked.await {
+          let _ = settled.send(());
+        }
+      }),
+    };
     let sink = Arc::new(Sink {
       frames: Mutex::new(Some(frames)),
       filled: Notify::new(),

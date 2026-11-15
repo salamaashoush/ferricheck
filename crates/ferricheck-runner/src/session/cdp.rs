@@ -119,7 +119,7 @@ impl Cdp {
 }
 
 /// What the watcher is asked to do on the page it watches.
-enum Request {
+pub(super) enum Request {
   Dispatch(RecorderCommand, oneshot::Sender<anyhow::Result<()>>),
   /// A frame for the replay when the screencast has sent none of the page.
   LastFrame(oneshot::Sender<()>),
@@ -134,7 +134,7 @@ enum Request {
 }
 
 /// Where the person's input goes: the watcher, which knows the page.
-pub(crate) struct Input(mpsc::Sender<Request>);
+pub(crate) struct Input(pub(super) mpsc::Sender<Request>);
 
 impl Input {
   pub(crate) async fn dispatch(&self, command: RecorderCommand) -> anyhow::Result<()> {

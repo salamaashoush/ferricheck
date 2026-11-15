@@ -56603,6 +56603,7 @@
           "locationId",
           "locationName",
           "kind",
+          "browser",
           "recorder",
           "status",
           "maxSeconds",
@@ -56648,6 +56649,10 @@
           "kind": {
             "$ref": "#/components/schemas/SessionKind",
             "description": "What the session offers: `ferridriver` (the live view, and the\nrecorder for a recording), `cdp` or `mcp`."
+          },
+          "browser": {
+            "$ref": "#/components/schemas/BrowserName",
+            "description": "The browser: `chromium`, `firefox` or `webkit`."
           },
           "recorder": {
             "type": "boolean",
@@ -78142,6 +78147,10 @@
           "kind": {
             "$ref": "#/components/schemas/SessionKind",
             "description": "What the session offers: `cdp` for Playwright-compatible clients and\nagent frameworks, `mcp` for ferridriver's MCP tools on the browser,\n`ferridriver` for the live view alone."
+          },
+          "browser": {
+            "$ref": "#/components/schemas/BrowserName",
+            "description": "The browser: `chromium` (the default), `firefox` or `webkit`. Firefox\nand `WebKit` sessions are `mcp` sessions: neither speaks the Chrome\n`DevTools` Protocol a `cdp` session hands out."
           },
           "recorder": {
             "type": "boolean",
