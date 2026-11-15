@@ -38,7 +38,7 @@ spec:
         - name: gateway
           image: {{ include "ferricheck.image" (dict "root" . "image" .Values.image) }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          args: ["gateway"]
+          args: ["ferricheck-server", "gateway"]
           ports:
             - { name: http, containerPort: 8080 }
           env:

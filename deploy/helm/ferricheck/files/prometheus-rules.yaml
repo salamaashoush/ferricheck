@@ -93,7 +93,7 @@ groups:
         labels: { severity: warning }
         annotations:
           summary: "{{ $value }} sealed values have stayed under an earlier operator key for 10 minutes."
-          description: An operator key rotation is not progressing. Run ferricheck keys status, and check every replica has the new key.
+          description: An operator key rotation is not progressing. Run ferricheck-server keys status, and check every replica has the new key.
       - alert: FerricheckDatabaseConnections
         expr: ferricheck:database_connections:ratio >= 0.8
         for: 5m

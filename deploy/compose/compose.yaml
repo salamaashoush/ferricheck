@@ -21,7 +21,7 @@ x-image: &image ${FERRICHECK_IMAGE:-ghcr.io/salamaashoush/ferricheck}:${FERRICHE
 
 x-control-plane: &control-plane
   image: *image
-  command: ["serve"]
+  command: ["ferricheck-server", "serve"]
   restart: unless-stopped
   depends_on:
     migrate:
@@ -139,7 +139,7 @@ services:
   # Schema and data migrations, once, before any replica starts.
   migrate:
     image: *image
-    command: ["migrate"]
+    command: ["ferricheck-server", "migrate"]
     deploy:
       resources:
         limits:
@@ -170,7 +170,7 @@ services:
   # answer requests whatever the sessions carry.
   gateway:
     <<: *control-plane
-    command: ["gateway"]
+    command: ["ferricheck-server", "gateway"]
     environment:
       <<: *control-plane-env
       FERRICHECK_INTERNAL_URL: http://gateway:8080

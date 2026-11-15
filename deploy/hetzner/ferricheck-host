@@ -569,7 +569,7 @@ cmd_status() {
 cmd_operator() {
   need_root operator
   [ "$(role)" = controlplane ] || die "operator runs on the control plane host"
-  compose exec -T controlplane-1 ferricheck operator "$@"
+  compose exec -T controlplane-1 ferricheck-server operator "$@"
 }
 
 usage() {

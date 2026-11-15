@@ -1,5 +1,7 @@
 target
 web
+# The MCP tools' reference, which the CLI's `skills` is built with.
+!web/src/docs/reference/mcp.json
 .env
 data
 .git

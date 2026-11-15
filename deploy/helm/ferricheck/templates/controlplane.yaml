@@ -36,7 +36,7 @@ spec:
         - name: controlplane
           image: {{ include "ferricheck.image" (dict "root" . "image" .Values.image) }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          args: ["serve"]
+          args: ["ferricheck-server", "serve"]
           ports:
             - { name: http, containerPort: 8080 }
             - { name: metrics, containerPort: 9464 }

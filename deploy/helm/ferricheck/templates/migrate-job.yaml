@@ -30,7 +30,7 @@ spec:
         - name: migrate
           image: {{ include "ferricheck.image" (dict "root" . "image" .Values.image) }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          args: ["migrate"]
+          args: ["ferricheck-server", "migrate"]
           env:
             {{- include "ferricheck.controlPlaneEnv" . | nindent 12 }}
           resources: {{- toYaml .Values.migrations.resources | nindent 12 }}

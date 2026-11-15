@@ -96,7 +96,7 @@ controlPlane:
   affinity: {}
   podAnnotations: {}
 
-# Browser session traffic on pods of its own (`ferricheck gateway`) rather
+# Browser session traffic on pods of its own (`ferricheck-server gateway`) rather
 # than the control plane's replicas. Clients' connect URLs and runners'
 # session sockets name `url`, a host of its own that the Ingress below
 # sends to the gateway; off, the replicas carry sessions themselves.

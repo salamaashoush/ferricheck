@@ -22,7 +22,7 @@ services:
 
   runner:
     image: ${FERRICHECK_IMAGE:-ghcr.io/salamaashoush/ferricheck}:${FERRICHECK_VERSION:?set FERRICHECK_VERSION}
-    command: ["runner"]
+    command: ["ferricheck", "runner"]
     restart: unless-stopped
     depends_on:
       runner-dir:

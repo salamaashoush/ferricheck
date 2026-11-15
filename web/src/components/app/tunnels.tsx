@@ -452,13 +452,13 @@ export function agentInstallCommands(target: AgentTarget, options: AgentOptions)
     `docker run -d --name ferricheck-tunnel --hostname "$(hostname)" --restart unless-stopped`,
     "  --network host",
     ...shell.map((entry) => `  -e ${assignment(entry)}`),
-    `  ${target.image} tunnel`,
+    `  ${target.image} ferricheck tunnel`,
   ].join(" \\\n");
   const compose = [
     "services:",
     "  tunnel:",
     `    image: ${target.image}`,
-    "    command: tunnel",
+    "    command: ferricheck tunnel",
     "    restart: unless-stopped",
     "    network_mode: host",
     "    environment:",
@@ -488,7 +488,7 @@ export function agentInstallCommands(target: AgentTarget, options: AgentOptions)
     "      containers:",
     "        - name: tunnel",
     `          image: ${target.image}`,
-    '          args: ["tunnel"]',
+    '          args: ["ferricheck", "tunnel"]',
     "          env:",
     ...agentEnvironment(target, options, "", probe).flatMap(([variable, value]) =>
       variable === "FERRICHECK_TUNNEL_KEY"

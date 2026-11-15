@@ -31,7 +31,7 @@ spec:
         - name: tunnel
           image: {{ include "ferricheck.image" (dict "root" . "image" .Values.image) }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          args: ["tunnel"]
+          args: ["ferricheck", "tunnel"]
           ports:
             - { name: health, containerPort: 9090 }
           env:

@@ -580,13 +580,13 @@ export function installCommands(target: InstallTarget, options: InstallOptions):
       value.startsWith("$") ? `  -e ${name}="${value}"` : `  -e ${name}=${value}`,
     ),
     ...volumes.map((volume) => `  -v ${volume}`),
-    `  ${target.image} runner`,
+    `  ${target.image} ferricheck runner`,
   ].join(" \\\n");
   const compose = [
     "services:",
     "  runner:",
     `    image: ${target.image}`,
-    "    command: runner",
+    "    command: ferricheck runner",
     "    restart: unless-stopped",
     "    environment:",
     ...environment(target, options, target.key ?? "${FERRICHECK_LOCATION_KEY}")
@@ -617,7 +617,7 @@ export function installCommands(target: InstallTarget, options: InstallOptions):
     "      containers:",
     "        - name: runner",
     `          image: ${target.image}`,
-    '          args: ["runner"]',
+    '          args: ["ferricheck", "runner"]',
     "          env:",
     ...[...environment(target, options, ""), work].flatMap(([variable, value]) =>
       variable === "FERRICHECK_LOCATION_KEY"

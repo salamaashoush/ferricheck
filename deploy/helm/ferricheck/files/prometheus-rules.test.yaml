@@ -127,7 +127,7 @@ tests:
           - exp_labels: { severity: warning }
             exp_annotations:
               summary: "40 sealed values have stayed under an earlier operator key for 10 minutes."
-              description: An operator key rotation is not progressing. Run ferricheck keys status, and check every replica has the new key.
+              description: An operator key rotation is not progressing. Run ferricheck-server keys status, and check every replica has the new key.
       - eval_time: 20m
         alertname: FerricheckDeliveriesFailing
         exp_alerts:

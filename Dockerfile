@@ -1,7 +1,9 @@
 # syntax=docker/dockerfile:1.7
-# One image, two roles: `ferricheck serve` for the control plane and
-# `ferricheck runner` for a location. The runner needs ferridriver and its
-# browsers for browser checks; the control plane ignores them.
+# One image, two binaries: `ferricheck-server` for the control plane (the
+# default command, `ferricheck-server serve`), and `ferricheck` for a
+# location's runners and tunnel agents (`ferricheck runner`). The runner
+# needs ferridriver and its browsers for browser checks, as does the control
+# plane's embedded runner; a control plane without one ignores them.
 
 # ferridriver is the release the workspace's ferridriver crates are pinned
 # to, the statically linked Linux CLI from its release page, checked against
@@ -38,12 +40,12 @@ ENV SQLX_OFFLINE=true
 # takes, such as a laptop's VM.
 ARG PROFILE=release
 COPY --from=recipe /src/recipe.json recipe.json
-RUN cargo chef cook --locked --profile "$PROFILE" -p ferricheck --recipe-path recipe.json
+RUN cargo chef cook --locked --profile "$PROFILE" -p ferricheck -p ferricheck-server --recipe-path recipe.json
 COPY . .
 # The workspace's own build goes with the layer: kept, it would be a layer
 # cache entry the size of target/ for every commit.
-RUN cargo build --locked --profile "$PROFILE" -p ferricheck \
- && cp "target/$PROFILE/ferricheck" /ferricheck \
+RUN cargo build --locked --profile "$PROFILE" -p ferricheck -p ferricheck-server --bins \
+ && cp "target/$PROFILE/ferricheck" "target/$PROFILE/ferricheck-server" / \
  && rm -rf target
 
 # Ubuntu 24.04 is the distribution ferridriver verifies Chromium's
@@ -58,7 +60,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
  && rm -rf /var/lib/apt/lists/* \
  && useradd --create-home --uid 10001 ferricheck
 COPY docker/fonts.conf /etc/fonts/local.conf
-COPY --from=build /ferricheck /usr/local/bin/ferricheck
+COPY --from=build /ferricheck /ferricheck-server /usr/local/bin/
 COPY --from=ferridriver /ferridriver /usr/local/bin/ferridriver
 # Browsers and their system libraries, for runners, and axe-core, the
 # engine accessibility checks run in the page. Installed as root (the
@@ -85,5 +87,5 @@ ENV FERRICHECK_BUILD_SHA=$FERRICHECK_BUILD_SHA FERRICHECK_CLI_RELEASE=$FERRICHEC
 USER ferricheck
 ENV FERRICHECK_BIND=0.0.0.0:8080 FERRICHECK_STORAGE=file:///home/ferricheck/artifacts
 EXPOSE 8080
-ENTRYPOINT ["tini", "--", "ferricheck"]
-CMD ["serve"]
+ENTRYPOINT ["tini", "--"]
+CMD ["ferricheck-server", "serve"]
