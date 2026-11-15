@@ -25,8 +25,12 @@ test("a list saved as a view opens on it by default and by link, with its column
   await open(page, `/${org}/web/runs`);
   await expect(page).toHaveURL(/status=all/);
   await expect(page.getByRole("button", { name: "Every run", exact: true })).toBeVisible();
-  await expect(page.getByRole("columnheader", { name: "Location" })).toHaveCount(0);
-  await expect(page.getByRole("columnheader", { name: "Trigger" })).toHaveCount(1);
+  // A project with no runs shows no table, so the columns are read from
+  // the menu that picks them.
+  await page.getByRole("button", { name: "Columns" }).click();
+  await expect(page.getByRole("menuitemcheckbox", { name: "Location" })).not.toBeChecked();
+  await expect(page.getByRole("menuitemcheckbox", { name: "Trigger" })).toBeChecked();
+  await page.keyboard.press("Escape");
 
   await page.getByRole("button", { name: "Every run", exact: true }).click();
   await page.getByRole("menuitem", { name: "Stop opening on it" }).click();
