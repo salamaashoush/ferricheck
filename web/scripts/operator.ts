@@ -36,8 +36,16 @@ async function act(path: string, { org, plan, seconds, domain }: Request, sql: S
   }
   if (path === "/browser-time") {
     // A minute a job, all just finished: a meter counts only the hours
-    // inside a subscription, and a spec's began moments ago.
-    const rows = await sql`
+    // inside a subscription, and a spec's began moments ago. One
+    // transaction, so the finish the trigger stamps is the same now() the
+    // lease was a minute before, however long the statements take.
+    return sql.begin(async (tx) => browserTime(tx, org, seconds));
+  }
+  return 404;
+}
+
+async function browserTime(sql: SQL, org: string, seconds: number | undefined): Promise<number> {
+  const rows = await sql`
       INSERT INTO jobs (org_id, project_id, location_id, kind, trigger, payload, status, resource, browser,
                         scheduled_at, leased_at)
       SELECT o.id, (SELECT p.id FROM projects p WHERE p.org_id = o.id ORDER BY p.created_at LIMIT 1),
@@ -47,12 +55,10 @@ async function act(path: string, { org, plan, seconds, domain }: Request, sql: S
       FROM organizations o, generate_series(1, ${Math.ceil((seconds ?? 0) / 60)}::int)
       WHERE o.slug = ${org}
       RETURNING id`;
-    if (rows.count === 0) return 404;
-    const ids = (rows as { id: string }[]).map((row) => row.id);
-    await sql`UPDATE jobs SET status = 'done' WHERE id = ANY(${sql.array(ids, "uuid")})`;
-    return 204;
-  }
-  return 404;
+  if (rows.count === 0) return 404;
+  const ids = (rows as { id: string }[]).map((row) => row.id);
+  await sql`UPDATE jobs SET status = 'done' WHERE id = ANY(${sql.array(ids, "uuid")})`;
+  return 204;
 }
 
 createServer((request, response) => {

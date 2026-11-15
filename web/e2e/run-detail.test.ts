@@ -64,7 +64,7 @@ test("a failed browser run opens on its failing step, frame and requests", async
     .click();
   const requests = page.getByRole("table", { name: "Requests" });
   await expect(requests.getByText("/readyz")).toBeVisible();
-  await expect(requests.getByText("200")).toBeVisible();
+  await expect(requests.getByRole("cell", { name: "200", exact: true })).toBeVisible();
 });
 
 test("a browser run lists each of its tests with the files of each attempt", async ({ page }) => {
