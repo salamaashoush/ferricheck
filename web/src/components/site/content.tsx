@@ -320,8 +320,7 @@ ferricheck tunnel --name office`;
         },
         {
           name: "How people are paged",
-          value:
-            "Email, browser push, text and phone call, at once or after a delay, set by each person. A reply or a keypress acknowledges.",
+          value: "Email and browser push, at once or after a delay, set by each person.",
         },
         {
           name: "Severity routing",
