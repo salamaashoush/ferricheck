@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTheme } from "next-themes";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -17,10 +17,13 @@ export const THEMES: { value: ThemeChoice; label: string }[] = [
 /**
  * Applies the theme saved on the account. next-themes keeps the last choice
  * in this browser so a reload does not flash; the account wins once it has
- * loaded, so a choice made elsewhere follows the person here.
+ * loaded, so a choice made elsewhere follows the person here. It follows
+ * the account as the cache has it, not as the page loaded it: a choice made
+ * here before this first applied is saved there, and is applied once saved.
  */
-export function ThemeSync({ saved }: { saved: ThemeChoice }) {
+export function ThemeSync({ saved: loaded }: { saved: ThemeChoice }) {
   const { setTheme } = useTheme();
+  const saved = useQuery(meQuery).data?.user.preferences.theme ?? loaded;
   const [applied, setApplied] = useState<ThemeChoice>();
   useEffect(() => {
     if (applied === saved) return;
