@@ -3,7 +3,7 @@
 //! carries them, so a result can be told apart from one taken on a
 //! different build, and the runner advertises them, so it is offered only
 //! browser work it can start. Each browser is launched once at startup to
-//! find out, and again hourly.
+//! find out, and again hourly, or within seconds when it would not launch.
 
 use std::path::Path;
 use std::time::Duration;

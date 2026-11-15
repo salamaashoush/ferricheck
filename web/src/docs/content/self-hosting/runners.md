@@ -4,7 +4,8 @@ summary: Slots, the queue, autoscaling, sandboxes, proxies and certificates for 
 
 A runner tells the control plane what it can do on every claim and
 heartbeat, and the Locations page shows it: the browsers that launched
-(each is started once when the runner starts, and hourly), its OS and
+(each is started once when the runner starts, and hourly; one that would
+not start is tried again within seconds), its OS and
 architecture, how many of its job and browser slots are busy, and its
 labels. It is offered only work it can start now, so a runner with every
 browser slot busy takes HTTP work but no browser checks until one frees.

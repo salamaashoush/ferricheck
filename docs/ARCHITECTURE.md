@@ -623,9 +623,12 @@ runner is a worker in the pool its location stands for.
 
 - **Capabilities.** On every claim and heartbeat a runner sends what it can
   do: the job kinds it runs, the browsers that launched when asked (each is
-  launched once at startup and hourly), its ferridriver build, OS and
-  architecture, free and total slots per resource (CPU slots for every job,
-  browser slots for browser work), the labels its operator gave it
+  launched once at startup and hourly, and one that would not launch is
+  asked again after 5 seconds, twice as long each time it fails again, so
+  a launch that failed on a busy machine is retried within the 30 second
+  grace below), its ferridriver build, OS and architecture, free and total
+  slots per resource (CPU slots for every job, browser slots for browser
+  work), the labels its operator gave it
   (`--labels gpu,region:eu`) and its isolation: `process`, or `sandbox`
   when it runs each browser job in a container of its own (below).
   `runners.capabilities` keeps the latest.

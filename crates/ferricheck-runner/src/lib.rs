@@ -133,6 +133,11 @@ pub struct RunnerConfig {
 /// How often the runner asks ferridriver and its browsers for their
 /// versions again, so an upgrade in place shows up on later runs.
 const REPROBE: Duration = Duration::from_hours(1);
+/// How soon a browser that would not launch is asked again, twice as long
+/// each time it fails again, up to `REPROBE`. A launch can fail only
+/// because the machine was busy, and the control plane settles work no
+/// runner can run 30 seconds after a runner last said what it can do.
+const BROWSER_RETRY: Duration = Duration::from_secs(5);
 /// How long a claim or heartbeat may be held open by the control plane.
 const LONG_POLL_MS: u32 = 20_000;
 /// How long a job taken away may take to stop before the runner abandons
@@ -146,12 +151,48 @@ const PROBE_RETRY: Duration = Duration::from_mins(1);
 /// When each browser was last asked for its version, one lock per browser
 /// so a job never waits on another browser's launch.
 #[derive(Default)]
-struct Probed([tokio::sync::Mutex<Option<std::time::Instant>>; 3]);
+struct Probed([tokio::sync::Mutex<Asked>; 3]);
 
 impl Probed {
-  fn of(&self, name: BrowserName) -> &tokio::sync::Mutex<Option<std::time::Instant>> {
+  fn of(&self, name: BrowserName) -> &tokio::sync::Mutex<Asked> {
     let at = BrowserName::ALL.iter().position(|b| *b == name).unwrap_or(0);
     &self.0[at]
+  }
+
+  /// How long until a browser's answer no longer stands.
+  async fn next(&self) -> Duration {
+    let mut next = REPROBE;
+    for asked in &self.0 {
+      next = next.min(asked.lock().await.left());
+    }
+    next
+  }
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+struct Asked {
+  at: Option<std::time::Instant>,
+  /// Launches that failed since the browser last launched.
+  failures: u32,
+}
+
+impl Asked {
+  fn answered(&mut self, launched: bool) {
+    self.at = Some(std::time::Instant::now());
+    self.failures = if launched { 0 } else { self.failures.saturating_add(1) };
+  }
+
+  fn stands(self) -> Duration {
+    match self.failures {
+      0 => REPROBE,
+      failures => BROWSER_RETRY.saturating_mul(1 << (failures - 1).min(16)).min(REPROBE),
+    }
+  }
+
+  fn left(self) -> Duration {
+    self
+      .at
+      .map_or(Duration::ZERO, |at| self.stands().saturating_sub(at.elapsed()))
   }
 }
 
@@ -840,11 +881,11 @@ async fn probe_environment(runner: Arc<Runner>, shutdown: CancellationToken) {
   loop {
     let again = match probe_context(&runner).await {
       Ok((ctx, container)) => {
-        probe_with(&runner, &ctx).await;
+        let found = probe_with(&runner, &ctx).await;
         if let Some(container) = container {
           container.destroy().await;
         }
-        REPROBE
+        if found { runner.probed.next().await } else { REPROBE }
       },
       Err(error) => {
         tracing::error!(error = %format!("{error:#}"), "could not start a sandbox to find ferridriver and its browsers");
@@ -886,7 +927,9 @@ async fn probe_context(runner: &Runner) -> anyhow::Result<(Context, Option<Arc<s
   Ok((ctx, Some(container)))
 }
 
-async fn probe_with(runner: &Arc<Runner>, ctx: &Context) {
+/// Asks ferridriver and each browser whose answer no longer stands; false
+/// when ferridriver itself cannot be run.
+async fn probe_with(runner: &Arc<Runner>, ctx: &Context) -> bool {
   let found = environment::ferridriver_version(ctx, &ctx.work_dir).await;
   tracing::info!(ferridriver = found.as_deref().unwrap_or("not found"), "environment");
   let present = found.is_some();
@@ -907,11 +950,12 @@ async fn probe_with(runner: &Arc<Runner>, ctx: &Context) {
     runner.environment.write().probed = true;
     runner.advertised.notify_one();
   }
+  present
 }
 
 /// The build of a browser a job is about to use, asking the browser (run
-/// from `dir` with `ctx`) when it has not been asked within the hour. Jobs
-/// for the same browser wait for one answer rather than each starting a
+/// from `dir` with `ctx`) when its last answer no longer stands. Jobs for
+/// the same browser wait for one answer rather than each starting a
 /// browser to ask.
 async fn browser_build(
   runner: &Runner,
@@ -920,15 +964,15 @@ async fn browser_build(
   name: BrowserName,
 ) -> Option<BrowserBuild> {
   let mut asked = runner.probed.of(name).lock().await;
-  if asked.is_none_or(|at| at.elapsed() > REPROBE) {
+  if asked.left().is_zero() {
     let version = environment::browser_version(ctx, dir, name).await;
     tracing::info!(
       browser = name.as_str(),
       version = version.as_deref().unwrap_or("not available"),
       "browser"
     );
+    asked.answered(version.is_some());
     runner.environment.write().set_browser(name, version);
-    *asked = Some(std::time::Instant::now());
   }
   drop(asked);
   runner.environment.read().browser(name).cloned()
@@ -1542,9 +1586,109 @@ pub(crate) fn jittered(backoff: Duration) -> Duration {
 
 #[cfg(test)]
 mod tests {
+  use std::sync::Arc;
   use std::time::Duration;
 
-  use super::{instance, jittered, labels};
+  use ferricheck_core::BrowserName;
+  use tokio_util::sync::CancellationToken;
+
+  use super::{Asked, BROWSER_RETRY, REPROBE, RunnerConfig, instance, jittered, labels, probe_environment, start};
+
+  /// A ferridriver whose Chromium fails to launch the first time it is
+  /// asked, as one does on a machine too busy to start it in time.
+  #[cfg(unix)]
+  fn flaky_ferridriver(dir: &std::path::Path) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+    let path = dir.join("ferridriver");
+    std::fs::write(
+      &path,
+      r#"#!/bin/sh
+case "$*" in
+  *--version*) echo "ferridriver 0.6.0 (test)" ;;
+  *chromium*)
+    if [ -e chromium-failed ]; then echo '{"status":"ok","value":"Chrome/157.0.8103.78"}'
+    else : > chromium-failed; echo "Timeout 30000ms exceeded" >&2; exit 1; fi ;;
+  *firefox*) echo '{"status":"ok","value":"firefox/160.0"}' ;;
+  *) echo '{"status":"ok","value":"webkit-playwright/2388"}' ;;
+esac
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
+  }
+
+  #[cfg(unix)]
+  #[tokio::test]
+  async fn a_browser_that_would_not_launch_is_asked_again_within_seconds() {
+    let root = std::env::temp_dir().join(format!("ferricheck-probe-{}", uuid::Uuid::now_v7()));
+    let work = root.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let runner = Arc::new(
+      start(&RunnerConfig {
+        url: "http://127.0.0.1:9".parse().unwrap(),
+        location_key: Some("fcl_test".to_owned()),
+        token: None,
+        name: None,
+        concurrency: 1,
+        browsers: 1,
+        ferridriver: flaky_ferridriver(&root),
+        work_dir: Some(work),
+        allow_private_targets: false,
+        ca_file: None,
+        listen: None,
+        labels: Vec::new(),
+        egress_proxy: false,
+        sessions: crate::session::SessionConfig::default(),
+        sandbox: crate::sandbox::SandboxConfig::default(),
+      })
+      .await
+      .unwrap(),
+    );
+    let shutdown = CancellationToken::new();
+    tokio::spawn(probe_environment(runner.clone(), shutdown.clone()));
+
+    let probed = tokio::time::Instant::now();
+    while !runner.environment.read().probed {
+      assert!(probed.elapsed() < Duration::from_secs(10), "the first probe ends");
+      tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(runner.environment.read().browser(BrowserName::Chromium).is_none());
+    assert!(runner.environment.read().browser(BrowserName::Firefox).is_some());
+    while runner.environment.read().browser(BrowserName::Chromium).is_none() {
+      assert!(
+        probed.elapsed() < BROWSER_RETRY * 3,
+        "Chromium is asked again within seconds, not at the hourly probe"
+      );
+      tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    shutdown.cancel();
+    std::fs::remove_dir_all(&root).unwrap();
+  }
+
+  #[test]
+  fn a_browser_failing_again_waits_longer_each_time() {
+    let mut asked = Asked::default();
+    assert!(asked.left().is_zero(), "never asked, it is asked at once");
+    let mut waits = Vec::new();
+    for _ in 0..12 {
+      asked.answered(false);
+      waits.push(asked.stands());
+    }
+    assert_eq!(
+      waits[..4],
+      [BROWSER_RETRY, BROWSER_RETRY * 2, BROWSER_RETRY * 4, BROWSER_RETRY * 8]
+    );
+    assert_eq!(waits.last(), Some(&REPROBE), "never longer than the hourly probe");
+    asked.answered(true);
+    assert_eq!(asked.stands(), REPROBE);
+    asked.answered(false);
+    assert_eq!(
+      asked.stands(),
+      BROWSER_RETRY,
+      "a browser that launched since starts over"
+    );
+  }
 
   #[test]
   fn retries_spread_over_half_again_their_backoff() {
