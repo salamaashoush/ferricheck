@@ -105,6 +105,13 @@ pub enum Actor {
     /// A second factor was presented in the session that consented.
     second_factor: bool,
   },
+  /// Whoever holds a share link's token: one run, suite run, incident or
+  /// session of one project, read only, and nothing else of it.
+  Share {
+    link_id: Uuid,
+    org_id: Uuid,
+    project_id: Uuid,
+  },
 }
 
 impl Actor {
@@ -113,7 +120,7 @@ impl Actor {
   pub const fn user_id(&self) -> Option<Uuid> {
     match self {
       Self::User { user_id, .. } | Self::Agent { user_id, .. } => Some(*user_id),
-      Self::ApiKey { .. } => None,
+      Self::ApiKey { .. } | Self::Share { .. } => None,
     }
   }
 
@@ -121,7 +128,7 @@ impl Actor {
   pub const fn key_id(&self) -> Option<Uuid> {
     match self {
       Self::ApiKey { key_id, .. } => Some(*key_id),
-      Self::User { .. } | Self::Agent { .. } => None,
+      Self::User { .. } | Self::Agent { .. } | Self::Share { .. } => None,
     }
   }
 
@@ -132,6 +139,7 @@ impl Actor {
     match self {
       Self::ApiKey { key_id, .. } => Some(*key_id),
       Self::Agent { grant_id, .. } => Some(*grant_id),
+      Self::Share { link_id, .. } => Some(*link_id),
       Self::User { .. } => None,
     }
   }
@@ -150,7 +158,7 @@ impl Actor {
         second_factor,
         ..
       } => *second_factor || (*method == SessionMethod::Sso && *sso_org == Some(org)),
-      Self::ApiKey { .. } | Self::Agent { .. } => true,
+      Self::ApiKey { .. } | Self::Agent { .. } | Self::Share { .. } => true,
     }
   }
 
@@ -165,6 +173,7 @@ impl Actor {
       } => "oidc",
       Self::ApiKey { .. } => "api_key",
       Self::Agent { .. } => "mcp",
+      Self::Share { .. } => "share_link",
     }
   }
 }
@@ -190,6 +199,7 @@ impl Auth {
       Actor::User { user_id, .. } => Ok(*user_id),
       Actor::ApiKey { .. } => Err(ApiError::Forbidden("API keys cannot use this endpoint")),
       Actor::Agent { .. } => Err(ApiError::Forbidden("agents cannot use this endpoint")),
+      Actor::Share { .. } => Err(ApiError::Unauthenticated),
     }
   }
 }
@@ -201,7 +211,12 @@ impl FromRequestParts<AppState> for Auth {
     if let Some(cached) = parts.extensions.get::<Self>() {
       return Ok(cached.clone());
     }
-    let (actor, buckets) = if let Some(token) = bearer(parts) {
+    // A share link's cookie speaks only for its own object's routes, and
+    // for those before anything else the browser holds.
+    let shared = crate::api::share_links::actor(parts, state).await?;
+    let (actor, buckets) = if let Some(shared) = shared {
+      shared
+    } else if let Some(token) = bearer(parts) {
       if token.starts_with(AGENT_TOKEN_PREFIX) {
         // A token's audience is the resource its grant names (RFC 8707):
         // an MCP token only on what the MCP endpoint it was issued for
@@ -477,7 +492,7 @@ pub async fn standing_now(
   if let Some(key) = minter.key {
     return Ok(key_now(state, org, key).await?.and_then(|actor| match actor {
       Actor::ApiKey { reach, scopes, .. } => reach.role_in(project).map(|role| (role, scopes)),
-      Actor::User { .. } | Actor::Agent { .. } => None,
+      Actor::User { .. } | Actor::Agent { .. } | Actor::Share { .. } => None,
     }));
   }
   let Some(user) = minter.user else {
@@ -998,7 +1013,8 @@ impl OrgAccess {
     let reach = match &self.actor {
       Actor::ApiKey {
         federation: Some(_), ..
-      } => Reach::Only {
+      }
+      | Actor::Share { .. } => Reach::Only {
         ids: Vec::new(),
         roles: Vec::new(),
       },
@@ -1045,7 +1061,7 @@ impl OrgAccess {
     }
     let person = match &self.actor {
       Actor::User { user_id, .. } => Some(*user_id),
-      Actor::ApiKey { .. } | Actor::Agent { .. } => None,
+      Actor::ApiKey { .. } | Actor::Agent { .. } | Actor::Share { .. } => None,
     };
     match (&self.actor, person) {
       (
@@ -1153,6 +1169,7 @@ impl FromRequestParts<AppState> for OrgAccess {
         (*org_id, *role, reach.clone(), *scopes, members_create_projects, None)
       },
       Actor::Agent { grant_id, .. } => agent_access(state, parts, &actor, *grant_id, &slug).await?,
+      Actor::Share { org_id, project_id, .. } => share_access(state, &slug, *org_id, *project_id).await?,
     };
     let mut client = Client::of(parts, state);
     if let Actor::Agent { client: name, .. } = &actor {
@@ -1175,6 +1192,37 @@ impl FromRequestParts<AppState> for OrgAccess {
     parts.extensions.insert(access.clone());
     Ok(access)
   }
+}
+
+/// A share link's standing in the organization `slug` names: a guest
+/// reaching the link's project alone, as a viewer. Another organization is
+/// not found.
+async fn share_access(
+  state: &AppState,
+  slug: &str,
+  org: Uuid,
+  project: Uuid,
+) -> Result<(Uuid, Role, Reach, Scopes, bool, Option<Uuid>), ApiError> {
+  let named = sqlx::query_scalar!(
+    "SELECT id FROM organizations WHERE slug = $1 AND deletion_requested_at IS NULL",
+    slug
+  )
+  .fetch_optional(&state.db)
+  .await?;
+  if named != Some(org) {
+    return Err(ApiError::NotFound("organization"));
+  }
+  Ok((
+    org,
+    Role::Guest,
+    Reach::Only {
+      ids: vec![project],
+      roles: vec![ProjectRole::Viewer],
+    },
+    Scopes::of(&[Scope::ChecksRead, Scope::IncidentsRead]),
+    false,
+    Some(project),
+  ))
 }
 
 impl OrgAccess {

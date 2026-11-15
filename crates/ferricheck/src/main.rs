@@ -24,6 +24,7 @@ mod remote;
 mod run;
 mod runners;
 mod session;
+mod share;
 mod skills;
 mod status_pages;
 mod telemetry;
@@ -205,6 +206,14 @@ enum Command {
   ferricheck session end 0192a3b4-0000-7000-8000-000000000000 --project storefront
   ferricheck session end --all --label ci_run=1234 --project storefront")]
   Session(session::SessionArgs),
+  /// Share a run, a suite run, an incident or an ended session's recording
+  /// with someone outside the organization through a link that opens
+  /// without signing in, read only, until it expires or is revoked.
+  #[command(after_help = "Examples:
+  ferricheck share create run 0192a3b4-0000-7000-8000-000000000000 --days 3
+  ferricheck share list --project storefront
+  ferricheck share revoke 0192a3b4-0000-7000-8000-000000000002")]
+  Share(share::ShareArgs),
   /// Run a project's checks now, by tag, by id or all of them; with
   /// `--wait`, fail when any run fails.
   #[command(after_help = "Examples:
@@ -432,6 +441,7 @@ async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
     Command::Trigger(args) => trigger::run(args, out).await,
     Command::Run(args) => run::run(*args, out).await,
     Command::Session(args) => session::run(args, out).await,
+    Command::Share(args) => share::run(args, out).await,
     Command::Visual(args) => visual::run(args, out).await,
     Command::Projects(args) => projects::run(args, out).await,
     Command::Routes(args) => alerting::routes(args, out).await,

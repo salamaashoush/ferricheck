@@ -4798,7 +4798,8 @@
             "project.archive",
             "access.edit",
             "project.delete",
-            "audit.read"
+            "audit.read",
+            "share_links.manage"
           ],
           "type": "string"
         },
@@ -5873,6 +5874,157 @@
     "readOnly": false,
     "route": "POST /api/v1/orgs/{org}/projects/{project}/sessions",
     "scope": "sessions:run"
+  },
+  {
+    "description": "Share a run, a suite run, an incident or an ended session's recording with someone outside the organization: a link (`url`, shown this once) that opens without signing in, read only, showing what the project's own page shows of that one object and nothing else, until `expiresAt` or until revoke_share_link. Only share when the user asked to.",
+    "destructive": false,
+    "idempotent": false,
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "expires_in_days": {
+          "description": "Days the link opens, within the plan's longest (default 7).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "kind": {
+          "description": "`run`, `suite_run`, `incident`, or `session` for an ended session's\nrecording.",
+          "type": "string"
+        },
+        "object_id": {
+          "description": "The run's, suite run's, incident's or session's id.",
+          "type": "string"
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project": {
+          "description": "The project, by slug, from `list_projects`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project",
+        "kind",
+        "object_id"
+      ],
+      "type": "object"
+    },
+    "name": "create_share_link",
+    "outputSchema": {
+      "$defs": {
+        "ShareKind": {
+          "description": "What a link shares.",
+          "enum": [
+            "run",
+            "suite_run",
+            "incident",
+            "session"
+          ],
+          "type": "string"
+        },
+        "ShareStatus": {
+          "description": "Where a link stands.",
+          "enum": [
+            "active",
+            "expired",
+            "revoked"
+          ],
+          "type": "string"
+        }
+      },
+      "properties": {
+        "createdAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "createdBy": {
+          "description": "Who made it: a person's name or an API key's.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "expiresAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "id": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/ShareKind"
+        },
+        "lastOpenedAt": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "objectId": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "opens": {
+          "description": "How many times it was opened.",
+          "format": "int32",
+          "type": "integer"
+        },
+        "revokedAt": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revokedBy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/ShareStatus"
+        },
+        "title": {
+          "description": "What the object is called: the check's name, the suite's, the\nincident's title or the session's; none once it is gone.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "description": "The link itself, in the answer that made it and never again.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "objectId",
+        "status",
+        "createdAt",
+        "expiresAt",
+        "opens"
+      ],
+      "type": "object"
+    },
+    "readOnly": false,
+    "route": "POST /api/v1/orgs/{org}/projects/{project}/share-links",
+    "scope": "checks:write"
   },
   {
     "description": "Remove one of a project's alert routes; its channel or policy stops hearing about what it covered.",
@@ -14648,7 +14800,8 @@
             "project.archive",
             "access.edit",
             "project.delete",
-            "audit.read"
+            "audit.read",
+            "share_links.manage"
           ],
           "type": "string"
         },
@@ -18355,7 +18508,8 @@
             "project.archive",
             "access.edit",
             "project.delete",
-            "audit.read"
+            "audit.read",
+            "share_links.manage"
           ],
           "type": "string"
         },
@@ -22577,7 +22731,8 @@
             "project.archive",
             "access.edit",
             "project.delete",
-            "audit.read"
+            "audit.read",
+            "share_links.manage"
           ],
           "type": "string"
         },
@@ -23652,6 +23807,152 @@
     "scope": "checks:read"
   },
   {
+    "description": "A project's share links, newest first: what each shares, who made it, whether it is active, expired or revoked, and when it was last opened. Links themselves are never listed.",
+    "destructive": false,
+    "idempotent": false,
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project": {
+          "description": "The project, by slug, from `list_projects`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "type": "object"
+    },
+    "name": "list_share_links",
+    "outputSchema": {
+      "$defs": {
+        "ShareKind": {
+          "description": "What a link shares.",
+          "enum": [
+            "run",
+            "suite_run",
+            "incident",
+            "session"
+          ],
+          "type": "string"
+        },
+        "ShareLink": {
+          "properties": {
+            "createdAt": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "createdBy": {
+              "description": "Who made it: a person's name or an API key's.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "expiresAt": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "id": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "kind": {
+              "$ref": "#/$defs/ShareKind"
+            },
+            "lastOpenedAt": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "objectId": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "opens": {
+              "description": "How many times it was opened.",
+              "format": "int32",
+              "type": "integer"
+            },
+            "revokedAt": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "revokedBy": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "status": {
+              "$ref": "#/$defs/ShareStatus"
+            },
+            "title": {
+              "description": "What the object is called: the check's name, the suite's, the\nincident's title or the session's; none once it is gone.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "url": {
+              "description": "The link itself, in the answer that made it and never again.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "objectId",
+            "status",
+            "createdAt",
+            "expiresAt",
+            "opens"
+          ],
+          "type": "object"
+        },
+        "ShareStatus": {
+          "description": "Where a link stands.",
+          "enum": [
+            "active",
+            "expired",
+            "revoked"
+          ],
+          "type": "string"
+        }
+      },
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/ShareLink"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "readOnly": true,
+    "route": "GET /api/v1/orgs/{org}/projects/{project}/share-links",
+    "scope": "checks:read"
+  },
+  {
     "description": "The organization's status pages: address (slug), title, whether published, how many components.",
     "destructive": false,
     "idempotent": false,
@@ -23908,7 +24209,8 @@
             "project.archive",
             "access.edit",
             "project.delete",
-            "audit.read"
+            "audit.read",
+            "share_links.manage"
           ],
           "type": "string"
         },
@@ -24542,7 +24844,8 @@
             "project.archive",
             "access.edit",
             "project.delete",
-            "audit.read"
+            "audit.read",
+            "share_links.manage"
           ],
           "type": "string"
         },
@@ -31171,6 +31474,142 @@
     "scope": "visual:approve"
   },
   {
+    "description": "Revoke a share link by its id from list_share_links: it stops opening at once.",
+    "destructive": true,
+    "idempotent": true,
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project": {
+          "description": "The project, by slug, from `list_projects`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project",
+        "id"
+      ],
+      "type": "object"
+    },
+    "name": "revoke_share_link",
+    "outputSchema": {
+      "$defs": {
+        "ShareKind": {
+          "description": "What a link shares.",
+          "enum": [
+            "run",
+            "suite_run",
+            "incident",
+            "session"
+          ],
+          "type": "string"
+        },
+        "ShareStatus": {
+          "description": "Where a link stands.",
+          "enum": [
+            "active",
+            "expired",
+            "revoked"
+          ],
+          "type": "string"
+        }
+      },
+      "properties": {
+        "createdAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "createdBy": {
+          "description": "Who made it: a person's name or an API key's.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "expiresAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "id": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/ShareKind"
+        },
+        "lastOpenedAt": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "objectId": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "opens": {
+          "description": "How many times it was opened.",
+          "format": "int32",
+          "type": "integer"
+        },
+        "revokedAt": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revokedBy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/ShareStatus"
+        },
+        "title": {
+          "description": "What the object is called: the check's name, the suite's, the\nincident's title or the session's; none once it is gone.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "description": "The link itself, in the answer that made it and never again.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "objectId",
+        "status",
+        "createdAt",
+        "expiresAt",
+        "opens"
+      ],
+      "type": "object"
+    },
+    "readOnly": false,
+    "route": "DELETE /api/v1/orgs/{org}/projects/{project}/share-links/{id}",
+    "scope": "checks:write"
+  },
+  {
     "description": "Run a check now from each of its locations; returns the queued job ids. wait_for_job waits for one.",
     "destructive": false,
     "idempotent": false,
@@ -31379,7 +31818,8 @@
             "project.archive",
             "access.edit",
             "project.delete",
-            "audit.read"
+            "audit.read",
+            "share_links.manage"
           ],
           "type": "string"
         },
@@ -32491,7 +32931,8 @@
             "project.archive",
             "access.edit",
             "project.delete",
-            "audit.read"
+            "audit.read",
+            "share_links.manage"
           ],
           "type": "string"
         },
@@ -40044,7 +40485,8 @@
             "project.archive",
             "access.edit",
             "project.delete",
-            "audit.read"
+            "audit.read",
+            "share_links.manage"
           ],
           "type": "string"
         },

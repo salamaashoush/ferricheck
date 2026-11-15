@@ -361,6 +361,10 @@ pub enum ProjectAction {
   /// The organization's audit log, the entries about this project.
   #[serde(rename = "audit.read")]
   AuditRead,
+  /// Share a run, a suite run, an incident or a session's recording with
+  /// someone outside the organization, and revoke such links.
+  #[serde(rename = "share_links.manage")]
+  ShareLinks,
 }
 
 impl ProjectAction {
@@ -379,6 +383,7 @@ impl ProjectAction {
     Self::AccessEdit,
     Self::ProjectDelete,
     Self::AuditRead,
+    Self::ShareLinks,
   ];
 
   #[must_use]
@@ -398,6 +403,7 @@ impl ProjectAction {
       Self::AccessEdit => "access.edit",
       Self::ProjectDelete => "project.delete",
       Self::AuditRead => "audit.read",
+      Self::ShareLinks => "share_links.manage",
     }
   }
 }
@@ -411,7 +417,8 @@ impl ProjectAction {
       | Self::IncidentsRespond
       | Self::SuitesRun
       | Self::SessionsRun
-      | Self::VisualReview => ProjectRole::Member,
+      | Self::VisualReview
+      | Self::ShareLinks => ProjectRole::Member,
       Self::ValuesEdit
       | Self::TunnelsEdit
       | Self::AlertsEdit
@@ -428,7 +435,7 @@ impl ProjectAction {
   #[must_use]
   pub const fn scope(self) -> Scope {
     match self {
-      Self::ChecksEdit => Scope::ChecksWrite,
+      Self::ChecksEdit | Self::ShareLinks => Scope::ChecksWrite,
       Self::ChecksRun => Scope::RunsTrigger,
       Self::IncidentsRespond => Scope::IncidentsWrite,
       Self::SuitesRun => Scope::SuitesRun,

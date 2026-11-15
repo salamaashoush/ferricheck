@@ -1372,6 +1372,27 @@ export const browserSessionsQuery = (
     getNextPageParam: (page) => page.nextCursor ?? undefined,
   });
 
+/** What a share link opens; the answer sets the cookie the object's own routes read it with. */
+export const sharedQuery = (token: string) =>
+  queryOptions({
+    queryKey: ["shared", token],
+    queryFn: () => load(api.GET("/api/v1/shared", { params: { query: { token } } })),
+    staleTime: Infinity,
+    retry: false,
+  });
+
+/** A project's share links, newest first; project events say when one changed. */
+export const shareLinksQuery = (org: string, project: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "projects", project, "share-links"],
+    queryFn: () =>
+      loadItems(
+        api.GET("/api/v1/orgs/{org}/projects/{project}/share-links", {
+          params: { path: { org, project } },
+        }),
+      ),
+  });
+
 /** A project's browser profiles, by name; under sessions, whose events say when one changed. */
 export const browserProfilesQuery = (org: string, project: string) =>
   queryOptions({

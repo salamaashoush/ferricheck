@@ -12,6 +12,7 @@ import { IncidentPaging } from "#/components/app/incident-paging";
 import { InlineSelect } from "#/components/app/inline-select";
 import { KeyValue } from "#/components/app/key-value";
 import { DetailLayout, DetailMain, DetailRail, Page, PageHeader, Panel, Section } from "#/components/app/page";
+import { ShareButton } from "#/components/app/share-dialog";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { StatStrip } from "#/components/app/stat";
 import { KindIcon, SEVERITIES, StatusBadge, StatusDot, statusLabel } from "#/components/app/status";
@@ -345,6 +346,7 @@ function IncidentDetail() {
         ]}
         actions={
           <>
+            <ShareButton org={org} project={project} kind="incident" objectId={incidentId} />
             {can("acknowledge") && (
               <Button variant="outline" onClick={() => acknowledge.mutate(undefined)} disabled={acknowledge.isPending}>
                 <Hand /> Acknowledge

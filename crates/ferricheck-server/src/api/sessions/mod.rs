@@ -1572,7 +1572,7 @@ async fn insert_row(
     .or_else(|| access.client.user_agent.clone());
   let grant = match &access.actor {
     Actor::Agent { grant_id, .. } => Some(*grant_id),
-    Actor::User { .. } | Actor::ApiKey { .. } => None,
+    Actor::User { .. } | Actor::ApiKey { .. } | Actor::Share { .. } => None,
   };
   sqlx::query_scalar!(
     "INSERT INTO browser_sessions (org_id, project_id, location_id, kind, recorder, name, url, device, viewport,
@@ -2234,7 +2234,7 @@ async fn mint(
   let token = new_token(CONNECT_TOKEN_PREFIX);
   let grant = match &access.actor {
     Actor::Agent { grant_id, .. } => Some(*grant_id),
-    Actor::User { .. } | Actor::ApiKey { .. } => None,
+    Actor::User { .. } | Actor::ApiKey { .. } | Actor::Share { .. } => None,
   };
   let mut tx = state.db.begin().await?;
   let expires_at = sqlx::query_scalar!(

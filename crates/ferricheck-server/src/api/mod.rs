@@ -57,6 +57,7 @@ pub mod scim;
 pub mod secret_stores;
 pub mod sessions;
 pub mod setup;
+pub mod share_links;
 pub mod signals;
 pub mod sso;
 pub mod stats;
@@ -207,6 +208,7 @@ fn request_router() -> OpenApiRouter<AppState> {
     .merge(status::router())
     .merge(drafts::router())
     .merge(sessions::router())
+    .merge(share_links::router())
     .merge(tunnels::router())
     .merge(editor::router())
     .merge(audit::router())

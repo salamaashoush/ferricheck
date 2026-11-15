@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { ShareButton } from "#/components/app/share-dialog";
 import { Clock, Copy, Eye, FileKey, Hand, MoreHorizontal, Save, Square, Trash2 } from "lucide-react";
 import { z } from "zod";
 import { api, unwrap } from "#/api/client";
@@ -200,6 +201,9 @@ export function SessionHeader({
         actions={
           <>
             {open && (session.recorder ? recorderActions : control)}
+            {!open && session.replay && (
+              <ShareButton org={org} project={project} kind="session" objectId={session.id} />
+            )}
             {ended}
             {menu}
           </>

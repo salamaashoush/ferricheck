@@ -184,6 +184,7 @@ export const PROJECT_SETTINGS: readonly SettingsGroup[] = [
       { key: "access", label: "Access", path: "access" },
       { key: "audit", label: "Audit log", path: "audit", gate: { project: "audit.read" } },
       { key: "ci", label: "CI", path: "ci" },
+      { key: "share-links", label: "Share links", path: "share-links" },
     ],
   },
 ];

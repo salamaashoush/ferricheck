@@ -1,0 +1,144 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT l.id, l.kind, l.object_id,\n              CASE l.kind\n                WHEN 'run' THEN (SELECT c.name FROM runs r JOIN checks c ON c.id = r.check_id WHERE r.id = l.object_id)\n                WHEN 'suite_run' THEN (SELECT s.name FROM suite_runs r JOIN suites s ON s.id = r.suite_id\n                                       WHERE r.id = l.object_id)\n                WHEN 'incident' THEN (SELECT i.title FROM incidents i WHERE i.id = l.object_id)\n                ELSE (SELECT coalesce(s.name, s.url) FROM browser_sessions s WHERE s.id = l.object_id)\n              END AS title,\n              l.created_by_name, l.created_at, l.expires_at, l.revoked_at, l.revoked_by, l.opens,\n              l.last_opened_at\n       FROM share_links l\n       WHERE l.project_id = $1 AND ($2::uuid IS NULL OR l.id = $2)\n       ORDER BY l.id DESC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "share_links",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "share_links",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "object_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "share_links",
+            "name": "object_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "title",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "created_by_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "share_links",
+            "name": "created_by_name"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "share_links",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "expires_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "share_links",
+            "name": "expires_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "revoked_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "share_links",
+            "name": "revoked_at"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "revoked_by",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "share_links",
+            "name": "revoked_by"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "opens",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "share_links",
+            "name": "opens"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "last_opened_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "share_links",
+            "name": "last_opened_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null,
+      true,
+      false,
+      false,
+      true,
+      true,
+      false,
+      true
+    ]
+  },
+  "hash": "c1544fcd50319872a238082cd31093b5560b86cf9b231af51baf41cc5b3848ac"
+}

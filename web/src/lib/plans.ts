@@ -120,6 +120,7 @@ export function comparison(catalogue: PlanCatalogue): ComparisonGroup[] {
         limit("Video recorded", (l) => KEEP[l.video]),
         limit("Video kept", (l) => (l.video === "never" ? null : days(l.videoDays))),
         limit("Audit log", (l) => days(l.auditDays)),
+        limit("Share links open for up to", (l) => days(l.maxShareLinkDays)),
       ],
     },
     {

@@ -92,6 +92,7 @@ pub async fn guard(State(state): State<AppState>, request: Request, next: Next) 
     crate::auth::Actor::ApiKey { key_id, .. } => *key_id,
     crate::auth::Actor::Agent { grant_id, .. } => *grant_id,
     crate::auth::Actor::User { user_id, .. } => *user_id,
+    crate::auth::Actor::Share { link_id, .. } => *link_id,
   };
   let Ok(bytes) = axum::body::to_bytes(body, MAX_REQUEST_BYTES).await else {
     return refuse(

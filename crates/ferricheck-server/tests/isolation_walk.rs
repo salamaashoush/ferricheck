@@ -72,6 +72,7 @@ const UNMADE: &[&str] = &[
   "secret-stores",
   "secrets",
   "sessions",
+  "share-links",
   "slugs",
   "subscribers",
   "suite-listings",

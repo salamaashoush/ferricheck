@@ -111,6 +111,7 @@ async fn still_allowed(state: &AppState, access: &OrgAccess) -> bool {
       .fetch_one(&state.db)
       .await
     },
+    Actor::Share { link_id, .. } => crate::api::share_links::live(&state.db, *link_id).await,
     Actor::Agent { grant_id, .. } => {
       let live = sqlx::query_scalar!(
         r#"SELECT EXISTS (SELECT 1 FROM oauth_grants WHERE id = $1 AND revoked_at IS NULL) AS "e!""#,

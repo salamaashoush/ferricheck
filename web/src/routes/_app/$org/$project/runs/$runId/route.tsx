@@ -12,6 +12,7 @@ import { Artifacts, LocationResult, RecentRuns, Redacted, Verdict, size } from "
 import { TlsDetails } from "#/components/app/run/http";
 import { attemptsLine, streakLine } from "#/components/app/run/story";
 import type { Run, RunContext } from "#/components/app/run/types";
+import { ShareButton } from "#/components/app/share-dialog";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { StatusBadge, StatusDot, TEXT, outcomeStatus, statusLabel, toneOf } from "#/components/app/status";
 import type { Tone } from "#/components/app/status";
@@ -114,6 +115,7 @@ function RunDetail() {
                 Explain this failure
               </Button>
             )}
+            <ShareButton org={org} project={project} kind="run" objectId={runId} />
             <Button variant="outline" asChild>
               <Link to="/$org/$project/checks/$checkId" params={{ org, project, checkId: run.checkId }}>
                 View check <ArrowUpRight />

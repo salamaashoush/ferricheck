@@ -461,7 +461,7 @@ fn holds(access: &ProjectAccess, count: usize) -> bool {
   match &access.actor {
     Actor::Agent { .. } => true,
     Actor::ApiKey { .. } => access.client.mcp.is_some() || count > WIDE_REVIEW,
-    Actor::User { .. } => false,
+    Actor::User { .. } | Actor::Share { .. } => false,
   }
 }
 

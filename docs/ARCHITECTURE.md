@@ -219,6 +219,22 @@ archived". It resolves:
   customers run their own SQL against the database, or a second service
   writes to it, the answer changes.
 
+### Share links
+
+A share link (`share_links`, `api/share_links.rs`) opens one run, suite
+run, incident or ended session's recording to whoever holds its token,
+until it expires (the plan's `max_share_link_days` at most) or is
+revoked. The token is kept as its SHA-256 hash. Its page, `/shared/{token}`
+in the web app (`shared` is a reserved slug), opens it with
+`GET /api/v1/shared?token=`, which counts the open, audits it at most
+once an hour and sets an HTTP-only cookie named for the link on `/api`.
+`Auth` looks at such cookies before anything else the request carries,
+and a link's cookie becomes an `Actor::Share` only on a `GET` of a route
+in its kind's list (the routes the signed-in page reads) whose `{id}` is
+the link's object; anywhere else it is ignored. The share actor is a
+guest of the organization reaching the link's project alone as a viewer,
+so every handler answers it as it answers a viewer and redacts the same.
+
 ### Sign-in
 
 Password, GitHub and Google sign-ins start a session directly, unless the

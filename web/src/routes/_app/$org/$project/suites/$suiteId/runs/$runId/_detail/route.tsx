@@ -10,6 +10,7 @@ import { ConfirmDialog } from "#/components/app/dialog";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { KeyValue } from "#/components/app/key-value";
 import { DetailLayout, DetailMain, DetailRail, Page, PageHeader, Panel, Section } from "#/components/app/page";
+import { ShareButton } from "#/components/app/share-dialog";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { StatStrip } from "#/components/app/stat";
 import { StatusBadge, StatusDot } from "#/components/app/status";
@@ -212,39 +213,42 @@ function SuiteRunDetail() {
           <SuiteDuration key="duration" run={run} />,
         ]}
         actions={
-          mayRun && (
-            <>
-              {failures && !running && (
-                <Button disabled={rerun.isPending} onClick={() => rerun.mutate(true)}>
-                  <RotateCcw /> Rerun failed
-                </Button>
-              )}
-              {running && (
-                <ConfirmDialog
-                  title="Cancel this suite run?"
-                  description="No more tests are handed out, and the workers running some stop at once. The run ends without a verdict."
-                  action="Cancel run"
-                  onConfirm={() => cancel.mutate(undefined)}
-                >
-                  <Button variant="outline" disabled={cancel.isPending}>
-                    <Square /> Cancel run
+          <>
+            <ShareButton org={org} project={project} kind="suite_run" objectId={run.id} />
+            {mayRun && (
+              <>
+                {failures && !running && (
+                  <Button disabled={rerun.isPending} onClick={() => rerun.mutate(true)}>
+                    <RotateCcw /> Rerun failed
                   </Button>
-                </ConfirmDialog>
-              )}
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="outline" size="icon" aria-label="More actions">
-                    <MoreHorizontal />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  <DropdownMenuItem disabled={rerun.isPending} onSelect={() => rerun.mutate(false)}>
-                    <RotateCcw /> Rerun every test
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </>
-          )
+                )}
+                {running && (
+                  <ConfirmDialog
+                    title="Cancel this suite run?"
+                    description="No more tests are handed out, and the workers running some stop at once. The run ends without a verdict."
+                    action="Cancel run"
+                    onConfirm={() => cancel.mutate(undefined)}
+                  >
+                    <Button variant="outline" disabled={cancel.isPending}>
+                      <Square /> Cancel run
+                    </Button>
+                  </ConfirmDialog>
+                )}
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button variant="outline" size="icon" aria-label="More actions">
+                      <MoreHorizontal />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem disabled={rerun.isPending} onSelect={() => rerun.mutate(false)}>
+                      <RotateCcw /> Rerun every test
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </>
+            )}
+          </>
         }
       />
       <DetailLayout>

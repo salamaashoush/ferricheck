@@ -43,6 +43,7 @@ export const DOCS = [
       { slug: "maintenance", title: "Maintenance windows" },
       { slug: "reports", title: "Reports" },
       { slug: "status-pages", title: "Status pages" },
+      { slug: "sharing", title: "Share links" },
       { slug: "incident-tools", title: "Incident tools" },
       { slug: "webhooks", title: "Webhooks" },
     ],

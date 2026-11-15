@@ -257,6 +257,19 @@ pub struct CreateSession {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct CreateShareLink {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// `run`, `suite_run`, `incident`, or `session` for an ended session's
+  /// recording.
+  pub kind: String,
+  /// The run's, suite run's, incident's or session's id.
+  pub object_id: String,
+  /// Days the link opens, within the plan's longest (default 7).
+  pub expires_in_days: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct ProfileByName {
   /// The project, by slug, from `list_projects`.
   pub project: String,
@@ -1837,6 +1850,21 @@ const TOOL_ROUTES: &[(&str, Method, &str)] = &[
     "list_browser_files",
     Method::GET,
     "/api/v1/orgs/{org}/projects/{project}/browser-files",
+  ),
+  (
+    "create_share_link",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/share-links",
+  ),
+  (
+    "list_share_links",
+    Method::GET,
+    "/api/v1/orgs/{org}/projects/{project}/share-links",
+  ),
+  (
+    "revoke_share_link",
+    Method::DELETE,
+    "/api/v1/orgs/{org}/projects/{project}/share-links/{id}",
   ),
   (
     "list_browser_profiles",
@@ -4273,6 +4301,72 @@ impl Mcp {
         let base = self.in_project(&parts, &p.project).await?;
         let path = format!("{base}/browser-files");
         Ok(items(self.every(&parts, &path).await?))
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Share a run, a suite run, an incident or an ended session's recording with someone outside the organization: a link (`url`, shown this once) that opens without signing in, read only, showing what the project's own page shows of that one object and nothing else, until `expiresAt` or until revoke_share_link. Only share when the user asked to.",
+    output_schema = output("ShareLink"),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
+  )]
+  async fn create_share_link(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<CreateShareLink>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        self
+          .call(
+            &parts,
+            Method::POST,
+            &format!("{base}/share-links"),
+            Some(json!({ "kind": p.kind, "objectId": p.object_id, "expiresInDays": p.expires_in_days })),
+          )
+          .await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "A project's share links, newest first: what each shares, who made it, whether it is active, expired or revoked, and when it was last opened. Links themselves are never listed.",
+    output_schema = output_items("ShareLink"),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn list_share_links(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<InProject>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        Ok(items(self.every(&parts, &format!("{base}/share-links")).await?))
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Revoke a share link by its id from list_share_links: it stops opening at once.",
+    output_schema = output("ShareLink"),
+    annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = false)
+  )]
+  async fn revoke_share_link(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<Id>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        self
+          .call(&parts, Method::DELETE, &format!("{base}/share-links/{}", p.id), None)
+          .await
       }
       .await,
     )

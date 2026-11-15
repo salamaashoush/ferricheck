@@ -37,6 +37,7 @@ import { Route as DocsSplatRouteImport } from './routes/docs/$'
 import { Route as DocsLlmsFullDottxtRouteImport } from './routes/docs/llms-full[.]txt'
 import { Route as DocsLlmsDottxtRouteImport } from './routes/docs/llms[.]txt'
 import { Route as DocsMcpRouteImport } from './routes/docs/mcp'
+import { Route as SharedTokenRouteImport } from './routes/shared.$token'
 import { Route as AppOrgIndexRouteImport } from './routes/_app/$org/index'
 import { Route as AppOrgProjectRouteRouteImport } from './routes/_app/$org/$project/route'
 import { Route as AppOrgAdminRouteImport } from './routes/_app/$org/admin'
@@ -138,6 +139,7 @@ import { Route as AppOrgProjectSettingsIndexRouteImport } from './routes/_app/$o
 import { Route as AppOrgProjectSettingsAccessRouteImport } from './routes/_app/$org/$project/settings/access'
 import { Route as AppOrgProjectSettingsAuditRouteImport } from './routes/_app/$org/$project/settings/audit'
 import { Route as AppOrgProjectSettingsCiRouteRouteImport } from './routes/_app/$org/$project/settings/ci/route'
+import { Route as AppOrgProjectSettingsShareLinksRouteImport } from './routes/_app/$org/$project/settings/share-links'
 import { Route as AppOrgProjectStatusPagesIndexRouteImport } from './routes/_app/$org/$project/status-pages/index'
 import { Route as AppOrgProjectSuitesSuiteIdRouteRouteImport } from './routes/_app/$org/$project/suites/$suiteId/route'
 import { Route as AppOrgProjectSuitesSectionRouteRouteImport } from './routes/_app/$org/$project/suites/_section/route'
@@ -411,6 +413,11 @@ const DocsMcpRoute = DocsMcpRouteImport.update({
   id: '/mcp',
   path: '/mcp',
   getParentRoute: () => DocsRoute,
+} as any)
+const SharedTokenRoute = SharedTokenRouteImport.update({
+  id: '/shared/$token',
+  path: '/shared/$token',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const AppOrgIndexRoute = AppOrgIndexRouteImport.update({
   id: '/',
@@ -946,6 +953,12 @@ const AppOrgProjectSettingsCiRouteRoute =
   AppOrgProjectSettingsCiRouteRouteImport.update({
     id: '/ci',
     path: '/ci',
+    getParentRoute: () => AppOrgProjectSettingsRouteRoute,
+  } as any)
+const AppOrgProjectSettingsShareLinksRoute =
+  AppOrgProjectSettingsShareLinksRouteImport.update({
+    id: '/share-links',
+    path: '/share-links',
     getParentRoute: () => AppOrgProjectSettingsRouteRoute,
   } as any)
 const AppOrgProjectStatusPagesIndexRoute =
@@ -1773,6 +1786,7 @@ export interface FileRoutesByFullPath {
   '/docs/llms-full.txt': typeof DocsLlmsFullDottxtRoute
   '/docs/llms.txt': typeof DocsLlmsDottxtRoute
   '/docs/mcp': typeof DocsMcpRoute
+  '/shared/$token': typeof SharedTokenRoute
   '/_design/': typeof DesignIndexRoute
   '/docs/': typeof DocsIndexRoute
   '/$org/$project': typeof AppOrgProjectRouteRouteWithChildren
@@ -1867,6 +1881,7 @@ export interface FileRoutesByFullPath {
   '/$org/$project/maintenance/new': typeof AppOrgProjectMaintenanceNewRoute
   '/$org/$project/settings/access': typeof AppOrgProjectSettingsAccessRoute
   '/$org/$project/settings/audit': typeof AppOrgProjectSettingsAuditRoute
+  '/$org/$project/settings/share-links': typeof AppOrgProjectSettingsShareLinksRoute
   '/$org/$project/suites/setup': typeof AppOrgProjectSuitesSetupRoute
   '/$org/$project/variables/$': typeof AppOrgProjectVariablesSplatRoute
   '/$org/$project/variables/environments': typeof AppOrgProjectVariablesEnvironmentsRoute
@@ -2016,6 +2031,7 @@ export interface FileRoutesByTo {
   '/docs/llms-full.txt': typeof DocsLlmsFullDottxtRoute
   '/docs/llms.txt': typeof DocsLlmsDottxtRoute
   '/docs/mcp': typeof DocsMcpRoute
+  '/shared/$token': typeof SharedTokenRoute
   '/_design': typeof DesignIndexRoute
   '/docs': typeof DocsIndexRoute
   '/$org/alerts': typeof AppOrgAlertsTabsIndexRoute
@@ -2089,6 +2105,7 @@ export interface FileRoutesByTo {
   '/$org/$project/maintenance/new': typeof AppOrgProjectMaintenanceNewRoute
   '/$org/$project/settings/access': typeof AppOrgProjectSettingsAccessRoute
   '/$org/$project/settings/audit': typeof AppOrgProjectSettingsAuditRoute
+  '/$org/$project/settings/share-links': typeof AppOrgProjectSettingsShareLinksRoute
   '/$org/$project/suites/setup': typeof AppOrgProjectSuitesSetupRoute
   '/$org/$project/variables/$': typeof AppOrgProjectVariablesSplatRoute
   '/$org/$project/variables/environments': typeof AppOrgProjectVariablesEnvironmentsRoute
@@ -2228,6 +2245,7 @@ export interface FileRoutesById {
   '/docs/llms-full.txt': typeof DocsLlmsFullDottxtRoute
   '/docs/llms.txt': typeof DocsLlmsDottxtRoute
   '/docs/mcp': typeof DocsMcpRoute
+  '/shared/$token': typeof SharedTokenRoute
   '/_design/': typeof DesignIndexRoute
   '/docs/': typeof DocsIndexRoute
   '/_app/$org/$project': typeof AppOrgProjectRouteRouteWithChildren
@@ -2332,6 +2350,7 @@ export interface FileRoutesById {
   '/_app/$org/$project/maintenance/new': typeof AppOrgProjectMaintenanceNewRoute
   '/_app/$org/$project/settings/access': typeof AppOrgProjectSettingsAccessRoute
   '/_app/$org/$project/settings/audit': typeof AppOrgProjectSettingsAuditRoute
+  '/_app/$org/$project/settings/share-links': typeof AppOrgProjectSettingsShareLinksRoute
   '/_app/$org/$project/suites/setup': typeof AppOrgProjectSuitesSetupRoute
   '/_app/$org/$project/variables/$': typeof AppOrgProjectVariablesSplatRoute
   '/_app/$org/$project/variables/environments': typeof AppOrgProjectVariablesEnvironmentsRoute
@@ -2494,6 +2513,7 @@ export interface FileRouteTypes {
     | '/docs/llms-full.txt'
     | '/docs/llms.txt'
     | '/docs/mcp'
+    | '/shared/$token'
     | '/_design/'
     | '/docs/'
     | '/$org/$project'
@@ -2588,6 +2608,7 @@ export interface FileRouteTypes {
     | '/$org/$project/maintenance/new'
     | '/$org/$project/settings/access'
     | '/$org/$project/settings/audit'
+    | '/$org/$project/settings/share-links'
     | '/$org/$project/suites/setup'
     | '/$org/$project/variables/$'
     | '/$org/$project/variables/environments'
@@ -2737,6 +2758,7 @@ export interface FileRouteTypes {
     | '/docs/llms-full.txt'
     | '/docs/llms.txt'
     | '/docs/mcp'
+    | '/shared/$token'
     | '/_design'
     | '/docs'
     | '/$org/alerts'
@@ -2810,6 +2832,7 @@ export interface FileRouteTypes {
     | '/$org/$project/maintenance/new'
     | '/$org/$project/settings/access'
     | '/$org/$project/settings/audit'
+    | '/$org/$project/settings/share-links'
     | '/$org/$project/suites/setup'
     | '/$org/$project/variables/$'
     | '/$org/$project/variables/environments'
@@ -2948,6 +2971,7 @@ export interface FileRouteTypes {
     | '/docs/llms-full.txt'
     | '/docs/llms.txt'
     | '/docs/mcp'
+    | '/shared/$token'
     | '/_design/'
     | '/docs/'
     | '/_app/$org/$project'
@@ -3052,6 +3076,7 @@ export interface FileRouteTypes {
     | '/_app/$org/$project/maintenance/new'
     | '/_app/$org/$project/settings/access'
     | '/_app/$org/$project/settings/audit'
+    | '/_app/$org/$project/settings/share-links'
     | '/_app/$org/$project/suites/setup'
     | '/_app/$org/$project/variables/$'
     | '/_app/$org/$project/variables/environments'
@@ -3198,6 +3223,7 @@ export interface RootRouteChildren {
   DocsRoute: typeof DocsRouteWithChildren
   RobotsDottxtRoute: typeof RobotsDottxtRoute
   SitemapDotxmlRoute: typeof SitemapDotxmlRoute
+  SharedTokenRoute: typeof SharedTokenRoute
   StatusSlugHistoryRoute: typeof StatusSlugHistoryRoute
   StatusSlugSubscriptionRoute: typeof StatusSlugSubscriptionRoute
   StatusSlugIndexRoute: typeof StatusSlugIndexRoute
@@ -3401,6 +3427,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/docs/mcp'
       preLoaderRoute: typeof DocsMcpRouteImport
       parentRoute: typeof DocsRoute
+    }
+    '/shared/$token': {
+      id: '/shared/$token'
+      path: '/shared/$token'
+      fullPath: '/shared/$token'
+      preLoaderRoute: typeof SharedTokenRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/_app/$org/': {
       id: '/_app/$org/'
@@ -4107,6 +4140,13 @@ declare module '@tanstack/react-router' {
       path: '/ci'
       fullPath: '/$org/$project/settings/ci'
       preLoaderRoute: typeof AppOrgProjectSettingsCiRouteRouteImport
+      parentRoute: typeof AppOrgProjectSettingsRouteRoute
+    }
+    '/_app/$org/$project/settings/share-links': {
+      id: '/_app/$org/$project/settings/share-links'
+      path: '/share-links'
+      fullPath: '/$org/$project/settings/share-links'
+      preLoaderRoute: typeof AppOrgProjectSettingsShareLinksRouteImport
       parentRoute: typeof AppOrgProjectSettingsRouteRoute
     }
     '/_app/$org/$project/status-pages/': {
@@ -5449,6 +5489,7 @@ interface AppOrgProjectSettingsRouteRouteChildren {
   AppOrgProjectSettingsCiRouteRoute: typeof AppOrgProjectSettingsCiRouteRouteWithChildren
   AppOrgProjectSettingsAccessRoute: typeof AppOrgProjectSettingsAccessRoute
   AppOrgProjectSettingsAuditRoute: typeof AppOrgProjectSettingsAuditRoute
+  AppOrgProjectSettingsShareLinksRoute: typeof AppOrgProjectSettingsShareLinksRoute
   AppOrgProjectSettingsIndexRoute: typeof AppOrgProjectSettingsIndexRoute
 }
 
@@ -5458,6 +5499,7 @@ const AppOrgProjectSettingsRouteRouteChildren: AppOrgProjectSettingsRouteRouteCh
       AppOrgProjectSettingsCiRouteRouteWithChildren,
     AppOrgProjectSettingsAccessRoute: AppOrgProjectSettingsAccessRoute,
     AppOrgProjectSettingsAuditRoute: AppOrgProjectSettingsAuditRoute,
+    AppOrgProjectSettingsShareLinksRoute: AppOrgProjectSettingsShareLinksRoute,
     AppOrgProjectSettingsIndexRoute: AppOrgProjectSettingsIndexRoute,
   }
 
@@ -6372,6 +6414,7 @@ const rootRouteChildren: RootRouteChildren = {
   DocsRoute: DocsRouteWithChildren,
   RobotsDottxtRoute: RobotsDottxtRoute,
   SitemapDotxmlRoute: SitemapDotxmlRoute,
+  SharedTokenRoute: SharedTokenRoute,
   StatusSlugHistoryRoute: StatusSlugHistoryRoute,
   StatusSlugSubscriptionRoute: StatusSlugSubscriptionRoute,
   StatusSlugIndexRoute: StatusSlugIndexRoute,

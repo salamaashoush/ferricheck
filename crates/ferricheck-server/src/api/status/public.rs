@@ -205,6 +205,7 @@ async fn member_of(state: &AppState, actor: &Actor, org: Uuid) -> ApiResult<bool
       .await?
     },
     Actor::ApiKey { org_id, role, .. } => *org_id == org && *role != ferricheck_core::Role::Guest,
+    Actor::Share { .. } => false,
     Actor::Agent { .. } => crate::auth::agent_standings(state, actor, None)
       .await?
       .into_iter()

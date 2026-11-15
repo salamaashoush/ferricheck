@@ -67,6 +67,7 @@ pub const RESERVED_ORG_SLUGS: &[&str] = &[
   "reset-password",
   "respond",
   "self-hosting",
+  "shared",
   "signup",
   "site",
   "sockets",

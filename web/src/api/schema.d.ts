@@ -4189,6 +4189,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/projects/{project}/share-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List share links
+         * @description The project's share links, newest first, with who made each, when it expires and when it was last opened. A link's token is never listed.
+         */
+        get: operations["projects_list_links"];
+        put?: never;
+        /**
+         * Share with someone outside the organization
+         * @description Makes a link to a run, a suite run, an incident or an ended session's recording that opens without signing in, read only, until it expires or is revoked. The answer carries the link once; it is stored only as its hash.
+         */
+        post: operations["projects_create_link"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/share-links/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke a share link
+         * @description The link stops opening at once, and pages already open stop reading.
+         */
+        delete: operations["projects_revoke_link"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/projects/{project}/slugs/{slug}": {
         parameters: {
             query?: never;
@@ -6305,6 +6349,26 @@ export interface paths {
          * @description Acknowledges or resolves the incident as the person the link was sent to, while they may still respond in its project.
          */
         post: operations["incidents_respond"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/shared": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Open a share link
+         * @description What a link shares, for its page, which then reads the object through the routes the signed-in page reads, with the cookie this answer sets. An unknown, expired or revoked link is not found.
+         */
+        get: operations["projects_open_link"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -9841,6 +9905,11 @@ export interface components {
              *     sign-in sessions carry from one to the next.
              */
             maxBrowserProfiles: number;
+            /**
+             * Format: int32
+             * @description The longest a share link may stay open, in days.
+             */
+            maxShareLinkDays: number;
         };
         /** @description One test as ferridriver lists it. */
         ListedTest: {
@@ -12235,6 +12304,41 @@ export interface components {
             /** Format: uuid */
             nextCursor?: string | null;
         };
+        Page_ShareLink: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                kind: components["schemas"]["ShareKind"];
+                /** Format: uuid */
+                objectId: string;
+                /**
+                 * @description What the object is called: the check's name, the suite's, the
+                 *     incident's title or the session's; none once it is gone.
+                 */
+                title?: string | null;
+                status: components["schemas"]["ShareStatus"];
+                /** @description The link itself, in the answer that made it and never again. */
+                url?: string | null;
+                /** @description Who made it: a person's name or an API key's. */
+                createdBy?: string | null;
+                /** Format: date-time */
+                createdAt: string;
+                /** Format: date-time */
+                expiresAt: string;
+                /** Format: date-time */
+                revokedAt?: string | null;
+                revokedBy?: string | null;
+                /**
+                 * Format: int32
+                 * @description How many times it was opened.
+                 */
+                opens: number;
+                /** Format: date-time */
+                lastOpenedAt?: string | null;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
         Page_StatusComponent: {
             items: {
                 /** Format: uuid */
@@ -13137,7 +13241,7 @@ export interface components {
          * @description Something a caller may do inside one project.
          * @enum {string}
          */
-        ProjectAction: "checks.edit" | "checks.run" | "incidents.respond" | "suites.run" | "sessions.run" | "visual.review" | "values.edit" | "tunnels.edit" | "alerts.edit" | "project.edit" | "project.archive" | "access.edit" | "project.delete" | "audit.read";
+        ProjectAction: "checks.edit" | "checks.run" | "incidents.respond" | "suites.run" | "sessions.run" | "visual.review" | "values.edit" | "tunnels.edit" | "alerts.edit" | "project.edit" | "project.archive" | "access.edit" | "project.delete" | "audit.read" | "share_links.manage";
         ProjectAlias: {
             slug: string;
             /**
@@ -14965,6 +15069,81 @@ export interface components {
          * @enum {string}
          */
         Severity: "critical" | "major" | "minor";
+        ShareInput: {
+            kind: components["schemas"]["ShareKind"];
+            /**
+             * Format: uuid
+             * @description The run's, suite run's, incident's or session's id.
+             */
+            objectId: string;
+            /**
+             * Format: int32
+             * @description Days until it stops opening, within the plan's longest (default 7,
+             *     or the plan's longest when that is shorter).
+             */
+            expiresInDays?: number | null;
+        };
+        /**
+         * @description What a link shares.
+         * @enum {string}
+         */
+        ShareKind: "run" | "suite_run" | "incident" | "session";
+        ShareLink: {
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["ShareKind"];
+            /** Format: uuid */
+            objectId: string;
+            /**
+             * @description What the object is called: the check's name, the suite's, the
+             *     incident's title or the session's; none once it is gone.
+             */
+            title?: string | null;
+            status: components["schemas"]["ShareStatus"];
+            /** @description The link itself, in the answer that made it and never again. */
+            url?: string | null;
+            /** @description Who made it: a person's name or an API key's. */
+            createdBy?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            expiresAt: string;
+            /** Format: date-time */
+            revokedAt?: string | null;
+            revokedBy?: string | null;
+            /**
+             * Format: int32
+             * @description How many times it was opened.
+             */
+            opens: number;
+            /** Format: date-time */
+            lastOpenedAt?: string | null;
+        };
+        /**
+         * @description Where a link stands.
+         * @enum {string}
+         */
+        ShareStatus: "active" | "expired" | "revoked";
+        /** @description What a share link opens. */
+        SharedObject: {
+            kind: components["schemas"]["ShareKind"];
+            /** Format: uuid */
+            objectId: string;
+            title?: string | null;
+            organization: components["schemas"]["SharedPlace"];
+            project: components["schemas"]["SharedPlace"];
+            /** @description Who shared it. */
+            sharedBy?: string | null;
+            /** Format: date-time */
+            expiresAt: string;
+            /** @description The name of the location a run ran at, which its page names. */
+            locationName?: string | null;
+        };
+        /** @description A name and a slug, as a shared page shows where its object lives. */
+        SharedPlace: {
+            slug: string;
+            name: string;
+        };
         Shift: {
             /** Format: date-time */
             startsAt: string;
@@ -41111,6 +41290,273 @@ export interface operations {
             };
         };
     };
+    projects_list_links: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_ShareLink"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    projects_create_link: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShareInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShareLink"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    projects_revoke_link: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShareLink"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The change conflicts with the resource as it is now. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     projects_release_slug: {
         parameters: {
             query?: never;
@@ -53640,6 +54086,79 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    projects_open_link: {
+        parameters: {
+            query: {
+                /** @description The token from the link's address. */
+                token: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharedObject"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Too many requests; `Retry-After` says when to try again. */
             429: {

@@ -136,6 +136,7 @@ async fn whoami(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Who
         }]),
       }
     },
+    crate::auth::Actor::Share { .. } => return Err(ApiError::Unauthenticated),
     crate::auth::Actor::Agent { user_id, client, .. } => {
       let orgs = crate::auth::agent_standings(&state, &auth.0, None).await?;
       WhoAmI {
@@ -1041,7 +1042,9 @@ async fn list_sessions(
   let user_id = auth.user()?;
   let current = match auth.0 {
     crate::auth::Actor::User { session_id, .. } => session_id,
-    crate::auth::Actor::ApiKey { .. } | crate::auth::Actor::Agent { .. } => Uuid::nil(),
+    crate::auth::Actor::ApiKey { .. } | crate::auth::Actor::Agent { .. } | crate::auth::Actor::Share { .. } => {
+      Uuid::nil()
+    },
   };
   let sessions = sqlx::query_as!(
     SessionInfo,

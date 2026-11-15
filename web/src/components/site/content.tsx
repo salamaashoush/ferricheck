@@ -339,6 +339,11 @@ ferricheck tunnel --name office`;
           value: "Availability against a target by check and by tag, with the error budget left, exported as CSV.",
         },
         {
+          name: "Share links",
+          value:
+            "A run, a suite run, an incident or a session's recording opened by a vendor or a customer without an account, read only, until the link expires or is revoked.",
+        },
+        {
           name: "Status page",
           value:
             "Your logo, accent and time zone, a verified custom domain, and subscribers by email, webhook or feed.",
@@ -520,9 +525,9 @@ ferricheck tunnel --name office`;
           body: (
             <>
               <p>
-                Give a session a profile and it starts signed in as the last session on that profile ended, then
-                writes its cookies and storage back when it ends. Profiles are sealed with your organization&rsquo;s
-                key; one session writes a profile at a time, and others may start from it read only.
+                Give a session a profile and it starts signed in as the last session on that profile ended, then writes
+                its cookies and storage back when it ends. Profiles are sealed with your organization&rsquo;s key; one
+                session writes a profile at a time, and others may start from it read only.
               </p>
               <p>
                 Send the browser out through your own HTTP or SOCKS5 proxy, its credentials held in a secret the agent

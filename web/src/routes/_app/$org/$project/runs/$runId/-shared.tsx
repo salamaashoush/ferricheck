@@ -20,19 +20,25 @@ const CONTROL_PLANE = "00000000-0000-0000-0000-000000000001";
 /**
  * Everything the run's header and each of its tabs read. Every query is the
  * layout's own, so a tab answers from the cache instead of fetching again.
+ * A page opened through a share link reads the run's own routes alone, so
+ * it is given its location's name rather than reading every location's.
  */
-export function useRunPage(org: string, project: string, runId: string) {
+export function useRunPage(org: string, project: string, runId: string, shared?: { locationName: string | null }) {
   const { data: run } = useSuspenseQuery(runQuery(org, project, runId));
-  const { data: locations } = useSuspenseQuery(locationNamesQuery(org));
+  const locations = useQuery({ ...locationNamesQuery(org), enabled: !shared }).data ?? [];
   const { data: context } = useSuspenseQuery(runContextQuery(org, project, runId));
   const browser = run.checkKind === "browser";
   const network = useQuery({ ...runNetworkQuery(org, project, runId), enabled: hasLog(run) }).data;
-  const check = useQuery({ ...checkQuery(org, project, run.checkId), enabled: browser }).data;
+  const check = useQuery({ ...checkQuery(org, project, run.checkId), enabled: browser && !shared }).data;
   const tests = useQuery({ ...runTestsQuery(org, project, runId), enabled: browser }).data;
   const locationName = useCallback(
     (id: string | null | undefined) =>
-      !id || id === CONTROL_PLANE ? "Control plane" : (locations.find((l) => l.id === id)?.name ?? "Unknown"),
-    [locations],
+      !id || id === CONTROL_PLANE
+        ? "Control plane"
+        : (locations.find((l) => l.id === id)?.name ??
+          (shared && id === run.locationId ? shared.locationName : null) ??
+          "Unknown"),
+    [locations, shared, run.locationId],
   );
   const shown = runStatus(run);
   const failed = shown === "failed" || shown === "error";
