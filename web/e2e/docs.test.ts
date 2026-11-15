@@ -275,11 +275,12 @@ test("the operator reference lists every command of ferricheck-server, apart fro
   await page.getByRole("link", { name: "ferricheck-server keys", exact: true }).click();
   await expect(page).toHaveURL(/\/docs\/server\/keys$/);
   await expect(page.getByRole("heading", { level: 1, name: "ferricheck-server keys" })).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "Examples" })).toContainText("ferricheck-server keys status");
   await page.getByRole("link", { name: "ferricheck-server keys status", exact: true }).click();
   const trail = page.getByRole("navigation", { name: "Breadcrumb" });
   await expect(trail.locator('[aria-current="page"]')).toHaveText("ferricheck-server keys status");
   await expect(trail.getByRole("link", { name: "ferricheck-server keys" })).toBeVisible();
-  await expect(page.getByRole("complementary", { name: "Examples" })).toContainText("ferricheck-server keys status");
+  await expect(page.locator("#options + ul")).toContainText("--database-url");
   await open(page, "/docs/cli");
   await page.getByRole("link", { name: "ferricheck-server", exact: true }).first().click();
   await expect(page).toHaveURL(/\/docs\/server$/);
