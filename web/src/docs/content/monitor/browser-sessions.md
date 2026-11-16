@@ -23,7 +23,7 @@ recording records what is done there, it starts from a storage state or a
 profile and saves its sign-in, it leaves through a proxy or a tunnel, and its
 replay keeps the frames, the pages, their console and their requests. A
 `cdp` session runs Chromium, the engine that serves the Chrome DevTools
-Protocol, and so does an AI draft. A phone's device opens on Chromium or
+Protocol, and so does the agent's. A phone's device opens on Chromium or
 WebKit. A session goes to a runner at the location that has the browser it
 asks for; the job image carries all three.
 

@@ -1,5 +1,5 @@
 ---
-summary: Selling plans through Stripe, step by step: the meter, the products and prices, the webhook and the settings.
+summary: Selling plans through Stripe, step by step: the meters, the products and prices, the webhook and the settings.
 ---
 
 Billing is off until it is configured, and an install that never sells
@@ -10,10 +10,11 @@ same in live mode.
 
 What is written where:
 
-- **In ferricheck's code**: which plans exist and each plan's limits, and
-  the Free plan's monthly browser minutes.
+- **In ferricheck's code**: which plans exist and each plan's limits, the
+  Free plan's monthly browser minutes, and each plan's agent credit.
 - **In Stripe**: what Pro and Team cost, how many browser minutes each
-  includes and what a minute after them costs. ferricheck reads the prices
+  includes and what a minute after them costs, and what the agent's model
+  cost past its credit costs. ferricheck reads the prices
   from Stripe every ten minutes and shows what it read, so the pricing
   page and the invoice cannot disagree.
 
@@ -31,6 +32,16 @@ Billing, Meters, Create meter:
 Each event ferricheck sends is one organization's browser minutes for one
 hour, as a decimal.
 
+Then a second meter, for the agent:
+
+- **Meter name**: Agent model cost
+- **Event name**: `agent_cents` (any name other than the first meter's)
+- **Aggregation method**: Sum, with the same payload keys.
+
+Each event on it is one organization's model cost past its plan's agent
+credit for one hour, in US cents to four decimal places, at Anthropic's
+list prices.
+
 ## 2. Create the products and prices
 
 For each of Pro and Team, create one product with two recurring monthly
@@ -47,10 +58,10 @@ Graduated, monthly, on the meter from step 1, with exactly two tiers:
 | 1    | 0                        | included minutes | 0              | 0        |
 | 2    | the included minutes + 1 | ∞                | price a minute | 0        |
 
-Suggested: Pro includes 1,500 minutes, then 0.002 USD a minute; Team
-includes 6,000, then 0.0015 USD a minute. The Dashboard takes the
-per-unit amount in the currency's main unit (0.002); the API's
-`unit_amount_decimal` is in its minor unit (0.2 cents).
+Suggested: Pro includes 2,000 minutes, then 0.0025 USD a minute; Team
+includes 10,000, then 0.002 USD a minute. The Dashboard takes the
+per-unit amount in the currency's main unit (0.0025); the API's
+`unit_amount_decimal` is in its minor unit (0.25 cents).
 
 With the API instead of the Dashboard:
 
@@ -58,9 +69,23 @@ With the API instead of the Dashboard:
 stripe prices create --product prod_... --currency usd \
   -d "recurring[interval]=month" -d "recurring[usage_type]=metered" \
   -d "recurring[meter]=mtr_..." -d billing_scheme=tiered -d tiers_mode=graduated \
-  -d "tiers[0][up_to]=1500" -d "tiers[0][unit_amount_decimal]=0" \
-  -d "tiers[1][up_to]=inf" -d "tiers[1][unit_amount_decimal]=0.2"
+  -d "tiers[0][up_to]=2000" -d "tiers[0][unit_amount_decimal]=0" \
+  -d "tiers[1][up_to]=inf" -d "tiers[1][unit_amount_decimal]=0.25"
 ```
+
+**The agent's price**, one for both plans, on a product of its own (Agent
+usage): Recurring, Usage-based, Per unit, monthly, in the plans' currency,
+on the agent's meter. Each unit is a cent of model cost. Suggested: 0.013
+USD a unit (`unit_amount_decimal=1.3`), which bills a dollar of model cost
+past the credit at 1.30 USD.
+
+```sh
+stripe prices create --product prod_... --currency usd \
+  -d "recurring[interval]=month" -d "recurring[usage_type]=metered" \
+  -d "recurring[meter]=mtr_..." -d billing_scheme=per_unit -d unit_amount_decimal=1.3
+```
+
+Without it the agent stops at each plan's credit, on every plan.
 
 ferricheck refuses a price of any other shape and says which and why in
 its log (`the plan prices could not be read from Stripe`); until the
@@ -124,12 +149,17 @@ and Stripe sends the event again.
 | `STRIPE_PRO_USAGE_PRICE`   | Pro's usage price                                                |
 | `STRIPE_TEAM_PRICE`        | Team's base price                                                |
 | `STRIPE_TEAM_USAGE_PRICE`  | Team's usage price                                               |
+| `STRIPE_AGENT_PRICE`       | The agent's price, on its own meter; optional                    |
 | `STRIPE_TRIAL_DAYS`        | Days a first subscription is free; 14 by default, 0 for no trial |
 | `FERRICHECK_SALES_CONTACT` | Where "Talk to us" on Enterprise leads: an address or a URL      |
 
 Billing is on once the key, the webhook secret and both prices of at least
 one plan are set; a plan without its two prices is listed and cannot be
 bought. Set them on every replica.
+
+Checkout adds the agent's price to every new subscription. A subscription
+from before it was set takes it on with its next change of plan; until
+then that organization's agent stops at its credit, as on Free.
 
 With a restricted key, these are the calls ferricheck makes: it reads
 Prices, Billing Meters and Subscriptions, creates Checkout Sessions,
@@ -157,6 +187,14 @@ at the plan they were used on.
 
 ## What is reported, and when
 
+- For the agent, the part of each model call's cost that fell past the
+  plan's credit, only for subscriptions that carry the agent's price and
+  are past their trial: a trial and every other plan stop at the credit,
+  so nothing past it is ever spent there. An organization with its own
+  Anthropic key is never metered. It goes in its own event, one per
+  organization and hour, with its own identifier, by the same loop and
+  with the same guarantees as browser time below. The spend limit an
+  owner sets covers both.
 - Only browser time on public locations, only for organizations with a
   Stripe subscription, and only hours wholly inside it and after its
   trial. The hour in which a subscription starts or ends, everything used
@@ -186,7 +224,8 @@ at the plan they were used on.
 Its subscription is cancelled in Stripe at once, by the same loop that
 sends reports, so a Stripe outage delays the cancellation rather than
 losing it. In the transaction that deletes the organization, its browser
-time up to the last full hour is queued as a report and the subscription
+time up to the last full hour and its agent's cost past the credit up to
+then are queued as reports and the subscription
 is queued for cancelling; the organization stops being a subscriber there
 and then. The cancellation waits until that report has gone (six hours at
 most), then cancels with `invoice_now`, so the final invoice Stripe draws
@@ -198,7 +237,8 @@ marked, and alerts the operator.
 ## Watching it
 
 `ferricheck_billing_reports{state="pending"}` and
-`ferricheck_billing_reports_oldest_seconds` say how many hours wait to be
+`ferricheck_billing_reports_oldest_seconds` say how many hours, of either
+meter, wait to be
 sent and how long the oldest has waited;
 `ferricheck_billing_reports{state="rejected"}` counts reports Stripe
 refused outright (a deleted customer, a deactivated meter), which stay in

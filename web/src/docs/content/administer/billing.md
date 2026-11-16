@@ -1,5 +1,5 @@
 ---
-summary: Plans, browser minutes, the trial, the spend limit and what a change of plan does.
+summary: Plans, browser minutes, the agent's credit, the trial, the spend limit and what a change of plan does.
 ---
 
 Settings, Billing shows the organization's plan, the current period, the
@@ -17,8 +17,9 @@ applies: browser time is not metered there.
 
 - **Free** is where every organization starts. It has no price and no card.
 - **Pro** and **Team** are bought with a card through Stripe Checkout. Each
-  has a monthly price that includes a number of browser minutes, and a
-  price for each minute after them.
+  has a monthly price that includes a number of browser minutes and agent
+  credit, and a price for each minute and each dollar of the agent's model
+  cost after them.
 - **Enterprise** is arranged with the operator, who assigns it.
 
 The pricing page and the comparison on the billing page are generated from
@@ -67,13 +68,34 @@ ends in.
 Browsers on ferricheck's locations also wait until one of the
 organization's owners has confirmed their email address.
 
+## The agent's credit
+
+Every plan includes a credit for the [agent](/docs/monitor/agent)'s model
+cost each billing period, at Anthropic's list prices: $1 on Free, $10 on
+Pro, $50 on Team, $500 on Enterprise. Settings, Billing shows what has been
+used of it.
+
+- **Free**, **a trial** and a plan an operator assigned stop at the credit:
+  a run that reaches it stops and says so, and new runs are refused with
+  the code `agent_credit_spent` until the next period.
+- **Pro and Team** carry on past it, and each dollar of model cost after
+  the credit is billed at the agent's price on the period's invoice
+  ($1.30 on ferricheck's own service).
+
+An organization that stores its own Anthropic API key (Settings, Billing,
+Anthropic API key) calls the model with it: Anthropic bills it directly,
+and neither the agent nor failure explanations count against the plan. The
+key is stored encrypted, never shown again, and storing or removing it is
+in the audit log.
+
 ## Spend limit
 
-An owner can set the most that minutes beyond the included ones may cost in
-one billing period (Settings, Billing, Spend limit; none by default). When
-usage reaches it, browser work on ferricheck's locations is refused with
-the code `spend_limit_reached` until the period ends or the limit is
-raised or removed. A limit of 0 stops at the included minutes.
+An owner can set the most that minutes beyond the included ones and the
+agent beyond its credit may cost together in one billing period (Settings,
+Billing, Spend limit; none by default). When usage reaches it, browser work
+on ferricheck's locations is refused with the code `spend_limit_reached`,
+and the agent stops, until the period ends or the limit is raised or
+removed. A limit of 0 stops at the included minutes and the credit.
 
 ## Emails
 

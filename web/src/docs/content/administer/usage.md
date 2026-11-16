@@ -23,11 +23,12 @@ Settings, Billing shows the plan, its limits and the billing period
   the average held over the period. None of it is metered.
 - Runs and test results recorded, and the most browser sessions open at
   once against the plan's limit.
-- What AI drafts and failure diagnoses cost this month at the model's list
-  prices, against the plan's monthly AI allowance, with each feature's
-  model calls and tokens ([Draft with AI](/docs/monitor/recording-and-ai)).
-  Each call is counted as it returns. The allowance is part of the plan
-  and is never billed.
+- Failures explained with AI this month against the plan's number, the
+  agent's model cost this billing period against its credit and what of it
+  is billed past the credit, and each feature's model calls, tokens and
+  cost at the model's list prices ([The agent](/docs/monitor/agent)). Each
+  call is counted as it returns. An organization with its own Anthropic
+  key sees its use here too, counted against nothing.
 
 Usage is counted within a minute of a job ending; concurrency and results
 are written when each hour closes, five minutes after it ends, by

@@ -3,7 +3,7 @@ summary: Exit codes, JSON output, idempotency keys and confirmations, for script
 ---
 
 - `POST` requests that start work or create something (run a check,
-  batches, tests of unsaved definitions, create a check, drafts, deploy,
+  batches, tests of unsaved definitions, create a check, agent runs, deploy,
   open an incident) take an `Idempotency-Key` header. The same key and body
   within 24 hours returns the first answer, marked `Idempotent-Replayed:
   true`, without doing the work again; the same key with a different body is

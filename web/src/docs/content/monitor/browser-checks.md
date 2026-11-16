@@ -59,7 +59,7 @@ and the run's error says to set the style to `script`.
 
 ### New checks start as plain scripts
 
-The check form, the recorder and AI drafts all start in the plain style. A
+The check form, the recorder and the agent all start in the plain style. A
 monitor is one journey, which a plain script says in the fewest lines
 with nothing to learn first. A plain script is also what a recorder emits
 and what someone pastes from another tool, and on the run page each call

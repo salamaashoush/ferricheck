@@ -25,7 +25,8 @@ export const DOCS = [
     pages: [
       { slug: "checks", title: "Checks" },
       { slug: "browser-checks", title: "Browser checks" },
-      { slug: "recording-and-ai", title: "Recording and AI drafts" },
+      { slug: "recording-and-ai", title: "Recording and AI" },
+      { slug: "agent", title: "The agent" },
       { slug: "variables", title: "Variables and environments" },
       { slug: "private-locations", title: "Private locations" },
       { slug: "tunnels", title: "Tunnels" },

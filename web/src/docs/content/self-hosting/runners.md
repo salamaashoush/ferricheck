@@ -25,7 +25,7 @@ browser slot busy takes HTTP work but no browser checks until one frees.
   may pass it by one claim's batch; a hard limit would make every claim at
   a busy location wait on the others.
 - Work is taken in priority order: scheduled runs and their retries first,
-  then work a person waits on (Run now, tests, drafts, browser sessions), then runs
+  then work a person waits on (Run now, tests, browser sessions, the agent's browser), then runs
   triggered through the API from CI. Within a priority the organization with
   the fewest jobs running at the location goes first, so one tenant's burst
   shares a public location with everyone's monitors.
@@ -379,7 +379,7 @@ FERRICHECK_SESSION_BROWSER_ARGS=--site-per-process ferricheck runner
   `--proxy-server` would undo Chromium's sandbox, the session's DevTools
   token or the egress proxy, and Chromium has too many switches to refuse
   the harmful ones by name.
-- The switches apply to sessions, a draft's look at a page included, and
+- The switches apply to sessions, the agent's browser included, and
   not to browser checks or suites: a check's result must not depend on
   which of a location's runners ran it, and its browser may be Firefox or
   WebKit.

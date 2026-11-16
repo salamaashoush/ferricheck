@@ -5,10 +5,10 @@ summary: Keys for CI, scripts and agents, the roles and scopes they hold, and wh
 A key holds an organization role, project memberships, or scopes, which
 narrow whatever its role reaches (Project access). Scopes:
 
-- `checks:read`: projects, checks, runs, stats, reports, jobs, drafts,
+- `checks:read`: projects, checks, runs, stats, reports, jobs, agent runs,
   locations, environments, variables and secret names.
 - `checks:write`: create, change and delete checks, deploy and export,
-  drafts, tests of unsaved definitions.
+  start, cancel and decide agent runs, tests of unsaved definitions.
 - `projects:write`: create projects, where the key's role, or the agent's
   person, may; the person becomes the project's admin. Archiving and
   deleting one stay `admin`.

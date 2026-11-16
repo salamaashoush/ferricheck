@@ -2,9 +2,10 @@
 
 ferricheck runs synthetic checks against websites and APIs on a schedule,
 opens incidents when they fail, and tells people. Browser checks are
-ferridriver scripts, a plain script of steps or a test file; an LLM writes
-them from a goal and diagnoses them when they fail, but never sits in the
-run path: a scheduled run is a plain script.
+ferridriver scripts, a plain script of steps or a test file; a built-in
+agent writes them from a goal in a live browser and works the incidents
+they open, and one model call explains a failure, but a model never sits in
+the run path: a scheduled run is a plain script.
 
 ## Processes
 
@@ -13,7 +14,7 @@ run path: a scheduled run is a plain script.
  browser -> | axum API  /api/v1 (cookie or API key)   SSE /events   /ping/{token}        |
             | scheduler: due schedules -> jobs          heartbeat deadlines -> runs      |
             | engine: result -> run, stats, incident    notifier: outbox -> channels     |
-            | maintenance: partitions, retention        AI: draft and diagnose           |
+            | maintenance: partitions, retention        agent: runs; AI: explain a run   |
             +---------------------------------+----------------------------------------+
                                               | Postgres (state, queue, LISTEN/NOTIFY)
                                               | object store (artifacts: fs or S3)
@@ -137,7 +138,7 @@ path names and the caller's role in it; a project the caller does not
 reach is 404 there, before any handler runs, and handlers query
 `WHERE project_id = $1` with that project, so an id from another project
 is 404 too. Each project list also has an organization route
-(`/checks`, `/runs`, `/suite-runs`, `/sessions`, `/drafts`, `/tunnels`,
+(`/checks`, `/runs`, `/suite-runs`, `/sessions`, `/agent-runs`, `/tunnels`,
 `/maintenance`, `/incidents`) reading every project the caller reaches
 through one `Within` (`auth.rs`), and these and the aggregates
 (`/overview`, `/reports/sla`) narrow with `?project=`, repeated; a project
@@ -618,7 +619,7 @@ within two minutes.
 ## Executing work
 
 Every kind of work (a scheduled or manual run, a test of an unsaved
-definition, a browser session, a draft's exploration among them) is a row in `jobs`, and a
+definition, a browser session, the agent's browser among them) is a row in `jobs`, and a
 runner is a worker in the pool its location stands for.
 
 - **Capabilities.** On every claim and heartbeat a runner sends what it can
@@ -864,6 +865,16 @@ transaction: its time up to the last full hour becomes a report, the
 subscription a row in `billing_cancellations`, and the same loop cancels
 it in Stripe with a final invoice once that report has gone, retrying
 until Stripe has done it; both outlive the organization's rows.
+
+**The agent's meter** is model cost past a plan's agent credit, in
+millionths of a dollar, from `ai_calls.overage_micros`, which a call
+records only when the organization's subscription carries the agent's
+price (`billing_agent_metered`) and is past its trial; every other plan
+stops at the credit instead. Closing an hour hands billing those calls not
+handed over before (`overage_reported`), as a `billing_usage_reports` row
+on the `agent` meter, sent by the same loop to the agent's own Stripe
+meter as cents to four places, with its own identifier. The spend limit
+covers both meters.
 
 **Refusing work** (`billing::meter`). Free has a hard monthly allowance, a
 trial its plan's included minutes, a paid plan the spend limit its owners
@@ -1387,13 +1398,13 @@ writes the same sections back, so its output deploys unchanged.
 
 A session is a headless browser kept on one of the organization's runners
 for someone elsewhere to drive: a person recording a check, a CI suite that
-runs where CI does and only needs a browser, an agent, an AI draft reading
-its start page. It is a row in `browser_sessions` (`sessions` holds
+runs where CI does and only needs a browser, an agent, the built-in
+agent's run. It is a row in `browser_sessions` (`sessions` holds
 sign-ins) and a job of kind `session`, and its kind says what it offers:
 `ferridriver` (the live view only), `cdp` (a DevTools WebSocket) or `mcp`
 (ferridriver's MCP server over HTTP). A recording is a session with
-`recorder` on, and a draft's session is the one its `check_drafts` row
-names. There is one resource, `/projects/{project}/sessions`;
+`recorder` on, and an agent run's browser is a session whose
+`agent_run_id` names the run. There is one resource, `/projects/{project}/sessions`;
 `docs/design/sessions.md` is the product design it serves.
 
 **Browsers.** `browser_sessions.browser` is `chromium`, `firefox` or
@@ -1483,8 +1494,8 @@ already). The runner
 then opens a WebSocket out to the control plane
 (`/runner/v1/sessions/{job}/socket`, the job's token), so a runner behind
 NAT needs nothing opened inbound and nothing on the runner listens beyond
-loopback. When the session ends it reports how, with a recording's spec or
-a draft's page, by `POST /runner/v1/sessions/{job}/finish`, retried like a
+loopback. When the session ends it reports how, with a recording's spec,
+by `POST /runner/v1/sessions/{job}/finish`, retried like a
 run's report, rather than over the socket, which may be the thing that
 broke.
 
@@ -1698,15 +1709,17 @@ minted it (the person, through an agent's grant if one did, or the key)
 could still drive the session themselves. MCP requests carry only the protocol's own
 headers to the session's server.
 
-**Drafts.** Creating an AI draft opens its session in the same transaction
-(two minutes, `ferridriver`, the draft's start URL) and sets the draft's
-`session_id`. The runner, once the page loaded, reads its title, URL and
-accessibility snapshot with a script connected over CDP, ends the session
-and reports the snapshot with its finish; the replica that settles the
-finish claims the draft (`exploring` to `writing`) and writes the script
-off the request path. A draft whose session ended without a snapshot fails
-with the session's reason, and the scheduler fails one left exploring past
-its session's end.
+**The agent's browser.** An agent run's session is an `mcp` session opened
+with the run's own key, and the run drives it through ferridriver's MCP
+server like any client; it carries the values of the variables the run may
+type and the hosts they may be typed on. `fill_secret` sends the runner a
+name over the session's socket (`RecorderCommand::FillSecret`); the runner
+types that value into the focused element of the watched page if the
+page's host is allowed, and answers by `POST
+/runner/v1/sessions/{job}/filled`, never with the value. Every answer of
+the session's MCP server is redacted of those values on the runner, an SSE
+event at a time so a value split across chunks is still caught, before it
+leaves the machine.
 
 **Limits.** The runner ends a session at its hard limit (the plan's
 `max_session_seconds`, an hour by default, a recording
@@ -1735,6 +1748,66 @@ reason. `ferricheck session open` opens one for CI and keeps it alive,
 `timeout_seconds`, with one idempotency key. A path segment that does not
 parse (a malformed id) is `404 not_found`, and every refusal of a path,
 query or body carries the error envelope with its code.
+
+## The agent
+
+`agent` is a tool loop over the Messages API (`ai::messages::Client::create_raw`,
+content kept as the API wrote it). A run is a row in `agent_runs`: its kind
+(`author` writes a check, `incident` works one), the conversation
+(`messages`), the tool calls of the last turn not yet done (`pending`),
+notes a person left for the next turn, the frozen system prompt and tool
+definitions, budgets of turns, seconds and millionths of a dollar, and what
+it has spent. Every replica runs the loop: it claims a due run with `FOR
+UPDATE SKIP LOCKED` and a 60-second lease it renews every 20, at most 8 at
+once a replica, and takes one step: finish the pending calls, or ask the
+model for the next turn. A call is marked running before it is made and
+done after, so a replica that dies mid-step leaves the next one to send
+again a call that is safe to repeat (`tools::repeatable`; mutations carry
+an idempotency key made of the run and the call) and to tell the model
+another was interrupted. Every change to a run publishes
+`agent_run.updated` in its transaction.
+
+**Tools are the product's.** The model gets a fixed subset of the MCP
+server's own tools for its kind (`mcp::project_tools`), wrappers of the
+browser session's ferridriver tools, and the harness's own (`fill_secret`,
+`recent_changes`, `report_findings`, `finish`). An MCP tool is called
+in-process (`agent::inproc`) through the same router, as a client would,
+with a key that belongs to the run: a member's key limited to the run's
+project and its tools' scopes, excluded from every key list and from the
+bearer path, revoked when the run ends and no proposal waits. The router is
+reached through `AppState::routes`, a weak reference the router itself
+keeps alive, since the router holds the state.
+
+**The gate.** Before a call that changes something runs, `tools::gate`
+classes it (read, work, check, incident, customer) and weighs it against
+the project's autonomy (`suggest`, `checks`, `full`): what is not allowed is
+stored as an `agent_actions` row, `pending`, with a diff for a check, and
+answered to the model as proposed. A person's approval carries it out with
+the run's key, only if they could do it themselves, and both outcomes are
+told to the run as a note. `create_check` and `update_check` are refused
+until a test job of the identical script passed in this run. Page text,
+run output and incident titles reach the model as tool results, never as
+system or user text, and the system prompt says they are data.
+
+**Budgets and money.** A step that would pass a budget ends the run
+`stopped`, naming which. Each turn first asks `billing::agent::credit` for
+a key: the organization's own (sealed with its data key, never metered),
+or the server's within the plan's agent credit for the billing period, or
+past it when the subscription carries the agent's price and the spend
+limit allows. Each call is an `ai_calls` row with its cost and the part of
+it past the credit (`overage_micros`), which billing reports (below).
+Requests cache the system prompt and the conversation, clear old tool
+results once the input passes 50,000 tokens (`context_management`), and
+set the agent's effort.
+
+**Incidents.** `report_run` starts an incident run as the incident opens,
+when the project has the agent on incidents, the check is neither muted
+nor in maintenance, and the organization may spend (`agent_runs_incident_once`
+holds it to one); otherwise the run that opened it gets the one-call
+explanation as before. The run's first message is the incident, that
+explanation, and a triage of the other open incidents from the small model.
+`report_findings` writes its category, confidence and evidence on the
+incident's timeline as the agent.
 
 ## Tunnels
 
@@ -1916,12 +1989,12 @@ A private location runs the work of every project or of chosen ones
 (`locations.all_projects`, `location_projects`), and `location_grants(location,
 project)` in SQL is the one test of it. Every job carries its `project_id`,
 so the claim asks it of each due job with an index rather than working
-the project out from the check, suite run, session or draft behind it: a
+the project out from the check, suite run or session behind it: a
 runner is offered nothing of a project its location does not run, and the
 scheduler's sweep settles such work as not run after 30 seconds, naming
 the location and the project. Requests are refused earlier, in
 `refuse_unusable`, which every path that names a location calls (checks,
-tests, Run now, batches, suite runs, sessions, drafts, deploys) and which
+tests, Run now, batches, suite runs, sessions, agent runs, deploys) and which
 says unknown, not granted or paused. A check's locations are written after
 taking them `FOR SHARE`, and a grant changes under `FOR UPDATE` on its
 location, so a narrowing either waits for a check being saved there or

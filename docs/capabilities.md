@@ -43,7 +43,7 @@ covered by `web/e2e/browser-options.test.ts` and `web/e2e/video.test.ts`.
 | A runner older than the current protocol is refused every job | none | `426` from `/runner/v1/*` | none | `execution.rs` `runners_below_the_current_protocol_are_refused` |
 | Completion of the check API and a plain script's globals | the editor | `GET /api/v1/editor/types` | none | `api.rs` `the_editor_knows_the_globals_of_each_script_style`, `web/e2e/plain-scripts.test.ts` |
 
-New checks, recordings and AI drafts are plain scripts; a check saved with
+New checks, recordings and the agent's checks are plain scripts; a check saved with
 no `style` is a test file. `web/src/docs/content/monitor/browser-checks.md` has the reasons, the check
 API and how it compares with Catchpoint's.
 
@@ -166,7 +166,7 @@ New session dialog, `ferricheck session open` and the MCP tool
 | Viewport | none (the API) | `viewport` | `e2e.rs` `recordings_relay_a_browser_across_replicas_and_become_checks` |
 | Through a tunnel | Tunnel | `tunnelId` | `e2e.rs` `sessions_reach_private_hosts_through_their_tunnel` |
 | In a sandbox | the location's runners | none | `e2e.rs` `sessions_run_in_a_sandbox` |
-| An AI draft reading its start page | New draft | `POST .../drafts` | `e2e.rs` `drafts_explore_write_and_try_a_check`, `web/e2e/drafts.test.ts` |
+| The agent's browser, watched, taken over and handed back | Agent, Write a check with AI; `ferricheck agent write`; `start_agent_run` | `POST .../agent-runs`, `.../agent-runs/{id}/take-over\|hand-back` | `agent.rs` `the_author_agent_writes_a_check_in_a_live_browser`, `api.rs` `an_agent_run_opens_its_browser_and_answers_to_people`, `web/e2e/agent.test.ts` |
 
 Sessions run Chromium only.
 
@@ -266,6 +266,8 @@ seconds.
 | A false alarm resolved as not an incident | Resolve, Not an incident; `ferricheck incidents resolve 42 --not-an-incident`; `resolve_incident` | `POST .../incidents/{id}/resolve` (`resolution`) | `incidents.rs` `an_incident_says_what_the_caller_may_do_with_it`, `crates/ferricheck/tests/incidents.rs` |
 | An incident attached to the outage it is part of, its paging stopped | Incident menu, Attach to incident; `ferricheck incidents attach 42 --to 43`; `update_incident` `parent_id` | `PATCH .../incidents/{id}` (`parentId`) | `incidents.rs` `an_incident_attaches_to_one_open_parent_across_projects`, `attaching_needs_respond_rights_in_the_parents_project`, `engine.rs` `attaching_an_incident_stops_its_escalation`, `web/e2e/incidents.test.ts` |
 | A status report published from an incident, updated and resolved with it | Incident, Publish to a status page; `ferricheck incidents publish\|status-update`; `publish_incident`, `post_status_update` | `/orgs/{org}/status-pages/{id}/reports` | `incidents.rs` `a_report_tells_an_incident_from_first_update_to_resolved`, `web/e2e/incidents.test.ts` |
+| The agent investigating an incident as it opens, repairing a drifted check as the project's autonomy allows | Settings, Agent; Incident, Investigate with the agent | `PUT .../agent-settings`, `POST .../incidents/{id}/agent` | `agent.rs` `the_incident_agent_repairs_a_drifted_check`, `web/e2e/agent.test.ts` |
+| Nothing a page says makes the agent delete, publish or print a secret | none | none | `agent.rs` `a_page_cannot_make_the_agent_delete_publish_or_reveal` |
 | Components drafting or publishing a report when their checks fail | Status page, Components, automation | `.../status-pages/{id}/components` (`automation`) | `incidents.rs` `a_person_writing_takes_a_report_out_of_automation`, `web/e2e/incidents.test.ts` |
 | Readers subscribing by email, webhook or feed | Public page, Subscribe; Status page, Subscribers; `ferricheck status-pages subscribers` | `/public/status/{page}/subscriptions`, `/public/subscriptions/{token}` | `subscribers.rs`, `web/e2e/incidents.test.ts` |
 | A postmortem with key events and follow-ups, published under the report | Incident, Postmortem; Incidents, Follow-ups; `ferricheck incidents postmortem\|follow-ups`; `get_postmortem`, `write_postmortem`, `list_follow_ups`, `add_follow_up` | `.../incidents/{id}/postmortem`, `.../follow-ups` | `incidents.rs` `a_postmortem_is_written_followed_up_and_published`, `web/e2e/incidents.test.ts` |

@@ -31,5 +31,5 @@ Under {% app path="/[org]/settings/members" %}Settings, then Members{% /app %}, 
 ## Next
 
 - Build a check by hand with **New check**, which offers every kind and lets you run it before you save it.
-- Record a journey in a browser with **Record a journey**, or describe one in a sentence with **Draft with AI**.
+- Record a journey in a browser with **Record a journey**, or describe one in a sentence with **Write a check with AI** and watch [the agent](/docs/monitor/agent) write it.
 - Give an agent ferricheck's tools: [Quickstart with an agent](/docs/get-started/with-an-agent).

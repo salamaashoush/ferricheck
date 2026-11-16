@@ -19,7 +19,7 @@ role in a project is the highest of:
 - Project admins change the project's settings, access, values,
   environments, browser files, tunnels, CI trust, routes and windows, and
   archive or delete it. Members work with its checks, suites, sessions,
-  drafts and incidents and review its screenshots. Viewers read.
+  agent runs and incidents and review its screenshots. Viewers read.
 - Memberships are set on a project's Access page or with `PUT
   /api/v1/orgs/{org}/projects/{project}/members` naming one of `userId`,
   `groupName` or `keyId` and a `role`. Invitations and new keys can carry
