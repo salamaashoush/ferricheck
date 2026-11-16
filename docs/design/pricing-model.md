@@ -46,14 +46,19 @@ Volumes for Postgres beyond the control plane's disk are taken at €0.05 a
 GB-month; Hetzner prices volumes in its console rather than on its public
 pages, so this figure is an assumption to confirm there.
 
-**Explanations.** The plans' guard on one-call explanations
-(`ai_monthly_cents`, never shown) is five times the month's count at
-3 cents an explanation. That average is an estimate from the request's
-shape (the check, the failing run's steps, console and network, a JPEG of
-the failing step: about 8,000 tokens in, 1,200 out at low effort on Sonnet
-5.5, $0.028), to be replaced with the average `just ai-eval` measures over
-its `explain-*` scenarios; the evaluation against the real model had not
-run when this was written.
+**The model, measured.** `just ai-eval` against the real model
+(2026-11-16, Sonnet 5.5 at medium effort for the agent and low for
+explanations, Haiku 5.5 for triage):
+
+- An explanation: 0.91 cents on average over eight (0.44 to 1.20 cents).
+  The plans' guard on explanations (`ai_monthly_cents`, never shown) is
+  five times the month's count at a cent each: $2.50, $25, $100 and
+  $1,000.
+- Writing a check: 10.8 cents on average over nine that ended with a
+  passing check proposed (5 to 15.5 cents, 6 to 14 turns, under 65
+  seconds); a goal the site cannot meet stops after 3 turns and 7 cents.
+- Working an incident: 6.3 cents on average over nine (2 to 10.8 cents,
+  2 to 8 turns, under a minute).
 
 ## A browser minute
 
@@ -81,12 +86,11 @@ price, 1.3 cents a cent). Of that $1.30, Stripe takes about $0.05, leaving
 $0.25 a dollar, 19% of what is billed. Free and a trial stop at the credit.
 An organization with its own Anthropic key costs nothing in model spend.
 
-A run's budget caps its cost: $2 to write a check and $1 for an incident by
-default. Estimated from the conversation's growth (about 2,000 new tokens,
-28,000 cached and 800 out a turn on Sonnet 5.5, $0.015 a turn), a check
-written in 25 turns costs about $0.37 and an incident worked in 15 about
-$0.20, so Pro's $10 covers about 27 checks written, or 50 incidents, a
-month. The evaluation measures these and replaces them.
+A run's budget caps its cost. The defaults are about three times the most
+a scenario used: 40 turns, 10 minutes and $0.50 to write a check (against
+14 turns and $0.155), 25 turns, 10 minutes and $0.35 for an incident
+(against 8 turns and $0.108). At the measured averages Pro's $10 covers
+about 92 checks written, or 160 incidents, a month.
 
 ## Each plan
 
@@ -104,35 +108,34 @@ a tenth of the explanations and a twentieth of the worst case's runs.
 | Storage a month | $0.01 | $3.11 | $93.19 |
 | Included minutes, Europe | $0.01 | $0.33 | $1.65 |
 | Agent credit | $1 | $10 | $50 |
-| Explanations | $1.50 | $15 | $60 |
+| Explanations | $0.45 | $4.53 | $18.12 |
 | Stripe | $0 | $1.34 | $3.86 |
-| Worst cost, Europe | $2.52 | $29.78 | $208.71 |
-| Worst margin, Europe / three regions | -$2.52 / -$2.54 | -$0.78 / -$1.57 | -$109.71 / -$113.65 |
-| Typical cost, Europe | $0.35 | $5.11 | $25.07 |
-| Typical margin, Europe / three regions | -$0.35 / -$0.36 | $23.89 / $23.63 | $73.93 / $72.61 |
+| Worst cost, Europe | $1.47 | $19.31 | $166.83 |
+| Worst margin, Europe / three regions | -$1.47 / -$1.50 | $9.69 / $8.90 | -$67.83 / -$71.77 |
+| Typical cost, Europe | $0.25 | $4.06 | $20.89 |
+| Typical margin, Europe / three regions | -$0.25 / -$0.26 | $24.94 / $24.67 | $78.11 / $76.80 |
 
 Worst-case runs are the plan's checks times its locations a check times
 its retention in days times the runs a day at its fastest interval: 10 ×
 1 × 30 × 288 on Free, 100 × 3 × 60 × 1,440 on Pro, 500 × 6 × 90 × 2,880 on
 Team. Three regions price the included minutes at the three-region mean.
 
-Pro and Team pay for themselves at typical use with a wide margin. Their
-worst cases do not: on Pro the explanations ($15 at 500) and the agent
-credit ($10) together come close to the plan's price, and on Team the runs
-a 500-check, 30-second, six-location organization keeps for 90 days
-dominate everything else. The worst case is the one to watch in the
-operator's metrics, and the levers are the explanation count and the
-retention, not the price.
+Pro and Team pay for themselves at typical use with a wide margin. Pro
+does at its worst too: its agent credit ($10) is the largest cost, and
+500 explanations come to $4.53. Team's worst case does not: the runs a
+500-check, 30-second, six-location organization keeps for 90 days dominate
+everything else. The worst case is the one to watch in the operator's
+metrics, and the lever is the retention, not the price.
 
-A Free organization costs about $0.35 a month at typical use, most of it
-the agent's credit and explanations, and at most about $2.50.
+A Free organization costs about $0.25 a month at typical use, most of it
+the agent's credit, and at most about $1.50.
 
 ## Break-even
 
 Fixed costs: $36.84 a month with Europe only, $102.27 with a runner in the
-US and Singapore as well. At Pro's typical margin ($23.89 in Europe,
-$23.63 across three regions), Europe-only breaks even at two Pro
+US and Singapore as well. At Pro's typical margin ($24.94 in Europe,
+$24.67 across three regions), Europe-only breaks even at two Pro
 organizations and three regions at five, before carrying Free
-organizations at about $0.35 each. One European runner holds the included
+organizations at about $0.25 each. One European runner holds the included
 minutes of about 21 Pro organizations used to the full at 50%
 utilisation; the next runner is another €6.49.
