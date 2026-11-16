@@ -30,6 +30,12 @@ struct Place {
 async fn place(pool: PgPool) -> Place {
   let app = TestApp::new(pool);
   let (cookie, slug) = app.signup("salama@example.com", "Acme").await;
+  // Checks here run from two locations, past Free's one.
+  sqlx::query("UPDATE organizations SET assigned_plan = 'team' WHERE slug = $1")
+    .bind(&slug)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
   let payments = app
     .post(
       &format!("/api/v1/orgs/{slug}/projects"),
@@ -91,7 +97,7 @@ impl Place {
       .send(
         Method::POST,
         &self.in_project(project, "checks"),
-        Some(json!({ "name": name, "kind": "http", "intervalSeconds": 60,
+        Some(json!({ "name": name, "kind": "http", "intervalSeconds": 300,
                      "config": { "url": "https://example.com/health" }, "locations": locations })),
       )
       .await

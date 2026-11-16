@@ -131,10 +131,19 @@ pub struct ServerConfig {
   #[arg(long, env = "FERRICHECK_AI_URL", default_value = "https://api.anthropic.com")]
   pub ai_url: url::Url,
 
-  /// How much the model thinks while it writes and repairs a draft's
-  /// script, the main lever on what a draft costs.
-  #[arg(long, env = "FERRICHECK_AI_DRAFT_EFFORT", value_enum, default_value_t = Effort::Low)]
-  pub ai_draft_effort: Effort,
+  /// The model the built-in agent's conversations run on.
+  #[arg(long, env = "FERRICHECK_AI_AGENT_MODEL", default_value = "claude-sonnet-5-5")]
+  pub ai_agent_model: String,
+
+  /// The model for the agent's triage and routing calls, each a call of
+  /// its own: a conversation never changes model.
+  #[arg(long, env = "FERRICHECK_AI_TRIAGE_MODEL", default_value = "claude-haiku-5-5")]
+  pub ai_triage_model: String,
+
+  /// How much the agent thinks between tool calls, the main lever on what
+  /// a run costs.
+  #[arg(long, env = "FERRICHECK_AI_AGENT_EFFORT", value_enum, default_value_t = Effort::Medium)]
+  pub ai_agent_effort: Effort,
 
   /// How much the model thinks while it diagnoses a failed run.
   #[arg(long, env = "FERRICHECK_AI_DIAGNOSIS_EFFORT", value_enum, default_value_t = Effort::Low)]
@@ -178,6 +187,11 @@ pub struct ServerConfig {
   /// The Team plan's usage price, on the same meter as Pro's.
   #[arg(long, env = "STRIPE_TEAM_USAGE_PRICE")]
   pub stripe_team_usage_price: Option<String>,
+  /// The agent's usage price: metered, per unit, on a meter of its own
+  /// whose events are cents of model cost. With it, a paid plan's agent
+  /// carries on past the plan's credit and the cost beyond it is billed.
+  #[arg(long, env = "STRIPE_AGENT_PRICE")]
+  pub stripe_agent_price: Option<String>,
   /// Days a new subscription is free before its first invoice.
   #[arg(long, env = "STRIPE_TRIAL_DAYS", default_value_t = 14)]
   pub stripe_trial_days: u32,

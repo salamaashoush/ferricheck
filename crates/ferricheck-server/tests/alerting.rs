@@ -62,7 +62,7 @@ impl Org {
     let created = self
       .post(
         "checks",
-        json!({ "name": name, "kind": "http", "intervalSeconds": 60,
+        json!({ "name": name, "kind": "http", "intervalSeconds": 300,
                 "config": { "url": "https://example.com/" }, "locations": [self.location], "tags": tags }),
       )
       .await;

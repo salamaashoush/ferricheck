@@ -17,7 +17,7 @@ async fn failed_run(app: &TestApp, cookie: &str, org: &str) -> (String, String) 
     .post(
       &format!("/api/v1/orgs/{org}/projects/web/checks"),
       cookie,
-      json!({ "name": "Checkout API", "kind": "http", "intervalSeconds": 60, "enabled": false,
+      json!({ "name": "Checkout API", "kind": "http", "intervalSeconds": 300, "enabled": false,
               "config": { "url": "https://shop.example.com/health" }, "locations": [location] }),
     )
     .await;

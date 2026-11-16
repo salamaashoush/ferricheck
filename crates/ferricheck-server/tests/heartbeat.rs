@@ -54,7 +54,7 @@ async fn org(app: &TestApp, email: &str, name: &str) -> Org {
     .post(
       &format!("/api/v1/orgs/{slug}/projects/web/checks"),
       &cookie,
-      json!({ "name": "Sign-in page", "kind": "http", "intervalSeconds": 60,
+      json!({ "name": "Sign-in page", "kind": "http", "intervalSeconds": 300,
               "config": { "url": "https://example.com/sign-in" }, "locations": [location] }),
     )
     .await;

@@ -639,7 +639,7 @@ async fn a_cancel_reaches_the_runner_while_its_heartbeat_waits(_: PgPoolOptions,
     .post(
       &format!("/api/v1/orgs/{}/projects/web/checks", p.slug),
       &p.cookie,
-      json!({ "name": "Health", "kind": "http", "intervalSeconds": 60,
+      json!({ "name": "Health", "kind": "http", "intervalSeconds": 300,
               "config": { "url": "https://example.com/health" }, "locations": [p.location] }),
     )
     .await;
@@ -703,6 +703,12 @@ struct Retrying {
 async fn retrying(pool: PgPool) -> Retrying {
   let place = place(pool).await;
   let app = &place.app;
+  // The check runs from two locations, past Free's one.
+  sqlx::query("UPDATE organizations SET assigned_plan = 'team' WHERE slug = $1")
+    .bind(&place.slug)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
   let other = app
     .post(
       &format!("/api/v1/orgs/{}/locations", place.slug),
@@ -721,7 +727,7 @@ async fn retrying(pool: PgPool) -> Retrying {
     .post(
       &format!("/api/v1/orgs/{}/projects/web/checks", place.slug),
       &place.cookie,
-      json!({ "name": "Health", "kind": "http", "intervalSeconds": 60, "retries": 1,
+      json!({ "name": "Health", "kind": "http", "intervalSeconds": 300, "retries": 1,
               "config": { "url": "https://example.com/health" }, "locations": [place.location, other] }),
     )
     .await;
@@ -1392,7 +1398,7 @@ async fn scheduled_runs_that_cannot_start_in_time_are_recorded_as_not_run(pool: 
     .post(
       &format!("/api/v1/orgs/{}/projects/web/checks", p.slug),
       &p.cookie,
-      json!({ "name": "Health", "kind": "http", "intervalSeconds": 60, "retries": 2,
+      json!({ "name": "Health", "kind": "http", "intervalSeconds": 300, "retries": 2,
               "config": { "url": "https://example.com/health" }, "locations": [p.location] }),
     )
     .await;
@@ -1412,7 +1418,7 @@ async fn scheduled_runs_that_cannot_start_in_time_are_recorded_as_not_run(pool: 
   .fetch_one(&app.state.db)
   .await
   .unwrap();
-  assert!((55.0..=61.0).contains(&window), "{window}");
+  assert!((295.0..=301.0).contains(&window), "{window}");
 
   // Offered in time but acknowledged after the deadline: it does not start.
   let offers = claim(app, &p.runner, &capabilities(&[], &[], 1, 0)).await;
@@ -1484,7 +1490,7 @@ async fn work_no_runner_can_run_is_settled_with_what_it_needs(pool: PgPool) {
     .post(
       &format!("/api/v1/orgs/{}/projects/web/checks", p.slug),
       &p.cookie,
-      json!({ "name": "Checkout", "kind": "browser", "intervalSeconds": 600,
+      json!({ "name": "Checkout", "kind": "browser", "intervalSeconds": 900,
               "config": { "script": "test('x', async () => {})", "browser": "webkit" }, "locations": [p.location] }),
     )
     .await;
@@ -1675,7 +1681,7 @@ async fn requirements_and_priority_follow_from_the_work(pool: PgPool) {
     .post(
       &format!("/api/v1/orgs/{}/projects/web/checks", p.slug),
       &p.cookie,
-      json!({ "name": "Health", "kind": "http", "intervalSeconds": 60,
+      json!({ "name": "Health", "kind": "http", "intervalSeconds": 300,
               "config": { "url": "https://example.com/health" }, "locations": [p.location] }),
     )
     .await;

@@ -103,16 +103,28 @@ pub struct MeteredUsage {
   pub ai: AiUsage,
 }
 
-/// The model's work for the organization: drafts and diagnoses, and what
-/// they cost at the model's list prices against the plan's allowance.
+/// The model's work for the organization: failure explanations against the
+/// plan's monthly count, the agent's cost against its monthly credit, and
+/// both by feature over the period.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AiUsage {
-  /// What the plan allows a calendar month, in US cents.
-  pub allowance_cents: u32,
-  /// Spent this calendar month, in millionths of a dollar: what the
-  /// allowance is held to, whatever the period asked.
-  pub month_micros: i64,
+  /// Failures explained this calendar month (UTC) on ferricheck's key.
+  pub explanations: i64,
+  /// What the plan explains a calendar month.
+  pub explanations_allowed: u32,
+  /// The agent's model cost this billing period (the calendar month off a
+  /// subscription) on ferricheck's key, in millionths of a dollar.
+  pub agent_micros: i64,
+  /// The agent's credit a billing period, in US cents.
+  pub agent_credit_cents: u32,
+  /// The part of the agent's cost past its credit that is billed.
+  pub agent_billed_micros: i64,
+  /// When the credit renews.
+  pub agent_renews: DateTime<Utc>,
+  /// The organization calls the model with its own Anthropic key, so
+  /// none of its use is counted or metered.
+  pub own_key: bool,
   /// Model calls the plan allows the organization an hour.
   pub calls_per_hour: u32,
   /// Over the period, by feature.
@@ -122,7 +134,7 @@ pub struct AiUsage {
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AiFeatureUsage {
-  /// `draft` or `diagnosis`.
+  /// `diagnosis`, `agent` or `triage`.
   pub feature: String,
   pub calls: i64,
   pub input_tokens: i64,
@@ -147,17 +159,31 @@ async fn ai_usage(state: &AppState, org: Uuid, plan: &str, from: NaiveDate, to: 
   )
   .fetch_all(&state.db)
   .await?;
-  let month_micros = sqlx::query_scalar!(
-    r#"SELECT coalesce(sum(cost_micros), 0)::bigint AS "spent!" FROM ai_calls
-       WHERE org_id = $1 AND at >= date_trunc('month', now(), 'UTC')"#,
+  let explanations = sqlx::query_scalar!(
+    r#"SELECT count(*) AS "explanations!" FROM ai_calls
+       WHERE org_id = $1 AND feature = 'diagnosis' AND NOT own_key AND at >= date_trunc('month', now(), 'UTC')"#,
+    org
+  )
+  .fetch_one(&state.db)
+  .await?;
+  let standing = crate::billing::meter::standing(state, org)
+    .await?
+    .ok_or(ApiError::NotFound("organization"))?;
+  let own_key = sqlx::query_scalar!(
+    r#"SELECT anthropic_key IS NOT NULL AS "own!" FROM organizations WHERE id = $1"#,
     org
   )
   .fetch_one(&state.db)
   .await?;
   let limits = crate::plans::limits(plan);
   Ok(AiUsage {
-    allowance_cents: limits.ai_monthly_cents,
-    month_micros,
+    explanations,
+    explanations_allowed: limits.ai_monthly_calls,
+    agent_micros: standing.agent.spent_micros,
+    agent_credit_cents: standing.agent.credit_cents,
+    agent_billed_micros: standing.agent.overage_micros,
+    agent_renews: standing.period_end,
+    own_key,
     calls_per_hour: limits.ai_calls_per_hour,
     features,
   })

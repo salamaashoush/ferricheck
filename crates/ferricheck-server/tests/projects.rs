@@ -449,7 +449,7 @@ async fn archive_pauses_exactly_the_enabled_checks_and_unarchive_restores_them(p
       &format!("/api/v1/orgs/{org}/projects/storefront/checks"),
       &cookie,
       json!({ "name": "Home", "kind": "http", "config": { "url": "https://example.com" },
-              "intervalSeconds": 60, "locations": [location] }),
+              "intervalSeconds": 300, "locations": [location] }),
     )
     .await;
   assert_eq!(http.status, StatusCode::CREATED, "{}", http.body);
@@ -995,7 +995,7 @@ async fn checks_move_with_their_history_or_are_refused_with_why(pool: PgPool) {
   let http: Uuid = made(
     &format!("{}/checks", project("web")),
     json!({ "name": "Health", "kind": "http", "config": { "url": "https://example.com/{{PATH_PART}}" },
-            "intervalSeconds": 60, "locations": [location] }),
+            "intervalSeconds": 300, "locations": [location] }),
   )
   .await["id"]
     .as_str()
@@ -1006,7 +1006,7 @@ async fn checks_move_with_their_history_or_are_refused_with_why(pool: PgPool) {
     &format!("{}/checks", project("web")),
     json!({ "name": "Signed in", "kind": "browser",
             "config": { "script": "await page.goto('https://example.com');", "context": { "storageState": "signed-in" } },
-            "intervalSeconds": 600, "locations": [location] }),
+            "intervalSeconds": 900, "locations": [location] }),
   )
   .await["id"]
     .as_str()

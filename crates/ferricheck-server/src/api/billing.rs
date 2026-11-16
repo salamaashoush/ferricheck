@@ -62,6 +62,9 @@ pub struct PlanPrice {
   /// A browser minute beyond the included ones, in minor units, as a
   /// decimal: `0.2` is a fifth of a cent.
   pub overage_per_minute: String,
+  /// A cent of the agent's model cost past the plan's credit, in minor
+  /// units, as a decimal; absent when it is not billed.
+  pub agent_per_cent: Option<String>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -96,13 +99,14 @@ pub struct PlanCatalogue {
   pub plans: Vec<PlanEntry>,
 }
 
-fn price_view(price: &crate::billing::catalogue::PlanPrice) -> PlanPrice {
+fn price_view(price: &crate::billing::catalogue::PlanPrice, catalogue: &Catalogue) -> PlanPrice {
   PlanPrice {
     currency: price.currency.clone(),
     base_minor: price.base_minor,
     interval: price.interval.clone(),
     included_minutes: price.included_minutes,
     overage_per_minute: price.overage.decimal(),
+    agent_per_cent: catalogue.agent.as_ref().map(|agent| agent.rate.decimal()),
   }
 }
 
@@ -123,18 +127,20 @@ async fn catalogue_view(state: &AppState) -> PlanCatalogue {
     plans: Plan::ALL
       .into_iter()
       .map(|plan| {
-        let price = prices.as_deref().and_then(|prices| prices.price(plan));
+        let price = prices
+          .as_deref()
+          .and_then(|prices| prices.price(plan).map(|price| price_view(price, prices)));
         PlanEntry {
           id: plan,
           name: plan.name().to_owned(),
           limits: plan.limits(),
           purchasable: price.is_some(),
           assigned: plan == Plan::Enterprise,
-          browser_minutes: match price {
+          browser_minutes: match &price {
             Some(price) => Some(price.included_minutes),
             None => plan.monthly_browser_minutes().filter(|_| billing),
           },
-          price: price.map(price_view),
+          price,
         }
       })
       .collect(),
@@ -177,6 +183,21 @@ pub struct BillingMeter {
   pub included_seconds: Option<i64>,
 }
 
+/// The agent's model cost this period, on ferricheck's key, against the
+/// plan's credit.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentMeter {
+  pub credit_cents: u32,
+  /// Millionths of a dollar.
+  pub spent_micros: i64,
+  /// The part past the credit that is billed, in millionths of a dollar.
+  pub billed_micros: i64,
+  /// The agent carries on past the credit and the cost beyond it is
+  /// billed; otherwise it stops there until the next period.
+  pub billed: bool,
+}
+
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectedBill {
@@ -184,6 +205,8 @@ pub struct ProjectedBill {
   pub base_minor: i64,
   /// Usage beyond the included minutes so far, at the plan's price.
   pub overage_minor: i64,
+  /// The agent's cost past its credit so far, at the agent's price.
+  pub agent_minor: i64,
   pub total_minor: i64,
 }
 
@@ -213,11 +236,13 @@ pub struct BillingSummary {
   pub period_start: DateTime<Utc>,
   pub period_end: DateTime<Utc>,
   pub usage: BillingMeter,
+  pub agent: AgentMeter,
   /// What the period's invoice would be if it ended now; absent off a
   /// subscription.
   pub projected: Option<ProjectedBill>,
-  /// The most usage beyond the included minutes may cost a period, in
-  /// minor units; none when absent.
+  /// The most usage beyond what the plan includes, browser minutes and
+  /// the agent's credit together, may cost a period, in minor units; none
+  /// when absent.
   pub spend_limit_minor: Option<i64>,
   /// Set while browser work on public locations is refused.
   pub blocked: Option<BillingBlock>,
@@ -228,11 +253,13 @@ pub struct BillingSummary {
 fn summary_of(state: &AppState, standing: &Standing) -> BillingSummary {
   let projected = standing.price.as_ref().filter(|_| standing.subscribed).map(|price| {
     let overage_minor = standing.overage_minor();
+    let agent_minor = standing.agent_overage_minor();
     ProjectedBill {
       currency: price.currency.clone(),
       base_minor: price.base_minor,
       overage_minor,
-      total_minor: price.base_minor + overage_minor,
+      agent_minor,
+      total_minor: price.base_minor + overage_minor + agent_minor,
     }
   });
   BillingSummary {
@@ -254,6 +281,12 @@ fn summary_of(state: &AppState, standing: &Standing) -> BillingSummary {
     usage: BillingMeter {
       browser_seconds: standing.used_seconds,
       included_seconds: standing.included_seconds,
+    },
+    agent: AgentMeter {
+      credit_cents: standing.agent.credit_cents,
+      spent_micros: standing.agent.spent_micros,
+      billed_micros: standing.agent.overage_micros,
+      billed: standing.agent_billed(),
     },
     projected,
     spend_limit_minor: standing.spend_limit,
@@ -365,6 +398,9 @@ async fn checkout(
     ("success_url", format!("{back}?billing=success")),
     ("cancel_url", back),
   ];
+  if let Some(agent) = &catalogue.agent {
+    form.push(("line_items[2][price]", agent.price.clone()));
+  }
   // One trial an organization: a customer in Stripe has had its own.
   let trial = org.stripe_customer_id.is_none() && state.billing.trial_days > 0;
   if trial {
@@ -472,13 +508,18 @@ async fn change_plan(
       .map(|(id, _)| id.clone())
       .ok_or_else(|| ApiError::Conflict("the subscription lacks one of its plan's prices".to_owned()))
   };
-  let form = [
+  let mut form = vec![
     ("items[0][id]", item(&from.base_price)?),
     ("items[0][price]", to.base_price.clone()),
     ("items[1][id]", item(&from.usage_price)?),
     ("items[1][price]", to.usage_price.clone()),
     ("proration_behavior", "create_prorations".to_owned()),
   ];
+  // A subscription from before the agent's price was set up takes it on
+  // with its next plan change.
+  if let Some(agent) = catalogue.agent.as_ref().filter(|_| !snapshot.agent_metered) {
+    form.push(("items[2][price]", agent.price.clone()));
+  }
   update(
     &state,
     &access,

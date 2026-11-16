@@ -353,7 +353,7 @@ async fn unknown_names_and_secret_pages_are_field_errors(pool: PgPool) {
   let post = |body: Value| app.post(&checks, &cookie, body);
   let check = |kind: &str, config: Value, environment: Option<&str>| {
     json!({ "environmentId": environment, "name": "Check", "kind": kind,
-            "intervalSeconds": 600, "locations": [location], "config": config })
+            "intervalSeconds": 900, "locations": [location], "config": config })
   };
 
   let missing = post(check(

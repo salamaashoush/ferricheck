@@ -325,3 +325,115 @@ async fn push_keeps_working_across_an_operator_key_rotation(pool: PgPool) {
     .open(ferricheck_server::crypto::Purpose::PushSubscription, &sealed)
     .expect("the browser's keys open under the new operator key alone");
 }
+
+/// An organization's own Anthropic key is write-only: only its last four
+/// characters come back. Its model calls go out with it and count against
+/// nothing, past the plan's credit too, and a rotation moves it to the new
+/// data key like every value.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn an_organizations_anthropic_key_is_write_only_unmetered_and_rotates(pool: PgPool) {
+  use ferricheck_server::ai::{Caller, Feature, Recorded};
+  let app = TestApp::new(pool);
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let org_id: Uuid = sqlx::query_scalar("SELECT id FROM organizations WHERE slug = $1")
+    .bind(&org)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  let path = format!("/api/v1/orgs/{org}/anthropic-key");
+  let refused = app
+    .request(Method::PUT, &path, Some(&cookie), Some(json!({ "key": "not-a-key" })))
+    .await;
+  assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", refused.body);
+  let key = "sk-ant-api03-Salama-000000000000000000000000abcd";
+  let stored = app
+    .request(Method::PUT, &path, Some(&cookie), Some(json!({ "key": key })))
+    .await;
+  assert_eq!(stored.status, StatusCode::OK, "{}", stored.body);
+  assert_eq!(
+    (&stored.body["set"], &stored.body["hint"]),
+    (&json!(true), &json!("abcd"))
+  );
+  let read = app.get(&path, &cookie).await;
+  assert!(!read.body.to_string().contains("Salama-000"), "{}", read.body);
+  let sealed: Vec<u8> = sqlx::query_scalar("SELECT anthropic_key FROM organizations WHERE id = $1")
+    .bind(org_id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  assert!(
+    !String::from_utf8_lossy(&sealed).contains("Salama"),
+    "sealed, not kept as it came"
+  );
+
+  // Free's credit is a dollar; four dollars on the organization's own key
+  // count against none of it.
+  let project: Uuid = sqlx::query_scalar("SELECT id FROM projects WHERE org_id = $1")
+    .bind(org_id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  for _ in 0..2 {
+    let own = ferricheck_server::billing::agent::credit(&app.state, org_id)
+      .await
+      .unwrap();
+    assert!(own.own && own.billed.is_none());
+    let call = Recorded {
+      model: "claude-sonnet-5-5",
+      tokens: ferricheck_server::ai::messages::Tokens {
+        input: 1_000_000,
+        ..Default::default()
+      },
+      stop: Some("end_turn"),
+      request_id: None,
+      took: std::time::Duration::from_secs(1),
+      own: own.own,
+      billed: own.billed,
+    };
+    let caller = Caller {
+      org: org_id,
+      project,
+      feature: Feature::Agent,
+      subject: Uuid::now_v7(),
+    };
+    assert_eq!(app.state.ai.record(&caller, &call).await, 2_000_000);
+  }
+  let usage = app.get(&format!("/api/v1/orgs/{org}/usage/metered"), &cookie).await;
+  assert_eq!(
+    (&usage.body["ai"]["ownKey"], &usage.body["ai"]["agentMicros"]),
+    (&json!(true), &json!(0)),
+    "{}",
+    usage.body["ai"]
+  );
+
+  let old = Uuid::from_slice(&sealed[1..17]).unwrap();
+  let encryption = format!("/api/v1/orgs/{org}/encryption");
+  let rotated = app
+    .request(Method::POST, &format!("{encryption}/rotate"), Some(&cookie), None)
+    .await;
+  assert_eq!(rotated.status, StatusCode::OK, "{}", rotated.body);
+  ferricheck_server::engine::encryption::rotate(&app.state).await.unwrap();
+  let moved: Vec<u8> = sqlx::query_scalar("SELECT anthropic_key FROM organizations WHERE id = $1")
+    .bind(org_id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  assert_ne!(&moved[1..17], old.as_bytes(), "the key moved to the new data key");
+  assert!(app.state.ai.key_for(org_id).await.unwrap().own);
+
+  let removed = app.request(Method::DELETE, &path, Some(&cookie), None).await;
+  assert_eq!(removed.status, StatusCode::NO_CONTENT, "{}", removed.body);
+  let again = app.request(Method::DELETE, &path, Some(&cookie), None).await;
+  assert_eq!(again.status, StatusCode::NOT_FOUND, "{}", again.body);
+  let audited: Vec<String> = sqlx::query_scalar(
+    "SELECT action FROM audit_log WHERE org_id = $1 AND action LIKE 'organization.anthropic%' ORDER BY id",
+  )
+  .bind(org_id)
+  .fetch_all(&app.state.db)
+  .await
+  .unwrap();
+  assert_eq!(
+    audited,
+    ["organization.anthropic_key_set", "organization.anthropic_key_removed"]
+  );
+}

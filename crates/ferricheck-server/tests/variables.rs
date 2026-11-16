@@ -420,7 +420,7 @@ async fn a_job_gets_exactly_the_names_its_definition_reads(pool: PgPool) {
     &p.app,
     &format!("{}/checks", p.here),
     &p.cookie,
-    json!({ "name": "Sign in", "kind": "browser", "intervalSeconds": 600, "locations": [p.location],
+    json!({ "name": "Sign in", "kind": "browser", "intervalSeconds": 900, "locations": [p.location],
             "config": { "script": "// API_TOKEN and SIGNING_KEY are not read here\nconst { BASE_URL } = process.env;\ntest('home', async ({ page }) => { await page.goto(BASE_URL); });" } }),
   )
   .await;

@@ -4,8 +4,9 @@
 //! catalogue read from its prices, Checkout per plan, the trial, changing
 //! plan, cancelling, a failed payment, each closed hour reported exactly
 //! once whoever sends it and whatever fails, the pace following Stripe's
-//! rate-limit answers, and the allowance and spend limit refusing browser
-//! work on public locations only.
+//! rate-limit answers, the allowance and spend limit refusing browser
+//! work on public locations only, and the agent's cost past its credit
+//! billed on a meter of its own.
 
 mod common;
 
@@ -73,6 +74,14 @@ fn refused(status: u16, code: &str, message: &str) -> Response {
 }
 
 async fn price(Path(id): Path<String>, RawQuery(query): RawQuery) -> Response {
+  if id == "price_agent" {
+    return Json(
+      json!({ "id": id, "currency": "usd", "billing_scheme": "per_unit", "unit_amount": null,
+      "unit_amount_decimal": "1.3",
+      "recurring": { "interval": "month", "usage_type": "metered", "meter": "mtr_agent" } }),
+    )
+    .into_response();
+  }
   let (plan, usage) = match id.as_str() {
     "price_pro" => ("pro", false),
     "price_pro_usage" => ("pro", true),
@@ -81,9 +90,9 @@ async fn price(Path(id): Path<String>, RawQuery(query): RawQuery) -> Response {
     _ => return refused(404, "resource_missing", "No such price"),
   };
   let (base, included, rate) = if plan == "pro" {
-    (2900, 1500, "0.2")
+    (2900, 2000, "0.25")
   } else {
-    (9900, 6000, "0.15")
+    (9900, 10_000, "0.2")
   };
   let body = if usage {
     let mut price = json!({ "id": id, "currency": "usd", "billing_scheme": "tiered", "tiers_mode": "graduated",
@@ -104,13 +113,20 @@ async fn price(Path(id): Path<String>, RawQuery(query): RawQuery) -> Response {
   Json(body).into_response()
 }
 
-async fn meter_object() -> Json<Value> {
-  Json(
-    json!({ "id": "mtr_browser", "status": "active", "event_name": "browser_minutes",
+/// The event name of each meter: browser minutes, and the agent's cents.
+fn event_name(meter: &str) -> &'static str {
+  if meter == "mtr_agent" {
+    "agent_cents"
+  } else {
+    "browser_minutes"
+  }
+}
+
+async fn meter_object(Path(id): Path<String>) -> Json<Value> {
+  Json(json!({ "id": id, "status": "active", "event_name": event_name(&id),
     "default_aggregation": { "formula": "sum" },
     "customer_mapping": { "type": "by_id", "event_payload_key": "stripe_customer_id" },
-    "value_settings": { "event_payload_key": "value" } }),
-  )
+    "value_settings": { "event_payload_key": "value" } }))
 }
 
 async fn checkout_session(State(stripe): State<Stripe>, body: String) -> Json<Value> {
@@ -145,17 +161,25 @@ async fn subscription_update(State(stripe): State<Stripe>, Path(id): Path<String
   let Some(subscription) = stripe.subscriptions.get_mut(&id) else {
     return refused(404, "resource_missing", "No such subscription");
   };
-  for index in 0..2 {
-    let (Some(item), Some(price)) = (
-      form.get(&format!("items[{index}][id]")),
-      form.get(&format!("items[{index}][price]")),
-    ) else {
+  for index in 0..3 {
+    let Some(price) = form.get(&format!("items[{index}][price]")) else {
       continue;
     };
-    for held in subscription["items"]["data"].as_array_mut().unwrap() {
-      if held["id"] == json!(item) {
-        held["price"]["id"] = json!(price);
+    let items = subscription["items"]["data"].as_array_mut().unwrap();
+    if let Some(item) = form.get(&format!("items[{index}][id]")) {
+      for held in items.iter_mut() {
+        if held["id"] == json!(item) {
+          held["price"]["id"] = json!(price);
+        }
       }
+    } else {
+      // An item without an id is a price the subscription takes on.
+      let period = (
+        items[0]["current_period_start"].clone(),
+        items[0]["current_period_end"].clone(),
+      );
+      items.push(json!({ "id": format!("si_{id}_{index}"), "price": { "id": price },
+        "current_period_start": period.0, "current_period_end": period.1 }));
     }
   }
   match form.get("cancel_at_period_end").map(String::as_str) {
@@ -259,10 +283,11 @@ struct SummaryQuery {
   end_time: i64,
 }
 
-/// The sum of a customer's events in a window, once Stripe has aggregated
-/// them.
+/// The sum of a customer's events on a meter in a window, once Stripe has
+/// aggregated them.
 async fn event_summaries(
   State(stripe): State<Stripe>,
+  Path(meter): Path<String>,
   axum::extract::Query(query): axum::extract::Query<SummaryQuery>,
 ) -> Json<Value> {
   let mut stripe = stripe.lock().unwrap();
@@ -275,7 +300,9 @@ async fn event_summaries(
     .iter()
     .filter(|event| {
       let at: i64 = event["timestamp"].parse().unwrap();
-      event["payload[stripe_customer_id]"] == query.customer && (query.start_time..query.end_time).contains(&at)
+      event["payload[stripe_customer_id]"] == query.customer
+        && event["event_name"] == event_name(&meter)
+        && (query.start_time..query.end_time).contains(&at)
     })
     .map(|event| event["payload[value]"].parse::<f64>().unwrap())
     .sum();
@@ -360,6 +387,8 @@ async fn world(pool: PgPool) -> World {
     config.stripe_pro_usage_price = Some("price_pro_usage".to_owned());
     config.stripe_team_price = Some("price_team".to_owned());
     config.stripe_team_usage_price = Some("price_team_usage".to_owned());
+    config.stripe_agent_price = Some("price_agent".to_owned());
+    config.anthropic_api_key = Some("test-key".to_owned());
     config.stripe_api_base = format!("http://{address}").parse().unwrap();
     config.smtp_url = Some(format!("smtp://127.0.0.1:{smtp}"));
   });
@@ -408,6 +437,8 @@ fn subscription(id: &str, org: Uuid, plan: &str, status: &str, started: DateTime
       { "id": format!("si_{id}_base"), "price": { "id": format!("price_{plan}") },
         "current_period_start": start, "current_period_end": end },
       { "id": format!("si_{id}_usage"), "price": { "id": format!("price_{plan}_usage") },
+        "current_period_start": start, "current_period_end": end },
+      { "id": format!("si_{id}_agent"), "price": { "id": "price_agent" },
         "current_period_start": start, "current_period_end": end },
     ] } })
 }
@@ -604,6 +635,147 @@ async fn drain(app: &TestApp) {
   while deliver_next(&app.state).await.unwrap() {}
 }
 
+/// One turn of the agent that costs four dollars at the model's list
+/// prices, on the key the organization's credit gives; or why it may not.
+async fn agent_turn(app: &TestApp, org: Uuid) -> Result<i64, String> {
+  use ferricheck_server::ai::{Caller, Feature, Recorded};
+  let key = ferricheck_server::billing::agent::credit(&app.state, org)
+    .await
+    .map_err(|error| error.to_string())?;
+  let project = sqlx::query_scalar("SELECT id FROM projects WHERE org_id = $1 LIMIT 1")
+    .bind(org)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  let caller = Caller {
+    org,
+    project,
+    feature: Feature::Agent,
+    subject: Uuid::now_v7(),
+  };
+  let call = Recorded {
+    model: "claude-sonnet-5-5",
+    tokens: ferricheck_server::ai::messages::Tokens {
+      input: 2_000_000,
+      ..Default::default()
+    },
+    stop: Some("tool_use"),
+    request_id: None,
+    took: std::time::Duration::from_secs(1),
+    own: key.own,
+    billed: key.billed,
+  };
+  Ok(app.state.ai.record(&caller, &call).await)
+}
+
+/// The agent carries on past a paid plan's credit; what it costs beyond
+/// is reported once, on the agent's own meter in cents, counts toward the
+/// spend limit, and goes in the final report when the organization is
+/// deleted.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn the_agent_past_its_credit_is_billed_once_on_its_own_meter(pool: PgPool) {
+  let world = world(pool).await;
+  world
+    .subscribe("sub_1", "pro", "active", this_hour() - Duration::days(2))
+    .await;
+  for _ in 0..4 {
+    assert_eq!(agent_turn(&world.app, world.org).await, Ok(4_000_000));
+  }
+  let summary = world.billing().await;
+  assert_eq!(
+    summary["agent"],
+    json!({ "creditCents": 1_000, "spentMicros": 16_000_000, "billedMicros": 6_000_000, "billed": true }),
+    "16 dollars against Pro's 10: the third turn's last 2 and the fourth's 4 are billed"
+  );
+  assert_eq!(summary["projected"]["agentMinor"], 780, "6 dollars at 1.3 cents a cent");
+  assert_eq!(summary["projected"]["totalMinor"], 2_900 + 780);
+
+  // Two hours back: the last hour closes only minutes after it ends.
+  sqlx::query("UPDATE ai_calls SET at = at - interval '2 hours' WHERE org_id = $1")
+    .bind(world.org)
+    .execute(&world.app.state.db)
+    .await
+    .unwrap();
+  let hour = this_hour() - Duration::hours(2);
+  world.close(&[hour]).await;
+  drain(&world.app).await;
+  world.close_again(hour).await;
+  drain(&world.app).await;
+  let events = world.stripe.lock().unwrap().events.clone();
+  let agent: Vec<_> = events
+    .iter()
+    .filter(|event| event["event_name"] == "agent_cents")
+    .collect();
+  assert_eq!(
+    agent.len(),
+    1,
+    "one event for the hour, however often it closes: {events:?}"
+  );
+  assert_eq!(agent[0]["payload[value]"], "600.0000", "6 dollars in cents");
+  assert_eq!(agent[0]["payload[stripe_customer_id]"], format!("cus_{}", world.org));
+  assert_eq!(
+    agent[0]["identifier"],
+    format!("ferricheck-agent-{}-{}", world.org.simple(), hour.timestamp())
+  );
+  assert!(
+    events.iter().all(|event| event["event_name"] != "browser_minutes"),
+    "no browser time was used"
+  );
+
+  // The agent's 7.80 counts against the spend limit beside browser time.
+  assert_eq!(world.limit(json!(780)).await.status, StatusCode::OK);
+  let stopped = agent_turn(&world.app, world.org).await.unwrap_err();
+  assert!(stopped.contains("spend limit"), "{stopped}");
+  assert_eq!(world.limit(Value::Null).await.status, StatusCode::OK);
+  assert_eq!(agent_turn(&world.app, world.org).await, Ok(4_000_000));
+
+  let deleted = world
+    .app
+    .request(
+      Method::DELETE,
+      &format!("/api/v1/orgs/{}", world.slug),
+      Some(&world.cookie),
+      None,
+    )
+    .await;
+  assert_eq!(deleted.status, StatusCode::ACCEPTED, "{}", deleted.body);
+  let last: Vec<(DateTime<Utc>, i64, String)> =
+    sqlx::query_as("SELECT hour, micros, status FROM billing_usage_reports WHERE meter = 'agent' ORDER BY hour")
+      .fetch_all(&world.app.state.db)
+      .await
+      .unwrap();
+  assert_eq!(
+    last,
+    [
+      (hour, 6_000_000, "sent".to_owned()),
+      (this_hour(), 4_000_000, "pending".to_owned())
+    ],
+    "the turn after the last close goes in the final report"
+  );
+}
+
+/// A trial's agent stops at the plan's credit, and nothing of it is billed.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_trial_s_agent_stops_at_its_credit(pool: PgPool) {
+  let world = world(pool).await;
+  world
+    .subscribe("sub_1", "pro", "trialing", this_hour() - Duration::days(2))
+    .await;
+  for _ in 0..3 {
+    assert_eq!(agent_turn(&world.app, world.org).await, Ok(4_000_000));
+  }
+  let stopped = agent_turn(&world.app, world.org).await.unwrap_err();
+  assert!(stopped.contains("used its agent credit"), "{stopped}");
+  let summary = world.billing().await;
+  assert_eq!(summary["agent"]["billedMicros"], 0);
+  assert_eq!(summary["agent"]["billed"], false);
+  let billed: i64 = sqlx::query_scalar("SELECT coalesce(sum(overage_micros), 0)::bigint FROM ai_calls")
+    .fetch_one(&world.app.state.db)
+    .await
+    .unwrap();
+  assert_eq!(billed, 0);
+}
+
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn the_catalogue_reads_its_prices_from_stripe(pool: PgPool) {
   let world = world(pool.clone()).await;
@@ -632,17 +804,22 @@ async fn the_catalogue_reads_its_prices_from_stripe(pool: PgPool) {
   assert_eq!(free["limits"]["maxSessions"], 2);
   assert_eq!(
     pro["price"],
-    json!({ "currency": "usd", "baseMinor": 2900, "interval": "month", "includedMinutes": 1500,
-            "overagePerMinute": "0.2" })
+    json!({ "currency": "usd", "baseMinor": 2900, "interval": "month", "includedMinutes": 2000,
+            "overagePerMinute": "0.25", "agentPerCent": "1.3" })
   );
   assert_eq!(
     (&pro["browserMinutes"], &pro["purchasable"]),
-    (&json!(1500), &json!(true))
+    (&json!(2000), &json!(true))
   );
-  assert_eq!(pro["limits"]["maxChecks"], 50);
-  assert_eq!(pro["limits"]["aiMonthlyCents"], 500);
-  assert_eq!(team["price"]["overagePerMinute"], "0.15");
-  assert_eq!(team["limits"]["maxSessions"], 25);
+  assert_eq!(pro["limits"]["maxChecks"], 100);
+  assert_eq!(pro["limits"]["aiMonthlyCalls"], 500);
+  assert_eq!(pro["limits"]["agentMonthlyCents"], 1_000);
+  assert!(
+    pro["limits"].get("aiMonthlyCents").is_none(),
+    "the explanations' cost guard is never shown"
+  );
+  assert_eq!(team["price"]["overagePerMinute"], "0.2");
+  assert_eq!(team["limits"]["maxSessions"], 30);
   assert_eq!(
     (
       &enterprise["assigned"],
@@ -695,6 +872,10 @@ async fn checkout_buys_either_plan_with_one_trial(pool: PgPool) {
       !form.contains_key("line_items[1][quantity]"),
       "a metered price takes no quantity"
     );
+    assert_eq!(
+      form["line_items[2][price]"], "price_agent",
+      "the agent's usage past its credit"
+    );
     assert_eq!(form["subscription_data[trial_period_days]"], "14");
     assert_eq!(form["subscription_data[metadata][org_id]"], world.org.to_string());
     assert_eq!(form["customer_email"], "salama@example.com");
@@ -716,13 +897,13 @@ async fn checkout_buys_either_plan_with_one_trial(pool: PgPool) {
     (&json!("pro"), &json!("subscription"), &json!("trialing"))
   );
   assert!(summary["trialEnd"].is_string(), "{summary}");
-  assert_eq!(summary["usage"]["includedSeconds"], 1500 * 60);
+  assert_eq!(summary["usage"]["includedSeconds"], 2000 * 60);
   assert_eq!(summary["projected"]["baseMinor"], 2900);
   let usage = world
     .app
     .get(&format!("/api/v1/orgs/{}/usage", world.slug), &world.cookie)
     .await;
-  assert_eq!(usage.body["limits"]["maxChecks"], 50, "the plan's limits apply");
+  assert_eq!(usage.body["limits"]["maxChecks"], 100, "the plan's limits apply");
 
   let again = world.act("checkout", json!({ "plan": "team" })).await;
   assert_eq!(again.status, StatusCode::CONFLICT, "{}", again.body);
@@ -817,7 +998,7 @@ async fn a_plan_changes_cancels_and_resumes_through_stripe(pool: PgPool) {
   let changed = world.act("plan", json!({ "plan": "team" })).await;
   assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
   assert_eq!(changed.body["plan"], "team");
-  assert_eq!(changed.body["usage"]["includedSeconds"], 6000 * 60);
+  assert_eq!(changed.body["usage"]["includedSeconds"], 10_000 * 60);
   assert_eq!(changed.body["projected"]["baseMinor"], 9900);
   let (path, form) = world.stripe.lock().unwrap().forms.pop().unwrap();
   assert_eq!(path, "subscriptions/sub_1");
@@ -826,9 +1007,23 @@ async fn a_plan_changes_cancels_and_resumes_through_stripe(pool: PgPool) {
   assert_eq!(form["items[1][id]"], "si_sub_1_usage");
   assert_eq!(form["items[1][price]"], "price_team_usage");
   assert_eq!(form["proration_behavior"], "create_prorations");
+  assert!(
+    !form.contains_key("items[2][price]"),
+    "it carries the agent's price already"
+  );
 
+  // A subscription from before the agent's price takes it on with its next
+  // change of plan.
+  world.stripe.lock().unwrap().subscriptions.get_mut("sub_1").unwrap()["items"]["data"]
+    .as_array_mut()
+    .unwrap()
+    .retain(|item| item["price"]["id"] != "price_agent");
   let down = world.act("plan", json!({ "plan": "pro" })).await;
   assert_eq!(down.body["plan"], "pro", "{}", down.body);
+  assert_eq!(down.body["agent"]["billed"], true, "{}", down.body);
+  let (_, form) = world.stripe.lock().unwrap().forms.pop().unwrap();
+  assert_eq!(form["items[2][price]"], "price_agent");
+  assert!(!form.contains_key("items[2][id]"));
 
   let cancelled = world.act("cancel", json!({})).await;
   assert_eq!(cancelled.status, StatusCode::OK, "{}", cancelled.body);
@@ -1271,7 +1466,7 @@ async fn the_free_allowance_refuses_browser_work_until_the_next_month(pool: PgPo
       .post(
         &checks,
         &world.cookie,
-        json!({ "name": name, "kind": kind, "intervalSeconds": 600, "config": config,
+        json!({ "name": name, "kind": kind, "intervalSeconds": 900, "config": config,
                 "locations": [world.public] }),
       )
       .await;
@@ -1345,13 +1540,13 @@ async fn a_trial_stops_at_its_minutes_and_none_of_its_usage_is_ever_billed(pool:
     .subscribe("sub_1", "pro", "trialing", this_hour() - Duration::days(10))
     .await;
 
-  // 1,600 minutes on a plan that includes 1,500: most in hours since
+  // 2,000 minutes on a plan that includes 2,000: most in hours since
   // closed, the rest in hours still open when the trial ends.
   let earlier = this_hour() - Duration::hours(12);
   for _ in 0..4 {
-    world.work(world.public, Some("chromium"), earlier, 21_000).await;
+    world.work(world.public, Some("chromium"), earlier, 27_000).await;
   }
-  let spanned: Vec<DateTime<Utc>> = (0..6).map(|n| earlier + Duration::hours(n)).collect();
+  let spanned: Vec<DateTime<Utc>> = (0..8).map(|n| earlier + Duration::hours(n)).collect();
   world.close(&spanned).await;
   for _ in 0..4 {
     world
@@ -1365,7 +1560,7 @@ async fn a_trial_stops_at_its_minutes_and_none_of_its_usage_is_ever_billed(pool:
   }
   meter(&world.app.state).await.unwrap();
   let summary = world.billing().await;
-  assert_eq!(summary["usage"]["browserSeconds"], 96_000);
+  assert_eq!(summary["usage"]["browserSeconds"], 120_000);
   assert_eq!(summary["blocked"]["reason"], "trial_allowance", "{summary}");
   assert_eq!(summary["projected"]["overageMinor"], 0);
   assert_eq!(world.reports().await, [], "a trial's hours are not handed to billing");
@@ -1417,15 +1612,15 @@ async fn a_spend_limit_stops_usage_beyond_the_included_minutes(pool: PgPool) {
     .subscribe("sub_1", "pro", "active", this_hour() - Duration::days(10))
     .await;
 
-  // 1,600 minutes on a plan that includes 1,500: 100 over at 0.2 cents,
+  // 2,100 minutes on a plan that includes 2,000: 100 over at 0.25 cents,
   // under the limit of a dollar.
   for _ in 0..4 {
     world
       .work(
         world.public,
         Some("chromium"),
-        Utc::now() - Duration::seconds(24_000),
-        24_000,
+        Utc::now() - Duration::seconds(31_500),
+        31_500,
       )
       .await;
   }
@@ -1434,7 +1629,7 @@ async fn a_spend_limit_stops_usage_beyond_the_included_minutes(pool: PgPool) {
   assert_eq!(summary["blocked"], Value::Null, "{summary}");
   assert_eq!(
     summary["projected"],
-    json!({ "currency": "usd", "baseMinor": 2900, "overageMinor": 20, "totalMinor": 2920 })
+    json!({ "currency": "usd", "baseMinor": 2900, "overageMinor": 25, "agentMinor": 0, "totalMinor": 2925 })
   );
   assert_eq!(summary["spendLimitMinor"], 100);
 

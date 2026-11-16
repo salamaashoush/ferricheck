@@ -137,6 +137,12 @@ async fn world(pool: PgPool) -> World {
     config.twilio.api_base = Some(format!("http://{address}").parse().unwrap());
   });
   let (cookie, slug) = app.signup("salama@example.com", "Acme").await;
+  // Free pages by email and push only; texts and calls start with Pro.
+  sqlx::query("UPDATE organizations SET assigned_plan = 'pro' WHERE slug = $1")
+    .bind(&slug)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
   World {
     app,
     twilio,
@@ -410,7 +416,7 @@ async fn people_are_paged_by_text_and_call_and_answer_from_the_phone(pool: PgPoo
   .await;
 
   // Past the plan's texts and calls for the month, pages go by email.
-  sqlx::query("UPDATE phone_usage SET pages = 20")
+  sqlx::query("UPDATE phone_usage SET pages = 100")
     .execute(&world.app.state.db)
     .await
     .unwrap();

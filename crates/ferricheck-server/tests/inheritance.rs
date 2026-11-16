@@ -76,7 +76,7 @@ impl Org {
     self
       .created(
         &format!("projects/{project}/checks"),
-        json!({ "name": name, "kind": "http", "intervalSeconds": 60, "config": { "url": "https://example.com/" },
+        json!({ "name": name, "kind": "http", "intervalSeconds": 300, "config": { "url": "https://example.com/" },
                 "locations": [location], "tags": tags }),
       )
       .await["id"]

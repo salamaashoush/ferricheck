@@ -911,7 +911,7 @@ async fn data_controls_bound_retention_and_capture_by_the_plan(pool: PgPool) {
     .post(
       &format!("/api/v1/orgs/{org}/projects/web/checks"),
       &cookie,
-      json!({ "name": "Checkout", "kind": "browser", "intervalSeconds": 600,
+      json!({ "name": "Checkout", "kind": "browser", "intervalSeconds": 900,
               "locations": [location],
               "config": { "script": "test('x', async () => {})", "capture": { "trace": "on_failure", "video": "never" } } }),
     )

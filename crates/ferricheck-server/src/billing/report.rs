@@ -1,8 +1,12 @@
-//! Reporting browser time to Stripe as meter events, exactly once.
+//! Reporting usage to Stripe as meter events, exactly once: browser time on
+//! the browser meter and the agent's model cost past its credit on the
+//! agent's.
 //!
 //! Closing an hour hands billing every browser second on a public location
 //! not handed over before (`usage_hourly.reported_ms` marks how far each
-//! row got), as one outbox row per organization and hour. Time a long job
+//! row got), and every model call whose cost fell past the agent's credit
+//! (`ai_calls.overage_reported`), as one outbox row per organization, hour
+//! and meter. Time a long job
 //! adds to an hour that already closed is above the mark and goes out with
 //! the next hour. Only hours wholly inside a subscription and after its
 //! trial are billable, so nothing accrued before one existed, during a
@@ -38,7 +42,7 @@ use chrono::{DateTime, Utc};
 use rand::RngExt as _;
 use uuid::Uuid;
 
-use super::catalogue::Meter;
+use super::catalogue::{Catalogue, Meter};
 use super::stripe::{Failure, Stripe};
 use crate::state::AppState;
 
@@ -76,7 +80,7 @@ pub async fn enqueue(
            AND ($2::uuid IS NULL OR u.org_id = $2)
            -- An hour closed again whose report already went: its time waits for the next hour.
            AND NOT EXISTS (SELECT 1 FROM billing_usage_reports r
-                           WHERE r.org_id = u.org_id AND r.hour = $1 AND r.status <> 'pending')
+                           WHERE r.org_id = u.org_id AND r.hour = $1 AND r.meter = 'browser' AND r.status <> 'pending')
          FOR UPDATE OF u
        ),
        marked AS (
@@ -93,9 +97,48 @@ pub async fn enqueue(
            AND (o.billing_usage_until IS NULL OR d.hour + interval '1 hour' <= o.billing_usage_until)
          GROUP BY d.org_id, o.stripe_customer_id
        )
-       INSERT INTO billing_usage_reports (org_id, hour, seconds, customer)
-       SELECT org_id, $1, seconds, customer FROM billable WHERE seconds > 0
-       ON CONFLICT (org_id, hour) DO UPDATE SET seconds = billing_usage_reports.seconds + EXCLUDED.seconds"#,
+       INSERT INTO billing_usage_reports (org_id, hour, meter, seconds, customer)
+       SELECT org_id, $1, 'browser', seconds, customer FROM billable WHERE seconds > 0
+       ON CONFLICT (org_id, hour, meter) DO UPDATE SET seconds = billing_usage_reports.seconds + EXCLUDED.seconds"#,
+    hour,
+    org,
+  )
+  .execute(&mut **tx)
+  .await?;
+  let agent = enqueue_agent(tx, hour, org).await?;
+  Ok(queued.rows_affected() + agent)
+}
+
+/// Hands billing the model calls made before the end of `hour` whose cost
+/// fell past the agent's credit and that no close has handed over yet.
+async fn enqueue_agent(
+  tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+  hour: DateTime<Utc>,
+  org: Option<Uuid>,
+) -> sqlx::Result<u64> {
+  let queued = sqlx::query!(
+    r#"WITH due AS (
+         SELECT a.id, a.org_id, a.overage_micros
+         FROM ai_calls a
+         WHERE a.overage_micros > 0 AND NOT a.overage_reported AND a.at < $1::timestamptz + interval '1 hour'
+           AND ($2::uuid IS NULL OR a.org_id = $2)
+           -- As for browser time: an hour whose report already went leaves these for the next.
+           AND NOT EXISTS (SELECT 1 FROM billing_usage_reports r
+                           WHERE r.org_id = a.org_id AND r.hour = $1 AND r.meter = 'agent' AND r.status <> 'pending')
+         FOR UPDATE OF a
+       ),
+       marked AS (
+         UPDATE ai_calls a SET overage_reported = true FROM due d WHERE a.id = d.id
+       ),
+       billable AS (
+         SELECT d.org_id, o.stripe_customer_id AS customer, sum(d.overage_micros)::bigint AS micros
+         FROM due d JOIN organizations o ON o.id = d.org_id
+         WHERE o.assigned_plan IS NULL AND o.stripe_customer_id IS NOT NULL
+         GROUP BY d.org_id, o.stripe_customer_id
+       )
+       INSERT INTO billing_usage_reports (org_id, hour, meter, micros, customer)
+       SELECT org_id, $1, 'agent', micros, customer FROM billable WHERE micros > 0
+       ON CONFLICT (org_id, hour, meter) DO UPDATE SET micros = billing_usage_reports.micros + EXCLUDED.micros"#,
     hour,
     org,
   )
@@ -127,6 +170,8 @@ pub async fn end_subscription(
     .await?;
   crate::engine::metering::accrue_org(tx, org).await?;
   enqueue(tx, last_full_hour, Some(org)).await?;
+  // The agent's calls up to now go too: none comes after the organization.
+  enqueue_agent(tx, last_full_hour + chrono::Duration::hours(1), Some(org)).await?;
   sqlx::query!(
     "INSERT INTO billing_cancellations (subscription, org_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
     subscription,
@@ -300,7 +345,7 @@ pub async fn cancel_next(state: &AppState) -> anyhow::Result<bool> {
 pub struct MeterEvent {
   pub identifier: String,
   pub timestamp: i64,
-  pub minutes: String,
+  pub value: String,
 }
 
 impl MeterEvent {
@@ -316,8 +361,38 @@ impl MeterEvent {
     Self {
       identifier: format!("ferricheck-{}-{}", org.simple(), hour.timestamp()),
       timestamp: hour.timestamp() + 3599,
-      minutes: format!("{}.{fraction:04}", seconds / 60),
+      value: format!("{}.{fraction:04}", seconds / 60),
     }
+  }
+
+  /// The agent's hour, alike but for its own identifier, in cents of
+  /// model cost to four decimal places: a millionth of a dollar is a
+  /// ten-thousandth of a cent, so nothing is rounded away.
+  #[must_use]
+  pub fn agent(org: Uuid, hour: DateTime<Utc>, micros: i64) -> Self {
+    Self {
+      identifier: format!("ferricheck-agent-{}-{}", org.simple(), hour.timestamp()),
+      timestamp: hour.timestamp() + 3599,
+      value: format!("{}.{:04}", micros / 10_000, micros % 10_000),
+    }
+  }
+}
+
+/// The meter a report row goes to and the event it is.
+fn event_of(
+  catalogue: &Catalogue,
+  meter: &str,
+  org: Uuid,
+  hour: DateTime<Utc>,
+  seconds: i64,
+  micros: i64,
+) -> Option<(Meter, MeterEvent)> {
+  match meter {
+    "agent" => catalogue
+      .agent
+      .as_ref()
+      .map(|agent| (agent.meter.clone(), MeterEvent::agent(org, hour, micros))),
+    _ => Some((catalogue.meter.clone(), MeterEvent::new(org, hour, seconds))),
   }
 }
 
@@ -342,7 +417,7 @@ pub async fn deliver_next(state: &AppState) -> anyhow::Result<bool> {
   tokio::time::sleep(take_turn(&state.db).await?).await;
   let mut tx = state.db.begin().await?;
   let Some(row) = sqlx::query!(
-    "SELECT org_id, hour, seconds, customer, attempts, key_generation FROM billing_usage_reports
+    "SELECT org_id, hour, meter, seconds, micros, customer, attempts, key_generation FROM billing_usage_reports
      WHERE status = 'pending' AND next_attempt_at <= now()
        AND pg_try_advisory_xact_lock(hashtextextended('billing-report:' || org_id::text, 0))
      ORDER BY next_attempt_at
@@ -354,24 +429,19 @@ pub async fn deliver_next(state: &AppState) -> anyhow::Result<bool> {
   else {
     return Ok(false);
   };
-  let event = MeterEvent::new(row.org_id, row.hour, row.seconds);
-  let outcome = send(
-    stripe,
-    &catalogue.meter,
-    &event,
-    &row.customer,
-    row.attempts,
-    row.key_generation,
-  )
-  .await;
+  let outcome = match event_of(&catalogue, &row.meter, row.org_id, row.hour, row.seconds, row.micros) {
+    Some((meter, event)) => send(stripe, &meter, &event, &row.customer, row.attempts, row.key_generation).await,
+    None => Outcome::agent_unpriced(),
+  };
   metrics::counter!("ferricheck_billing_reports_total", "outcome" => outcome.name()).increment(1);
   match outcome {
     Outcome::Sent => {
       sqlx::query!(
         "UPDATE billing_usage_reports SET status = 'sent', sent_at = now(), last_error = NULL
-         WHERE org_id = $1 AND hour = $2",
+         WHERE org_id = $1 AND hour = $2 AND meter = $3",
         row.org_id,
         row.hour,
+        row.meter,
       )
       .execute(&mut *tx)
       .await?;
@@ -380,9 +450,10 @@ pub async fn deliver_next(state: &AppState) -> anyhow::Result<bool> {
     },
     Outcome::Limited { reason, retry_after } => {
       sqlx::query!(
-        "UPDATE billing_usage_reports SET last_error = $3 WHERE org_id = $1 AND hour = $2",
+        "UPDATE billing_usage_reports SET last_error = $4 WHERE org_id = $1 AND hour = $2 AND meter = $3",
         row.org_id,
         row.hour,
+        row.meter,
         format!("Stripe limited the request: {reason}"),
       )
       .execute(&mut *tx)
@@ -394,11 +465,12 @@ pub async fn deliver_next(state: &AppState) -> anyhow::Result<bool> {
       let wait = (BACKOFF_BASE * 2f64.powi(row.attempts.min(10))).min(BACKOFF_MAX) * rand::rng().random_range(0.8..1.2);
       sqlx::query!(
         "UPDATE billing_usage_reports
-         SET attempts = attempts + 1, next_attempt_at = now() + make_interval(secs => $3), last_error = $4,
-             key_generation = key_generation + $5
-         WHERE org_id = $1 AND hour = $2",
+         SET attempts = attempts + 1, next_attempt_at = now() + make_interval(secs => $4), last_error = $5,
+             key_generation = key_generation + $6
+         WHERE org_id = $1 AND hour = $2 AND meter = $3",
         row.org_id,
         row.hour,
+        row.meter,
         wait,
         message,
         i32::from(replayed),
@@ -410,10 +482,11 @@ pub async fn deliver_next(state: &AppState) -> anyhow::Result<bool> {
     Outcome::Rejected { status, message } => {
       tracing::error!(org = %row.org_id, hour = %row.hour, status, message, "Stripe refused a usage report");
       sqlx::query!(
-        "UPDATE billing_usage_reports SET status = 'rejected', attempts = attempts + 1, last_error = $3
-         WHERE org_id = $1 AND hour = $2",
+        "UPDATE billing_usage_reports SET status = 'rejected', attempts = attempts + 1, last_error = $4
+         WHERE org_id = $1 AND hour = $2 AND meter = $3",
         row.org_id,
         row.hour,
+        row.meter,
         message,
       )
       .execute(&mut *tx)
@@ -442,6 +515,15 @@ enum Outcome {
 }
 
 impl Outcome {
+  /// The agent's price was taken out of the configuration: its rows wait
+  /// for it, and an operator sees why.
+  fn agent_unpriced() -> Self {
+    Self::Retry {
+      message: "the agent's usage price is not configured (STRIPE_AGENT_PRICE)".to_owned(),
+      replayed: false,
+    }
+  }
+
   const fn name(&self) -> &'static str {
     match self {
       Self::Sent => "sent",
@@ -487,7 +569,7 @@ async fn send(
     ("identifier", event.identifier.clone()),
     ("timestamp", event.timestamp.to_string()),
     (customer_field.as_str(), customer.to_owned()),
-    (value_field.as_str(), event.minutes.clone()),
+    (value_field.as_str(), event.value.clone()),
   ];
   // Stripe answers a key it has seen with what it answered then, a 500
   // included, so once it has replayed a failure the key moves on and the
@@ -517,8 +599,8 @@ async fn send(
 }
 
 /// Whether Stripe's summary of the event's hour for the customer already
-/// holds its minutes. Each hour of a customer is one event, so the hour's
-/// sum is that event's value or nothing.
+/// holds its value. Each hour of a customer is one event on each meter, so
+/// the hour's sum is that event's value or nothing.
 async fn landed(stripe: &Stripe, meter: &Meter, event: &MeterEvent, customer: &str) -> Result<bool, Failure> {
   let hour = event.timestamp - 3599;
   let summaries = stripe
@@ -528,12 +610,12 @@ async fn landed(stripe: &Stripe, meter: &Meter, event: &MeterEvent, customer: &s
       hour + 3600,
     ))
     .await?;
-  let minutes: f64 = event.minutes.parse().unwrap_or(f64::INFINITY);
+  let sent: f64 = event.value.parse().unwrap_or(f64::INFINITY);
   Ok(summaries["data"].as_array().is_some_and(|hours| {
     hours.iter().any(|summary| {
       summary["aggregated_value"]
         .as_f64()
-        .is_some_and(|value| value + 0.0001 >= minutes)
+        .is_some_and(|value| value + 0.0001 >= sent)
     })
   }))
 }
@@ -642,8 +724,20 @@ mod tests {
     );
     assert!(event.identifier.len() <= 100, "Stripe's limit");
     assert_eq!(event.timestamp, hour.timestamp() + 3599);
-    assert_eq!(event.minutes, "12.5666");
-    assert_eq!(MeterEvent::new(org, hour, 3600).minutes, "60.0000");
-    assert_eq!(MeterEvent::new(org, hour, 1).minutes, "0.0166");
+    assert_eq!(event.value, "12.5666");
+    assert_eq!(MeterEvent::new(org, hour, 3600).value, "60.0000");
+    assert_eq!(MeterEvent::new(org, hour, 1).value, "0.0166");
+  }
+
+  #[test]
+  fn the_agent_s_hour_is_its_own_event_in_cents() {
+    let org = Uuid::from_u128(7);
+    let hour = Utc.with_ymd_and_hms(2026, 11, 14, 9, 0, 0).unwrap();
+    let event = MeterEvent::agent(org, hour, 1_234_567);
+    assert_ne!(event.identifier, MeterEvent::new(org, hour, 60).identifier);
+    assert!(event.identifier.len() <= 100, "Stripe's limit");
+    assert_eq!(event.timestamp, hour.timestamp() + 3599);
+    assert_eq!(event.value, "123.4567", "1.234567 dollars is 123.4567 cents");
+    assert_eq!(MeterEvent::agent(org, hour, 7).value, "0.0007");
   }
 }

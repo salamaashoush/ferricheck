@@ -1,11 +1,13 @@
 //! Billing through Stripe. The plan catalogue's prices come from Stripe
 //! (`catalogue`), an organization's plan from its subscription as Stripe
 //! reports it (`subscription`), what it used from the hourly usage rollup
-//! (`meter`), and each closed hour of browser time is reported to Stripe
-//! exactly once (`report`). A server without Stripe configured does none of
+//! and the model calls it made (`meter`, `agent`), and each closed hour of
+//! browser time and of the agent's cost past its credit is reported to
+//! Stripe exactly once (`report`). A server without Stripe configured does none of
 //! it: plans are whatever an operator assigned and nothing is metered
 //! against an allowance.
 
+pub mod agent;
 pub mod catalogue;
 pub mod meter;
 pub mod report;
@@ -30,6 +32,7 @@ pub struct Billing {
   stripe: Option<Stripe>,
   webhook_secret: Option<String>,
   configured: Vec<Configured>,
+  agent_price: Option<String>,
   pub trial_days: u32,
   cached: tokio::sync::Mutex<Cached>,
 }
@@ -64,6 +67,7 @@ impl Billing {
       .into_iter()
       .flatten()
       .collect(),
+      agent_price: config.stripe_agent_price.clone(),
       trial_days: config.stripe_trial_days,
       cached: tokio::sync::Mutex::default(),
     }
@@ -97,7 +101,7 @@ impl Billing {
       return cached.catalogue.clone();
     }
     cached.tried_at = Some(Instant::now());
-    match Catalogue::load(stripe, &self.configured).await {
+    match Catalogue::load(stripe, &self.configured, self.agent_price.as_deref()).await {
       Ok(catalogue) => {
         cached.catalogue = Some(Arc::new(catalogue));
         cached.read_at = Some(Instant::now());

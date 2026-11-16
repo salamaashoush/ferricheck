@@ -36,6 +36,12 @@ struct Place {
 async fn place(pool: PgPool) -> Place {
   let app = TestApp::new(pool);
   let (cookie, slug) = app.signup("salama@example.com", "Acme").await;
+  // Checks here run from two locations, past Free's one.
+  sqlx::query("UPDATE organizations SET assigned_plan = 'team' WHERE slug = $1")
+    .bind(&slug)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
   let project = app.project(&cookie, &slug).await;
   let location = app.new_location(&cookie, &slug).await;
   let runner = app.runner_from_before_keys(&location, "runner-1").await;
@@ -112,7 +118,7 @@ impl Place {
       .post(
         &self.path("checks"),
         &self.cookie,
-        json!({ "name": name, "kind": "http", "intervalSeconds": 60,
+        json!({ "name": name, "kind": "http", "intervalSeconds": 300,
                 "config": { "url": "https://example.com/health" }, "locations": locations }),
       )
       .await;
@@ -1289,7 +1295,7 @@ async fn checks_require_runner_labels_and_their_jobs_carry_them(pool: PgPool) {
     .send(
       Method::POST,
       "checks",
-      Some(json!({ "name": "API", "kind": "http", "intervalSeconds": 60,
+      Some(json!({ "name": "API", "kind": "http", "intervalSeconds": 300,
                    "config": { "url": "https://example.com/health" }, "locations": [p.location],
                    "runnerLabels": ["GPU"] })),
     )
@@ -1301,7 +1307,7 @@ async fn checks_require_runner_labels_and_their_jobs_carry_them(pool: PgPool) {
     .send(
       Method::POST,
       "checks",
-      Some(json!({ "name": "API", "kind": "http", "intervalSeconds": 60,
+      Some(json!({ "name": "API", "kind": "http", "intervalSeconds": 300,
                    "config": { "url": "https://example.com/health" }, "locations": [p.location],
                    "runnerLabels": [" region:eu ", "gpu", "gpu", ""] })),
     )

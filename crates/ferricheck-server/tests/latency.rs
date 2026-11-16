@@ -38,7 +38,7 @@ async fn requests_claims_deliveries_and_pools_are_timed(pool: PgPool) {
     .post(
       &format!("/api/v1/orgs/{org}/projects/web/checks"),
       &cookie,
-      json!({ "name": "Health", "kind": "http", "intervalSeconds": 60, "enabled": false,
+      json!({ "name": "Health", "kind": "http", "intervalSeconds": 300, "enabled": false,
               "config": { "url": "https://example.com/health" }, "locations": [location] }),
     )
     .await;

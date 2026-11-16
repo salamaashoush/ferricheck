@@ -25,6 +25,12 @@ impl Org {
   async fn new(pool: PgPool) -> Self {
     let app = TestApp::new(pool);
     let (owner, slug) = app.signup("salama@example.com", "Acme").await;
+    // Some checks here run from two locations, past Free's one.
+    sqlx::query("UPDATE organizations SET assigned_plan = 'team' WHERE slug = $1")
+      .bind(&slug)
+      .execute(&app.state.db)
+      .await
+      .unwrap();
     let id = sqlx::query_scalar("SELECT id FROM organizations WHERE slug = $1")
       .bind(&slug)
       .fetch_one(&app.state.db)
@@ -59,7 +65,7 @@ impl Org {
     self
       .created(
         &format!("projects/{project}/checks"),
-        json!({ "name": name, "kind": "http", "intervalSeconds": 60, "config": { "url": "https://example.com/" },
+        json!({ "name": name, "kind": "http", "intervalSeconds": 300, "config": { "url": "https://example.com/" },
                 "locations": locations, "failureThreshold": 1, "recoveryThreshold": 1 }),
       )
       .await["id"]

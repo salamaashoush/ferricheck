@@ -1,8 +1,10 @@
 //! What the paid plans cost, read from the Stripe prices the deployment
 //! names: a base price for the subscription and a metered price whose first
 //! tier is the browser minutes the plan includes and whose second is what a
-//! minute beyond them costs. Stripe is the only place a price is written,
-//! so what the pricing page shows is what an invoice charges.
+//! minute beyond them costs; and, optionally, the agent's usage price on a
+//! meter of its own, per cent of model cost past a plan's credit. Stripe is
+//! the only place a price is written, so what the pricing page shows is
+//! what an invoice charges.
 
 use serde_json::Value;
 
@@ -37,8 +39,20 @@ impl Rate {
   /// What `seconds` of browser time cost, to the nearest minor unit.
   #[must_use]
   pub fn cost(self, seconds: i64) -> i64 {
-    let per = 60 * SCALE;
-    let amount = (self.0 * i128::from(seconds.max(0)) + per / 2) / per;
+    self.cost_of(seconds, 60)
+  }
+
+  /// What model cost of `micros` millionths of a dollar costs at a price
+  /// per cent of it, to the nearest minor unit.
+  #[must_use]
+  pub fn cost_of_micros(self, micros: i64) -> i64 {
+    self.cost_of(micros, 10_000)
+  }
+
+  /// `units` at this price for every `per` of them.
+  fn cost_of(self, units: i64, per: i64) -> i64 {
+    let per = i128::from(per) * SCALE;
+    let amount = (self.0 * i128::from(units.max(0)) + per / 2) / per;
     i64::try_from(amount).unwrap_or(i64::MAX)
   }
 
@@ -98,10 +112,21 @@ pub struct Meter {
   pub value_key: String,
 }
 
+/// The agent's usage price: each cent of model cost past a plan's credit,
+/// on a meter of its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentPrice {
+  pub price: String,
+  /// Per cent of model cost, in the currency's minor units.
+  pub rate: Rate,
+  pub meter: Meter,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Catalogue {
   pub prices: Vec<PlanPrice>,
   pub meter: Meter,
+  pub agent: Option<AgentPrice>,
 }
 
 /// The prices a deployment names for one plan.
@@ -130,9 +155,9 @@ impl Catalogue {
     })
   }
 
-  /// Reads every configured price and the meter behind them. An error
+  /// Reads every configured price and the meters behind them. An error
   /// names the price and what is wrong with it.
-  pub async fn load(stripe: &Stripe, configured: &[Configured]) -> Result<Self, String> {
+  pub async fn load(stripe: &Stripe, configured: &[Configured], agent: Option<&str>) -> Result<Self, String> {
     let mut prices = Vec::new();
     let mut meter_id: Option<String> = None;
     for plan in configured {
@@ -151,14 +176,25 @@ impl Catalogue {
       prices.push(price);
     }
     let meter_id = meter_id.ok_or_else(|| "no plan has prices configured".to_owned())?;
-    let meter = stripe
-      .get(&format!("billing/meters/{meter_id}"))
-      .await
-      .map_err(|error| format!("meter {meter_id}: {error}"))?;
-    Ok(Self {
-      prices,
-      meter: meter_of(&meter_id, &meter)?,
-    })
+    let meter = fetch_meter(stripe, &meter_id).await?;
+    let agent = match agent {
+      Some(id) => {
+        let price = fetch_price(stripe, id).await?;
+        let (rate, agent_meter) = agent_price(id, &price, &prices[0].currency, &prices[0].interval)?;
+        if agent_meter == meter_id {
+          return Err(format!(
+            "{id} bills from {meter_id}, the browser minutes' meter; the agent's price needs a meter of its own"
+          ));
+        }
+        Some(AgentPrice {
+          price: id.to_owned(),
+          rate,
+          meter: fetch_meter(stripe, &agent_meter).await?,
+        })
+      },
+      None => None,
+    };
+    Ok(Self { prices, meter, agent })
   }
 }
 
@@ -169,13 +205,48 @@ async fn fetch_price(stripe: &Stripe, id: &str) -> Result<Value, String> {
     .map_err(|error| format!("price {id}: {error}"))
 }
 
+async fn fetch_meter(stripe: &Stripe, id: &str) -> Result<Meter, String> {
+  let meter = stripe
+    .get(&format!("billing/meters/{id}"))
+    .await
+    .map_err(|error| format!("meter {id}: {error}"))?;
+  meter_of(id, &meter)
+}
+
+/// The agent's price: metered, per unit, in the plans' currency and
+/// interval. Answers its rate and its meter.
+pub fn agent_price(id: &str, price: &Value, currency: &str, interval: &str) -> Result<(Rate, String), String> {
+  if price["recurring"]["usage_type"].as_str() != Some("metered") {
+    return Err(format!("{id} must be a usage-based price on a meter"));
+  }
+  if price["billing_scheme"].as_str() != Some("per_unit") {
+    return Err(format!(
+      "{id} must be priced per unit: each unit is a cent of model cost"
+    ));
+  }
+  if price["currency"].as_str() != Some(currency) {
+    return Err(format!("{id} is not in {currency}, the plans' currency"));
+  }
+  if price["recurring"]["interval"].as_str() != Some(interval) {
+    return Err(format!("{id} does not bill each {interval}, as the plans do"));
+  }
+  let rate = price["unit_amount_decimal"]
+    .as_str()
+    .and_then(Rate::parse)
+    .ok_or_else(|| format!("{id} has no unit amount"))?;
+  let meter = price["recurring"]["meter"]
+    .as_str()
+    .ok_or_else(|| format!("{id} is not attached to a meter"))?;
+  Ok((rate, meter.to_owned()))
+}
+
 fn meter_of(id: &str, meter: &Value) -> Result<Meter, String> {
   if meter["status"].as_str().is_some_and(|status| status != "active") {
     return Err(format!("meter {id} is not active"));
   }
   if meter["default_aggregation"]["formula"].as_str() != Some("sum") {
     return Err(format!(
-      "meter {id} must aggregate by sum: each event is an hour's browser minutes"
+      "meter {id} must aggregate by sum: each event is an hour's usage"
     ));
   }
   let text = |value: &Value, default: &str| value.as_str().unwrap_or(default).to_owned();
@@ -327,6 +398,38 @@ mod tests {
     );
     assert_eq!(price.overage_minor(1_500 * 60), 0);
     assert_eq!(price.overage_minor(2_500 * 60), 200);
+  }
+
+  #[test]
+  fn the_agent_price_is_per_cent_of_model_cost_on_its_own_meter() {
+    let price = json!({ "currency": "usd", "billing_scheme": "per_unit", "unit_amount_decimal": "1.3",
+      "recurring": { "interval": "month", "usage_type": "metered", "meter": "mtr_agent" } });
+    let (rate, meter) = agent_price("price_agent", &price, "usd", "month").unwrap();
+    assert_eq!((rate.decimal().as_str(), meter.as_str()), ("1.3", "mtr_agent"));
+    assert_eq!(rate.cost_of_micros(1_000_000), 130, "a dollar of model cost bills 1.30");
+    assert_eq!(
+      rate.cost_of_micros(5_000),
+      1,
+      "half a cent bills 0.65 of a cent, rounded"
+    );
+    assert_eq!(rate.cost_of_micros(-1), 0);
+    let mut tiered = price.clone();
+    tiered["billing_scheme"] = json!("tiered");
+    assert!(
+      agent_price("price_agent", &tiered, "usd", "month")
+        .unwrap_err()
+        .contains("per unit")
+    );
+    assert!(
+      agent_price("price_agent", &price, "eur", "month")
+        .unwrap_err()
+        .contains("currency")
+    );
+    assert!(
+      agent_price("price_agent", &price, "usd", "year")
+        .unwrap_err()
+        .contains("each year")
+    );
   }
 
   #[test]

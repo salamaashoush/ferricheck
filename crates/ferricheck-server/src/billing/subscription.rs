@@ -36,6 +36,9 @@ pub struct Snapshot {
   pub org: Option<Uuid>,
   /// Each item with its price, to swap prices on a plan change.
   pub items: Vec<(String, String)>,
+  /// An item carries the agent's usage price, so the agent's cost past the
+  /// plan's credit is billed.
+  pub agent_metered: bool,
 }
 
 impl Snapshot {
@@ -91,6 +94,10 @@ pub fn snapshot(subscription: &Value, catalogue: &Catalogue) -> Option<Snapshot>
     org: subscription["metadata"]["org_id"]
       .as_str()
       .and_then(|id| id.parse().ok()),
+    agent_metered: catalogue
+      .agent
+      .as_ref()
+      .is_some_and(|agent| items.iter().any(|(_, price)| *price == agent.price)),
     items,
   })
 }
@@ -206,7 +213,7 @@ pub async fn apply(state: &AppState, org: Uuid, snapshot: &Snapshot, event: &str
        billing_plan = $2, stripe_customer_id = $3, stripe_subscription_id = $4, billing_status = $5,
        billing_period_start = $6, billing_period_end = $7, billing_trial_end = $8, billing_cancel_at = $9,
        billing_usage_from = $10, billing_usage_until = $11, billing_past_due_since = $12,
-       billing_billable_from = $13
+       billing_billable_from = $13, billing_agent_metered = $14
      WHERE id = $1 RETURNING plan",
     org,
     plan,
@@ -221,6 +228,7 @@ pub async fn apply(state: &AppState, org: Uuid, snapshot: &Snapshot, event: &str
     usage_until,
     past_due_since,
     billable_from,
+    entitled && snapshot.agent_metered,
   )
   .fetch_one(&mut *tx)
   .await?;
@@ -249,7 +257,7 @@ pub async fn apply(state: &AppState, org: Uuid, snapshot: &Snapshot, event: &str
 
 #[cfg(test)]
 mod tests {
-  use super::super::catalogue::{Meter, PlanPrice, Rate};
+  use super::super::catalogue::{AgentPrice, Meter, PlanPrice, Rate};
   use super::*;
 
   fn catalogue() -> Catalogue {
@@ -270,6 +278,16 @@ mod tests {
         customer_key: "stripe_customer_id".to_owned(),
         value_key: "value".to_owned(),
       },
+      agent: Some(AgentPrice {
+        price: "price_agent".to_owned(),
+        rate: Rate::parse("1.3").unwrap(),
+        meter: Meter {
+          id: "mtr_2".to_owned(),
+          event_name: "agent_cents".to_owned(),
+          customer_key: "stripe_customer_id".to_owned(),
+          value_key: "value".to_owned(),
+        },
+      }),
     }
   }
 
@@ -292,6 +310,13 @@ mod tests {
     assert_eq!(snapshot.cancel_at, snapshot.period_end, "cancelled at the period's end");
     assert_eq!(snapshot.items.len(), 2);
     assert!(snapshot.org.is_some());
+    assert!(!snapshot.agent_metered, "no item carries the agent's price");
+    let mut metered = subscription.clone();
+    metered["items"]["data"]
+      .as_array_mut()
+      .unwrap()
+      .push(json!({ "id": "si_agent", "price": { "id": "price_agent" } }));
+    assert!(super::snapshot(&metered, &catalogue()).unwrap().agent_metered);
 
     let older = json!({ "id": "sub_2", "customer": "cus_1", "status": "unpaid",
       "current_period_start": 1, "current_period_end": 2,

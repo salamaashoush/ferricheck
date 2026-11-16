@@ -7,7 +7,10 @@
 //! The meter also decides when browser work on public locations is
 //! refused: a plan without a price has a hard monthly allowance, a trial
 //! has its plan's included minutes, and a paid plan has the spend limit its
-//! owners set, if any. The decision is stored on the organization as the
+//! owners set, if any. The agent's model cost is held the same way against
+//! the plan's credit: past it, a paid plan whose subscription carries the
+//! agent's price carries on and is billed for the rest, up to the same
+//! spend limit; every other plan, and a trial, stops until the next period. The decision is stored on the organization as the
 //! time the refusal ends, so the paths that queue work read one column and
 //! the next period lifts it without anything running.
 
@@ -15,7 +18,7 @@ use chrono::{DateTime, Datelike, TimeZone, Utc};
 use serde_json::json;
 use uuid::Uuid;
 
-use super::catalogue::PlanPrice;
+use super::catalogue::{PlanPrice, Rate};
 use crate::error::{ApiError, ApiResult};
 use crate::events::{self, EventKind};
 use crate::mail::{self, Mail};
@@ -58,6 +61,15 @@ impl BlockReason {
   }
 }
 
+/// Why the agent may not spend on ferricheck's key now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentStop {
+  /// The period's credit is spent and nothing past it is billed.
+  Credit,
+  /// What the period costs past the plan reached the spend limit.
+  SpendLimit,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Block {
   pub reason: BlockReason,
@@ -94,6 +106,22 @@ pub struct Standing {
   pub spend_limit: Option<i64>,
   /// What is stored and still holds.
   pub blocked: Option<Block>,
+  pub agent: AgentUse,
+}
+
+/// The agent's model cost this period against the plan's credit.
+#[derive(Debug, Clone)]
+pub struct AgentUse {
+  /// The plan's credit a period.
+  pub credit_cents: u32,
+  /// The cost on ferricheck's key, in millionths of a dollar.
+  pub spent_micros: i64,
+  /// The part of it past the credit that is billed.
+  pub overage_micros: i64,
+  /// The subscription carries the agent's usage price.
+  pub metered: bool,
+  /// The agent's price per cent of model cost, when Stripe sells it.
+  pub rate: Option<Rate>,
 }
 
 impl Standing {
@@ -112,6 +140,39 @@ impl Standing {
     }
   }
 
+  /// The agent carries on past its credit, and the cost beyond is billed.
+  #[must_use]
+  pub fn agent_billed(&self) -> bool {
+    self.subscribed && !self.trialing() && self.agent.metered && self.agent.rate.is_some()
+  }
+
+  /// What the agent's cost past its credit costs so far, in minor units.
+  #[must_use]
+  pub fn agent_overage_minor(&self) -> i64 {
+    match self.agent.rate {
+      Some(rate) if self.subscribed && !self.trialing() => rate.cost_of_micros(self.agent.overage_micros),
+      _ => 0,
+    }
+  }
+
+  fn spend_limit_reached(&self) -> bool {
+    self
+      .spend_limit
+      .is_some_and(|limit| self.overage_minor() + self.agent_overage_minor() >= limit)
+  }
+
+  /// Whether the agent must stop spending on ferricheck's key, and why.
+  #[must_use]
+  pub fn agent_stop(&self) -> Option<AgentStop> {
+    if self.agent.spent_micros < i64::from(self.agent.credit_cents) * 10_000 {
+      None
+    } else if !self.agent_billed() {
+      Some(AgentStop::Credit)
+    } else {
+      self.spend_limit_reached().then_some(AgentStop::SpendLimit)
+    }
+  }
+
   /// Whether browser work on public locations should be refused, and
   /// until when.
   #[must_use]
@@ -123,10 +184,7 @@ impl Standing {
     } else if self.trialing() {
       spent.then_some(BlockReason::TrialAllowance)
     } else {
-      self
-        .spend_limit
-        .filter(|limit| spent && self.overage_minor() >= *limit)
-        .map(|_| BlockReason::SpendLimit)
+      (spent && self.spend_limit_reached()).then_some(BlockReason::SpendLimit)
     }?;
     Some(Block {
       reason,
@@ -152,7 +210,8 @@ pub async fn standing(state: &AppState, org: Uuid) -> anyhow::Result<Option<Stan
   let Some(row) = sqlx::query!(
     "SELECT slug, name, plan, assigned_plan, billing_plan, stripe_customer_id, billing_status, billing_trial_end,
             billing_cancel_at, billing_past_due_since, billing_period_start, billing_period_end, billing_usage_from,
-            billing_usage_until, billing_billable_from, spend_limit_cents, browser_blocked_until, browser_block_reason
+            billing_usage_until, billing_billable_from, spend_limit_cents, browser_blocked_until, browser_block_reason,
+            billing_agent_metered
      FROM organizations WHERE id = $1",
     org
   )
@@ -166,31 +225,26 @@ pub async fn standing(state: &AppState, org: Uuid) -> anyhow::Result<Option<Stan
   let subscribed = !assigned && row.billing_plan.is_some();
   let metered = state.billing.configured() && !assigned;
   let now = Utc::now();
-  let (month_start, month_end) = month_of(now);
   let (period_start, period_end) = match (row.billing_period_start, row.billing_period_end) {
     (Some(start), Some(end)) if subscribed => (start, end),
-    _ => (month_start, month_end),
+    _ => month_of(now),
   };
   let price = match state.billing.catalogue().await {
     Some(catalogue) if plan.purchasable() => catalogue.price(plan).cloned(),
     _ => None,
   };
+  let agent = agent_use(
+    state,
+    org,
+    (plan, row.billing_agent_metered),
+    (period_start, period_end),
+  )
+  .await?;
   let trialing = subscribed && row.billing_status.as_deref() == Some("trialing");
-  let used_seconds = if trialing {
-    // Nothing of a trial is reported, so its meter is the rollup itself.
-    sqlx::query_scalar!(
-      r#"SELECT (coalesce(sum(worker_ms), 0) / 1000)::bigint AS "seconds!" FROM usage_hourly
-         WHERE org_id = $1 AND public AND browser <> '' AND hour >= $2 AND hour < $3"#,
-      org,
-      row.billing_usage_from.unwrap_or(period_start),
-      period_end,
-    )
-    .fetch_one(&state.db)
-    .await?
-  } else if subscribed {
+  let used_seconds = if subscribed && !trialing {
     sqlx::query_scalar!(
       r#"SELECT ((SELECT coalesce(sum(seconds), 0) FROM billing_usage_reports
-                  WHERE org_id = $1 AND hour >= date_trunc('hour', $2::timestamptz)
+                  WHERE org_id = $1 AND meter = 'browser' AND hour >= date_trunc('hour', $2::timestamptz)
                     AND hour + interval '3599 seconds' < $3)
                + (SELECT coalesce(sum(worker_ms - reported_ms), 0) / 1000 FROM usage_hourly
                   WHERE org_id = $1 AND public AND browser <> '' AND worker_ms > reported_ms
@@ -203,9 +257,15 @@ pub async fn standing(state: &AppState, org: Uuid) -> anyhow::Result<Option<Stan
     .fetch_one(&state.db)
     .await?
   } else {
-    let from = row
-      .billing_usage_until
-      .map_or(period_start, |until| until.max(period_start));
+    // Nothing of a trial is reported, so its meter is the rollup itself,
+    // as it is off a subscription from when the last one ended.
+    let from = if trialing {
+      row.billing_usage_from.unwrap_or(period_start)
+    } else {
+      row
+        .billing_usage_until
+        .map_or(period_start, |until| until.max(period_start))
+    };
     sqlx::query_scalar!(
       r#"SELECT (coalesce(sum(worker_ms), 0) / 1000)::bigint AS "seconds!" FROM usage_hourly
          WHERE org_id = $1 AND public AND browser <> '' AND hour >= $2 AND hour < $3"#,
@@ -245,7 +305,39 @@ pub async fn standing(state: &AppState, org: Uuid) -> anyhow::Result<Option<Stan
     price,
     spend_limit: row.spend_limit_cents,
     blocked,
+    agent,
   }))
+}
+
+/// The agent's cost over `period` on ferricheck's key, the part of it
+/// billed past the credit, and the plan's terms for it.
+async fn agent_use(
+  state: &AppState,
+  org: Uuid,
+  (plan, metered): (Plan, bool),
+  (from, to): (DateTime<Utc>, DateTime<Utc>),
+) -> sqlx::Result<AgentUse> {
+  let row = sqlx::query!(
+    r#"SELECT coalesce(sum(cost_micros) FILTER (WHERE feature IN ('agent', 'triage')), 0)::bigint AS "spent!",
+              coalesce(sum(overage_micros), 0)::bigint AS "overage!"
+       FROM ai_calls WHERE org_id = $1 AND NOT own_key AND at >= $2 AND at < $3"#,
+    org,
+    from,
+    to,
+  )
+  .fetch_one(&state.db)
+  .await?;
+  Ok(AgentUse {
+    credit_cents: plan.limits().agent_monthly_cents,
+    spent_micros: row.spent,
+    overage_micros: row.overage,
+    metered,
+    rate: state
+      .billing
+      .catalogue()
+      .await
+      .and_then(|catalogue| catalogue.agent.as_ref().map(|agent| agent.rate)),
+  })
 }
 
 /// Reads the organization's meter and stores whether browser work on
@@ -540,6 +632,13 @@ mod tests {
       price: None,
       spend_limit: None,
       blocked: None,
+      agent: AgentUse {
+        credit_cents: 100,
+        spent_micros: 0,
+        overage_micros: 0,
+        metered: false,
+        rate: None,
+      },
     }
   }
 
@@ -561,6 +660,13 @@ mod tests {
         included_minutes: 1500,
         overage: Rate::parse("0.2").unwrap(),
       }),
+      agent: AgentUse {
+        credit_cents: 1_000,
+        spent_micros: 0,
+        overage_micros: 0,
+        metered: true,
+        rate: Rate::parse("1.3"),
+      },
       ..standing()
     }
   }
@@ -604,6 +710,63 @@ mod tests {
     assert_eq!(
       paid(2_000, Some(100)).due_block().map(|block| block.reason),
       Some(BlockReason::SpendLimit)
+    );
+  }
+
+  #[test]
+  fn the_agent_stops_at_its_credit_unless_a_paid_plan_bills_past_it() {
+    let mut free = standing();
+    free.agent.spent_micros = 999_999;
+    assert_eq!(free.agent_stop(), None);
+    free.agent.spent_micros = 1_000_000;
+    assert_eq!(free.agent_stop(), Some(AgentStop::Credit), "Free stops at its dollar");
+
+    let mut pro = paid(0, None);
+    pro.agent.spent_micros = 25_000_000;
+    pro.agent.overage_micros = 15_000_000;
+    assert_eq!(pro.agent_stop(), None, "a paid plan carries on past its credit");
+    assert_eq!(
+      pro.agent_overage_minor(),
+      1_950,
+      "15 dollars of model cost at 1.3 cents a cent"
+    );
+
+    let mut trial = pro.clone();
+    trial.status = Some("trialing".to_owned());
+    assert_eq!(
+      trial.agent_stop(),
+      Some(AgentStop::Credit),
+      "a trial stops at the credit"
+    );
+    assert_eq!(trial.agent_overage_minor(), 0, "and bills nothing");
+
+    let mut unmetered = pro.clone();
+    unmetered.agent.metered = false;
+    assert_eq!(
+      unmetered.agent_stop(),
+      Some(AgentStop::Credit),
+      "a subscription without the agent's price"
+    );
+
+    let mut limited = paid(1_600, Some(2_000));
+    limited.agent.spent_micros = 25_000_000;
+    limited.agent.overage_micros = 15_000_000;
+    assert_eq!(limited.overage_minor(), 20, "100 minutes past at 0.2 cents");
+    assert_eq!(
+      limited.agent_stop(),
+      None,
+      "1,950 and 20 cents is under a 20 dollar limit"
+    );
+    limited.spend_limit = Some(1_970);
+    assert_eq!(
+      limited.agent_stop(),
+      Some(AgentStop::SpendLimit),
+      "both count against the limit"
+    );
+    assert_eq!(
+      limited.due_block().map(|block| block.reason),
+      Some(BlockReason::SpendLimit),
+      "and browser work past its minutes stops with it"
     );
   }
 

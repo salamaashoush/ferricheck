@@ -728,7 +728,7 @@ async fn the_platform_alerts_its_operator_when_the_scheduler_falls_behind(pool: 
       &format!("/api/v1/orgs/{org}/projects/web/checks"),
       &cookie,
       json!({ "name": "Home", "kind": "http", "config": { "url": "https://example.com" },
-              "intervalSeconds": 60, "locations": [location] }),
+              "intervalSeconds": 300, "locations": [location] }),
     )
     .await;
   assert_eq!(check.status, StatusCode::CREATED, "{}", check.body);

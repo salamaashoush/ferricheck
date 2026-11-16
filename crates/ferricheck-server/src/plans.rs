@@ -33,9 +33,17 @@ pub struct Limits {
   pub org_requests_per_minute: u32,
   pub trace: Allowance,
   pub video: Allowance,
-  /// What the organization's AI drafts and diagnoses may cost a month at
-  /// the model's list prices, in US cents; 0 turns AI off.
+  /// One-call AI uses (explanations of a failed run) a month.
+  pub ai_monthly_calls: u32,
+  /// A guard against a runaway, never shown: what the month's one-call uses
+  /// may cost at the model's list prices, in US cents, five times the count
+  /// at 3 cents an explanation (docs/design/pricing-model.md).
+  #[serde(skip)]
   pub ai_monthly_cents: u32,
+  /// The built-in agent's model cost the plan includes each billing period
+  /// (each calendar month off a subscription), in US cents. Past it a paid
+  /// plan's agent is billed for the rest; any other stops.
+  pub agent_monthly_cents: u32,
   /// Model calls an hour for the whole organization.
   pub ai_calls_per_hour: u32,
   /// Browser sessions (recordings, remote browsers, agents' browsers) open
@@ -145,11 +153,11 @@ impl Plan {
 }
 
 const FREE: Limits = Limits {
-  max_checks: 20,
+  max_checks: 10,
   max_browser_checks: 3,
-  min_interval_seconds: 60,
-  min_browser_interval_seconds: 600,
-  max_locations_per_check: 2,
+  min_interval_seconds: 300,
+  min_browser_interval_seconds: 900,
+  max_locations_per_check: 1,
   max_members: 3,
   retention_days: 30,
   artifact_days: 7,
@@ -160,7 +168,9 @@ const FREE: Limits = Limits {
   org_requests_per_minute: 600,
   trace: Allowance::OnFailure,
   video: Allowance::Never,
-  ai_monthly_cents: 100,
+  ai_monthly_calls: 50,
+  ai_monthly_cents: 750,
+  agent_monthly_cents: 100,
   ai_calls_per_hour: 20,
   max_sessions: 2,
   max_session_seconds: 3600,
@@ -168,16 +178,16 @@ const FREE: Limits = Limits {
   session_replays: true,
   max_browser_profiles: 3,
   max_share_link_days: 7,
-  max_phone_pages: 20,
+  max_phone_pages: 0,
 };
 
 const PRO: Limits = Limits {
-  max_checks: 50,
-  max_browser_checks: 10,
+  max_checks: 100,
+  max_browser_checks: 50,
   min_interval_seconds: 60,
   min_browser_interval_seconds: 300,
   max_locations_per_check: 3,
-  max_members: 5,
+  max_members: 10,
   retention_days: 60,
   artifact_days: 14,
   video_days: 7,
@@ -187,7 +197,9 @@ const PRO: Limits = Limits {
   org_requests_per_minute: 900,
   trace: Allowance::Always,
   video: Allowance::OnFailure,
-  ai_monthly_cents: 500,
+  ai_monthly_calls: 500,
+  ai_monthly_cents: 7_500,
+  agent_monthly_cents: 1_000,
   ai_calls_per_hour: 60,
   max_sessions: 10,
   max_session_seconds: 2 * 3600,
@@ -195,12 +207,12 @@ const PRO: Limits = Limits {
   session_replays: true,
   max_browser_profiles: 25,
   max_share_link_days: 30,
-  max_phone_pages: 200,
+  max_phone_pages: 100,
 };
 
 const TEAM: Limits = Limits {
-  max_checks: 200,
-  max_browser_checks: 50,
+  max_checks: 500,
+  max_browser_checks: 250,
   min_interval_seconds: 30,
   min_browser_interval_seconds: 60,
   max_locations_per_check: 6,
@@ -214,15 +226,17 @@ const TEAM: Limits = Limits {
   org_requests_per_minute: 1200,
   trace: Allowance::Always,
   video: Allowance::OnFailure,
-  ai_monthly_cents: 2_000,
+  ai_monthly_calls: 2_000,
+  ai_monthly_cents: 30_000,
+  agent_monthly_cents: 5_000,
   ai_calls_per_hour: 120,
-  max_sessions: 25,
+  max_sessions: 30,
   max_session_seconds: 4 * 3600,
   max_tunnels: 10,
   session_replays: true,
   max_browser_profiles: 100,
   max_share_link_days: 90,
-  max_phone_pages: 1_000,
+  max_phone_pages: 500,
 };
 
 const ENTERPRISE: Limits = Limits {
@@ -241,7 +255,9 @@ const ENTERPRISE: Limits = Limits {
   org_requests_per_minute: 6000,
   trace: Allowance::Always,
   video: Allowance::Always,
-  ai_monthly_cents: 20_000,
+  ai_monthly_calls: 20_000,
+  ai_monthly_cents: 300_000,
+  agent_monthly_cents: 50_000,
   ai_calls_per_hour: 600,
   max_sessions: 200,
   max_session_seconds: 12 * 3600,
