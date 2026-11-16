@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE agent_runs SET lease_until = NULL, lease_holder = NULL WHERE id = $1 AND lease_holder = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "95cc939ffae1cc126df3479b805bd9a87ec687f06ee8bbce0b6a8a8c56d59bb6"
+}

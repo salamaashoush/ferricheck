@@ -37,7 +37,7 @@ pub struct Actor<'a> {
   pub user: Option<Uuid>,
   pub key: Option<Uuid>,
   /// `session`, `api_key`, `mcp`, `password`, `github`, `google`, `sso`, `scim`,
-  /// `oidc` (a token a CI job exchanged) or `system`.
+  /// `oidc` (a token a CI job exchanged), `agent` or `system`.
   pub method: &'static str,
   pub client: Option<&'a Client>,
 }
@@ -164,8 +164,9 @@ where
          WHERE m.user_id = $2 AND o.deletion_requested_at IS NULL
        ), entry AS (
          INSERT INTO audit_log (org_id, actor_user, actor_key, actor_name, actor_email, actor_key_name, auth_method,
-                                mcp_client, user_agent, action, target, data, ip, project_id)
-         SELECT orgs.id, $3, $4, u.name, u.email::text, k.name, $5, $6, $7, $8, $9, $10, $11::text::inet, $14
+                                mcp_client, user_agent, action, target, data, ip, project_id, agent_run_id)
+         SELECT orgs.id, $3, $4, u.name, u.email::text, k.name, $5, $6, $7, $8, $9, $10, $11::text::inet, $14,
+                k.agent_run_id
          FROM orgs LEFT JOIN users u ON u.id = $3 LEFT JOIN api_keys k ON k.id = $4
          RETURNING org_id, target, data, created_at, audit_entry_json(audit_log) AS entry
        )
@@ -242,7 +243,7 @@ pub struct AuditEntry {
   /// The id or name of what was acted on.
   pub target: String,
   pub data: serde_json::Value,
-  /// `user`, `api_key` or `system`.
+  /// `user`, `api_key`, `agent` (a run of the built-in agent) or `system`.
   pub actor_kind: String,
   /// The user's or the key's id, kept after either is deleted.
   pub actor_id: Option<Uuid>,
@@ -251,7 +252,7 @@ pub struct AuditEntry {
   pub actor_email: Option<String>,
   pub actor_key: Option<String>,
   /// `session`, `api_key`, `mcp`, `password`, `github`, `google`, `sso`, `scim`,
-  /// `oidc` (a token a CI job exchanged) or `system`.
+  /// `oidc` (a token a CI job exchanged), `agent` or `system`.
   pub auth_method: String,
   /// The MCP client's name, for changes an agent made through `/mcp`.
   pub mcp_client: Option<String>,
@@ -260,6 +261,8 @@ pub struct AuditEntry {
   /// The project the entry is about, if any.
   pub project_id: Option<Uuid>,
   pub project_slug: Option<String>,
+  /// The run of the built-in agent the entry came from.
+  pub agent_run_id: Option<Uuid>,
   pub created_at: DateTime<Utc>,
 }
 
@@ -380,12 +383,13 @@ async fn entries(
   let rows = sqlx::query_as!(
     AuditEntry,
     r#"SELECT a.id, a.action, a.target, a.data,
-              CASE WHEN a.actor_key IS NOT NULL THEN 'api_key' WHEN a.actor_user IS NOT NULL THEN 'user'
+              CASE WHEN a.agent_run_id IS NOT NULL THEN 'agent' WHEN a.actor_key IS NOT NULL THEN 'api_key'
+                   WHEN a.actor_user IS NOT NULL THEN 'user'
                    ELSE 'system' END AS "actor_kind!",
               coalesce(a.actor_key, a.actor_user) AS actor_id,
               coalesce(a.actor_name, a.actor_key_name) AS actor_name, a.actor_email, a.actor_key_name AS actor_key,
               a.auth_method, a.mcp_client, host(a.ip) AS ip, a.user_agent, a.project_id,
-              p.slug AS "project_slug?", a.created_at
+              p.slug AS "project_slug?", a.agent_run_id, a.created_at
        FROM audit_log a
        LEFT JOIN projects p ON p.id = a.project_id
        WHERE a.org_id = $1 AND a.id < $2

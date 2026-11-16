@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE agent_runs SET status = 'running' WHERE id = $1 AND status = 'paused'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5fcf58549009ba9ab4dc5228f24df7743998047add7b93b660d50f30d4cade63"
+}

@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT strpos(r.messages::text, $2) > 0 AS \"messages!\", strpos(r.pending::text, $2) > 0 AS \"pending!\",\n              strpos(r.notes::text, $2) > 0 AS \"notes!\", strpos(coalesce(r.summary, ''), $2) > 0 AS \"summary!\",\n              EXISTS (SELECT 1 FROM agent_actions a WHERE a.run_id = r.id\n                      AND strpos(a.input::text || coalesce(a.result::text, ''), $2) > 0) AS \"actions!\"\n       FROM agent_runs r WHERE r.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "messages!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "pending!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "notes!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "summary!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "actions!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "9ef4dceee0a1df76d8020dd0a368c0ee9e6df328b9cfcb3ea7749724370b893f"
+}

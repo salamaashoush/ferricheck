@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE agent_runs SET lease_until = now() + make_interval(secs => $3)\n           WHERE id = $1 AND lease_holder = $2 AND lease_until IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "835ac7b01bc982b66a4626f6e748580d9ab9718db33a6808ada202984ffc26d6"
+}

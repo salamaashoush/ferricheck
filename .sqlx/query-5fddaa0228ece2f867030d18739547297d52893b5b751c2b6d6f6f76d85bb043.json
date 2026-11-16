@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE agent_runs SET status = $2, stop_reason = $3, summary = $4, finished_at = now(), updated_at = now(),\n              lease_until = NULL, lease_holder = NULL\n       WHERE id = $1 AND status IN ('queued', 'running', 'paused') RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "agent_runs",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "5fddaa0228ece2f867030d18739547297d52893b5b751c2b6d6f6f76d85bb043"
+}

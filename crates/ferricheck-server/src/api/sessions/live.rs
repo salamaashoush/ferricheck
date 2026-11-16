@@ -456,6 +456,18 @@ fn control(event: &crate::events::Event, id: Uuid) -> Option<Signal> {
       if let Some(max_seconds) = data["maxSeconds"].as_u64().and_then(|max| u32::try_from(max).ok()) {
         return Some(Signal::Command(RecorderCommand::Extend { max_seconds }));
       }
+      let fill = &data["fillSecret"];
+      if let (Some(request), Some(name), Some(host)) = (
+        fill["request"].as_str().and_then(|request| request.parse().ok()),
+        fill["name"].as_str(),
+        fill["host"].as_str(),
+      ) {
+        return Some(Signal::Command(RecorderCommand::FillSecret {
+          request,
+          name: name.to_owned(),
+          host: host.to_owned(),
+        }));
+      }
       data["saveState"]
         .as_str()
         .and_then(|request| request.parse().ok())
@@ -1299,7 +1311,7 @@ async fn authorize(
       if session.kind != endpoint {
         return Err(ApiError::NotFound("endpoint"));
       }
-      if !OPEN.contains(&session.status.as_str()) {
+      if !session.status.open() {
         return Err(ApiError::Gone("the session has ended".to_owned()));
       }
     },

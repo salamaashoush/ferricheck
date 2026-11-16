@@ -1,9 +1,8 @@
 //! What the runner does to a session's browser with a ferridriver script
-//! connected to it over CDP: start it signed in from a storage state, read
-//! its storage state back, and read a draft's page for the model. Each
-//! script runs as the session's own processes do, in its sandbox when it
-//! has one, against the browser's default context, which a CDP client
-//! connecting later is handed too.
+//! connected to it over CDP: start it signed in from a storage state, and
+//! read its storage state back. Each script runs as the session's own
+//! processes do, in its sandbox when it has one, against the browser's
+//! default context, which a CDP client connecting later is handed too.
 
 use std::time::Duration;
 
@@ -29,16 +28,6 @@ const STATE_FILE: &str = "starting-state.json";
 const GET_STATE: &str = r"
 const browser = await chromium().connectOverCDP(args[0]);
 return await browser.contexts()[0].storageState();
-";
-
-const EXPLORE: &str = r"
-const browser = await chromium().connectOverCDP(args[0]);
-const context = browser.contexts()[0];
-const page = context.pages().at(-1) ?? await context.newPage();
-if (page.url() === 'about:blank') await page.goto(args[1], { waitUntil: 'load' });
-else await page.waitForLoadState('load');
-const snapshot = await page.locator('body').ariaSnapshot();
-return { title: await page.title(), url: page.url(), snapshot };
 ";
 
 #[derive(Deserialize)]
@@ -91,18 +80,4 @@ pub(crate) async fn set_state(
 /// The browser's storage state as it stands: cookies and local storage.
 pub(crate) async fn get_state(ctx: &Context, job: Uuid, browser: &str) -> anyhow::Result<serde_json::Value> {
   run(ctx, job, "get-state", GET_STATE, &[browser]).await
-}
-
-/// The title, URL and accessibility snapshot of the page the session
-/// opened on `url`, once it loaded: what a draft's model writes from.
-pub(crate) async fn explore(ctx: &Context, job: Uuid, browser: &str, url: &str) -> anyhow::Result<String> {
-  let value = run(ctx, job, "explore", EXPLORE, &[browser, url])
-    .await
-    .map_err(|error| anyhow::anyhow!("could not open the page: {error:#}"))?;
-  Ok(format!(
-    "Title: {}\nURL: {}\n\n{}",
-    value["title"].as_str().unwrap_or(""),
-    value["url"].as_str().unwrap_or(url),
-    value["snapshot"].as_str().unwrap_or("")
-  ))
 }

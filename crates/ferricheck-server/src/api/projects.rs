@@ -628,6 +628,7 @@ pub const RESERVED_SLUGS: &[&str] = &[
   "suites",
   "sessions",
   "drafts",
+  "agent-runs",
   "tunnels",
   "locations",
   "alerts",
@@ -655,7 +656,7 @@ pub enum ObjectKind {
   Test,
   Session,
   Recording,
-  Draft,
+  AgentRun,
   Tunnel,
 }
 
@@ -729,7 +730,7 @@ async fn resolve(
     ObjectKind::Suite => format!("suites/{id}"),
     ObjectKind::SuiteRun | ObjectKind::Test => String::new(),
     ObjectKind::Session | ObjectKind::Recording => format!("sessions/{id}"),
-    ObjectKind::Draft => format!("drafts/{id}"),
+    ObjectKind::AgentRun => format!("agent-runs/{id}"),
     ObjectKind::Tunnel => format!("tunnels/{id}"),
   };
   let project = match query.kind {
@@ -775,9 +776,9 @@ async fn resolve(
       .fetch_optional(&state.db)
       .await?
     },
-    ObjectKind::Draft => {
+    ObjectKind::AgentRun => {
       sqlx::query_scalar!(
-        "SELECT project_id FROM check_drafts WHERE id = $1 AND org_id = $2",
+        "SELECT project_id FROM agent_runs WHERE id = $1 AND org_id = $2",
         id,
         org
       )
@@ -1144,7 +1145,8 @@ async fn keys_reaching(
 ) -> ApiResult<Vec<KeyAccess>> {
   let rows = sqlx::query!(
     "SELECT id, name, prefix, role, scopes, last_used_at FROM api_keys
-     WHERE org_id = $1 AND revoked_at IS NULL AND oidc_claims IS NULL AND (expires_at IS NULL OR expires_at > now())
+     WHERE org_id = $1 AND revoked_at IS NULL AND oidc_claims IS NULL AND agent_run_id IS NULL
+       AND (expires_at IS NULL OR expires_at > now())
      ORDER BY name, id",
     org
   )

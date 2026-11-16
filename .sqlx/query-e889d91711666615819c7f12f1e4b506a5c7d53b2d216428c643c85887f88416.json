@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE agent_runs SET notes = notes || jsonb_build_array($2::text), updated_at = now()\n     WHERE id = $1 AND status IN ('queued', 'running', 'paused')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e889d91711666615819c7f12f1e4b506a5c7d53b2d216428c643c85887f88416"
+}

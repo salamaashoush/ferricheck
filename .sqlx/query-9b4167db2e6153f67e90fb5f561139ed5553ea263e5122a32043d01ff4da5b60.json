@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT coalesce(jsonb_agg(jsonb_build_object('action', a.action, 'at', a.created_at,\n                  'by', coalesce(a.actor_name, a.actor_key_name), 'data', a.data) ORDER BY a.id DESC), '[]') AS \"list!\"\n         FROM audit_log a\n         WHERE a.project_id = $1 AND a.created_at > now() - interval '7 days'\n           AND (a.action LIKE 'deploy.%' OR a.action IN ('check.updated', 'check.created', 'check.deleted'))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "list!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "9b4167db2e6153f67e90fb5f561139ed5553ea263e5122a32043d01ff4da5b60"
+}

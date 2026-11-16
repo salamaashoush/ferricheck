@@ -1,0 +1,43 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT i.check_id, incident_agent_location(i) AS location,\n              EXISTS (SELECT 1 FROM agent_runs r WHERE r.incident_id = i.id\n                      AND r.status IN ('queued', 'running', 'paused')) AS \"busy!\"\n       FROM incidents i WHERE i.id = $1 AND i.project_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "check_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "incidents",
+            "name": "check_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "location",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "busy!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      null,
+      null
+    ]
+  },
+  "hash": "2cf153eebaa66102949d890c52b933121dd0344c2d32c5891e98d4434697f115"
+}

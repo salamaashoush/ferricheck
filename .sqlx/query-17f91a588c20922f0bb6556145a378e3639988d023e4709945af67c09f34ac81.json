@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE agent_runs SET status = 'running', paused_at = NULL, next_step_at = now(), updated_at = now(),\n            notes = notes || jsonb_build_array($3::text)\n     WHERE id = $1 AND project_id = $2 AND status = 'paused' RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "agent_runs",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "17f91a588c20922f0bb6556145a378e3639988d023e4709945af67c09f34ac81"
+}

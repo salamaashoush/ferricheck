@@ -41,6 +41,8 @@ const MADE: &[&str] = &[
 /// A route whose parameter is in neither list fails the walk until it is
 /// placed in one.
 const UNMADE: &[&str] = &[
+  "actions",
+  "agent-runs",
   "agents",
   "announcements",
   "artifacts",
@@ -51,7 +53,6 @@ const UNMADE: &[&str] = &[
   "deleted-projects",
   "deliveries",
   "domains",
-  "drafts",
   "entries",
   "ephemeral",
   "events",
@@ -124,7 +125,7 @@ async fn victim(app: &TestApp) -> Victim {
     app,
     &cookie,
     &format!("{project}/checks"),
-    json!({ "name": "Billing", "kind": "http", "intervalSeconds": 60, "enabled": false,
+    json!({ "name": "Billing", "kind": "http", "intervalSeconds": 300, "enabled": false,
             "config": { "url": "https://example.com/health" }, "locations": [location] }),
   )
   .await;

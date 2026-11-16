@@ -1,0 +1,53 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE agent_runs SET lease_until = now() + make_interval(secs => $2), lease_holder = $1,\n            status = CASE WHEN status = 'queued' THEN 'running' ELSE status END,\n            started_at = coalesce(started_at, now()), updated_at = now()\n     WHERE id = (SELECT id FROM agent_runs\n                 WHERE status IN ('queued', 'running') AND next_step_at <= now() AND paused_at IS NULL\n                   AND (lease_until IS NULL OR lease_until < now())\n                 ORDER BY next_step_at LIMIT 1 FOR UPDATE SKIP LOCKED)\n     RETURNING id, org_id, project_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "agent_runs",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "org_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "agent_runs",
+            "name": "org_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "project_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "agent_runs",
+            "name": "project_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Float8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "79fbc995e95d785707788319fcc20b69670abede60da1a74fe6f3487a0806eff"
+}

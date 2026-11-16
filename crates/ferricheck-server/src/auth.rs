@@ -62,6 +62,13 @@ impl SessionMethod {
   }
 }
 
+/// The built-in agent's credential: the id of an agent run's key, set as a
+/// request extension by the agent's harness when it calls the API
+/// in-process. An extension cannot arrive over the network, so nothing but
+/// the server itself ever presents one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgentKey(pub Uuid);
+
 #[derive(Debug, Clone)]
 pub enum Actor {
   User {
@@ -85,6 +92,8 @@ pub enum Actor {
     reach: Reach,
     /// Set for a token a CI job exchanged its OIDC id token for.
     federation: Option<Box<Federation>>,
+    /// Set for the key of a run of the built-in agent.
+    agent_run: Option<Uuid>,
   },
   /// An OAuth client a person authorized: an MCP client, or the CLI. It
   /// acts as that person in each organization its grant names, with what
@@ -132,6 +141,15 @@ impl Actor {
     }
   }
 
+  /// The run of the built-in agent acting, if this is one.
+  #[must_use]
+  pub const fn agent_run(&self) -> Option<Uuid> {
+    match self {
+      Self::ApiKey { agent_run, .. } => *agent_run,
+      Self::User { .. } | Self::Agent { .. } | Self::Share { .. } => None,
+    }
+  }
+
   /// The credential an automated caller presents: its API key, or the
   /// grant behind an agent's token. `None` for a person in the browser.
   #[must_use]
@@ -167,6 +185,7 @@ impl Actor {
   pub const fn auth_method(&self, via_mcp: bool) -> &'static str {
     match self {
       Self::User { .. } => "session",
+      Self::ApiKey { agent_run: Some(_), .. } => "agent",
       Self::ApiKey { .. } if via_mcp => "mcp",
       Self::ApiKey {
         federation: Some(_), ..
@@ -213,8 +232,13 @@ impl FromRequestParts<AppState> for Auth {
     }
     // A share link's cookie speaks only for its own object's routes, and
     // for those before anything else the browser holds.
-    let shared = crate::api::share_links::actor(parts, state).await?;
-    let (actor, buckets) = if let Some(shared) = shared {
+    let shared = match parts.extensions.get::<AgentKey>() {
+      Some(_) => None,
+      None => crate::api::share_links::actor(parts, state).await?,
+    };
+    let (actor, buckets) = if let Some(AgentKey(key)) = parts.extensions.get::<AgentKey>().copied() {
+      agent_key(state, key).await?
+    } else if let Some(shared) = shared {
       shared
     } else if let Some(token) = bearer(parts) {
       if token.starts_with(AGENT_TOKEN_PREFIX) {
@@ -403,6 +427,7 @@ struct KeyRow {
   last_used_at: Option<DateTime<Utc>>,
   plan: String,
   oidc_claims: Option<serde_json::Value>,
+  agent_run_id: Option<Uuid>,
   policy_id: Option<Uuid>,
   provider: Option<String>,
   policy_project: Option<Uuid>,
@@ -419,7 +444,7 @@ async fn api_key(state: &AppState, token: &str) -> Result<(Actor, Vec<(String, Q
   }
   let row = sqlx::query_as!(
     KeyRow,
-    r#"SELECT k.id, k.org_id, k.role, k.scopes, k.last_used_at, o.plan, k.oidc_claims,
+    r#"SELECT k.id, k.org_id, k.role, k.scopes, k.last_used_at, o.plan, k.oidc_claims, k.agent_run_id,
               p.id AS "policy_id?", p.provider AS "provider?", p.project_id AS "policy_project?",
               p.scopes AS "policy_scopes?",
               ARRAY(SELECT t.environment_id FROM trust_policy_environments t WHERE t.policy_id = p.id) AS "policy_environments?",
@@ -428,7 +453,8 @@ async fn api_key(state: &AppState, token: &str) -> Result<(Actor, Vec<(String, Q
        JOIN organizations o ON o.id = k.org_id AND o.deletion_requested_at IS NULL
        LEFT JOIN trust_policies p ON p.id = k.trust_policy_id AND p.enabled AND EXISTS (
          SELECT 1 FROM projects pr WHERE pr.id = p.project_id AND pr.archived_at IS NULL AND pr.deleted_at IS NULL)
-       WHERE k.token_hash = $1 AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now())"#,
+       WHERE k.token_hash = $1 AND k.agent_run_id IS NULL AND k.revoked_at IS NULL
+         AND (k.expires_at IS NULL OR k.expires_at > now())"#,
     hash_token(token),
   )
   .fetch_optional(&state.db)
@@ -437,13 +463,44 @@ async fn api_key(state: &AppState, token: &str) -> Result<(Actor, Vec<(String, Q
   key_actor(state, row).await
 }
 
+/// A run of the built-in agent, by its key: live while the key is, the
+/// run's organization not being deleted. The run has a budget of its own,
+/// so it never spends the organization's keys'.
+async fn agent_key(state: &AppState, key: Uuid) -> Result<(Actor, Vec<(String, Quota)>), ApiError> {
+  let row = sqlx::query_as!(
+    KeyRow,
+    r#"SELECT k.id, k.org_id, k.role, k.scopes, k.last_used_at, o.plan, k.oidc_claims, k.agent_run_id,
+              NULL::uuid AS "policy_id?", NULL::text AS "provider?", NULL::uuid AS "policy_project?",
+              NULL::text[] AS "policy_scopes?", NULL::uuid[] AS "policy_environments?",
+              NULL::jsonb AS "policy_conditions?"
+       FROM api_keys k
+       JOIN organizations o ON o.id = k.org_id AND o.deletion_requested_at IS NULL
+       WHERE k.id = $1 AND k.agent_run_id IS NOT NULL AND k.revoked_at IS NULL
+         AND (k.expires_at IS NULL OR k.expires_at > now())"#,
+    key,
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .ok_or(ApiError::Unauthenticated)?;
+  let run = row.agent_run_id;
+  let (actor, _) = key_actor(state, row).await?;
+  Ok((
+    actor,
+    vec![(format!("agent-run:{}", run.unwrap_or_default()), AGENT_RUN_QUOTA)],
+  ))
+}
+
+/// What one run of the built-in agent may ask of the API a minute: far
+/// more than a model's turns need, so only a loop gone wrong meets it.
+const AGENT_RUN_QUOTA: Quota = Quota::per_minute("agent-run", 600);
+
 /// The key `key` of `org` as it stands now, for a credential it handed
 /// out that outlives the request (a session's connect URL): `None` once it
 /// is revoked or expired, or its trust policy no longer holds.
 async fn key_now(state: &AppState, org: Uuid, key: Uuid) -> Result<Option<Actor>, ApiError> {
   let row = sqlx::query_as!(
     KeyRow,
-    r#"SELECT k.id, k.org_id, k.role, k.scopes, k.last_used_at, o.plan, k.oidc_claims,
+    r#"SELECT k.id, k.org_id, k.role, k.scopes, k.last_used_at, o.plan, k.oidc_claims, k.agent_run_id,
               p.id AS "policy_id?", p.provider AS "provider?", p.project_id AS "policy_project?",
               p.scopes AS "policy_scopes?",
               ARRAY(SELECT t.environment_id FROM trust_policy_environments t WHERE t.policy_id = p.id) AS "policy_environments?",
@@ -593,7 +650,25 @@ async fn key_actor(state: &AppState, row: KeyRow) -> Result<(Actor, Vec<(String,
     return Ok((federated(row.id, row.org_id, claims, policy)?, buckets));
   }
   let role: Role = row.role.parse()?;
-  let reach = access::key_reach(&state.db, row.org_id, row.id, role).await?;
+  // An agent run's key acts as a member in its run's project and reaches
+  // no other.
+  let reach = match row.agent_run_id {
+    Some(run) => {
+      let project = sqlx::query_scalar!(
+        "SELECT r.project_id FROM agent_runs r JOIN projects p ON p.id = r.project_id
+         WHERE r.id = $1 AND p.deleted_at IS NULL",
+        run
+      )
+      .fetch_optional(&state.db)
+      .await?
+      .ok_or(ApiError::Unauthenticated)?;
+      Reach::Only {
+        ids: vec![project],
+        roles: vec![ProjectRole::Member],
+      }
+    },
+    None => access::key_reach(&state.db, row.org_id, row.id, role).await?,
+  };
   let explicit = row.scopes.as_deref().map(parse_scopes).transpose()?;
   let scopes = access::key_scopes(role, &reach, explicit.as_deref());
   Ok((
@@ -604,6 +679,7 @@ async fn key_actor(state: &AppState, row: KeyRow) -> Result<(Actor, Vec<(String,
       scopes,
       reach: reach.capped(access::scope_cap(scopes)),
       federation: None,
+      agent_run: row.agent_run_id,
     },
     buckets,
   ))
@@ -662,6 +738,7 @@ fn federated(key: Uuid, org: Uuid, claims: serde_json::Value, policy: FederatedP
       ids: vec![project],
       roles: vec![access::scope_cap(scopes)],
     },
+    agent_run: None,
     federation: Some(Box::new(Federation {
       policy: id,
       provider,

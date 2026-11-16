@@ -9,8 +9,8 @@ use ferricheck_core::ScriptStyle;
 use ferricheck_core::Viewport;
 use ferricheck_core::protocol::Artifact;
 use ferricheck_core::session::{
-  DeviceScreen, EVIDENCE_LOG, REPLAY_FRAMES, ReplayLimits, SavedState, SessionEnd, SessionEvidence, SessionOutcome,
-  SessionTask, replay_segment, segment_of,
+  DeviceScreen, EVIDENCE_LOG, FilledSecret, REPLAY_FRAMES, ReplayLimits, SavedState, SessionEnd, SessionEvidence,
+  SessionOutcome, SessionTask, replay_segment, segment_of,
 };
 use serde_json::json;
 use uuid::Uuid;
@@ -30,8 +30,6 @@ const MAX_SPEC: usize = 512 * 1024;
 /// The least time between two frames a replay keeps, unless input came
 /// between: about two frames a second, measured in `docs/design/sessions.md`.
 pub(crate) const FRAME_INTERVAL_MS: u32 = 500;
-/// The longest a draft's exploration may run.
-const EXPLORE_SECONDS: u32 = 120;
 
 /// The status a session takes when it ends this way.
 const fn status_for(end: SessionEnd) -> &'static str {
@@ -135,9 +133,6 @@ pub(crate) async fn end_all(state: &AppState, ended: &[(Uuid, SessionEnd, &str)]
       .await?;
     }
     tx.commit().await?;
-    if finished {
-      crate::api::drafts::session_ended(state, *id, error).await;
-    }
   }
   Ok(())
 }
@@ -150,7 +145,7 @@ pub(crate) async fn task(state: &AppState, id: Uuid) -> anyhow::Result<SessionTa
     r#"UPDATE browser_sessions s SET status = 'starting' WHERE id = $1 AND status IN ('queued', 'starting')
        RETURNING org_id, project_id, kind, recorder, url, device, viewport, max_seconds, idle_seconds, script_style,
                  record, browser_file_id, profile_id, profile_write, proxy, browser,
-                 EXISTS (SELECT 1 FROM check_drafts d WHERE d.session_id = s.id) AS "explore!""#,
+                 (SELECT r.credentials FROM agent_runs r WHERE r.id = s.agent_run_id) AS fill"#,
     id,
   )
   .fetch_optional(&mut *tx)
@@ -214,20 +209,12 @@ pub(crate) async fn task(state: &AppState, id: Uuid) -> anyhow::Result<SessionTa
       mobile: device.is_mobile,
       touch: device.has_touch,
     }),
-    max_seconds: if row.explore {
-      EXPLORE_SECONDS
-    } else {
-      u32::try_from(row.max_seconds).unwrap_or(900)
-    },
+    max_seconds: u32::try_from(row.max_seconds).unwrap_or(900),
     idle_seconds: u32::try_from(row.idle_seconds).unwrap_or(300),
-    extendable_to: if row.explore {
-      EXPLORE_SECONDS
-    } else {
-      limits.max_session_seconds
-    },
+    extendable_to: limits.max_session_seconds,
     replay,
     storage_state,
-    explore: row.explore,
+    fill: row.fill.unwrap_or_default(),
     socket_url: state.config.session_url.as_ref().map(ToString::to_string),
     proxy,
     save_profile: row.profile_id.is_some() && row.profile_write,
@@ -367,8 +354,8 @@ pub(crate) async fn checkpointed(state: &AppState, org: Uuid, id: Uuid) -> Optio
   })
 }
 
-/// How the session ended, with a recording's spec, a draft's look at its
-/// page and the replay it kept. Ends the job too.
+/// How the session ended, with a recording's spec and the replay it kept.
+/// Ends the job too.
 pub async fn finish(
   State(state): State<AppState>,
   token: JobToken,
@@ -443,21 +430,6 @@ pub async fn finish(
     .await?;
   }
   tx.commit().await?;
-  // On a task of its own: the runner's request may go before the draft
-  // has heard, since the job just ended.
-  if ended {
-    let end = outcome.end;
-    tokio::spawn(async move {
-      if let Some(snapshot) = outcome.snapshot {
-        crate::api::drafts::explored(&state, id, snapshot).await;
-      } else {
-        let why = outcome
-          .error
-          .unwrap_or_else(|| format!("the browser session ended ({}) before the page was read", end.as_str()));
-        crate::api::drafts::session_ended(&state, id, &why).await;
-      }
-    });
-  }
   Ok(StatusCode::NO_CONTENT)
 }
 
@@ -520,6 +492,31 @@ pub async fn saved_state(
     Some(leased.project),
     EventKind::SessionUpdated,
     json!({ "sessionId": id, "stateSaved": outcome }),
+  )
+  .await?;
+  tx.commit().await?;
+  Ok(StatusCode::NO_CONTENT)
+}
+
+/// Whether the runner typed the value the session was asked to type,
+/// passed on to whoever waits for it.
+pub async fn filled_secret(
+  State(state): State<AppState>,
+  token: JobToken,
+  Path(job): Path<Uuid>,
+  Reported(filled): Reported<FilledSecret>,
+) -> ApiResult<StatusCode> {
+  let leased = leased_session(&state, &token, job).await?;
+  let mut tx = state.db.begin().await?;
+  publish(
+    &mut *tx,
+    leased.org,
+    Some(leased.project),
+    EventKind::SessionUpdated,
+    json!({ "sessionId": leased.session, "secretFilled": {
+      "request": filled.request,
+      "error": filled.error.as_deref().map(|error| ferricheck_core::text::clip(error, MAX_STATE_ERROR)),
+    } }),
   )
   .await?;
   tx.commit().await?;

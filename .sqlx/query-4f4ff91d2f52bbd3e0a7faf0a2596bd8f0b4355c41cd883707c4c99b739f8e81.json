@@ -1,0 +1,180 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT k.id, k.org_id, k.role, k.scopes, k.last_used_at, o.plan, k.oidc_claims, k.agent_run_id,\n              p.id AS \"policy_id?\", p.provider AS \"provider?\", p.project_id AS \"policy_project?\",\n              p.scopes AS \"policy_scopes?\",\n              ARRAY(SELECT t.environment_id FROM trust_policy_environments t WHERE t.policy_id = p.id) AS \"policy_environments?\",\n              p.conditions AS \"policy_conditions?\"\n       FROM api_keys k\n       JOIN organizations o ON o.id = k.org_id AND o.deletion_requested_at IS NULL\n       LEFT JOIN trust_policies p ON p.id = k.trust_policy_id AND p.enabled AND EXISTS (\n         SELECT 1 FROM projects pr WHERE pr.id = p.project_id AND pr.archived_at IS NULL AND pr.deleted_at IS NULL)\n       WHERE k.id = $1 AND k.org_id = $2 AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now())",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "api_keys",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "org_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "api_keys",
+            "name": "org_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "role",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "api_keys",
+            "name": "role"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "scopes",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "api_keys",
+            "name": "scopes"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "last_used_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "api_keys",
+            "name": "last_used_at"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "plan",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "plan"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "oidc_claims",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "api_keys",
+            "name": "oidc_claims"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "agent_run_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "api_keys",
+            "name": "agent_run_id"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "policy_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "trust_policies",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "provider?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "trust_policies",
+            "name": "provider"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "policy_project?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "trust_policies",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "policy_scopes?",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "trust_policies",
+            "name": "scopes"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "policy_environments?",
+        "type_info": "UuidArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 13,
+        "name": "policy_conditions?",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "trust_policies",
+            "name": "conditions"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      null,
+      false
+    ]
+  },
+  "hash": "4f4ff91d2f52bbd3e0a7faf0a2596bd8f0b4355c41cd883707c4c99b739f8e81"
+}

@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE billing_usage_reports SET status = 'rejected', attempts = attempts + 1, last_error = $4\n         WHERE org_id = $1 AND hour = $2 AND meter = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "53355d6e430186337e484094da5044a76429d654818edad235113e0c8cbc3e1e"
+}

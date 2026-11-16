@@ -1265,6 +1265,49 @@ pub struct MergeVisualBaselines {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct StartAgentRun {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// What a user should be able to do, in plain words: "sign in and add a
+  /// product to the cart".
+  pub goal: String,
+  /// Where the journey starts.
+  pub url: String,
+  /// Where the browser opens and the check is tried: a location id from
+  /// `list_locations`.
+  pub location_id: String,
+  /// Variables the agent may have typed into the site, by name.
+  #[serde(default)]
+  pub credentials: Vec<String>,
+  /// Any unique string; send the same one when retrying a call that timed
+  /// out, and the run is not started twice.
+  pub idempotency_key: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct GetAgentRun {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  pub id: String,
+  /// Wait up to this many seconds, at most 120, for the run to be over.
+  pub wait_seconds: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ApproveAgentAction {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// The agent run's id.
+  pub run_id: String,
+  /// The action's id, from the run's `actions`.
+  pub action_id: String,
+  /// true to approve and carry it out, false to reject it.
+  pub approve: bool,
+  /// Why, for a rejection: the agent is told if it is still working.
+  pub note: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct WaitFor {
   /// The project, by slug, from `list_projects`.
   pub project: String,
@@ -1910,6 +1953,21 @@ const TOOL_ROUTES: &[(&str, Method, &str)] = &[
     "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/human",
   ),
   (
+    "start_agent_run",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/agent-runs",
+  ),
+  (
+    "get_agent_run",
+    Method::GET,
+    "/api/v1/orgs/{org}/projects/{project}/agent-runs/{id}",
+  ),
+  (
+    "approve_agent_action",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/agent-runs/{id}/actions/{action}/approve",
+  ),
+  (
     "list_visual_changes",
     Method::GET,
     "/api/v1/orgs/{org}/projects/{project}/visual/comparisons",
@@ -2050,15 +2108,18 @@ impl Mcp {
     body: Option<(Body, &'static str)>,
     idempotency_key: Option<&str>,
   ) -> Result<Value, Failure> {
-    let auth = parts
-      .headers
-      .get(header::AUTHORIZATION)
-      .cloned()
-      .ok_or_else(|| Failure::new("unauthenticated", "no API key was sent"))?;
-    let mut request = Request::builder()
-      .method(method)
-      .uri(path)
-      .header(header::AUTHORIZATION, auth);
+    let agent = parts.extensions.get::<crate::auth::AgentKey>().copied();
+    let auth = parts.headers.get(header::AUTHORIZATION).cloned();
+    if agent.is_none() && auth.is_none() {
+      return Err(Failure::new("unauthenticated", "no API key was sent"));
+    }
+    let mut request = Request::builder().method(method).uri(path);
+    if let Some(auth) = auth {
+      request = request.header(header::AUTHORIZATION, auth);
+    }
+    if let Some(agent) = agent {
+      request = request.extension(agent);
+    }
     if let Some(key) = idempotency_key {
       let value =
         HeaderValue::from_str(key).map_err(|_| Failure::new("invalid", "idempotency_key must be printable ASCII"))?;
@@ -4612,6 +4673,89 @@ impl Mcp {
   }
 
   #[tool(
+    description = "Delegate writing a browser check to ferricheck's built-in agent. It opens a browser at the location (a session the team can watch and take over), walks the journey from url, writes the check in the project's style, runs it until it passes and proposes it: nothing is saved until a person approves it with approve_agent_action. Credentials are variable names from list_variables, typed by the runner so no model sees their values. Follow it with get_agent_run. Counts against the organization's agent credit.",
+    output_schema = output("AgentRun"),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
+  )]
+  async fn start_agent_run(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<StartAgentRun>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        self
+          .send(
+            &parts,
+            Method::POST,
+            &format!("{base}/agent-runs"),
+            Some(json!({ "goal": p.goal, "url": p.url, "locationId": p.location_id, "credentials": p.credentials })),
+            p.idempotency_key.as_deref(),
+          )
+          .await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "A run of the built-in agent: its status (`queued`, `running`, `paused` while a person has its browser, `succeeded`, `failed`, `stopped` at its budget, `cancelled`), why it stopped, its summary, cost and budget, its transcript, and the actions it took or proposes, each `pending` until a person decides. With wait_seconds it answers once the run is over or the time is up.",
+    output_schema = output("AgentRun"),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn get_agent_run(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<GetAgentRun>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        let path = format!("{base}/agent-runs/{}", p.id);
+        let deadline =
+          Instant::now() + Duration::from_secs(u64::from(p.wait_seconds.unwrap_or(0).min(MAX_TOOL_WAIT_SECONDS)));
+        loop {
+          let run = self.call(&parts, Method::GET, &path, None).await?;
+          let over = !matches!(run["status"].as_str(), Some("queued" | "running" | "paused"));
+          if over || Instant::now() >= deadline {
+            return Ok(run);
+          }
+          tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Approve or reject an action the built-in agent proposed (an agent run's `actions` with status `pending`): saving the check it wrote, repairing a check, resolving or attaching an incident, publishing to a status page. Approving carries it out at once, as the agent would have; do it only once the user has seen the action's summary and diff and agreed.",
+    output_schema = output("AgentRun"),
+    annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = true)
+  )]
+  async fn approve_agent_action(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<ApproveAgentAction>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        let decision = if p.approve { "approve" } else { "reject" };
+        self
+          .call(
+            &parts,
+            Method::POST,
+            &format!("{base}/agent-runs/{}/actions/{}/{decision}", p.run_id, p.action_id),
+            Some(json!({ "note": p.note })),
+          )
+          .await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
     description = "A browser session: its status (`queued`, `starting`, `live`, `ended`, `cancelled`, `failed`, `no_runner`), who is connected and who holds control of its live view, when it ends by itself (`endsAt`), and once ended, why and what its replay kept.",
     output_schema = output("BrowserSession"),
     annotations(read_only_hint = true, open_world_hint = false)
@@ -5293,6 +5437,21 @@ pub fn tools() -> Vec<Tool> {
     .list_all()
     .into_iter()
     .map(|tool| scoped(tool, &McpScope::default()))
+    .collect()
+}
+
+/// Every tool as `/mcp/{org}/{project}` lists it, without the arguments the
+/// endpoint fixes: what the built-in agent is given, acting in one project.
+#[must_use]
+pub fn project_tools() -> Vec<Tool> {
+  let scope = McpScope {
+    org: Some(String::new()),
+    project: Some(String::new()),
+  };
+  Mcp::tool_router()
+    .list_all()
+    .into_iter()
+    .map(|tool| scoped(tool, &scope))
     .collect()
 }
 

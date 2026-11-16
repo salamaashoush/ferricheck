@@ -1,0 +1,100 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT\n         (SELECT count(*) FROM checks WHERE project_id = $1) AS \"checks!\",\n         (SELECT count(*) FROM runs WHERE check_id IN (SELECT id FROM checks WHERE project_id = $1)) AS \"runs!\",\n         (SELECT count(*) FROM incidents WHERE project_id = $1) AS \"incidents!\",\n         (SELECT count(*) FROM suites WHERE project_id = $1) AS \"suites!\",\n         (SELECT count(*) FROM suite_runs WHERE project_id = $1) AS \"suite_runs!\",\n         (SELECT count(*) FROM browser_sessions WHERE project_id = $1) AS \"sessions!\",\n         (SELECT count(*) FROM agent_runs WHERE project_id = $1) AS \"agent_runs!\",\n         (SELECT count(*) FROM environments WHERE project_id = $1) AS \"environments!\",\n         (SELECT count(*) FROM variables WHERE project_id = $1) AS \"values!\",\n         (SELECT count(*) FROM tunnels WHERE project_id = $1 AND closed_at IS NULL) AS \"tunnels!\",\n         (SELECT count(*) FROM browser_files WHERE project_id = $1) AS \"browser_files!\",\n         (SELECT count(*) FROM visual_baselines WHERE project_id = $1) AS \"baselines!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "checks!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "runs!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "incidents!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "suites!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "suite_runs!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "sessions!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "agent_runs!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "environments!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "values!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "tunnels!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 10,
+        "name": "browser_files!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 11,
+        "name": "baselines!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "872df407e783705217d5df9ec84f870a60ab8afb66f9c88ca96a00a0cfa99a55"
+}

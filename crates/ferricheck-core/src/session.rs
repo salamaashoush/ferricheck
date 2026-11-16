@@ -64,9 +64,11 @@ pub struct SessionTask {
   #[cfg_attr(feature = "openapi", schema(value_type = Option<Object>))]
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub storage_state: Option<serde_json::Value>,
-  /// A draft's exploration: open the page, report what is on it, and end.
-  #[serde(default)]
-  pub explore: bool,
+  /// The job's values the built-in agent may have the runner type into a
+  /// page, by name. Each is redacted from everything the session reports,
+  /// its MCP answers included.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub fill: Vec<String>,
   /// Where the session's socket is served, when a session gateway carries
   /// session traffic; the control plane the runner claims from otherwise.
   #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -208,10 +210,6 @@ pub struct SessionOutcome {
   pub actions: Vec<serde_json::Value>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub error: Option<String>,
-  /// A draft's exploration: the page's title, URL and accessibility
-  /// snapshot, which the model writes the check from.
-  #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub snapshot: Option<String>,
   /// What the replay kept, uploaded through the job's artifact routes.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub evidence: Option<SessionEvidence>,
@@ -370,6 +368,16 @@ pub struct SavedState {
   pub request: Uuid,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub state: Option<serde_json::Value>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub error: Option<String>,
+}
+
+/// Whether the runner typed a value into the page for the request the
+/// control plane named, and if not why. It never carries the value.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FilledSecret {
+  pub request: Uuid,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub error: Option<String>,
 }

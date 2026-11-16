@@ -7,7 +7,11 @@ use ferricheck_core::SessionKind;
 use ferricheck_core::mux::{DataKind, HttpRequestHead, Incoming, StreamReceiver, StreamSender};
 use ferricheck_core::session::{MCP_REQUEST_HEADERS, MCP_RESPONSE_HEADERS};
 use futures::{SinkExt as _, StreamExt as _};
+use std::sync::Arc;
+
 use tokio_tungstenite::tungstenite::Message;
+
+use crate::secrets::Secrets;
 
 /// Where a session's clients are served on this machine.
 #[derive(Clone)]
@@ -27,17 +31,40 @@ impl Endpoint {
   }
 }
 
+/// `hidden` holds the values the session may type into a page, which an
+/// MCP answer never carries out of the machine.
 pub(crate) async fn run(
   endpoint: Endpoint,
   local: reqwest::Client,
   request: Option<HttpRequestHead>,
-  sender: StreamSender,
-  receiver: StreamReceiver,
+  (sender, receiver): (StreamSender, StreamReceiver),
+  hidden: Option<Arc<Secrets>>,
 ) {
   match endpoint {
     Endpoint::Cdp { url } => cdp(&url, &local, sender, receiver).await,
-    Endpoint::Mcp { url, token } => mcp(&url, &token, &local, request, sender, receiver).await,
+    Endpoint::Mcp { url, token } => mcp(&url, &token, &local, request, (sender, receiver), hidden).await,
   }
+}
+
+/// The largest piece of an answer held back to be redacted whole; an event
+/// stream is redacted an event at a time.
+const MAX_HELD: usize = 16 * 1024 * 1024;
+
+/// What of `held` can go on now, redacted: every whole event of an event
+/// stream (they end in a blank line), or all of it once the answer ended
+/// or grew too large to hold.
+fn release(held: &mut Vec<u8>, ended: bool, secrets: &Secrets) -> Option<Vec<u8>> {
+  let cut = if ended || held.len() > MAX_HELD {
+    held.len()
+  } else {
+    held.windows(2).rposition(|pair| pair == b"\n\n").map(|at| at + 2)?
+  };
+  if cut == 0 {
+    return None;
+  }
+  let rest = held.split_off(cut);
+  let piece = std::mem::replace(held, rest);
+  Some(secrets.redact(&String::from_utf8_lossy(&piece)).into_bytes())
 }
 
 async fn cdp(url: &str, local: &reqwest::Client, sender: StreamSender, mut receiver: StreamReceiver) {
@@ -111,8 +138,8 @@ async fn mcp(
   token: &str,
   local: &reqwest::Client,
   request: Option<HttpRequestHead>,
-  sender: StreamSender,
-  receiver: StreamReceiver,
+  (sender, receiver): (StreamSender, StreamReceiver),
+  hidden: Option<Arc<Secrets>>,
 ) {
   let Some(head) = request else {
     sender.abort("an MCP stream starts with its request").await;
@@ -151,13 +178,60 @@ async fn mcp(
     return;
   }
   let mut answer = response.bytes_stream();
+  let mut unsent = Vec::new();
   while let Some(chunk) = answer.next().await {
     let Ok(chunk) = chunk else {
       return;
     };
-    if sender.send(DataKind::Binary, &chunk).await.is_err() {
+    let sent = match &hidden {
+      None => sender.send(DataKind::Binary, &chunk).await,
+      Some(secrets) => {
+        unsent.extend_from_slice(&chunk);
+        match release(&mut unsent, false, secrets) {
+          Some(piece) => sender.send(DataKind::Binary, &piece).await,
+          None => Ok(()),
+        }
+      },
+    };
+    if sent.is_err() {
       return;
     }
   }
+  if let Some(secrets) = &hidden
+    && let Some(piece) = release(&mut unsent, true, secrets)
+    && sender.send(DataKind::Binary, &piece).await.is_err()
+  {
+    return;
+  }
   let _ = sender.finish().await;
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  /// An answer goes on an event at a time, each redacted whole, so a value
+  /// split across chunks still never leaves the machine.
+  #[test]
+  fn answers_are_redacted_an_event_at_a_time() {
+    let secrets = Secrets::new(Vec::new()).redacting("SHOP_PASSWORD", vec!["correct-horse-battery".to_owned()]);
+    let mut held = b"event: message\ndata: {\"text\": \"textbox \\\"API token\\\": correct-ho".to_vec();
+    assert_eq!(release(&mut held, false, &secrets), None, "half an event waits");
+    held.extend_from_slice(b"rse-battery\"}\n\nevent: message\ndata: {\"te");
+    let first = String::from_utf8(release(&mut held, false, &secrets).unwrap()).unwrap();
+    assert!(!first.contains("correct-horse-battery"), "{first}");
+    assert!(first.contains("<secret>SHOP_PASSWORD</secret>"), "{first}");
+    assert!(first.ends_with("\n\n"));
+    assert_eq!(held, b"event: message\ndata: {\"te");
+    held.extend_from_slice(b"xt\": \"done\"}");
+    let rest = String::from_utf8(release(&mut held, true, &secrets).unwrap()).unwrap();
+    assert_eq!(rest, "event: message\ndata: {\"text\": \"done\"}");
+    assert_eq!(held, b"");
+    let mut plain = b"{\"jsonrpc\":\"2.0\",\"result\":\"correct-horse-battery\"}".to_vec();
+    let whole = String::from_utf8(release(&mut plain, true, &secrets).unwrap()).unwrap();
+    assert!(
+      !whole.contains("correct-horse-battery"),
+      "a JSON answer is redacted whole: {whole}"
+    );
+  }
 }

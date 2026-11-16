@@ -626,12 +626,12 @@ mod tests {
     }))
     .unwrap();
     assert_eq!(job_limit(&audit), Duration::from_secs(60));
-    let explore: Task = serde_json::from_value(serde_json::json!({
+    let fixed: Task = serde_json::from_value(serde_json::json!({
       "type": "session", "sessionId": uuid::Uuid::nil(), "kind": "ferridriver", "url": "https://example.com",
-      "maxSeconds": 60, "idleSeconds": 30, "explore": true,
+      "maxSeconds": 60, "idleSeconds": 30,
     }))
     .unwrap();
-    assert_eq!(job_limit(&explore), Duration::from_secs(60));
+    assert_eq!(job_limit(&fixed), Duration::from_secs(60));
     let extendable: Task = serde_json::from_value(serde_json::json!({
       "type": "session", "sessionId": uuid::Uuid::nil(), "kind": "cdp", "maxSeconds": 600, "idleSeconds": 300,
       "extendableTo": 3600,

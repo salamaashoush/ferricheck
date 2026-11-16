@@ -317,7 +317,7 @@ pub(crate) fn parse<T: std::str::FromStr<Err = ferricheck_core::model::UnknownVa
 /// Something a caller may do inside one project.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, utoipa::ToSchema)]
 pub enum ProjectAction {
-  /// Create, change, mute and delete checks; drafts and recordings;
+  /// Create, change, mute and delete checks; agent runs and recordings;
   /// deploy and export; test unsaved definitions.
   #[serde(rename = "checks.edit")]
   ChecksEdit,

@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT coalesce(jsonb_agg(jsonb_build_object('version', v.version, 'at', v.created_at,\n                    'by', coalesce(u.name, k.name), 'definition', v.definition) ORDER BY v.version DESC), '[]')\n                  AS \"list!\"\n           FROM check_versions v LEFT JOIN users u ON u.id = v.actor_user LEFT JOIN api_keys k ON k.id = v.actor_key\n           WHERE v.check_id = $1 AND v.created_at > now() - interval '14 days'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "list!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "3712473b657451524d66f59f5dfdc7996eb5d6c6329e6417732e83fabb58447c"
+}

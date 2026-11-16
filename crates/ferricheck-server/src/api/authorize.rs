@@ -176,6 +176,11 @@ pub async fn protect_mcp(State(state): State<AppState>, mut request: Request, ne
   };
   let resource = Resource::Mcp(scope.clone()).identifier(&state.config.issuer());
   request.extensions_mut().insert(McpEndpoint(scope));
+  // The built-in agent's credential only ever rides in-process; the API
+  // judges it on every forwarded request.
+  if request.extensions().get::<crate::auth::AgentKey>().is_some() {
+    return next.run(request).await;
+  }
   let token = request
     .headers()
     .get(AUTHORIZATION)

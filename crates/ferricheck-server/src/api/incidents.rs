@@ -288,6 +288,8 @@ pub struct IncidentEvent {
   /// Marked as key, for the postmortem.
   pub key: bool,
   pub created_at: DateTime<Utc>,
+  /// The agent run that wrote it, when the agent did.
+  pub agent_run_id: Option<Uuid>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -335,7 +337,9 @@ async fn load(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<I
   .ok_or(ApiError::NotFound("incident"))?;
   let events = sqlx::query_as!(
     IncidentEvent,
-    r#"SELECT e.id, e.kind, e.body, u.name AS "author?", e.run_id, e.key, e.created_at
+    r#"SELECT e.id, e.kind, e.body,
+              coalesce(u.name, CASE WHEN e.agent_run_id IS NOT NULL THEN 'ferricheck agent' END) AS "author?",
+              e.run_id, e.key, e.created_at, e.agent_run_id
        FROM incident_events e LEFT JOIN users u ON u.id = e.author_id
        WHERE e.incident_id = $1 ORDER BY e.id"#,
     id,
@@ -638,11 +642,12 @@ async fn update(
   .await?;
   for (kind, body) in &events {
     sqlx::query!(
-      "INSERT INTO incident_events (incident_id, kind, body, author_id) VALUES ($1, $2, $3, $4)",
+      "INSERT INTO incident_events (incident_id, kind, body, author_id, agent_run_id) VALUES ($1, $2, $3, $4, $5)",
       id,
       kind,
       body,
       access.actor.user_id(),
+      access.actor.agent_run(),
     )
     .execute(&mut *tx)
     .await?;
@@ -888,15 +893,18 @@ async fn comment(
   let event = sqlx::query_as!(
     IncidentEvent,
     r#"WITH inserted AS (
-         INSERT INTO incident_events (incident_id, kind, body, author_id) VALUES ($1, 'comment', $2, $3)
-         RETURNING id, kind, body, author_id, run_id, key, created_at
+         INSERT INTO incident_events (incident_id, kind, body, author_id, agent_run_id)
+         VALUES ($1, 'comment', $2, $3, $4)
+         RETURNING id, kind, body, author_id, run_id, key, created_at, agent_run_id
        )
-       SELECT i.id AS "id!", i.kind AS "kind!", i.body AS "body!", u.name AS "author?", i.run_id, i.key AS "key!",
-              i.created_at AS "created_at!"
+       SELECT i.id AS "id!", i.kind AS "kind!", i.body AS "body!",
+              coalesce(u.name, CASE WHEN i.agent_run_id IS NOT NULL THEN 'ferricheck agent' END) AS "author?",
+              i.run_id, i.key AS "key!", i.created_at AS "created_at!", i.agent_run_id
        FROM inserted i LEFT JOIN users u ON u.id = i.author_id"#,
     id,
     text,
     access.actor.user_id(),
+    access.actor.agent_run(),
   )
   .fetch_one(&mut *tx)
   .await?;

@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (coalesce(c.muted_until > now(), false) OR EXISTS (\n                SELECT 1 FROM maintenance_windows w\n                WHERE w.org_id = c.org_id AND w.starts_at <= now() AND maintenance_active(w, now())\n                  AND maintenance_covers(w, c.project_id, c.id, c.tags))) AS \"silenced!\"\n         FROM checks c WHERE c.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "silenced!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "12643114b852923c94dea7dd1011274650099bb1ed27264ada1f1e40a77f05c2"
+}

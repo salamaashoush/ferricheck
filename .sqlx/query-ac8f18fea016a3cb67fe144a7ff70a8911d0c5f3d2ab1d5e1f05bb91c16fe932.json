@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT coalesce(config->>'url', substring(config->>'script' FROM 'https?://[^''\"`\\s)]+')) AS \"url\"\n           FROM checks WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "url",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "ac8f18fea016a3cb67fe144a7ff70a8911d0c5f3d2ab1d5e1f05bb91c16fe932"
+}

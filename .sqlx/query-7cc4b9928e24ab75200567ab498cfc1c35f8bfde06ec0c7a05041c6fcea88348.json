@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT ((SELECT coalesce(sum(seconds), 0) FROM billing_usage_reports\n                  WHERE org_id = $1 AND meter = 'browser' AND hour >= date_trunc('hour', $2::timestamptz)\n                    AND hour + interval '3599 seconds' < $3)\n               + (SELECT coalesce(sum(worker_ms - reported_ms), 0) / 1000 FROM usage_hourly\n                  WHERE org_id = $1 AND public AND browser <> '' AND worker_ms > reported_ms\n                    AND hour >= $4))::bigint AS \"seconds!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "seconds!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "7cc4b9928e24ab75200567ab498cfc1c35f8bfde06ec0c7a05041c6fcea88348"
+}

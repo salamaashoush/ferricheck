@@ -1,0 +1,781 @@
+//! The built-in agent: a model working inside the product with the tools a
+//! customer's own agent gets. An author run writes a browser check in a
+//! live browser and proposes it with a passing run; an incident run works
+//! an incident when it opens.
+//!
+//! A run is a row in `agent_runs` holding the whole conversation, so any
+//! replica can carry it on (`run`). It acts through a key of its own: a
+//! key holding the run's scopes in its one project, presented in-process
+//! only, so everything it does goes through the API's own access checks
+//! and audit, naming the run. What it may change on its own is the
+//! project's autonomy setting's to decide (`tools::gate`); everything else
+//! becomes a proposal a person approves.
+
+pub mod browser;
+pub mod inproc;
+mod prompts;
+mod run;
+pub mod tools;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sqlx::PgConnection;
+use uuid::Uuid;
+
+use crate::access::{OrgAction, ProjectAction};
+use crate::api::audit;
+use crate::auth::ProjectAccess;
+use crate::crypto::hash_token;
+use crate::error::{ApiError, ApiResult};
+use crate::events::{EventKind, publish};
+use crate::scopes::Scope;
+use crate::state::AppState;
+pub use run::spawn;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "lowercase")]
+#[schema(as = AgentKind)]
+pub enum Kind {
+  /// Writes a browser check from a goal.
+  Author,
+  /// Works an incident.
+  Incident,
+}
+
+impl Kind {
+  #[must_use]
+  pub const fn as_str(self) -> &'static str {
+    match self {
+      Self::Author => "author",
+      Self::Incident => "incident",
+    }
+  }
+
+  #[must_use]
+  pub fn parse(text: &str) -> Option<Self> {
+    match text {
+      "author" => Some(Self::Author),
+      "incident" => Some(Self::Incident),
+      _ => None,
+    }
+  }
+
+  /// What a run of this kind may do at most, whatever it is allowed to do
+  /// on its own: the gate holds back the rest until a person approves.
+  const fn scopes(self) -> &'static [Scope] {
+    match self {
+      Self::Author => &[Scope::ChecksWrite, Scope::SessionsRun],
+      Self::Incident => &[
+        Scope::ChecksWrite,
+        Scope::RunsTrigger,
+        Scope::IncidentsWrite,
+        Scope::StatusPagesWrite,
+        Scope::SessionsRun,
+      ],
+    }
+  }
+}
+
+/// What the agent may do on its own in a project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(as = AgentAutonomy)]
+pub enum Autonomy {
+  /// Findings and proposals only.
+  Suggest,
+  /// Also repair and re-run checks.
+  Checks,
+  /// Also update incidents and publish to status pages.
+  Full,
+}
+
+impl Autonomy {
+  #[must_use]
+  pub const fn as_str(self) -> &'static str {
+    match self {
+      Self::Suggest => "suggest",
+      Self::Checks => "checks",
+      Self::Full => "full",
+    }
+  }
+
+  #[must_use]
+  pub fn parse(text: &str) -> Self {
+    match text {
+      "checks" => Self::Checks,
+      "full" => Self::Full,
+      _ => Self::Suggest,
+    }
+  }
+}
+
+/// How much one run may take before it stops.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(as = AgentBudget)]
+pub struct Budget {
+  /// Model turns.
+  pub turns: u32,
+  /// Wall-clock minutes, not counting time spent waiting on a person.
+  pub minutes: u32,
+  /// Model cost in US cents.
+  pub cents: u32,
+}
+
+/// The most turns a project may give a run.
+pub const MAX_TURNS: u32 = 200;
+/// The most minutes a project may give a run.
+pub const MAX_MINUTES: u32 = 120;
+
+impl Budget {
+  /// What a run gets unless its project says otherwise.
+  #[must_use]
+  pub const fn default_for(kind: Kind) -> Self {
+    match kind {
+      Kind::Author => Self {
+        turns: 40,
+        minutes: 20,
+        cents: 200,
+      },
+      Kind::Incident => Self {
+        turns: 30,
+        minutes: 15,
+        cents: 100,
+      },
+    }
+  }
+
+  /// The most a project on `limits` may give one run: its turns and
+  /// minutes within the server's bounds and the plan's longest session,
+  /// its cents within the plan's monthly credit.
+  #[must_use]
+  pub fn ceiling(limits: &crate::plans::Limits) -> Self {
+    Self {
+      turns: MAX_TURNS,
+      minutes: (limits.max_session_seconds / 60).clamp(1, MAX_MINUTES),
+      cents: limits.agent_monthly_cents.max(1),
+    }
+  }
+
+  /// This budget held to `ceiling`, each at least one.
+  #[must_use]
+  pub fn within(self, ceiling: Self) -> Self {
+    Self {
+      turns: self.turns.clamp(1, ceiling.turns),
+      minutes: self.minutes.clamp(1, ceiling.minutes),
+      cents: self.cents.clamp(1, ceiling.cents),
+    }
+  }
+
+  /// Why this budget is beyond `ceiling`, by field.
+  #[must_use]
+  pub fn excess(self, ceiling: Self) -> Option<(&'static str, String)> {
+    if self.turns == 0 || self.turns > ceiling.turns {
+      return Some(("turns", format!("from 1 to {} turns", ceiling.turns)));
+    }
+    if self.minutes == 0 || self.minutes > ceiling.minutes {
+      return Some(("minutes", format!("from 1 to {} minutes", ceiling.minutes)));
+    }
+    if self.cents == 0 || self.cents > ceiling.cents {
+      return Some((
+        "cents",
+        format!("from 1 to {} cents, the plan's agent credit for a month", ceiling.cents),
+      ));
+    }
+    None
+  }
+}
+
+/// A project's agent settings.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(as = AgentSettings)]
+pub struct Settings {
+  /// An incident opening starts the incident agent.
+  pub incidents: bool,
+  pub autonomy: Autonomy,
+  pub author_budget: Budget,
+  pub incident_budget: Budget,
+  /// The most the plan lets a run be given.
+  pub ceiling: Budget,
+}
+
+/// A project's settings as stored, each budget the project's own or the
+/// default, held to the plan.
+pub async fn settings(db: &sqlx::PgPool, project: Uuid) -> sqlx::Result<Settings> {
+  let row = sqlx::query!(
+    "SELECT p.agent_incidents, p.agent_autonomy, p.agent_budgets, o.plan
+     FROM projects p JOIN organizations o ON o.id = p.org_id WHERE p.id = $1",
+    project
+  )
+  .fetch_one(db)
+  .await?;
+  let ceiling = Budget::ceiling(&crate::plans::limits(&row.plan));
+  let budget = |kind: Kind| {
+    serde_json::from_value::<Budget>(row.agent_budgets[kind.as_str()].clone())
+      .unwrap_or_else(|_| Budget::default_for(kind))
+      .within(ceiling)
+  };
+  Ok(Settings {
+    incidents: row.agent_incidents,
+    autonomy: Autonomy::parse(&row.agent_autonomy),
+    author_budget: budget(Kind::Author),
+    incident_budget: budget(Kind::Incident),
+    ceiling,
+  })
+}
+
+/// A run to start.
+#[derive(Debug, Clone)]
+pub struct NewRun {
+  pub kind: Kind,
+  pub goal: Option<String>,
+  pub url: Option<String>,
+  pub location: Option<Uuid>,
+  pub credentials: Vec<String>,
+  pub incident: Option<Uuid>,
+  pub check: Option<Uuid>,
+  pub created_by: Option<Uuid>,
+  /// `web`, `api`, `mcp`, `cli` or `system`.
+  pub via: &'static str,
+}
+
+/// Starts a run in its transaction: the row, its key, the audit entry and
+/// the event. Answers the run and its key; the loop picks it up once
+/// committed. `who` audits it as whoever asked, or as the system.
+pub async fn insert(
+  conn: &mut PgConnection,
+  state: &AppState,
+  (org, project): (Uuid, Uuid),
+  new: &NewRun,
+  who: Option<&ProjectAccess>,
+) -> ApiResult<(Uuid, Uuid)> {
+  let settings = settings(&state.db, project).await?;
+  let budget = match new.kind {
+    Kind::Author => settings.author_budget,
+    Kind::Incident => settings.incident_budget,
+  };
+  let run = sqlx::query_scalar!(
+    "INSERT INTO agent_runs (org_id, project_id, kind, goal, url, location_id, credentials, incident_id, check_id,
+                             autonomy, model, max_turns, max_seconds, max_micros, created_by, created_via)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+     ON CONFLICT (incident_id) WHERE created_via = 'system' DO NOTHING
+     RETURNING id",
+    org,
+    project,
+    new.kind.as_str(),
+    new.goal,
+    new.url,
+    new.location,
+    &new.credentials,
+    new.incident,
+    new.check,
+    settings.autonomy.as_str(),
+    state.ai.agent_model,
+    i32::try_from(budget.turns).unwrap_or(i32::MAX),
+    i32::try_from(budget.minutes * 60).unwrap_or(i32::MAX),
+    i64::from(budget.cents) * 10_000,
+    new.created_by,
+    new.via,
+  )
+  .fetch_optional(&mut *conn)
+  .await?
+  .ok_or_else(|| ApiError::Conflict("the incident's agent already started".to_owned()))?;
+  // A random token is hashed and dropped: the key is presented by id
+  // in-process, never as a bearer.
+  let token = crate::crypto::new_token("fck_agent");
+  let scopes: Vec<String> = new
+    .kind
+    .scopes()
+    .iter()
+    .map(|scope| scope.as_str().to_owned())
+    .collect();
+  let key = sqlx::query_scalar!(
+    "INSERT INTO api_keys (org_id, name, prefix, token_hash, role, created_by, expires_at, scopes, agent_run_id)
+     VALUES ($1, $2, 'agent', $3, 'member', $4, now() + interval '30 days', $5, $6) RETURNING id",
+    org,
+    format!("ferricheck agent ({} run)", new.kind.as_str()),
+    hash_token(&token),
+    new.created_by,
+    &scopes,
+    run,
+  )
+  .fetch_one(&mut *conn)
+  .await?;
+  let data = json!({ "kind": new.kind, "goal": new.goal, "url": new.url, "incidentId": new.incident,
+                     "autonomy": settings.autonomy, "budget": budget, "credentials": new.credentials });
+  match who {
+    Some(access) => audit::record(&mut *conn, access, "agent_run.started", run, data).await?,
+    None => {
+      audit::write(
+        &mut *conn,
+        audit::Scope::Project { org, project },
+        audit::Actor::SYSTEM,
+        "agent_run.started",
+        run,
+        data,
+      )
+      .await?;
+    },
+  }
+  publish(
+    &mut *conn,
+    org,
+    Some(project),
+    EventKind::AgentRunUpdated,
+    json!({ "agentRunId": run, "status": "queued" }),
+  )
+  .await?;
+  Ok((run, key))
+}
+
+/// Starts the incident agent on an incident that just opened, if its
+/// project turned it on and the organization may spend on its agent.
+/// Answers whether it started; once per incident, whichever replica asks.
+pub async fn start_for_incident(state: &AppState, org: Uuid, incident: Uuid) -> anyhow::Result<bool> {
+  let Some(row) = sqlx::query!(
+    r#"SELECT i.project_id AS "project_id!", i.check_id, incident_agent_location(i) AS location, p.agent_incidents
+       FROM incidents i JOIN projects p ON p.id = i.project_id
+       WHERE i.id = $1 AND i.org_id = $2"#,
+    incident,
+    org
+  )
+  .fetch_optional(&state.db)
+  .await?
+  else {
+    return Ok(false);
+  };
+  if !row.agent_incidents || !state.ai.configured(org).await? {
+    return Ok(false);
+  }
+  if let Err(error) = crate::billing::agent::credit(state, org).await {
+    tracing::info!(%error, %incident, "the incident agent does not start");
+    return Ok(false);
+  }
+  let mut tx = state.db.begin().await?;
+  let started = insert(
+    &mut tx,
+    state,
+    (org, row.project_id),
+    &NewRun {
+      kind: Kind::Incident,
+      goal: None,
+      url: None,
+      location: row.location,
+      credentials: Vec::new(),
+      incident: Some(incident),
+      check: row.check_id,
+      created_by: None,
+      via: "system",
+    },
+    None,
+  )
+  .await;
+  match started {
+    Ok(_) => {
+      tx.commit().await?;
+      Ok(true)
+    },
+    Err(ApiError::Conflict(_)) => Ok(true),
+    Err(error) => Err(anyhow::anyhow!("{error}")),
+  }
+}
+
+/// Opens an author run's browser on its start page as the run, and lets
+/// the loop take the run on. The browser is an ordinary session, so the
+/// plan's session quota and a location with no room refuse it as they
+/// would any.
+///
+/// # Errors
+/// Why the browser could not open, as the sessions API refused it.
+pub async fn open_browser(
+  state: &AppState,
+  app: axum::Router,
+  key: Uuid,
+  run: Uuid,
+  access: &ProjectAccess,
+  location: Uuid,
+  url: &str,
+) -> ApiResult<Uuid> {
+  let inproc = inproc::Inproc::new(app, key);
+  let seconds = sqlx::query_scalar!("SELECT max_seconds FROM agent_runs WHERE id = $1", run)
+    .fetch_one(&state.db)
+    .await?;
+  let session = run::open_session(
+    state,
+    &inproc,
+    (&access.slug, &access.project_slug),
+    (location, Some(url), seconds),
+  )
+  .await
+  .map_err(|refused| match refused.status {
+    429 => ApiError::Busy {
+      code: if refused.code == "quota_exceeded" {
+        "quota_exceeded"
+      } else {
+        "no_capacity"
+      },
+      message: refused.message,
+      retry_after: 10,
+    },
+    402 => ApiError::PaymentRequired {
+      code: if refused.code == "spend_limit_reached" {
+        "spend_limit_reached"
+      } else {
+        "browser_allowance_reached"
+      },
+      message: refused.message,
+    },
+    409 => ApiError::Conflict(refused.message),
+    _ => ApiError::Unprocessable(refused.message),
+  })?;
+  let mut tx = state.db.begin().await?;
+  sqlx::query!(
+    "UPDATE agent_runs SET session_id = $2, next_step_at = now() WHERE id = $1",
+    run,
+    session
+  )
+  .execute(&mut *tx)
+  .await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    Some(access.project_id),
+    EventKind::AgentRunUpdated,
+    json!({ "agentRunId": run, "sessionId": session }),
+  )
+  .await?;
+  tx.commit().await?;
+  Ok(session)
+}
+
+/// The run's key, while it is live.
+pub async fn key_of(db: &sqlx::PgPool, run: Uuid) -> sqlx::Result<Option<Uuid>> {
+  sqlx::query_scalar!(
+    "SELECT id FROM api_keys WHERE agent_run_id = $1 AND revoked_at IS NULL",
+    run
+  )
+  .fetch_optional(db)
+  .await
+}
+
+/// Lets the run's key go once nothing needs it: the run is over and no
+/// proposal of it waits for a person.
+pub async fn settle_key(conn: &mut PgConnection, run: Uuid) -> sqlx::Result<()> {
+  sqlx::query!(
+    "UPDATE api_keys k SET revoked_at = now()
+     WHERE k.agent_run_id = $1 AND k.revoked_at IS NULL
+       AND EXISTS (SELECT 1 FROM agent_runs r WHERE r.id = $1
+                   AND r.status IN ('succeeded', 'failed', 'stopped', 'cancelled'))
+       AND NOT EXISTS (SELECT 1 FROM agent_actions a WHERE a.run_id = $1 AND a.status = 'pending')",
+    run
+  )
+  .execute(&mut *conn)
+  .await?;
+  Ok(())
+}
+
+/// Asks a run to stop. The replica holding it stops at its next step; one
+/// nobody holds stops now.
+pub async fn cancel(state: &AppState, access: &ProjectAccess, run: Uuid) -> ApiResult<()> {
+  let mut tx = state.db.begin().await?;
+  let row = sqlx::query!(
+    "UPDATE agent_runs SET cancel_requested_at = coalesce(cancel_requested_at, now()), paused_at = NULL,
+            next_step_at = now(), updated_at = now()
+     WHERE id = $1 AND project_id = $2 AND status IN ('queued', 'running', 'paused') RETURNING status",
+    run,
+    access.project_id,
+  )
+  .fetch_optional(&mut *tx)
+  .await?;
+  if row.is_none() {
+    return Err(refused(&mut tx, access, run, "the run is over").await);
+  }
+  sqlx::query!(
+    "UPDATE agent_runs SET status = 'running' WHERE id = $1 AND status = 'paused'",
+    run
+  )
+  .execute(&mut *tx)
+  .await?;
+  audit::record(&mut *tx, access, "agent_run.cancelled", run, json!({})).await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    Some(access.project_id),
+    EventKind::AgentRunUpdated,
+    json!({ "agentRunId": run, "cancelRequested": true }),
+  )
+  .await?;
+  tx.commit().await?;
+  Ok(())
+}
+
+/// Why a change to a run was not made: a run of another project is not
+/// found, whatever state it is in; one of this project's is in the wrong
+/// state for it.
+async fn refused(
+  tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+  access: &ProjectAccess,
+  run: Uuid,
+  conflict: &str,
+) -> ApiError {
+  let here = sqlx::query_scalar!(
+    "SELECT id FROM agent_runs WHERE id = $1 AND project_id = $2",
+    run,
+    access.project_id
+  )
+  .fetch_optional(&mut **tx)
+  .await;
+  match here {
+    Ok(Some(_)) => ApiError::Conflict(conflict.to_owned()),
+    Ok(None) => ApiError::NotFound("agent run"),
+    Err(error) => error.into(),
+  }
+}
+
+/// A person takes the run's browser over: the run waits, taking no step,
+/// until it is handed back.
+pub async fn pause(state: &AppState, access: &ProjectAccess, run: Uuid) -> ApiResult<()> {
+  let mut tx = state.db.begin().await?;
+  let paused = sqlx::query_scalar!(
+    "UPDATE agent_runs SET status = 'paused', paused_at = now(), updated_at = now()
+     WHERE id = $1 AND project_id = $2 AND status IN ('queued', 'running') RETURNING id",
+    run,
+    access.project_id,
+  )
+  .fetch_optional(&mut *tx)
+  .await?;
+  if paused.is_none() {
+    return Err(refused(&mut tx, access, run, "only a run under way can be taken over").await);
+  }
+  audit::record(&mut *tx, access, "agent_run.taken_over", run, json!({})).await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    Some(access.project_id),
+    EventKind::AgentRunUpdated,
+    json!({ "agentRunId": run, "status": "paused" }),
+  )
+  .await?;
+  tx.commit().await?;
+  Ok(())
+}
+
+/// Hands the browser back: the run carries on, told a person used it and
+/// what they said, and that the page may have changed.
+pub async fn resume(state: &AppState, access: &ProjectAccess, run: Uuid, note: Option<&str>) -> ApiResult<()> {
+  let mut text = "A person took over the browser and has handed it back; the page may have changed, so take a \
+                  fresh snapshot before acting."
+    .to_owned();
+  if let Some(note) = note.map(str::trim).filter(|note| !note.is_empty()) {
+    text.push_str(" They wrote: ");
+    text.push_str(&ferricheck_core::text::clip(note, 2000));
+  }
+  let mut tx = state.db.begin().await?;
+  let resumed = sqlx::query_scalar!(
+    "UPDATE agent_runs SET status = 'running', paused_at = NULL, next_step_at = now(), updated_at = now(),
+            notes = notes || jsonb_build_array($3::text)
+     WHERE id = $1 AND project_id = $2 AND status = 'paused' RETURNING id",
+    run,
+    access.project_id,
+    text,
+  )
+  .fetch_optional(&mut *tx)
+  .await?;
+  if resumed.is_none() {
+    return Err(refused(&mut tx, access, run, "the run is not waiting on a person").await);
+  }
+  audit::record(&mut *tx, access, "agent_run.handed_back", run, json!({})).await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    Some(access.project_id),
+    EventKind::AgentRunUpdated,
+    json!({ "agentRunId": run, "status": "running" }),
+  )
+  .await?;
+  tx.commit().await?;
+  Ok(())
+}
+
+/// A person approves what they could do themselves; anyone who edits the
+/// project's checks or responds to its incidents may reject.
+fn may_decide(access: &ProjectAccess, kind: Kind, tool: &str, approve: bool) -> ApiResult<()> {
+  if !approve {
+    return access
+      .allow(ProjectAction::ChecksEdit)
+      .or_else(|_| access.allow(ProjectAction::IncidentsRespond));
+  }
+  match tools::class(kind, tool) {
+    Some(tools::Class::Check) => access.allow(ProjectAction::ChecksEdit),
+    Some(tools::Class::Incident) => access.allow(ProjectAction::IncidentsRespond),
+    Some(tools::Class::Customer) => access.require(OrgAction::StatusReportsPost),
+    _ => Err(ApiError::Conflict("the action is not one a person approves".to_owned())),
+  }
+}
+
+/// What the run is told of a decision, on its next turn.
+fn told(action: Uuid, tool: &str, approve: bool, outcome: &Value, note: Option<&str>) -> String {
+  match (approve, outcome["status"].as_str()) {
+    (true, Some("done")) => format!("A person approved proposal {action} ({tool}) and it was carried out."),
+    (true, _) => format!(
+      "A person approved proposal {action} ({tool}) but it failed: {}",
+      outcome["error"].as_str().unwrap_or("")
+    ),
+    (false, _) => format!(
+      "A person rejected proposal {action} ({tool}){}",
+      note
+        .map(|note| format!(": {}", ferricheck_core::text::clip(note, 1000)))
+        .unwrap_or_default()
+    ),
+  }
+}
+
+/// Ends every run of a project that stops, inside `tx`: each is cancelled
+/// with its key revoked, and proposals nobody decided are rejected. A step
+/// under way finds its run over and stops.
+pub async fn stop_project(
+  tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+  org: Uuid,
+  project: Uuid,
+  reason: &str,
+) -> sqlx::Result<()> {
+  let ended = sqlx::query_scalar!(
+    r#"WITH ended AS (
+         UPDATE agent_runs SET status = 'cancelled', stop_reason = 'cancelled', summary = $2, finished_at = now(),
+                updated_at = now(), lease_until = NULL, lease_holder = NULL
+         WHERE project_id = $1 AND status IN ('queued', 'running', 'paused') RETURNING id
+       ),
+       revoked AS (
+         UPDATE api_keys SET revoked_at = now() WHERE agent_run_id IN (SELECT id FROM ended) AND revoked_at IS NULL
+       )
+       SELECT id AS "id!" FROM ended"#,
+    project,
+    reason,
+  )
+  .fetch_all(&mut **tx)
+  .await?;
+  sqlx::query!(
+    "UPDATE agent_actions SET status = 'rejected', error = $2, decided_at = now()
+     WHERE project_id = $1 AND status = 'pending'",
+    project,
+    reason,
+  )
+  .execute(&mut **tx)
+  .await?;
+  for run in ended {
+    publish(
+      &mut **tx,
+      org,
+      Some(project),
+      EventKind::AgentRunUpdated,
+      json!({ "agentRunId": run, "status": "cancelled" }),
+    )
+    .await?;
+  }
+  Ok(())
+}
+
+/// Approves or rejects a proposal. An approved one is carried out at once
+/// with the run's key, as the run would have, and only if the person
+/// approving could do it themselves.
+pub async fn decide(
+  state: &AppState,
+  access: &ProjectAccess,
+  action: Uuid,
+  approve: bool,
+  note: Option<&str>,
+) -> ApiResult<Value> {
+  let row = sqlx::query!(
+    "SELECT a.run_id, a.tool, a.input, a.status, r.kind, o.slug AS org_slug, p.slug AS project_slug
+     FROM agent_actions a JOIN agent_runs r ON r.id = a.run_id
+     JOIN organizations o ON o.id = a.org_id JOIN projects p ON p.id = a.project_id
+     WHERE a.id = $1 AND a.project_id = $2",
+    action,
+    access.project_id,
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .ok_or(ApiError::NotFound("agent action"))?;
+  if row.status != "pending" {
+    return Err(ApiError::Conflict(format!("the action is {} already", row.status)));
+  }
+  let kind = Kind::parse(&row.kind).ok_or_else(|| anyhow::anyhow!("a run of an unknown kind"))?;
+  may_decide(access, kind, &row.tool, approve)?;
+  // Claimed first, so two people approving at once carry it out once.
+  let claimed = sqlx::query_scalar!(
+    "UPDATE agent_actions SET status = $2, decided_by = $3, decided_at = now()
+     WHERE id = $1 AND status = 'pending' RETURNING id",
+    action,
+    if approve { "done" } else { "rejected" },
+    access.actor.user_id(),
+  )
+  .fetch_optional(&state.db)
+  .await?;
+  if claimed.is_none() {
+    return Err(ApiError::Conflict("someone decided the action already".to_owned()));
+  }
+  let mut outcome = json!({ "status": if approve { "done" } else { "rejected" } });
+  if approve {
+    let result = run::carry_out(
+      state,
+      (row.run_id, action),
+      (&row.org_slug, &row.project_slug),
+      &row.tool,
+      &row.input,
+    )
+    .await;
+    let (status, result, error) = match result {
+      Ok(result) if !result.is_error => (
+        "done",
+        result.structured.unwrap_or(json!({ "text": result.text })),
+        None,
+      ),
+      Ok(result) => ("failed", Value::Null, Some(result.text)),
+      Err(error) => ("failed", Value::Null, Some(format!("{error:#}"))),
+    };
+    sqlx::query!(
+      "UPDATE agent_actions SET status = $2, result = $3, error = $4 WHERE id = $1",
+      action,
+      status,
+      result,
+      error,
+    )
+    .execute(&state.db)
+    .await?;
+    outcome = json!({ "status": status, "result": result, "error": error });
+  }
+  let told = told(action, &row.tool, approve, &outcome, note);
+  let mut tx = state.db.begin().await?;
+  sqlx::query!(
+    "UPDATE agent_runs SET notes = notes || jsonb_build_array($2::text), updated_at = now()
+     WHERE id = $1 AND status IN ('queued', 'running', 'paused')",
+    row.run_id,
+    told,
+  )
+  .execute(&mut *tx)
+  .await?;
+  audit::record(
+    &mut *tx,
+    access,
+    if approve {
+      "agent_action.approved"
+    } else {
+      "agent_action.rejected"
+    },
+    action,
+    json!({ "runId": row.run_id, "tool": row.tool, "status": outcome["status"], "note": note }),
+  )
+  .await?;
+  settle_key(&mut tx, row.run_id).await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    Some(access.project_id),
+    EventKind::AgentRunUpdated,
+    json!({ "agentRunId": row.run_id, "actionId": action }),
+  )
+  .await?;
+  tx.commit().await?;
+  Ok(outcome)
+}

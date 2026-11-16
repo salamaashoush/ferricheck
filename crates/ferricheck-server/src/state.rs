@@ -37,7 +37,11 @@ pub struct Inner {
   pub http: reqwest::Client,
   /// For customer-supplied URLs: refuses private addresses.
   pub egress: crate::egress::Egress,
-  pub ai: Option<Ai>,
+  pub ai: Ai,
+  /// The application's routes, for the built-in agent, which calls them
+  /// in-process as a client of the API would. Weak, since the routes hold
+  /// this state: a strong reference would be a cycle nothing ever drops.
+  pub app: std::sync::OnceLock<std::sync::Weak<axum::Router>>,
   pub billing: crate::billing::Billing,
   /// Paging by SMS and voice call, when Twilio is configured.
   pub twilio: Option<crate::phone::Twilio>,
@@ -64,6 +68,15 @@ impl AppState {
   /// One pool for requests and background loops alike, as tests run.
   pub fn new(db: PgPool, config: ServerConfig) -> anyhow::Result<Self> {
     Self::with_pools(db.clone(), db, config)
+  }
+
+  /// The application's routes while the server that built them runs.
+  pub fn routes(&self) -> Option<axum::Router> {
+    self
+      .app
+      .get()
+      .and_then(std::sync::Weak::upgrade)
+      .map(|app| (*app).clone())
   }
 
   /// The same state reading and writing through the background loops'
@@ -95,10 +108,7 @@ impl AppState {
       .timeout(std::time::Duration::from_secs(30))
       .build()?;
     let egress = crate::egress::Egress::new(config.allow_private_egress)?;
-    let ai = config
-      .anthropic_api_key
-      .clone()
-      .map(|key| Ai::new(http.clone(), db.clone(), key, &config));
+    let ai = Ai::new(http.clone(), db.clone(), keys.clone(), &config);
     let billing = crate::billing::Billing::new(http.clone(), &config);
     let twilio = crate::phone::Twilio::from_config(http.clone(), &config.twilio);
     Ok(Self {
@@ -118,6 +128,7 @@ impl AppState {
         http,
         egress,
         ai,
+        app: std::sync::OnceLock::new(),
         billing,
         twilio,
         status_cache: parking_lot::Mutex::default(),

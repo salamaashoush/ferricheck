@@ -27,9 +27,10 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use ferricheck_core::mux::{Chunk, Control, Outgoing, Streams};
+use ferricheck_core::protocol::EnvVar;
 use ferricheck_core::recording::{MouseButton, PageList, RecordedStep, RecorderCommand, RecorderMode, RunnerEvent};
 use ferricheck_core::session::{
-  Binary, MAX_STREAMS, SavedState, SessionEnd, SessionOutcome, SessionTask, decode_binary,
+  Binary, FilledSecret, MAX_STREAMS, SavedState, SessionEnd, SessionOutcome, SessionTask, decode_binary,
 };
 use ferricheck_core::{BrowserName, SessionKind};
 use futures::{SinkExt as _, StreamExt as _};
@@ -79,9 +80,15 @@ pub struct SessionConfig {
   pub browser_args: Vec<String>,
 }
 
-/// Hosts `task` and reports how it ended.
-pub async fn host(ctx: &Context, plane: &ControlPlane, job: Uuid, task: &SessionTask) {
-  let (outcome, browser) = run(ctx, plane, job, task).await;
+/// Hosts `task` and reports how it ended. `values` are the job's, of which
+/// the session holds the ones its task names for typing.
+pub async fn host(ctx: &Context, plane: &ControlPlane, job: Uuid, task: &SessionTask, values: &[EnvVar]) {
+  let fill: Vec<EnvVar> = values
+    .iter()
+    .filter(|value| task.fill.contains(&value.name))
+    .cloned()
+    .collect();
+  let (outcome, browser) = run(ctx, plane, job, task, fill).await;
   // A recording's spec goes up before the browser is closed, so the person
   // sees it as soon as possible.
   if outcome.end != SessionEnd::Cancelled
@@ -101,7 +108,6 @@ fn failed(error: impl Into<String>) -> SessionOutcome {
     spec: None,
     actions: Vec::new(),
     error: Some(error.into()),
-    snapshot: None,
     evidence: None,
     secrets: Vec::new(),
     profile_state: None,
@@ -114,6 +120,7 @@ async fn run(
   plane: &ControlPlane,
   job: Uuid,
   task: &SessionTask,
+  fill: Vec<EnvVar>,
 ) -> (SessionOutcome, Option<served::Served>) {
   if let Some(url) = &task.url
     && let Err(error) = allowed_target(url, ctx).await
@@ -154,9 +161,18 @@ async fn run(
     }
     redacted = ferricheck_core::browser::storage_state_values(&state.to_string());
   }
+  // What the agent may type is redacted from the start, from the replay and
+  // from every answer of the session's MCP server, so the model reading
+  // them never sees it.
+  let typed_values = fill
+    .iter()
+    .fold(crate::secrets::Secrets::new(Vec::new()), |secrets, value| {
+      secrets.redacting(&value.name, vec![value.value.clone()])
+    });
+  let hidden = typed_values.hides_anything().then(|| Arc::new(typed_values.clone()));
   let recorder = match task.replay {
     Some(limits) => {
-      let secrets = crate::secrets::Secrets::new(Vec::new()).redacting("STORAGE_STATE", redacted);
+      let secrets = typed_values.redacting("STORAGE_STATE", redacted);
       let dir = crate::exec::files::private_dir(&ctx.work_dir, job).join("replay");
       let pages = (task.browser == BrowserName::Chromium).then_some(served.cdp_url.as_str());
       match evidence::Recorder::start(pages, &local, &dir, limits, secrets, (plane.clone(), job)).await {
@@ -178,7 +194,9 @@ async fn run(
   };
   let mut state = None;
   let mut outcome = match live(&served, task, &local, recorder.as_ref(), (reader, link)).await {
-    Ok(live) => {
+    Ok(mut live) => {
+      live.fill = fill;
+      live.hidden = hidden;
       state.clone_from(&live.state);
       match drive(plane, job, live, local, gateway).await {
         Ok(outcome) => outcome,
@@ -221,8 +239,8 @@ async fn engine_link(served: &served::Served, local: &reqwest::Client) -> anyhow
 
 /// The live view over a served browser: the runner's own `DevTools`
 /// connection watching the page opened last, input through it (or, for a
-/// recording, through the recorder's session), and for a draft, the look at
-/// its page. A Firefox or `WebKit` browser is watched and driven with
+/// recording, through the recorder's session). A Firefox or `WebKit`
+/// browser is watched and driven with
 /// scripts over `link` instead, a recording's input played by them too.
 async fn live(
   served: &served::Served,
@@ -273,17 +291,6 @@ async fn live(
     },
     None => (None, watched),
   };
-  let explored = match (task.explore, task.url.clone()) {
-    (true, Some(url)) => {
-      let (explored_tx, explored) = oneshot::channel();
-      let (ctx, job, browser) = (state.ctx.clone(), state.job, served.inside_url.clone());
-      tokio::spawn(async move {
-        let _ = explored_tx.send(scripts::explore(&ctx, job, &browser, &url).await);
-      });
-      Some(explored)
-    },
-    _ => None,
-  };
   let mut live = Live::new(
     task,
     (frames, pages),
@@ -297,7 +304,6 @@ async fn live(
     Some(done),
     served.endpoint(),
   );
-  live.explored = explored;
   live.typed = Some(typed);
   live.mark = recorder.map(evidence::Recorder::marker);
   live.state = Some(state);
@@ -591,8 +597,6 @@ impl Driver {
 /// Why the loop stopped.
 enum Ending {
   End(SessionEnd),
-  /// A draft's page was read.
-  Explored(String),
   Failed(anyhow::Error),
 }
 
@@ -620,8 +624,10 @@ struct Live {
   /// The streams of the connection in use; open ones keep the session
   /// from going idle.
   streams: Option<Arc<Streams>>,
-  /// A draft's look at its page, once taken.
-  explored: Option<oneshot::Receiver<anyhow::Result<String>>>,
+  /// The values the built-in agent may have typed into the page.
+  fill: Vec<EnvVar>,
+  /// The same values, redacted from the MCP server's answers.
+  hidden: Option<Arc<crate::secrets::Secrets>>,
   /// Tells the replay input reached the page.
   mark: Option<evidence::InputMark>,
   /// The secrets typed while recording.
@@ -666,7 +672,8 @@ impl Live {
       idle: now + idle_for,
       idle_for,
       streams: None,
-      explored: None,
+      fill: Vec::new(),
+      hidden: None,
       mark: None,
       typed: None,
       state: None,
@@ -730,16 +737,6 @@ impl Live {
           Ok(Err(error)) => Ending::Failed(error),
           Ok(Ok(())) | Err(_) => Ending::Failed(anyhow::anyhow!("the browser stopped on its own")),
         },
-        explored = async {
-          match &mut self.explored {
-            Some(explored) => explored.await,
-            None => std::future::pending().await,
-          }
-        } => return match explored {
-          Ok(Ok(snapshot)) => Ending::Explored(snapshot),
-          Ok(Err(error)) => Ending::Failed(error),
-          Err(_) => Ending::Failed(anyhow::anyhow!("the page was never read")),
-        },
       }
     }
   }
@@ -766,7 +763,13 @@ impl Live {
       }));
       return;
     };
-    bridges.spawn(bridge::run(target, local.clone(), request, sender, receiver));
+    bridges.spawn(bridge::run(
+      target,
+      local.clone(),
+      request,
+      (sender, receiver),
+      self.hidden.clone(),
+    ));
   }
 
   /// Relays over one connection to the control plane until it drops
@@ -867,6 +870,18 @@ impl Live {
           state.read(request);
         }
       },
+      RecorderCommand::FillSecret { request, name, host } => {
+        let error = self.fill_secret(&name, &host).await.err();
+        if let Some(state) = &self.state {
+          let (plane, job) = (state.plane.clone(), state.job);
+          tokio::spawn(async move {
+            let filled = FilledSecret { request, error };
+            if let Err(error) = plane.filled_secret(job, &filled).await {
+              tracing::warn!(%job, error = %format!("{error:#}"), "could not answer a fill");
+            }
+          });
+        }
+      },
       RecorderCommand::View { width, height } => self.driver.input.view(width, height).await,
       RecorderCommand::SelectPage { page } => self.driver.input.select(page).await,
       RecorderCommand::Pick { index } => {
@@ -901,6 +916,48 @@ impl Live {
     None
   }
 
+  /// Types the job's value `name` into the focused element of the page the
+  /// live view shows, which must be on `host`: a value is typed only into
+  /// the site it belongs to, whatever a page asked for.
+  async fn fill_secret(&mut self, name: &str, host: &str) -> Result<(), String> {
+    let value = self
+      .fill
+      .iter()
+      .find(|value| value.name == name)
+      .map(|value| value.value.clone())
+      .ok_or_else(|| format!("{name} is not one of the values this session may type"))?;
+    if value.is_empty() {
+      return Err(format!("{name} is empty"));
+    }
+    let shown = {
+      let pages = self.pages.borrow();
+      pages
+        .watched
+        .as_ref()
+        .and_then(|watched| pages.pages.iter().find(|page| &page.id == watched))
+        .map(|page| page.url.clone())
+    };
+    let on = shown
+      .as_deref()
+      .and_then(|url| url::Url::parse(url).ok())
+      .and_then(|url| url.host_str().map(str::to_ascii_lowercase));
+    if on.as_deref() != Some(host.to_ascii_lowercase().as_str()) {
+      return Err(format!(
+        "the page shown is on {}, not {host}; {name} is typed only there",
+        on.as_deref().unwrap_or("no site")
+      ));
+    }
+    if let Some(mark) = &self.mark {
+      mark();
+    }
+    self
+      .driver
+      .input
+      .dispatch(RecorderCommand::InsertText { text: value })
+      .await
+      .map_err(|error| format!("{error:#}"))
+  }
+
   /// Tells whoever watches that a command failed. Delivered on the current
   /// connection or lost with it: a notice is about the moment it happened,
   /// and no snapshot holds it.
@@ -923,19 +980,6 @@ impl Live {
     self.driver.input.last_frame().await;
     let end = match ending {
       Ending::End(end) => end,
-      Ending::Explored(snapshot) => {
-        return Ok(SessionOutcome {
-          end: SessionEnd::Stopped,
-          spec: None,
-          actions: Vec::new(),
-          error: None,
-          snapshot: Some(snapshot),
-          evidence: None,
-          secrets: Vec::new(),
-          profile_state: None,
-          profile_error: None,
-        });
-      },
       Ending::Failed(error) => return Err(error),
     };
     let recorded = matches!(end, SessionEnd::Stopped | SessionEnd::TimeLimit | SessionEnd::Idle) && self.recorder;
@@ -955,7 +999,6 @@ impl Live {
       spec,
       actions,
       error: None,
-      snapshot: None,
       evidence: None,
       secrets,
       profile_state: None,

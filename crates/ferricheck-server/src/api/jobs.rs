@@ -1,6 +1,6 @@
-//! One-off jobs a person waits on: a test of an unsaved definition, a draft
-//! step. Their result and evidence live on the job, not on a run, so they
-//! never count towards a check's history.
+//! One-off jobs a person waits on: a test of an unsaved definition, which
+//! the built-in agent runs too. Their result and evidence live on the job,
+//! not on a run, so they never count towards a check's history.
 
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
@@ -149,7 +149,7 @@ async fn cancel(
   let mut tx = state.db.begin().await?;
   sqlx::query_scalar!(
     r#"SELECT id FROM jobs
-       WHERE id = $1 AND org_id = $2 AND kind = 'trial' AND draft_id IS NULL
+       WHERE id = $1 AND org_id = $2 AND kind = 'trial'
          AND project_id = $3 FOR UPDATE"#,
     id,
     access.org_id,

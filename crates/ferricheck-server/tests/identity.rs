@@ -107,7 +107,7 @@ async fn heartbeat(app: &TestApp, cookie: &str, org: &str, project: &str, name: 
       &format!("/api/v1/orgs/{org}/projects/{project}/checks"),
       cookie,
       json!({ "name": name, "kind": "heartbeat", "config": { "periodSeconds": 3600 },
-              "intervalSeconds": 60, "tags": ["smoke"] }),
+              "intervalSeconds": 300, "tags": ["smoke"] }),
     )
     .await;
   assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
@@ -352,7 +352,7 @@ async fn default_access_is_capped_by_the_organization_role(pool: PgPool) {
 }
 
 /// The access a guest has, and has not, across every endpoint that lists
-/// or touches checks, runs, incidents, jobs, drafts, secrets, reports and
+/// or touches checks, runs, incidents, jobs, agent runs, secrets, reports and
 /// status pages: only what its memberships give.
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn guests_reach_only_their_memberships(pool: PgPool) {
@@ -366,7 +366,8 @@ async fn guests_reach_only_their_memberships(pool: PgPool) {
   let (my_run, my_incident) = failure(&app, acme, &mine).await;
   let (their_run, their_incident) = failure(&app, acme, &theirs).await;
   let their_draft: Uuid = sqlx::query_scalar(
-    "INSERT INTO check_drafts (org_id, project_id, goal, url, status) VALUES ($1, $2, 'log in', 'https://example.com', 'ready') RETURNING id",
+    "INSERT INTO agent_runs (org_id, project_id, kind, goal, url, model, max_turns, max_seconds, max_micros)
+     VALUES ($1, $2, 'author', 'log in', 'https://example.com', 'test', 1, 60, 10000) RETURNING id",
   )
   .bind(acme)
   .bind(beta.parse::<Uuid>().unwrap())
@@ -456,7 +457,7 @@ async fn guests_reach_only_their_memberships(pool: PgPool) {
     StatusCode::NOT_FOUND
   );
   assert_eq!(
-    app.get(&format!("{mine_at}/drafts"), &pat).await.body["items"],
+    app.get(&format!("{mine_at}/agent-runs"), &pat).await.body["items"],
     json!([])
   );
   let secrets: Vec<String> = app.get(&format!("{mine_at}/variables"), &pat).await.body["items"]
@@ -503,7 +504,7 @@ async fn guests_reach_only_their_memberships(pool: PgPool) {
       format!("{at}/runs/{their_run}/context"),
       format!("{at}/runs/{their_run}/artifacts/trace.zip"),
       format!("{at}/incidents/{their_incident}"),
-      format!("{at}/drafts/{their_draft}"),
+      format!("{at}/agent-runs/{their_draft}"),
       format!("{at}/jobs/{their_job}"),
     ] {
       let response = app.get(&path, &pat).await;
@@ -587,7 +588,7 @@ async fn guests_reach_only_their_memberships(pool: PgPool) {
       Some(json!({ "userId": pat_id, "role": "admin" })),
     ),
     (Method::POST, format!("{mine_at}/jobs/{their_job}/cancel"), None),
-    (Method::POST, format!("{mine_at}/drafts/{their_draft}/retry"), None),
+    (Method::POST, format!("{mine_at}/agent-runs/{their_draft}/cancel"), None),
     (
       Method::POST,
       format!("{theirs_at}/deploy"),
@@ -1694,12 +1695,13 @@ async fn fixture(app: &TestApp, label: &str) -> (String, Fixture) {
   )
 }
 
-/// A draft and a suite run of the project, written straight to the tables
-/// since making either through the API needs an AI provider or a CLI upload.
+/// An agent run and a suite run of the project, written straight to the
+/// tables since making either through the API needs a model or a CLI upload.
 async fn draft_and_suite_run(app: &TestApp, org: Uuid, project: &str, location: &str) -> (Uuid, Uuid) {
   let project: Uuid = project.parse().unwrap();
   let draft: Uuid = sqlx::query_scalar(
-    "INSERT INTO check_drafts (org_id, project_id, goal, url, status) VALUES ($1, $2, 'log in', 'https://example.com', 'ready') RETURNING id",
+    "INSERT INTO agent_runs (org_id, project_id, kind, goal, url, model, max_turns, max_seconds, max_micros)
+     VALUES ($1, $2, 'author', 'log in', 'https://example.com', 'test', 1, 60, 10000) RETURNING id",
   )
   .bind(org)
   .bind(project)
@@ -1981,8 +1983,15 @@ const ROWS: &[Row] = &[
   (
     None,
     "GET",
-    "/projects/{project}/drafts/{id}",
-    "/projects/{project}/drafts/{draft}",
+    "/projects/{project}/agent-runs/{id}",
+    "/projects/{project}/agent-runs/{draft}",
+    None,
+  ),
+  (
+    None,
+    "GET",
+    "/projects/{project}/agent-settings",
+    "/projects/{project}/agent-settings",
     None,
   ),
   (
@@ -2079,16 +2088,46 @@ const ROWS: &[Row] = &[
   (
     Some("checks.edit"),
     "POST",
-    "/projects/{project}/drafts",
-    "/projects/{project}/drafts",
+    "/projects/{project}/agent-runs",
+    "/projects/{project}/agent-runs",
     Some(r#"{"goal": "log in", "url": "https://example.com", "locationId": "{location}"}"#),
+  ),
+  (
+    Some("sessions.run"),
+    "POST",
+    "/projects/{project}/agent-runs/{id}/take-over",
+    "/projects/{project}/agent-runs/{draft}/take-over",
+    None,
+  ),
+  (
+    Some("sessions.run"),
+    "POST",
+    "/projects/{project}/agent-runs/{id}/hand-back",
+    "/projects/{project}/agent-runs/{draft}/hand-back",
+    Some("{}"),
   ),
   (
     Some("checks.edit"),
     "POST",
-    "/projects/{project}/drafts/{id}/retry",
-    "/projects/{project}/drafts/{draft}/retry",
+    "/projects/{project}/agent-runs/{id}/cancel",
+    "/projects/{project}/agent-runs/{draft}/cancel",
     None,
+  ),
+  (
+    Some("incidents.respond"),
+    "POST",
+    "/projects/{project}/incidents/{id}/agent",
+    "/projects/{project}/incidents/{incident}/agent",
+    None,
+  ),
+  (
+    Some("project.edit"),
+    "PUT",
+    "/projects/{project}/agent-settings",
+    "/projects/{project}/agent-settings",
+    Some(
+      r#"{"incidents": false, "autonomy": "suggest", "authorBudget": {"turns": 10, "minutes": 5, "cents": 50}, "incidentBudget": {"turns": 10, "minutes": 5, "cents": 50}}"#,
+    ),
   ),
   // What an ended recording wrote is changed by whoever may write checks;
   // this one has not ended, which is a conflict and not a refusal.
@@ -2728,8 +2767,20 @@ fn fill(text: &str, fx: &Fixture, opened: &Opened) -> String {
 /// Routes no row above takes, and the row that shows the same check: they
 /// differ only in a body this test cannot send as JSON or in creating the
 /// session or recording the rows then act on.
-const ALSO: [(&str, &str, &str); 9] = [
+const ALSO: [(&str, &str, &str); 11] = [
   ("POST", "/projects/{project}/blobs", "/projects/{project}/blobs/missing"),
+  // Deciding an agent's proposal asks for the right its action needs, of a
+  // proposal this fixture has none of; cancelling the run shows the rest.
+  (
+    "POST",
+    "/projects/{project}/agent-runs/{id}/actions/{action}/approve",
+    "/projects/{project}/agent-runs/{id}/cancel",
+  ),
+  (
+    "POST",
+    "/projects/{project}/agent-runs/{id}/actions/{action}/reject",
+    "/projects/{project}/agent-runs/{id}/cancel",
+  ),
   // Revoking a key and dropping an agent ask for the right making a key
   // does, and each works once, so the key row shows them.
   (
@@ -2806,7 +2857,7 @@ async fn another_projects_object_is_not_found_under_this_one(pool: PgPool) {
     "checks/{check}/versions",
     "runs/{run}",
     "incidents/{incident}",
-    "drafts/{draft}",
+    "agent-runs/{draft}",
     "tunnels/{tunnel}",
     "jobs/{job}",
     "sessions/{session}",
@@ -2907,7 +2958,7 @@ async fn resolve_names_each_kind_of_objects_project(pool: PgPool) {
     ("test", test.to_string()),
     ("session", fx.session.clone()),
     ("recording", fx.recording.clone()),
-    ("draft", fx.draft.to_string()),
+    ("agent_run", fx.draft.to_string()),
     ("tunnel", fx.tunnel.clone()),
   ];
   let resolve = |cookie: &str, kind: &str, id: &str| {

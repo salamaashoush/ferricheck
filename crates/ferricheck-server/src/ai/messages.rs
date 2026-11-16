@@ -354,6 +354,32 @@ impl Message {
   }
 }
 
+/// A reply whose content is kept as the API wrote it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Raw {
+  pub model: String,
+  pub content: Vec<serde_json::Value>,
+  pub stop_reason: Option<StopReason>,
+  #[serde(default)]
+  pub stop_details: Option<StopDetails>,
+  pub usage: Usage,
+  #[serde(skip)]
+  pub request_id: Option<String>,
+}
+
+impl Raw {
+  /// What the reply read and wrote.
+  #[must_use]
+  pub fn tokens(&self) -> Tokens {
+    Tokens {
+      input: self.usage.input_tokens,
+      output: self.usage.output_tokens,
+      cache_write: self.usage.cache_creation_input_tokens.unwrap_or(0),
+      cache_read: self.usage.cache_read_input_tokens.unwrap_or(0),
+    }
+  }
+}
+
 /// The API's error types, by `error.type` and failing that by status.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ErrorKind {
@@ -502,10 +528,42 @@ impl Client {
   /// # Errors
   /// The last attempt's error, or the first that cannot be retried.
   pub async fn create(&self, request: &Request<'_>) -> Result<Message, Error> {
-    let timeout = timeout_for(request.max_tokens);
+    let betas: &[&str] = if request.fallbacks.is_some() {
+      &[FALLBACK_BETA]
+    } else {
+      &[]
+    };
+    let (mut message, request_id): (Message, _) = self.retrying(request, request.max_tokens, betas).await?;
+    message.request_id = request_id;
+    Ok(message)
+  }
+
+  /// Sends a request built as JSON, whose reply's content is kept as the
+  /// API wrote it: an agent's turns go back to the model unchanged,
+  /// thinking blocks and their signatures included.
+  ///
+  /// # Errors
+  /// The last attempt's error, or the first that cannot be retried.
+  pub async fn create_raw(&self, request: &serde_json::Value, betas: &[&str]) -> Result<Raw, Error> {
+    let max_tokens = request["max_tokens"]
+      .as_u64()
+      .and_then(|n| u32::try_from(n).ok())
+      .unwrap_or(16_000);
+    let (mut raw, request_id): (Raw, _) = self.retrying(request, max_tokens, betas).await?;
+    raw.request_id = request_id;
+    Ok(raw)
+  }
+
+  async fn retrying<B: Serialize + Sync, R: serde::de::DeserializeOwned>(
+    &self,
+    request: &B,
+    max_tokens: u32,
+    betas: &[&str],
+  ) -> Result<(R, Option<String>), Error> {
+    let timeout = timeout_for(max_tokens);
     let mut retries = 0;
     loop {
-      match self.send(request, timeout).await {
+      match self.send(request, timeout, betas).await {
         Err(error) if error.retryable() && retries < MAX_RETRIES => {
           let wait = match &error {
             Error::Status(StatusError {
@@ -526,7 +584,12 @@ impl Client {
     }
   }
 
-  async fn send(&self, request: &Request<'_>, timeout: Duration) -> Result<Message, Error> {
+  async fn send<B: Serialize + Sync, R: serde::de::DeserializeOwned>(
+    &self,
+    request: &B,
+    timeout: Duration,
+    betas: &[&str],
+  ) -> Result<(R, Option<String>), Error> {
     let mut builder = self
       .http
       .post(&self.url)
@@ -534,8 +597,8 @@ impl Client {
       .header("anthropic-version", API_VERSION)
       .timeout(timeout)
       .json(request);
-    if request.fallbacks.is_some() {
-      builder = builder.header("anthropic-beta", FALLBACK_BETA);
+    if !betas.is_empty() {
+      builder = builder.header("anthropic-beta", betas.join(","));
     }
     let response = builder.send().await.map_err(|e| transport(&e, timeout))?;
     let status = response.status().as_u16();
@@ -545,12 +608,11 @@ impl Client {
     let should_retry = header(headers, "x-should-retry").and_then(|value| value.parse().ok());
     let body = response.bytes().await.map_err(|e| transport(&e, timeout))?;
     if (200..300).contains(&status) {
-      let mut message: Message = serde_json::from_slice(&body).map_err(|e| Error::Decode {
+      let message: R = serde_json::from_slice(&body).map_err(|e| Error::Decode {
         message: e.to_string(),
         request_id: request_id.clone(),
       })?;
-      message.request_id = request_id;
-      return Ok(message);
+      return Ok((message, request_id));
     }
     let envelope = serde_json::from_slice::<ErrorEnvelope>(&body).ok();
     Err(Error::Status(StatusError {

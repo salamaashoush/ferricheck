@@ -229,7 +229,7 @@ async fn miss_heartbeat(state: &AppState, check: Uuid) -> anyhow::Result<bool> {
   Ok(true)
 }
 
-/// Someone is waiting on a test or a draft step, so one no runner can take
+/// Someone is waiting on a test, so one no runner can take
 /// ends quickly with the reason rather than spinning forever.
 async fn call_off_trials(state: &AppState) -> anyhow::Result<()> {
   let mut tx = state.db.begin().await?;
@@ -241,7 +241,7 @@ async fn call_off_trials(state: &AppState) -> anyhow::Result<()> {
            AND (delivery >= $1 OR kind = 'session') AND kind NOT IN ('run', 'suite')
          FOR UPDATE SKIP LOCKED
        )
-       RETURNING id, org_id, draft_id, browser_session_id, project_id"#,
+       RETURNING id, org_id, browser_session_id, project_id"#,
     MAX_DELIVERIES,
     crate::api::jobs::not_run(LOST_RUNNER),
     crate::api::checks::TRIAL_ENV,
@@ -255,7 +255,7 @@ async fn call_off_trials(state: &AppState) -> anyhow::Result<()> {
            AND scheduled_at < now() - make_interval(secs => $1)
          FOR UPDATE SKIP LOCKED
        )
-       RETURNING id, org_id, draft_id, browser_session_id, project_id"#,
+       RETURNING id, org_id, browser_session_id, project_id"#,
     TRIAL_WAIT.as_secs_f64(),
     crate::api::jobs::not_run(NO_RUNNER),
     crate::api::checks::TRIAL_ENV,
@@ -291,19 +291,11 @@ async fn call_off_trials(state: &AppState) -> anyhow::Result<()> {
     .collect();
   let ended: Vec<_> = lost
     .into_iter()
-    .map(|job| (job.id, job.org_id, job.project_id, job.draft_id, LOST_RUNNER))
-    .chain(
-      unclaimed
-        .into_iter()
-        .map(|job| (job.id, job.org_id, job.project_id, job.draft_id, NO_RUNNER)),
-    )
-    .chain(
-      unstarted
-        .into_iter()
-        .map(|job| (job.id, job.org_id, job.project_id, None, UNSTARTED_SESSION)),
-    )
+    .map(|job| (job.id, job.org_id, job.project_id))
+    .chain(unclaimed.into_iter().map(|job| (job.id, job.org_id, job.project_id)))
+    .chain(unstarted.into_iter().map(|job| (job.id, job.org_id, job.project_id)))
     .collect();
-  for (id, org, project, _, _) in &ended {
+  for (id, org, project) in &ended {
     publish(
       &mut *tx,
       *org,
@@ -315,12 +307,6 @@ async fn call_off_trials(state: &AppState) -> anyhow::Result<()> {
   }
   tx.commit().await?;
 
-  for (_, _, _, draft, reason) in ended {
-    if let Some(draft) = draft {
-      crate::api::drafts::fail(state, draft, reason).await?;
-    }
-  }
-
   // The runner enforces a session's limits; this is for one that did not.
   let overdue = sqlx::query_scalar!(
     "SELECT id FROM browser_sessions WHERE status IN ('starting', 'active')
@@ -331,27 +317,10 @@ async fn call_off_trials(state: &AppState) -> anyhow::Result<()> {
   .await?;
   sessions.extend(overdue.into_iter().map(|id| (id, SessionEnd::Error, OVERDUE_SESSION)));
   crate::api::sessions::end_all(state, &sessions).await?;
-  fail_stranded_drafts(state).await
-}
-
-/// A draft whose session ended without a word to it (the request saying
-/// how went with its replica) stops waiting.
-async fn fail_stranded_drafts(state: &AppState) -> anyhow::Result<()> {
-  let stranded = sqlx::query_scalar!(
-    "SELECT d.id FROM check_drafts d JOIN browser_sessions s ON s.id = d.session_id
-     WHERE d.status = 'exploring' AND s.ended_at < now() - interval '1 minute'"
-  )
-  .fetch_all(&state.db)
-  .await?;
-  for draft in stranded {
-    crate::api::drafts::fail(state, draft, STRANDED_DRAFT).await?;
-  }
   Ok(())
 }
 
-const STRANDED_DRAFT: &str = "could not explore the page: its browser session ended before it was read";
-
-/// How long a test or draft step waits for a runner before it is called off.
+/// How long a test waits for a runner before it is called off.
 const TRIAL_WAIT: Duration = Duration::from_secs(120);
 const NO_RUNNER: &str =
   "No runner at this location picked the test up within two minutes. Check that the location has a runner online.";
@@ -639,7 +608,6 @@ struct Stuck {
   org_id: Uuid,
   project_id: Uuid,
   kind: String,
-  draft_id: Option<Uuid>,
   browser_session_id: Option<Uuid>,
   suite_unit_id: Option<Uuid>,
   browser: Option<String>,
@@ -687,7 +655,7 @@ async fn settle_unrunnable(state: &AppState) -> anyhow::Result<()> {
          UPDATE jobs SET status = 'cancelled', payload = payload - $2::text
          FROM stuck WHERE jobs.id = stuck.id AND jobs.kind <> 'run'
        )
-       SELECT j.id, j.org_id, j.project_id, j.kind, j.draft_id, j.browser_session_id, j.suite_unit_id, j.browser,
+       SELECT j.id, j.org_id, j.project_id, j.kind, j.browser_session_id, j.suite_unit_id, j.browser,
               j.browsers, j.labels, j.isolation,
               location_grants(j.location_id, j.project_id) AS "granted!",
               (SELECT l.name FROM locations l WHERE l.id = j.location_id) AS "location_name!",
@@ -723,7 +691,7 @@ async fn settle_unrunnable(state: &AppState) -> anyhow::Result<()> {
       serde_json::json!({ "jobId": job.id, "status": "cancelled" }),
     )
     .await?;
-    ended.push((job.draft_id, job.browser_session_id, reason));
+    ended.push((job.browser_session_id, reason));
   }
   tx.commit().await?;
   if !stuck.is_empty() {
@@ -731,10 +699,7 @@ async fn settle_unrunnable(state: &AppState) -> anyhow::Result<()> {
   }
 
   let mut sessions = Vec::new();
-  for (draft, session, reason) in &ended {
-    if let Some(draft) = draft {
-      crate::api::drafts::fail(state, *draft, reason).await?;
-    }
+  for (session, reason) in &ended {
     if let Some(session) = session {
       sessions.push((*session, SessionEnd::NoRunner, reason.as_str()));
     }

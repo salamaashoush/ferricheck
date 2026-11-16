@@ -50,8 +50,8 @@ pub enum EventKind {
   IncidentResolved,
   #[serde(rename = "check.updated")]
   CheckUpdated,
-  #[serde(rename = "draft.updated")]
-  DraftUpdated,
+  #[serde(rename = "agent_run.updated")]
+  AgentRunUpdated,
   #[serde(rename = "session.updated")]
   SessionUpdated,
   #[serde(rename = "location.updated")]
@@ -93,7 +93,7 @@ impl EventKind {
       Self::IncidentUpdated => "incident.updated",
       Self::IncidentResolved => "incident.resolved",
       Self::CheckUpdated => "check.updated",
-      Self::DraftUpdated => "draft.updated",
+      Self::AgentRunUpdated => "agent_run.updated",
       Self::SessionUpdated => "session.updated",
       Self::LocationUpdated => "location.updated",
       Self::RunnerUpdated => "runner.updated",
@@ -122,7 +122,7 @@ pub struct Event {
   #[serde(skip_serializing)]
   pub project_id: Option<Uuid>,
   /// `run.completed`, `job.completed`, `incident.opened`, `incident.updated`,
-  /// `incident.resolved`, `check.updated`, `draft.updated`, `session.updated`,
+  /// `incident.resolved`, `check.updated`, `agent_run.updated` (a run of the built-in agent took a step, proposed an action or ended), `session.updated`,
   /// `location.updated`, `observability.updated`, `config.updated` (secrets,
   /// variables, environments and trust policies), `agent.updated`,
   /// `suite.updated` (a suite run started, recorded results, or got its

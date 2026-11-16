@@ -66,6 +66,7 @@ pub enum Purpose {
   Mail,
   BrowserProfile,
   SamlSpKey,
+  AnthropicKey,
 }
 
 impl Purpose {
@@ -92,6 +93,7 @@ impl Purpose {
       Self::Mail => "mail",
       Self::BrowserProfile => "browser_profile",
       Self::SamlSpKey => "saml_sp_key",
+      Self::AnthropicKey => "anthropic_key",
     }
   }
 }

@@ -2,8 +2,10 @@
 //! `/runner/v1`, heartbeat pings, health and metrics.
 
 pub mod admin;
+pub mod agent_runs;
 pub mod agents;
 pub mod alert_routes;
+pub mod anthropic_key;
 pub mod audit;
 pub mod auth;
 pub mod authorize;
@@ -22,7 +24,6 @@ pub mod deliveries;
 pub mod deploy;
 pub mod deploy_alerts;
 pub mod document;
-pub mod drafts;
 pub mod editor;
 pub mod encryption;
 pub mod environments;
@@ -120,7 +121,7 @@ use crate::state::AppState;
     (name = "incidents"), (name = "alerting"), (name = "reports"), (name = "maintenance"), (name = "variables"),
     (name = "browser-files"),
     (name = "environments"), (name = "locations"),
-    (name = "api-keys"), (name = "agents"), (name = "status-pages"), (name = "drafts"), (name = "sessions"), (name = "tunnels"), (name = "suites"), (name = "visual"), (name = "audit"),
+    (name = "api-keys"), (name = "agents"), (name = "status-pages"), (name = "agent"), (name = "sessions"), (name = "tunnels"), (name = "suites"), (name = "visual"), (name = "audit"),
     (name = "sso"), (name = "scim")
   )
 )]
@@ -207,10 +208,11 @@ fn request_router() -> OpenApiRouter<AppState> {
     .merge(locations::router())
     .merge(signals::router())
     .merge(observability::router())
+    .merge(anthropic_key::router())
     .merge(keys::router())
     .merge(agents::router())
     .merge(status::router())
-    .merge(drafts::router())
+    .merge(agent_runs::router())
     .merge(sessions::router())
     .merge(share_links::router())
     .merge(tunnels::router())
@@ -313,6 +315,7 @@ pub fn router(state: AppState, metrics: Option<PrometheusHandle>) -> Router {
     Duration::from_mins(30),
   ));
 
+  let agent = state.clone();
   // Server-sent events, sockets and MCP's streams live as long as the
   // client stays, and must not sit in a compressor's buffer.
   let app = Router::new()
@@ -325,6 +328,12 @@ pub fn router(state: AppState, metrics: Option<PrometheusHandle>) -> Router {
     .merge(mcp)
     .route_layer(axum::middleware::from_fn(health::observe))
     .with_state(state);
+  // The first router built is the one the agent calls; a test building
+  // another over the same state keeps the first's routes, which are alike.
+  // The state refers to them weakly, so the router itself keeps them.
+  let own = std::sync::Arc::new(app.clone());
+  let _ = agent.app.set(std::sync::Arc::downgrade(&own));
+  let app = app.layer(axum::Extension(own));
   secured(layered(app), https)
 }
 

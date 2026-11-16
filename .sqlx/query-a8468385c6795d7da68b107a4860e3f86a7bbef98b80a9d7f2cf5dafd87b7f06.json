@@ -1,0 +1,244 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT slug, name, plan, assigned_plan, billing_plan, stripe_customer_id, billing_status, billing_trial_end,\n            billing_cancel_at, billing_past_due_since, billing_period_start, billing_period_end, billing_usage_from,\n            billing_usage_until, billing_billable_from, spend_limit_cents, browser_blocked_until, browser_block_reason,\n            billing_agent_metered\n     FROM organizations WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "slug",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "slug"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "plan",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "plan"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "assigned_plan",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "assigned_plan"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "billing_plan",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "billing_plan"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "stripe_customer_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "stripe_customer_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "billing_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "billing_status"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "billing_trial_end",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "billing_trial_end"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "billing_cancel_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "billing_cancel_at"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "billing_past_due_since",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "billing_past_due_since"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "billing_period_start",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "billing_period_start"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "billing_period_end",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "billing_period_end"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "billing_usage_from",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "billing_usage_from"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "billing_usage_until",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "billing_usage_until"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "billing_billable_from",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "billing_billable_from"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "spend_limit_cents",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "spend_limit_cents"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "browser_blocked_until",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "browser_blocked_until"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "browser_block_reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "browser_block_reason"
+          }
+        }
+      },
+      {
+        "ordinal": 18,
+        "name": "billing_agent_metered",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "billing_agent_metered"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "a8468385c6795d7da68b107a4860e3f86a7bbef98b80a9d7f2cf5dafd87b7f06"
+}

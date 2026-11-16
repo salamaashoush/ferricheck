@@ -1406,52 +1406,20 @@ test.describe('checkout', () => {{
   .await;
 }
 
-/// A stand-in Messages API answering in the shapes the real one does. A
-/// draft's script depends on its goal: one that passes; for "Repair", one
-/// that fails and then, given the failure, one that passes; for "Stuck",
-/// the same failing one every time; for "Impossible", none. A diagnosis is
-/// a network failure. Each request is kept for the test to read.
-async fn fake_model(site: SocketAddr, requests: Arc<std::sync::Mutex<Vec<Value>>>) -> SocketAddr {
-  let good = format!(
-    "await page.goto('http://{site}/');\nawait expect(page.getByRole('heading', {{ name: 'Welcome to Acme' }})).toBeVisible();\n"
-  );
-  let bad = format!(
-    "await page.goto('http://{site}/');\nawait expect(page.getByRole('heading', {{ name: 'Goodbye' }})).toBeVisible({{ timeout: 500 }});\n"
-  );
+/// A stand-in Messages API answering a diagnosis in the shape the real one
+/// does: a network failure. Each request is kept for the test to read.
+async fn fake_model(requests: Arc<std::sync::Mutex<Vec<Value>>>) -> SocketAddr {
   serve(Router::new().route(
     "/v1/messages",
     post(move |Json(request): Json<Value>| {
       requests.lock().unwrap().push(request.clone());
-      let (good, bad) = (good.clone(), bad.clone());
       async move {
         assert!(request.get("temperature").is_none() && request.get("thinking").is_none());
         assert_eq!(request["system"][0]["cache_control"]["type"], "ephemeral");
         assert_eq!(request["output_config"]["format"]["type"], "json_schema");
-        let first: String = request["messages"][0]["content"]
-          .as_array()
-          .unwrap()
-          .iter()
-          .filter_map(|block| block["text"].as_str())
-          .collect();
-        let text = if first.contains("\"checkName\"") || first.contains("check_name") {
-          json!({ "category": "network", "summary": "The connection was refused.", "confidence": 0.9,
-                  "repairedScript": null })
-          .to_string()
-        } else {
-          assert!(
-            first.contains("Welcome to Acme"),
-            "the model sees the explored page: {first}"
-          );
-          let round = request["messages"].as_array().unwrap().len() / 2;
-          let script = if first.contains("Goal: Impossible") {
-            Value::Null
-          } else if first.contains("Goal: Stuck") || (first.contains("Goal: Repair") && round == 0) {
-            json!(bad)
-          } else {
-            json!(good)
-          };
-          json!({ "script": script, "summary": "Checks the welcome heading." }).to_string()
-        };
+        let text = json!({ "category": "network", "summary": "The connection was refused.", "confidence": 0.9,
+                           "repairedScript": null })
+        .to_string();
         Json(json!({
           "id": "msg_fake", "type": "message", "role": "assistant", "model": "claude-sonnet-5-5",
           "content": [{ "type": "thinking", "thinking": "", "signature": "sig" }, { "type": "text", "text": text }],
@@ -1466,215 +1434,12 @@ async fn fake_model(site: SocketAddr, requests: Arc<std::sync::Mutex<Vec<Value>>
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
-async fn drafts_explore_write_and_try_a_check(_: PgPoolOptions, connect: PgConnectOptions) {
-  common::system(connect, |pool| async move {
-    let site = serve(Router::new().route("/", get(|| async { axum::response::Html(PAGE) }))).await;
-    let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let model = fake_model(site, requests.clone()).await;
-    let app = TestApp::with(pool.clone(), |config| {
-      config.anthropic_api_key = Some("test-key".to_owned());
-      config.ai_url = format!("http://{model}").parse().unwrap();
-    });
-    ferricheck_server::engine::spawn_hub(&app.state);
-    ferricheck_server::engine::spawn_all(&app.state);
-    let plane = serve(app.router.clone()).await;
-
-    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-    let (location, runner_key) = app.location_with_key(&cookie, &org).await;
-    let shutdown = CancellationToken::new();
-    let runner = tokio::spawn(common::run_runner(
-      RunnerConfig {
-        url: format!("http://{plane}").parse().unwrap(),
-        location_key: Some(runner_key),
-        token: None,
-        name: Some("runner-1".to_owned()),
-        concurrency: 2,
-        browsers: 1,
-        ferridriver: ferridriver(),
-        work_dir: Some(common::runner_dir()),
-        allow_private_targets: true,
-        ca_file: None,
-        listen: None,
-        labels: Vec::new(),
-        egress_proxy: false,
-        sessions: ferricheck_runner::session::SessionConfig::default(),
-        sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
-      },
-      shutdown.clone(),
-    ));
-
-    let drafts = format!("/api/v1/orgs/{org}/projects/web/drafts");
-    let settle = |goal: &'static str| {
-      let (app, cookie, drafts) = (&app, &cookie, &drafts);
-      let body = json!({ "goal": goal, "url": format!("http://{site}/"), "locationId": location });
-      async move {
-        let draft = app.post(drafts, cookie, body).await;
-        assert_eq!(draft.status, StatusCode::ACCEPTED, "{}", draft.body);
-        let url = format!("{drafts}/{}", draft.body["id"].as_str().unwrap());
-        eventually("the draft to settle", || async {
-          let draft = app.get(&url, cookie).await.body;
-          matches!(draft["status"].as_str(), Some("ready" | "failed")).then_some(draft)
-        })
-        .await
-      }
-    };
-    let steps = |draft: &Value| -> Vec<String> {
-      draft["transcript"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|s| s["step"].as_str().unwrap().to_owned())
-        .collect()
-    };
-
-    let settled = settle("The home page welcomes visitors").await;
-    assert_eq!(settled["status"], "ready", "{settled}");
-    assert!(settled["script"].as_str().unwrap().contains("Welcome to Acme"));
-    assert_eq!(settled["attempts"], 1);
-    assert_eq!(requests.lock().unwrap().len(), 1);
-    // The call is metered against the organization, at the model's prices.
-    let (feature, model, cache_write, cost): (String, String, i64, i64) = sqlx::query_as(
-      "SELECT feature, model, cache_write_tokens, cost_micros FROM ai_calls WHERE subject_id = $1::uuid",
-    )
-    .bind(settled["id"].as_str().unwrap())
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(
-      (feature.as_str(), model.as_str(), cache_write),
-      ("draft", "claude-sonnet-5-5", 800)
-    );
-    assert_eq!(
-      cost, 7_400,
-      "1200 in, 300 out and 800 cache written at $2, $10 and $2.50 a million"
-    );
-    assert_eq!(steps(&settled), ["explore", "explored", "wrote", "passed"]);
-    assert_eq!(settled["transcript"][2]["summary"], "Checks the welcome heading.");
-
-    // It explored through a browser session of its own, whose replay shows
-    // the page it read.
-    let session = app
-      .get(
-        &format!(
-          "/api/v1/orgs/{org}/projects/web/sessions/{}",
-          settled["sessionId"].as_str().unwrap()
-        ),
-        &cookie,
-      )
-      .await
-      .body;
-    assert_eq!(session["startedBy"]["via"], "draft", "{session}");
-    assert_eq!(session["draft"]["id"], settled["id"]);
-    assert_eq!(session["status"], "ended", "{session}");
-    assert!(session["replay"]["frames"].as_u64().unwrap() >= 1, "{session}");
-    let replay = app
-      .get(
-        &format!(
-          "/api/v1/orgs/{org}/projects/web/sessions/{}/replay",
-          settled["sessionId"].as_str().unwrap()
-        ),
-        &cookie,
-      )
-      .await
-      .body;
-    assert!(
-      replay["pages"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|page| page["url"] == format!("http://{site}/")),
-      "{replay}"
-    );
-
-    // A failed run goes back to the model as the next turn of the same
-    // conversation, cached up to its end, and the rewrite passes.
-    let repaired = settle("Repair the welcome check").await;
-    assert_eq!(repaired["status"], "ready", "{repaired}");
-    assert_eq!(repaired["attempts"], 2);
-    assert_eq!(
-      steps(&repaired),
-      ["explore", "explored", "wrote", "failed", "wrote", "passed"]
-    );
-    let rewrite = requests.lock().unwrap().last().cloned().unwrap();
-    let turns = rewrite["messages"].as_array().unwrap();
-    assert_eq!(turns.len(), 3, "{rewrite}");
-    assert_eq!(turns[1]["role"], "assistant");
-    assert!(turns[1]["content"][0]["text"].as_str().unwrap().contains("Goodbye"));
-    assert!(
-      turns[2]["content"][0]["text"]
-        .as_str()
-        .unwrap()
-        .contains("failed when run")
-    );
-    assert_eq!(rewrite["cache_control"]["type"], "ephemeral");
-
-    // A model that writes what it already tried has found no fix: the
-    // draft stops instead of spending its last attempt on it.
-    let stuck = settle("Stuck on the welcome check").await;
-    assert_eq!(stuck["status"], "failed", "{stuck}");
-    assert_eq!(stuck["attempts"], 1);
-    assert_eq!(steps(&stuck).last().unwrap(), "stopped");
-    assert_eq!(
-      stuck["transcript"].as_array().unwrap().last().unwrap()["reason"],
-      "repeated"
-    );
-    assert!(
-      stuck["error"].as_str().unwrap().starts_with("The model found no fix"),
-      "{stuck}"
-    );
-
-    // A goal the site cannot meet ends without a run, saying why.
-    let impossible = settle("Impossible: pay with a real card").await;
-    assert_eq!(impossible["status"], "failed", "{impossible}");
-    assert_eq!(impossible["attempts"], 0);
-    assert_eq!(steps(&impossible), ["explore", "explored", "stopped"]);
-    assert_eq!(
-      impossible["error"],
-      "The goal cannot be checked on this site: Checks the welcome heading."
-    );
-
-    // Once the month's allowance is spent, no draft starts.
-    sqlx::query(
-      "INSERT INTO ai_calls (org_id, feature, model, input_tokens, output_tokens, cache_read_tokens,
-                             cache_write_tokens, cost_micros, latency_ms)
-       SELECT id, 'draft', 'claude-sonnet-5-5', 0, 0, 0, 0, 1000000, 0 FROM organizations WHERE slug = $1",
-    )
-    .bind(&org)
-    .execute(&pool)
-    .await
-    .unwrap();
-    let refused = app
-      .post(
-        &drafts,
-        &cookie,
-        json!({ "goal": "The home page welcomes visitors", "url": format!("http://{site}/"), "locationId": location }),
-      )
-      .await;
-    assert_eq!(refused.status, StatusCode::TOO_MANY_REQUESTS, "{}", refused.body);
-    assert_eq!(refused.body["error"]["code"], "ai_allowance_spent");
-    assert!(
-      refused.body["error"]["message"]
-        .as_str()
-        .unwrap()
-        .contains("used its AI allowance for the month"),
-      "{}",
-      refused.body
-    );
-    assert!(refused.headers.contains_key("retry-after"));
-
-    shutdown.cancel();
-    runner.await.unwrap().unwrap();
-  })
-  .await;
-}
-
-#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn an_incident_is_diagnosed_once_and_a_silenced_one_never(_: PgPoolOptions, connect: PgConnectOptions) {
   common::system(connect, |pool| async move {
     let healthy = Arc::new(AtomicBool::new(true));
     let site = target(healthy.clone()).await;
     let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let model = fake_model(site, requests.clone()).await;
+    let model = fake_model(requests.clone()).await;
     let app = TestApp::with(pool.clone(), |config| {
       config.anthropic_api_key = Some("test-key".to_owned());
       config.ai_url = format!("http://{model}").parse().unwrap();

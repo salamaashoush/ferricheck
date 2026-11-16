@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE billing_usage_reports SET last_error = $4 WHERE org_id = $1 AND hour = $2 AND meter = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "040812f77b29ba91a982deb8976254a34a89634fc8ca86fb77aba8045b63324e"
+}

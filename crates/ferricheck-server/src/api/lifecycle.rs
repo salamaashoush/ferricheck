@@ -189,15 +189,8 @@ async fn stop(tx: &mut Transaction<'_, Postgres>, org: Uuid, project: Uuid, reas
       .await?;
     }
   }
-  sqlx::query!(
-    "UPDATE check_drafts SET status = 'failed', error = $2, updated_at = now()
-     WHERE project_id = $1 AND status IN ('exploring', 'writing', 'trying')",
-    project,
-    reason,
-  )
-  .execute(&mut **tx)
-  .await?;
-  // Checks' runs, tests and drafts: whatever is waiting or running.
+  crate::agent::stop_project(tx, org, project, reason).await?;
+  // Checks' runs and tests: whatever is waiting or running.
   sqlx::query!(
     "UPDATE jobs j SET status = 'cancelled', lease_until = NULL
      WHERE j.org_id = $1 AND j.status IN ('queued', 'offered', 'leased') AND j.project_id = $2",
@@ -647,7 +640,8 @@ pub struct ProjectImpact {
   pub suite_runs: i64,
   /// Browser sessions, recordings among them.
   pub sessions: i64,
-  pub drafts: i64,
+  /// Runs of the built-in agent.
+  pub agent_runs: i64,
   pub environments: i64,
   /// Variables and secrets of the project and its environments.
   pub values: i64,
@@ -703,7 +697,7 @@ async fn impact(State(state): State<AppState>, access: ProjectAccess) -> ApiResu
          (SELECT count(*) FROM suites WHERE project_id = $1) AS "suites!",
          (SELECT count(*) FROM suite_runs WHERE project_id = $1) AS "suite_runs!",
          (SELECT count(*) FROM browser_sessions WHERE project_id = $1) AS "sessions!",
-         (SELECT count(*) FROM check_drafts WHERE project_id = $1) AS "drafts!",
+         (SELECT count(*) FROM agent_runs WHERE project_id = $1) AS "agent_runs!",
          (SELECT count(*) FROM environments WHERE project_id = $1) AS "environments!",
          (SELECT count(*) FROM variables WHERE project_id = $1) AS "values!",
          (SELECT count(*) FROM tunnels WHERE project_id = $1 AND closed_at IS NULL) AS "tunnels!",
@@ -756,7 +750,7 @@ async fn impact(State(state): State<AppState>, access: ProjectAccess) -> ApiResu
     r#"WITH reached AS (
          SELECT k.id AS key_id, p.id AS project_id FROM api_keys k
          JOIN projects p ON p.org_id = k.org_id AND p.deleted_at IS NULL
-         WHERE k.org_id = $1 AND k.revoked_at IS NULL AND k.oidc_claims IS NULL
+         WHERE k.org_id = $1 AND k.revoked_at IS NULL AND k.oidc_claims IS NULL AND k.agent_run_id IS NULL
            AND (k.expires_at IS NULL OR k.expires_at > now()) AND k.role NOT IN ('owner', 'admin')
            AND ((k.role IN ('member', 'viewer') AND p.default_access <> 'none')
                 OR EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = p.id AND pm.key_id = k.id))
@@ -776,7 +770,7 @@ async fn impact(State(state): State<AppState>, access: ProjectAccess) -> ApiResu
     suites: counts.suites,
     suite_runs: counts.suite_runs,
     sessions: counts.sessions,
-    drafts: counts.drafts,
+    agent_runs: counts.agent_runs,
     environments: counts.environments,
     values: counts.values,
     tunnels: counts.tunnels,

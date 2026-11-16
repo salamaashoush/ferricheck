@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE agent_runs SET\n         messages = coalesce($2, messages), pending = coalesce($3, pending), notes = coalesce($4, notes),\n         turns = coalesce($5, turns), system = coalesce($6, system), tools = coalesce($7, tools),\n         result = coalesce($8, result), waited_ms = waited_ms + coalesce($9::bigint, 0), updated_at = now()\n       WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Jsonb",
+        "Jsonb",
+        "Jsonb",
+        "Int4",
+        "Text",
+        "Jsonb",
+        "Jsonb",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "015fcc8f9ceca0af2f36b6ed133bea135ca9517430b79bfd07e4af2b3e831788"
+}

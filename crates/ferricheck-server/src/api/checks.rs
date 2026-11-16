@@ -1808,7 +1808,6 @@ async fn test_config(
       project: access.project_id,
       environment: body.environment_id,
       variables: body.variables,
-      draft: None,
       user: access.actor.user_id(),
       env: body.env,
       audit: Some(&access),
@@ -1827,7 +1826,6 @@ pub struct Trial<'a> {
   pub project: Uuid,
   pub environment: Option<Uuid>,
   pub variables: BTreeMap<String, String>,
-  pub draft: Option<Uuid>,
   pub user: Option<Uuid>,
   pub env: Vec<EnvOverride>,
   /// Records the test in the audit log as this caller's.
@@ -1863,7 +1861,6 @@ pub async fn enqueue_trial(state: &AppState, org: Uuid, trial: Trial<'_>) -> Api
     project,
     environment,
     variables,
-    draft,
     user,
     env,
     audit,
@@ -1891,13 +1888,11 @@ pub async fn enqueue_trial(state: &AppState, org: Uuid, trial: Trial<'_>) -> Api
   }
   let mut tx = state.db.begin().await?;
   let id = sqlx::query_scalar!(
-    r#"INSERT INTO jobs (org_id, project_id, location_id, kind, trigger, payload, draft_id, created_by, labels)
-       VALUES ($1, $8, $2, 'trial', $3, $4, $5, $6, $7) RETURNING id"#,
+    r#"INSERT INTO jobs (org_id, project_id, location_id, kind, trigger, payload, created_by, labels)
+       VALUES ($1, $6, $2, 'trial', 'manual', $3, $4, $5) RETURNING id"#,
     org,
     location,
-    if draft.is_some() { "draft" } else { "manual" },
     payload,
-    draft,
     user,
     &labels,
     project,

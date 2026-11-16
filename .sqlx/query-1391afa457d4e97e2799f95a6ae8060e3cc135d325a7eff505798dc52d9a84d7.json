@@ -1,0 +1,306 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT status, autonomy, model, goal, url, location_id, credentials, incident_id, check_id, session_id,\n                turns, max_turns, max_seconds, max_micros, spent_micros, waited_ms, started_at, system, tools,\n                messages, pending, notes, result,\n                cancel_requested_at IS NOT NULL AS \"cancel_requested!\", paused_at IS NOT NULL AS \"paused!\"\n         FROM agent_runs WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "agent_runs",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "autonomy",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "agent_runs",
+            "name": "autonomy"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "model",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "agent_runs",
+            "name": "model"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "goal",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "agent_runs",
+            "name": "goal"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "url",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "agent_runs",
+            "name": "url"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "location_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "agent_runs",
+            "name": "location_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "credentials",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "agent_runs",
+            "name": "credentials"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "incident_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "agent_runs",
+            "name": "incident_id"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "check_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "agent_runs",
+            "name": "check_id"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "session_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "agent_runs",
+            "name": "session_id"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "turns",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "agent_runs",
+            "name": "turns"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "max_turns",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "agent_runs",
+            "name": "max_turns"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "max_seconds",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "agent_runs",
+            "name": "max_seconds"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "max_micros",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "agent_runs",
+            "name": "max_micros"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "spent_micros",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "agent_runs",
+            "name": "spent_micros"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "waited_ms",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "agent_runs",
+            "name": "waited_ms"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "started_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "agent_runs",
+            "name": "started_at"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "system",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "agent_runs",
+            "name": "system"
+          }
+        }
+      },
+      {
+        "ordinal": 18,
+        "name": "tools",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "agent_runs",
+            "name": "tools"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
+        "name": "messages",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "agent_runs",
+            "name": "messages"
+          }
+        }
+      },
+      {
+        "ordinal": 20,
+        "name": "pending",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "agent_runs",
+            "name": "pending"
+          }
+        }
+      },
+      {
+        "ordinal": 21,
+        "name": "notes",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "agent_runs",
+            "name": "notes"
+          }
+        }
+      },
+      {
+        "ordinal": 22,
+        "name": "result",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "agent_runs",
+            "name": "result"
+          }
+        }
+      },
+      {
+        "ordinal": 23,
+        "name": "cancel_requested!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 24,
+        "name": "paused!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      true,
+      null,
+      null
+    ]
+  },
+  "hash": "1391afa457d4e97e2799f95a6ae8060e3cc135d325a7eff505798dc52d9a84d7"
+}

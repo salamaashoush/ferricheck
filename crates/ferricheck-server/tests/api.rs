@@ -86,7 +86,7 @@ async fn organizations_cannot_see_each_other(pool: PgPool) {
       &format!("/api/v1/orgs/{acme}/projects/web/checks"),
       &alice,
       json!({ "name": "Home", "kind": "http", "config": { "url": "https://example.com" },
-              "intervalSeconds": 60, "locations": [location] }),
+              "intervalSeconds": 300, "locations": [location] }),
     )
     .await;
   assert_eq!(check.status, StatusCode::CREATED, "{}", check.body);
@@ -113,7 +113,7 @@ async fn organizations_cannot_see_each_other(pool: PgPool) {
       &format!("/api/v1/orgs/{globex}/projects/web/checks"),
       &bob,
       json!({ "projectId": bob_project, "name": "x", "kind": "http", "config": { "url": "https://example.com" },
-              "intervalSeconds": 60, "locations": [location] }),
+              "intervalSeconds": 300, "locations": [location] }),
     )
     .await;
   assert_eq!(stolen.status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -145,7 +145,7 @@ async fn roles_limit_what_keys_and_members_do(pool: PgPool) {
       &format!("/api/v1/orgs/{org}/projects/web/checks"),
       &token,
       json!({ "name": "x", "kind": "tcp", "config": { "host": "example.com", "port": 443 },
-              "intervalSeconds": 60, "locations": [] }),
+              "intervalSeconds": 300, "locations": [] }),
     )
     .await;
   assert_eq!(denied.status, StatusCode::FORBIDDEN);
@@ -206,17 +206,17 @@ async fn checks_validate_and_respect_the_plan(pool: PgPool) {
     too_often.body["error"]["message"]
       .as_str()
       .unwrap()
-      .contains("every 60 seconds")
+      .contains("every 300 seconds")
   );
 
   let bad_assertion = create(json!({ "name": "x", "kind": "http",
     "config": { "url": "https://example.com", "assertions": [{ "source": "json_body", "property": "$[?", "comparison": "equals", "target": "x" }] },
-    "intervalSeconds": 60, "locations": [location] }))
+    "intervalSeconds": 300, "locations": [location] }))
   .await;
   assert_eq!(bad_assertion.status, StatusCode::UNPROCESSABLE_ENTITY);
 
   let created = create(json!({ "name": "API", "kind": "http", "tags": ["Prod", "prod", "api"],
-    "config": { "url": "https://example.com/health", "method": "head" }, "intervalSeconds": 120, "locations": [location] }))
+    "config": { "url": "https://example.com/health", "method": "head" }, "intervalSeconds": 300, "locations": [location] }))
   .await;
   assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
   assert_eq!(created.body["config"]["method"], "HEAD");
@@ -230,7 +230,7 @@ async fn checks_validate_and_respect_the_plan(pool: PgPool) {
       &format!("/api/v1/orgs/{org}/projects/web/checks/{id}"),
       Some(&cookie),
       Some(json!({ "name": "API v2", "kind": "http", "enabled": false,
-                   "config": { "url": "https://example.com/health" }, "intervalSeconds": 120, "locations": [location] })),
+                   "config": { "url": "https://example.com/health" }, "intervalSeconds": 300, "locations": [location] })),
     )
     .await;
   assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.body);
@@ -258,7 +258,7 @@ async fn check_errors_name_their_field_and_edits_do_not_collide(pool: PgPool) {
   let (cookie, org) = app.signup("salama@example.com", "Acme").await;
   let (location, _) = app.location(&cookie, &org).await;
   let checks = format!("/api/v1/orgs/{org}/projects/web/checks");
-  let check = |config: serde_json::Value| json!({ "name": "API", "intervalSeconds": 120, "locations": [location], "kind": "http", "config": config });
+  let check = |config: serde_json::Value| json!({ "name": "API", "intervalSeconds": 300, "locations": [location], "kind": "http", "config": config });
 
   let unknown = app
     .post(
@@ -286,12 +286,12 @@ async fn check_errors_name_their_field_and_edits_do_not_collide(pool: PgPool) {
   assert_eq!(secret.status, StatusCode::CREATED, "{}", secret.body);
 
   let browser = app
-    .post(&checks, &cookie, json!({ "name": "Journey", "intervalSeconds": 600, "locations": [location],
+    .post(&checks, &cookie, json!({ "name": "Journey", "intervalSeconds": 900, "locations": [location],
       "kind": "browser", "config": { "script": "const t = process.env.MISSING;", "context": { "device": "iPhone 15" } } }))
     .await;
   assert_eq!(browser.body["error"]["field"], "config.script", "{}", browser.body);
   let device = app
-    .post(&checks, &cookie, json!({ "name": "Journey", "intervalSeconds": 600, "locations": [location],
+    .post(&checks, &cookie, json!({ "name": "Journey", "intervalSeconds": 900, "locations": [location],
       "kind": "browser", "config": { "script": "const t = process.env.API_TOKEN;", "context": { "device": "iPhone 99" } } }))
     .await;
   assert_eq!(
@@ -498,7 +498,7 @@ async fn checks_change_in_part_in_bulk_and_keep_their_history(pool: PgPool) {
       .post(
         &checks,
         &cookie,
-        json!({ "name": name, "intervalSeconds": 120, "locations": [location],
+        json!({ "name": name, "intervalSeconds": 300, "locations": [location],
         "kind": "http", "config": { "url": "https://example.com" }, "degradedMs": 800 }),
       )
       .await;
@@ -518,7 +518,7 @@ async fn checks_change_in_part_in_bulk_and_keep_their_history(pool: PgPool) {
   assert_eq!(patched.status, StatusCode::OK, "{}", patched.body);
   assert_eq!(patched.body["name"], "Home page");
   assert!(patched.body["degradedMs"].is_null(), "null clears the threshold");
-  assert_eq!(patched.body["intervalSeconds"], 120, "absent fields keep their value");
+  assert_eq!(patched.body["intervalSeconds"], 300, "absent fields keep their value");
   let invalid = app
     .request(Method::PATCH, &home, Some(&cookie), Some(json!({ "timeoutMs": 10 })))
     .await;
@@ -808,7 +808,7 @@ async fn export_round_trips_through_deploy(pool: PgPool) {
     )
     .await;
   for check in [
-    json!({ "name": "Checkout API", "kind": "http", "intervalSeconds": 120, "locations": [location],
+    json!({ "name": "Checkout API", "kind": "http", "intervalSeconds": 300, "locations": [location],
             "tags": ["checkout", "smoke"], "retries": 2, "degradedMs": 800, "failureThreshold": 3, "recoveryThreshold": 2,
             "config": { "url": "https://example.com/api/cart", "method": "POST", "body": "{\"sku\":1}",
                         "headers": [{ "name": "Authorization", "value": "Bearer {{API_TOKEN}}" }],
@@ -2198,12 +2198,14 @@ async fn status_pages_take_a_domain_and_can_be_deleted(pool: PgPool) {
   );
 }
 
+/// An author run opens its browser as an ordinary session, acting through a
+/// key of its own that no list shows, and a person can take the browser
+/// over, hand it back and cancel the run.
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
-async fn failed_drafts_retry_from_the_page(pool: PgPool) {
+async fn an_agent_run_opens_its_browser_and_answers_to_people(pool: PgPool) {
   let app = TestApp::with(pool, |config| config.anthropic_api_key = Some("test-key".to_owned()));
   let (cookie, org) = app.signup("salama@example.com", "Acme").await;
   let (location, runner) = app.location(&cookie, &org).await;
-  // A draft explores through a session, which a runner must have room for.
   let advertised = app
     .post(
       "/runner/v1/heartbeat",
@@ -2215,80 +2217,195 @@ async fn failed_drafts_retry_from_the_page(pool: PgPool) {
     )
     .await;
   assert_eq!(advertised.status, StatusCode::OK, "{}", advertised.body);
-  let draft = app
+  let runs = format!("/api/v1/orgs/{org}/projects/web/agent-runs");
+  let unknown = app
     .post(
-      &format!("/api/v1/orgs/{org}/projects/web/drafts"),
+      &runs,
       &cookie,
-      json!({ "goal": "The home page welcomes visitors", "url": "https://example.com/",
-              "locationId": location, "browser": "firefox" }),
+      json!({ "goal": "Sign in", "url": "https://shop.example.com/", "locationId": location,
+              "credentials": ["SHOP_PASSWORD"] }),
     )
     .await;
-  assert_eq!(draft.status, StatusCode::ACCEPTED, "{}", draft.body);
-  let id = draft.body["id"].as_str().unwrap();
-  let retry = format!("/api/v1/orgs/{org}/projects/web/drafts/{id}/retry");
-
-  let early = app.post(&retry, &cookie, json!({})).await;
+  assert_eq!(unknown.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", unknown.body);
+  assert_eq!(unknown.body["error"]["field"], "credentials");
+  let secret = app
+    .post(
+      &format!("/api/v1/orgs/{org}/variables"),
+      &cookie,
+      json!({ "kind": "secret", "name": "SHOP_PASSWORD", "value": "correct-horse" }),
+    )
+    .await;
+  assert_eq!(secret.status, StatusCode::CREATED, "{}", secret.body);
+  let started = app
+    .post(
+      &runs,
+      &cookie,
+      json!({ "goal": "Sign in", "url": "https://shop.example.com/", "locationId": location,
+              "credentials": ["SHOP_PASSWORD"] }),
+    )
+    .await;
+  assert_eq!(started.status, StatusCode::ACCEPTED, "{}", started.body);
+  assert_eq!(started.body["kind"], "author");
+  assert_eq!(started.body["status"], "queued");
+  assert_eq!(started.body["createdVia"], "web");
   assert_eq!(
-    early.status,
-    StatusCode::CONFLICT,
-    "a draft still exploring is not retried"
+    started.body["budget"],
+    json!({ "turns": 40, "minutes": 20, "cents": 100 }),
+    "held to Free's credit"
+  );
+  let run = started.body["id"].as_str().unwrap().to_owned();
+  let session = started.body["sessionId"].as_str().unwrap().to_owned();
+
+  // The browser is an ordinary session the run's key opened, naming the run.
+  let opened = app
+    .get(&format!("/api/v1/orgs/{org}/projects/web/sessions/{session}"), &cookie)
+    .await;
+  assert_eq!(opened.status, StatusCode::OK, "{}", opened.body);
+  assert_eq!(opened.body["kind"], "mcp");
+  assert_eq!(opened.body["agentRun"]["id"], run.as_str());
+  assert_eq!(opened.body["startedBy"]["via"], "agent");
+  assert!(
+    opened.body["startedBy"]["apiKeyName"]
+      .as_str()
+      .unwrap()
+      .contains("agent")
+  );
+  // Its key is no key anyone manages.
+  let keys = app.get(&format!("/api/v1/orgs/{org}/api-keys"), &cookie).await;
+  assert!(keys.body["items"].as_array().unwrap().is_empty(), "{}", keys.body);
+  let (scopes, role, revoked): (Vec<String>, String, bool) =
+    sqlx::query_as("SELECT scopes, role, revoked_at IS NOT NULL FROM api_keys WHERE agent_run_id = $1::uuid")
+      .bind(&run)
+      .fetch_one(&app.state.db)
+      .await
+      .unwrap();
+  assert_eq!(
+    (scopes, role, revoked),
+    (
+      vec!["checks:write".to_owned(), "sessions:run".to_owned()],
+      "member".to_owned(),
+      false
+    )
   );
 
-  sqlx::query(
-    "UPDATE check_drafts SET status = 'failed', attempts = 3, script = 'test()', error = 'no passing script'",
-  )
-  .execute(&app.state.db)
-  .await
-  .unwrap();
-  let retried = app.post(&retry, &cookie, json!({})).await;
-  assert_eq!(retried.status, StatusCode::ACCEPTED, "{}", retried.body);
-  assert_eq!(retried.body["status"], "exploring");
-  assert_eq!(retried.body["attempts"], 0);
-  assert!(retried.body["error"].is_null() && retried.body["script"].is_null());
-  let steps: Vec<&str> = retried.body["transcript"]
+  let at = format!("{runs}/{run}");
+  let taken = app.post(&format!("{at}/take-over"), &cookie, json!({})).await;
+  assert_eq!(taken.status, StatusCode::OK, "{}", taken.body);
+  assert_eq!(taken.body["status"], "paused");
+  let back = app
+    .post(
+      &format!("{at}/hand-back"),
+      &cookie,
+      json!({ "note": "I accepted the cookie banner" }),
+    )
+    .await;
+  assert_eq!(back.body["status"], "running", "{}", back.body);
+  let notes: serde_json::Value = sqlx::query_scalar("SELECT notes FROM agent_runs WHERE id = $1::uuid")
+    .bind(&run)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  assert!(
+    notes[0]
+      .as_str()
+      .unwrap()
+      .ends_with("They wrote: I accepted the cookie banner"),
+    "{notes}"
+  );
+  let again = app.post(&format!("{at}/hand-back"), &cookie, json!({})).await;
+  assert_eq!(again.status, StatusCode::CONFLICT);
+  let cancelled = app.post(&format!("{at}/cancel"), &cookie, json!({})).await;
+  assert_eq!(cancelled.status, StatusCode::OK, "{}", cancelled.body);
+  assert_eq!(cancelled.body["cancelRequested"], true);
+
+  let listed = app.get(&runs, &cookie).await;
+  assert_eq!(listed.body["items"].as_array().unwrap().len(), 1);
+  assert!(
+    listed.body["items"][0].get("transcript").is_none(),
+    "the list leaves transcripts out"
+  );
+  let audit = app
+    .get(&format!("/api/v1/orgs/{org}/audit?action=agent_run.*"), &cookie)
+    .await;
+  let actions: Vec<&str> = audit.body["items"]
     .as_array()
     .unwrap()
     .iter()
-    .map(|s| s["step"].as_str().unwrap())
+    .map(|entry| entry["action"].as_str().unwrap())
     .collect();
-  assert_eq!(steps, ["explore", "explore"]);
+  for action in [
+    "agent_run.started",
+    "agent_run.taken_over",
+    "agent_run.handed_back",
+    "agent_run.cancelled",
+  ] {
+    assert!(actions.contains(&action), "{action} in {actions:?}");
+  }
+}
 
-  let explorations: Vec<&serde_json::Value> = retried.body["transcript"].as_array().unwrap().iter().collect();
-  let sessions: Vec<(String, String)> = sqlx::query_as(
-    "SELECT s.id::text, s.location_id::text FROM browser_sessions s
-     JOIN jobs j ON j.browser_session_id = s.id AND j.kind = 'session'
-     WHERE s.id = ANY($1::uuid[]) ORDER BY s.id",
-  )
-  .bind(
-    explorations
-      .iter()
-      .map(|step| step["sessionId"].as_str().unwrap().parse::<uuid::Uuid>().unwrap())
-      .collect::<Vec<_>>(),
-  )
-  .fetch_all(&app.state.db)
-  .await
-  .unwrap();
-  assert_eq!(
-    sessions.len(),
-    2,
-    "the retry explores again, through a session of its own"
+/// A run's key reaches the MCP server's tools in-process, in its own
+/// project alone, holding only its run's scopes.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn an_agent_run_s_key_reaches_its_project_s_tools_alone(pool: PgPool) {
+  use ferricheck_server::agent::inproc::Inproc;
+  let app = TestApp::with(pool, |config| config.anthropic_api_key = Some("test-key".to_owned()));
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let other = app
+    .post(
+      &format!("/api/v1/orgs/{org}/projects"),
+      &cookie,
+      json!({ "name": "Other", "slug": "other" }),
+    )
+    .await;
+  assert_eq!(other.status, StatusCode::CREATED, "{}", other.body);
+  let incident = app
+    .post(
+      &format!("/api/v1/orgs/{org}/projects/web/incidents"),
+      &cookie,
+      json!({ "title": "Checkout is down" }),
+    )
+    .await;
+  assert_eq!(incident.status, StatusCode::CREATED, "{}", incident.body);
+  let started = app
+    .post(
+      &format!(
+        "/api/v1/orgs/{org}/projects/web/incidents/{}/agent",
+        incident.body["id"].as_str().unwrap()
+      ),
+      &cookie,
+      json!({}),
+    )
+    .await;
+  assert_eq!(started.status, StatusCode::ACCEPTED, "{}", started.body);
+  let run: uuid::Uuid = started.body["id"].as_str().unwrap().parse().unwrap();
+  let key = ferricheck_server::agent::key_of(&app.state.db, run)
+    .await
+    .unwrap()
+    .unwrap();
+  let inproc = Inproc::new(app.state.routes().unwrap(), key);
+  let listed = inproc.tool(&org, "web", "list_incidents", &json!({})).await.unwrap();
+  assert!(!listed.is_error, "{}", listed.text);
+  assert_eq!(listed.structured.unwrap()["items"][0]["title"], "Checkout is down");
+  let elsewhere = inproc.tool(&org, "other", "list_incidents", &json!({})).await.unwrap();
+  assert!(
+    elsewhere.is_error,
+    "another project is out of reach: {}",
+    elsewhere.text
   );
-  assert_eq!(sessions[1].1, location, "at the same location");
-  assert_eq!(
-    retried.body["sessionId"],
-    sessions[1].0.as_str(),
-    "the draft names its latest"
-  );
-  assert_eq!(
-    explorations[1]["browser"], "firefox",
-    "its test runs in the same browser"
-  );
-
-  assert_eq!(
-    app.post(&retry, &cookie, json!({})).await.status,
-    StatusCode::CONFLICT,
-    "twice in a row starts it once"
-  );
+  let variable = inproc
+    .tool(&org, "web", "set_variable", &json!({ "name": "X", "value": "1" }))
+    .await
+    .unwrap();
+  assert!(variable.is_error, "no scope for values: {}", variable.text);
+  // Nothing outside the process can present it.
+  let token_hash: Vec<u8> = sqlx::query_scalar("SELECT token_hash FROM api_keys WHERE id = $1")
+    .bind(key)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  assert_eq!(token_hash.len(), 32);
+  let whoami = app.get("/api/v1/whoami", &format!("fck_agent_{key}")).await;
+  assert_eq!(whoami.status, StatusCode::UNAUTHORIZED);
 }
 
 async fn api_key(app: &TestApp, cookie: &str, org: &str, role: &str) -> String {
@@ -2450,6 +2567,12 @@ async fn idempotency_keys_replay_the_first_answer(pool: PgPool) {
 async fn keys_confirm_deletes_and_wide_pauses(pool: PgPool) {
   let app = TestApp::new(pool);
   let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  // Eleven checks, past Free's ten.
+  sqlx::query("UPDATE organizations SET assigned_plan = 'pro' WHERE slug = $1")
+    .bind(&org)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
   let (location, _) = app.location(&cookie, &org).await;
   let token = api_key(&app, &cookie, &org, "member").await;
   let deploy_path = format!("/api/v1/orgs/{org}/projects/web/deploy");
@@ -2857,7 +2980,7 @@ async fn browser_files_are_sealed_summarized_and_held_by_their_checks(pool: PgPo
     app.post(
       &checks,
       &cookie,
-      json!({ "name": "Account", "kind": "browser", "intervalSeconds": 600,
+      json!({ "name": "Account", "kind": "browser", "intervalSeconds": 900,
               "locations": [location], "config": { "script": "test('x', async () => {})", "context": context } }),
     )
   };
@@ -2878,7 +3001,7 @@ async fn browser_files_are_sealed_summarized_and_held_by_their_checks(pool: PgPo
     .post(
       &checks,
       &cookie,
-      json!({ "name": "Dark", "kind": "browser", "intervalSeconds": 600, "locations": [location],
+      json!({ "name": "Dark", "kind": "browser", "intervalSeconds": 900, "locations": [location],
               "config": { "script": "x", "browsers": ["chromium", "firefox"], "context": { "colorScheme": "dark" } } }),
     )
     .await;
@@ -2895,7 +3018,7 @@ async fn browser_files_are_sealed_summarized_and_held_by_their_checks(pool: PgPo
     .post(
       &checks,
       &cookie,
-      json!({ "name": "Proxied", "kind": "browser", "intervalSeconds": 600, "locations": [location],
+      json!({ "name": "Proxied", "kind": "browser", "intervalSeconds": 900, "locations": [location],
               "tunnelId": tunnel.body["tunnel"]["id"],
               "config": { "script": "x", "context": { "proxy": { "server": "http://proxy.example.com:3128" } } } }),
     )
@@ -3657,15 +3780,20 @@ async fn ai_on_a_server_without_a_model_is_not_configured(pool: PgPool) {
   let app = TestApp::new(pool);
   let (cookie, org) = app.signup("salama@example.com", "Acme").await;
   let (location, _) = app.location(&cookie, &org).await;
-  let drafted = app
+  let started = app
     .post(
-      &format!("/api/v1/orgs/{org}/projects/web/drafts"),
+      &format!("/api/v1/orgs/{org}/projects/web/agent-runs"),
       &cookie,
       json!({ "goal": "sign in", "url": "https://example.com", "locationId": location }),
     )
     .await;
-  assert_eq!(drafted.status, StatusCode::NOT_IMPLEMENTED, "{}", drafted.body);
-  assert_eq!(drafted.body["error"]["code"], "not_configured");
+  assert_eq!(started.status, StatusCode::NOT_IMPLEMENTED, "{}", started.body);
+  assert_eq!(started.body["error"]["code"], "not_configured");
+  let runs: i64 = sqlx::query_scalar("SELECT count(*) FROM agent_runs")
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  assert_eq!(runs, 0, "nothing is kept of a run that cannot start");
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]

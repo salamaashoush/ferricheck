@@ -112,7 +112,8 @@ pub(crate) async fn load(db: &sqlx::PgPool, org: Uuid, only: Option<Uuid>) -> Ap
        FROM api_keys k
        LEFT JOIN project_members pm ON pm.key_id = k.id
          AND EXISTS (SELECT 1 FROM projects p WHERE p.id = pm.project_id AND p.deleted_at IS NULL)
-       WHERE k.org_id = $1 AND k.revoked_at IS NULL AND k.oidc_claims IS NULL AND ($2::uuid IS NULL OR k.id = $2)
+       WHERE k.org_id = $1 AND k.revoked_at IS NULL AND k.oidc_claims IS NULL AND k.agent_run_id IS NULL
+         AND ($2::uuid IS NULL OR k.id = $2)
        GROUP BY k.id ORDER BY k.id DESC"#,
     org,
     only,

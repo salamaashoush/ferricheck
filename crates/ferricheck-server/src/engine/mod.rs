@@ -43,6 +43,7 @@ pub fn spawn_all(state: &AppState) {
   until_shutdown(state, crate::billing::report::run_reporter(state.clone()));
   until_shutdown(state, encryption::run_rotation(state.clone()));
   until_shutdown(state, platform::run_checks(state.clone()));
+  crate::agent::spawn(state);
 }
 
 /// Starts the listener that turns database notifications into events for

@@ -499,6 +499,7 @@ fn session_call(command: &RecorderCommand) -> Option<(&'static str, serde_json::
     | RecorderCommand::Cancel
     | RecorderCommand::Extend { .. }
     | RecorderCommand::SaveState { .. }
+    | RecorderCommand::FillSecret { .. }
     | RecorderCommand::View { .. }
     | RecorderCommand::SelectPage { .. }
     | RecorderCommand::Pick { .. } => None,

@@ -17,7 +17,7 @@
 //! within a few seconds. The runner ends it when it is released, goes
 //! unused for its idle timeout, or reaches its hard limit, and keeps a
 //! replay of it unless told not to (`evidence`). A recording is a session
-//! with the recorder on; an AI draft explores through a session of its own.
+//! with the recorder on; the built-in agent drives a session of its own.
 
 mod evidence;
 mod live;
@@ -50,7 +50,7 @@ use crate::extract::{Json, Path, Query};
 use crate::state::AppState;
 
 pub use live::{EndpointCaller, endpoints, sockets, streams};
-pub(crate) use runner::{end_all, finish, finish_row, saved_state, task};
+pub(crate) use runner::{end_all, filled_secret, finish, finish_row, saved_state, task};
 
 pub(crate) const OPEN: [&str; 3] = ["queued", "starting", "active"];
 /// How long a request for a session waits for a runner with room before it
@@ -105,7 +105,7 @@ pub struct StartedBy {
   pub user_name: Option<String>,
   pub api_key_id: Option<Uuid>,
   pub api_key_name: Option<String>,
-  /// `session` (the web app), `api_key`, `mcp` or `draft`.
+  /// `session` (the web app), `api_key`, `mcp` or `agent`.
   pub via: String,
   /// The MCP client's name, or the client's user agent.
   pub client: Option<String>,
@@ -152,7 +152,7 @@ impl SessionStatus {
     }
   }
 
-  const fn open(self) -> bool {
+  pub(crate) const fn open(self) -> bool {
     matches!(self, Self::Queued | Self::Starting | Self::Live)
   }
 
@@ -271,12 +271,15 @@ impl RecordingOutput {
   }
 }
 
-/// The AI draft a session explored for.
+/// The run of the built-in agent a session is the browser of.
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct DraftRef {
+pub struct AgentRunRef {
   pub id: Uuid,
-  pub goal: String,
+  /// `author` or `incident`.
+  pub kind: String,
+  /// What an author run was asked to check.
+  pub goal: Option<String>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -348,8 +351,8 @@ pub struct BrowserSession {
   pub replay: Option<ReplaySummary>,
   /// What it recorded, for a recording.
   pub recording: Option<RecordingOutput>,
-  /// The AI draft it explored for.
-  pub draft: Option<DraftRef>,
+  /// The run of the built-in agent whose browser it is.
+  pub agent_run: Option<AgentRunRef>,
   /// A connect URL minted with this answer, when a `cdp` or `mcp` session
   /// is created.
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -414,8 +417,9 @@ struct Row {
   actions: serde_json::Value,
   secrets: serde_json::Value,
   script_style: String,
-  draft_id: Option<Uuid>,
-  draft_goal: Option<String>,
+  agent_run_id: Option<Uuid>,
+  agent_run_kind: Option<String>,
+  agent_run_goal: Option<String>,
 }
 
 /// The profile a session started from.
@@ -541,10 +545,14 @@ impl Row {
         .and_then(|value| serde_json::from_value(value).ok()),
       replay: replay_of(self.evidence),
       recording,
-      draft: self
-        .draft_id
-        .zip(self.draft_goal)
-        .map(|(id, goal)| DraftRef { id, goal }),
+      agent_run: self
+        .agent_run_id
+        .zip(self.agent_run_kind)
+        .map(|(id, kind)| AgentRunRef {
+          id,
+          kind,
+          goal: self.agent_run_goal,
+        }),
       connect: None,
       can: Vec::new(),
     };
@@ -624,9 +632,9 @@ pub(crate) async fn load(state: &AppState, access: &ProjectAccess, id: Uuid) -> 
                                          ORDER BY k.created_at, k.name), '[]')
                FROM browser_session_secrets k WHERE k.session_id = s.id) AS "secrets!",
               s.script_style, s.browser,
-              d.id AS "draft_id?", d.goal AS "draft_goal?"
+              r.id AS "agent_run_id?", r.kind AS "agent_run_kind?", r.goal AS "agent_run_goal?"
        FROM browser_sessions s JOIN projects p ON p.id = s.project_id JOIN locations l ON l.id = s.location_id
-       LEFT JOIN tunnels t ON t.id = s.tunnel_id LEFT JOIN check_drafts d ON d.session_id = s.id
+       LEFT JOIN tunnels t ON t.id = s.tunnel_id LEFT JOIN agent_runs r ON r.id = s.agent_run_id
        WHERE s.id = $1 AND s.project_id = $2"#,
     id,
     access.project_id,
@@ -729,7 +737,7 @@ fn starter(access: &OrgAccess, started_by: Option<&str>) -> ApiResult<Option<Uui
 
 /// List browser sessions.
 ///
-/// The project's sessions, newest first, recordings and drafts' among them,
+/// The project's sessions, newest first, recordings and agents' among them,
 /// with how many each status holds under the other filters.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/sessions", tag = "sessions", params(("org" = String, Path), ("project" = String, Path), SessionQuery),
   responses((status = 200, body = SessionPage)))]
@@ -835,9 +843,9 @@ async fn sessions(
                                          ORDER BY k.created_at, k.name), '[]')
                FROM browser_session_secrets k WHERE k.session_id = s.id) AS "secrets!",
               s.script_style, s.browser,
-              d.id AS "draft_id?", d.goal AS "draft_goal?"
+              r.id AS "agent_run_id?", r.kind AS "agent_run_kind?", r.goal AS "agent_run_goal?"
        FROM browser_sessions s JOIN projects p ON p.id = s.project_id JOIN locations l ON l.id = s.location_id
-       LEFT JOIN tunnels t ON t.id = s.tunnel_id LEFT JOIN check_drafts d ON d.session_id = s.id
+       LEFT JOIN tunnels t ON t.id = s.tunnel_id LEFT JOIN agent_runs r ON r.id = s.agent_run_id
        WHERE ($1::uuid[] IS NULL OR s.project_id = ANY($1)) AND s.id < $2
          AND ($10::uuid IS NULL OR p.org_id = $10) AND p.deleted_at IS NULL
          AND (cardinality($4::text[]) = 0 OR s.kind = ANY($4))
@@ -1007,7 +1015,7 @@ pub struct ProxyInput {
   pub credentials: Option<String>,
 }
 
-/// What opening a session needs, from the sessions API or a draft.
+/// What opening a session needs.
 pub(crate) struct NewSession {
   pub location_id: Uuid,
   pub tunnel_id: Option<Uuid>,
@@ -1026,9 +1034,6 @@ pub(crate) struct NewSession {
   pub profile: Option<String>,
   pub profile_read_only: bool,
   pub proxy: Option<ProxyInput>,
-  /// The draft it explores for, which names it in the same transaction
-  /// so the session cannot end before the draft knows of it.
-  pub draft: Option<Uuid>,
 }
 
 /// The starting URL and the device, checked.
@@ -1366,13 +1371,7 @@ fn engine_allows(new: &NewSession) -> ApiResult<()> {
 /// Checks a session to open against the caller's rights, the project and
 /// the plan.
 async fn check(state: &AppState, access: &ProjectAccess, new: &NewSession) -> ApiResult<Checked> {
-  // A draft's session is how the draft explores, which writing a check
-  // allows.
-  access.allow(if new.draft.is_some() {
-    ProjectAction::ChecksEdit
-  } else {
-    action(new.recorder)
-  })?;
+  access.allow(action(new.recorder))?;
   if new.recorder && new.kind != SessionKind::Ferridriver {
     return Err(ApiError::invalid("recorder", "only a live view session records"));
   }
@@ -1540,11 +1539,7 @@ pub(crate) async fn open(state: &AppState, access: &ProjectAccess, new: NewSessi
   if open_count(&mut *tx, access.org_id).await? >= max_sessions {
     return Err(over_quota(max_sessions));
   }
-  let via = if new.draft.is_some() {
-    "draft"
-  } else {
-    access.actor.auth_method(access.client.mcp.is_some())
-  };
+  let via = access.actor.auth_method(access.client.mcp.is_some());
   let id = insert_row(&mut tx, access, &new, &checked, via).await?;
   if let Some((name, write)) = &checked.profile {
     let profile = crate::api::browser_profiles::take(&mut tx, state, access, name, id, *write).await?;
@@ -1566,19 +1561,6 @@ pub(crate) async fn open(state: &AppState, access: &ProjectAccess, new: NewSessi
   )
   .execute(&mut *tx)
   .await?;
-  if let Some(draft) = new.draft {
-    sqlx::query!(
-      "UPDATE check_drafts SET session_id = $2,
-              transcript = jsonb_set(transcript, ARRAY[(jsonb_array_length(transcript) - 1)::text, 'sessionId'],
-                                     to_jsonb($2::uuid))
-       WHERE id = $1 AND project_id = $3",
-      draft,
-      id,
-      project,
-    )
-    .execute(&mut *tx)
-    .await?;
-  }
   timeline(
     &mut *tx,
     id,
@@ -1640,9 +1622,9 @@ async fn insert_row(
     "INSERT INTO browser_sessions (org_id, project_id, location_id, kind, recorder, name, url, device, viewport,
                                    max_seconds, idle_seconds, created_by, api_key_id, agent_grant_id, started_via,
                                    client, tunnel_id, script_style, labels, record, browser_file_id,
-                                   browser_file_name, profile_name, profile_write, proxy, browser)
+                                   browser_file_name, profile_name, profile_write, proxy, browser, agent_run_id)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22,
-             $23, $24, $25, $26)
+             $23, $24, $25, $26, $27)
      RETURNING id",
     access.org_id,
     access.project_id,
@@ -1673,6 +1655,7 @@ async fn insert_row(
     checked.profile.as_ref().is_some_and(|(_, write)| *write),
     checked.proxy.as_ref().map(|proxy| json!(proxy)),
     new.browser.as_str(),
+    access.actor.agent_run(),
   )
   .fetch_one(&mut *tx)
   .await
@@ -1716,7 +1699,6 @@ async fn create(
       profile: input.profile,
       profile_read_only: input.profile_read_only,
       proxy: input.proxy,
-      draft: None,
     },
   )
   .await?;
@@ -1889,7 +1871,6 @@ pub(crate) async fn cancel(
   if let Err(error) = state.storage.delete_prefix(&prefix).await {
     tracing::warn!(%error, prefix, "deleting a cancelled session's replay failed");
   }
-  crate::api::drafts::session_ended(state, session.id, "the draft's browser session was cancelled").await;
   Ok(())
 }
 
@@ -2529,6 +2510,74 @@ async fn state_answer(
       },
       () = tokio::time::sleep_until(deadline) => {
         return json!({ "error": "the session's runner did not answer in time" });
+      },
+    }
+  }
+}
+
+// ── typing a value the model never sees ──
+
+/// Has the session's runner type the job's value `name` into the focused
+/// element of the page it shows, if that page is on `host`, and waits for
+/// it to say it did. The value is read only into the session's job, so
+/// neither this replica nor the built-in agent that asked ever holds it.
+///
+/// # Errors
+/// Why the value was not typed, in words for the agent.
+pub(crate) async fn fill_secret(
+  state: &AppState,
+  (org, project, id): (Uuid, Uuid, Uuid),
+  name: &str,
+  host: &str,
+) -> Result<(), String> {
+  let request = Uuid::now_v7();
+  let mut events = state.hub.subscribe();
+  let asked = async {
+    let mut tx = state.db.begin().await?;
+    let live = sqlx::query_scalar!(
+      r#"SELECT status = 'active' AS "live!" FROM browser_sessions WHERE id = $1 AND project_id = $2"#,
+      id,
+      project
+    )
+    .fetch_optional(&mut *tx)
+    .await?
+    .unwrap_or(false);
+    if live {
+      publish(
+        &mut *tx,
+        org,
+        Some(project),
+        EventKind::SessionUpdated,
+        json!({ "sessionId": id, "fillSecret": { "request": request, "name": name, "host": host } }),
+      )
+      .await?;
+      tx.commit().await?;
+    }
+    Ok::<_, sqlx::Error>(live)
+  }
+  .await
+  .map_err(|error| error.to_string())?;
+  if !asked {
+    return Err("the browser session is not live".to_owned());
+  }
+  let deadline = tokio::time::Instant::now() + SAVE_STATE_WAIT;
+  loop {
+    tokio::select! {
+      event = events.recv() => match event {
+        Ok(event) if names(&event, id) && event.data["secretFilled"]["request"] == json!(request) => {
+          return match event.data["secretFilled"]["error"].as_str() {
+            Some(error) => Err(error.to_owned()),
+            None => Ok(()),
+          };
+        },
+        Ok(event) if names(&event, id) && event.data["status"].as_str().is_some_and(|s| s != "active") => {
+          return Err("the browser session ended".to_owned());
+        },
+        Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {},
+        Err(tokio::sync::broadcast::error::RecvError::Closed) => return Err("the server is stopping".to_owned()),
+      },
+      () = tokio::time::sleep_until(deadline) => {
+        return Err("the session's runner did not answer in time".to_owned());
       },
     }
   }

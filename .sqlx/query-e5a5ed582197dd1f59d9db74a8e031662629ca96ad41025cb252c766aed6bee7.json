@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE billing_usage_reports\n         SET attempts = attempts + 1, next_attempt_at = now() + make_interval(secs => $4), last_error = $5,\n             key_generation = key_generation + $6\n         WHERE org_id = $1 AND hour = $2 AND meter = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Text",
+        "Float8",
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e5a5ed582197dd1f59d9db74a8e031662629ca96ad41025cb252c766aed6bee7"
+}

@@ -170,6 +170,14 @@ pub enum RecorderCommand {
   SaveState {
     request: uuid::Uuid,
   },
+  /// Type the job's value `name` into the focused element of the page the
+  /// live view shows, for `request`, if that page is on `host`. Only the
+  /// control plane sends it; the value never leaves the runner.
+  FillSecret {
+    request: uuid::Uuid,
+    name: String,
+    host: String,
+  },
   /// How large the live view is shown, in device pixels: from a viewer, the
   /// screen it draws frames on (0 by 0 when it shows none); to the runner,
   /// the largest any viewer shows, 0 by 0 when nobody watches.
@@ -282,7 +290,7 @@ impl RecorderCommand {
       Self::SelectPage { page } => !page.is_empty() && page.len() <= MAX_KEY * 4,
       Self::TreatAsSecret { name, .. } => is_secret_name(name),
       Self::Cancel => return Err("a recording is cancelled through the API, not the socket".to_owned()),
-      Self::Extend { .. } | Self::SaveState { .. } => {
+      Self::Extend { .. } | Self::SaveState { .. } | Self::FillSecret { .. } => {
         return Err(format!("{} is asked for through the API, not the socket", self.name()));
       },
     };
@@ -308,6 +316,7 @@ impl RecorderCommand {
       Self::Cancel => "cancel",
       Self::Extend { .. } => "extend",
       Self::SaveState { .. } => "save_state",
+      Self::FillSecret { .. } => "fill_secret",
       Self::View { .. } => "view",
       Self::SelectPage { .. } => "select_page",
       Self::Pick { .. } => "pick",

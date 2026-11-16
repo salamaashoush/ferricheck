@@ -1384,6 +1384,7 @@ async fn dispatch(cdp: &Cdp, session: &str, command: &RecorderCommand, keyboard:
     | RecorderCommand::Cancel
     | RecorderCommand::Extend { .. }
     | RecorderCommand::SaveState { .. }
+    | RecorderCommand::FillSecret { .. }
     | RecorderCommand::View { .. }
     | RecorderCommand::SelectPage { .. }
     | RecorderCommand::Pick { .. }

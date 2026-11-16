@@ -78,6 +78,10 @@ pub fn router() -> Router<AppState> {
       "/runner/v1/sessions/{job}/state",
       post(crate::api::sessions::saved_state).layer(DefaultBodyLimit::max(4 * 1024 * 1024)),
     )
+    .route(
+      "/runner/v1/sessions/{job}/filled",
+      post(crate::api::sessions::filled_secret).layer(DefaultBodyLimit::max(64 * 1024)),
+    )
     .route("/runner/v1/jobs/{job}/manifest", get(suite_manifest))
     .route(
       "/runner/v1/jobs/{job}/events",
@@ -1275,7 +1279,8 @@ async fn task_for(state: &AppState, kind: JobKind, row: &Claimed) -> anyhow::Res
   })
 }
 
-/// A session's task, and the one value it reads: its proxy's credentials.
+/// A session's task, and the values it reads: its proxy's credentials, and
+/// for an agent's browser the variables the agent may have typed.
 async fn session_task(state: &AppState, row: &Claimed) -> anyhow::Result<(Task, Values)> {
   let session = row
     .browser_session_id
@@ -1286,6 +1291,7 @@ async fn session_task(state: &AppState, row: &Claimed) -> anyhow::Result<(Task, 
     .as_ref()
     .and_then(|proxy| proxy.credentials.clone())
     .into_iter()
+    .chain(task.fill.iter().cloned())
     .collect();
   Ok((
     Task::Session(Box::new(task)),
@@ -1550,7 +1556,6 @@ struct LeasedJob {
   trigger: String,
   attempt: i16,
   delivery: i16,
-  draft_id: Option<Uuid>,
   retry_of: Option<Uuid>,
   judged_location_id: Option<Uuid>,
   browser_session_id: Option<Uuid>,
@@ -1561,7 +1566,7 @@ async fn leased_job(state: &AppState, token: &JobToken, job: Uuid) -> ApiResult<
     LeasedJob,
     r#"SELECT j.org_id, j.project_id, j.check_id, j.suite_unit_id,
               (SELECT u.suite_run_id FROM suite_units u WHERE u.id = j.suite_unit_id) AS suite_run_id,
-              j.location_id, j.runner_id, j.kind, j.trigger, j.attempt, j.delivery, j.draft_id, j.retry_of,
+              j.location_id, j.runner_id, j.kind, j.trigger, j.attempt, j.delivery, j.retry_of,
               j.judged_location_id, j.browser_session_id
        FROM jobs j
        WHERE j.id = $1 AND j.status = 'leased'
@@ -1865,11 +1870,21 @@ async fn report_run(
   if outcome.superseded && !reported(state, token, job, platform).await? {
     return Err(lease_lost());
   }
-  if outcome.opened_incident.is_some() && !outcome.silenced && state.ai.is_some() {
+  if let Some(incident) = outcome.opened_incident
+    && !outcome.silenced
+  {
     let (state, org, run) = (state.clone(), leased.org_id, outcome.run_id);
     tokio::spawn(async move {
-      if let Err(error) = crate::api::runs::diagnose_run(&state, org, run, None).await {
-        tracing::info!(%error, %run, "no automatic diagnosis");
+      // The incident agent diagnoses the run as its first step; without it
+      // the diagnosis is made alone.
+      match crate::agent::start_for_incident(&state, org, incident).await {
+        Ok(true) => {},
+        Ok(false) => {
+          if let Err(error) = crate::api::runs::diagnose_run(&state, org, run, None).await {
+            tracing::info!(%error, %run, "no automatic diagnosis");
+          }
+        },
+        Err(error) => tracing::warn!(%error, %incident, "could not start the incident agent"),
       }
     });
   }
@@ -1911,9 +1926,6 @@ async fn report_trial(
   )
   .await?;
   tx.commit().await?;
-  if let Some(draft) = leased.draft_id {
-    crate::api::drafts::advance(state.clone(), draft, job);
-  }
   Ok(())
 }
 

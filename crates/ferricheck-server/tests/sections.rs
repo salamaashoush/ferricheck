@@ -1,6 +1,6 @@
 #![cfg(test)]
 //! The organization's own page of each project section: checks, runs,
-//! suite runs, sessions, AI drafts, tunnels, maintenance, alert routes,
+//! suite runs, sessions, agent runs, tunnels, maintenance, alert routes,
 //! environments and browser files across every project the caller reaches,
 //! narrowed by `?project=`, never showing another organization's objects or
 //! a project the caller does not reach.
@@ -108,8 +108,8 @@ async fn fill(app: &TestApp, cookie: &str, org: &str, project: &str, name: &str)
   .await
   .unwrap();
   let draft: Uuid = sqlx::query_scalar(
-    "INSERT INTO check_drafts (org_id, project_id, goal, url, status)
-     SELECT p.org_id, p.id, 'log in', 'https://example.com', 'ready' FROM projects p
+    "INSERT INTO agent_runs (org_id, project_id, kind, goal, url, model, max_turns, max_seconds, max_micros)
+     SELECT p.org_id, p.id, 'author', 'log in', 'https://example.com', 'test', 1, 60, 10000 FROM projects p
      WHERE p.org_id = (SELECT id FROM organizations WHERE slug = $2) AND p.slug = $1 RETURNING id",
   )
   .bind(project)
@@ -215,7 +215,7 @@ const SECTIONS: &[(&str, Of)] = &[
   ("runs", |m| &m.run),
   ("suite-runs", |m| &m.suite_run),
   ("sessions", |m| &m.session),
-  ("drafts", |m| &m.draft),
+  ("agent-runs", |m| &m.draft),
   ("tunnels", |m| &m.tunnel),
   ("maintenance", |m| &m.window),
   ("alert-routes", |m| &m.route),
@@ -484,7 +484,7 @@ async fn sections_page_across_projects(pool: PgPool) {
     ("runs", (|m| &m.run) as Of),
     ("suite-runs", |m| &m.suite_run),
     ("sessions", |m| &m.session),
-    ("drafts", |m| &m.draft),
+    ("agent-runs", |m| &m.draft),
     ("environments", |m| &m.environment),
     ("browser-files", |m| &m.file),
   ] {
@@ -582,6 +582,7 @@ async fn section_names_cannot_be_slugs(pool: PgPool) {
     "suites",
     "sessions",
     "drafts",
+    "agent-runs",
     "tunnels",
     "locations",
     "alerts",

@@ -11,12 +11,13 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, utoipa::ToSchema)]
 pub enum Scope {
-  /// Projects, checks, runs, stats, reports, jobs, drafts, sessions and
+  /// Projects, checks, runs, stats, reports, jobs, agent runs, sessions and
   /// their replays, locations, environments, variables and secret names.
   #[serde(rename = "checks:read")]
   ChecksRead,
-  /// Create, change and delete checks; deploy; drafts; record a check in a
-  /// session; test unsaved definitions.
+  /// Create, change and delete checks; deploy; start agent runs and decide
+  /// what they propose; record a check in a session; test unsaved
+  /// definitions.
   #[serde(rename = "checks:write")]
   ChecksWrite,
   /// Create projects, where the person's role and the organization let them;
@@ -298,7 +299,7 @@ pub fn for_route(method: &Method, template: &str) -> Option<Need> {
     ["incidents" | "follow-ups"] if read => Need::Scope(IncidentsRead),
     // Each project section's list across the projects the caller reaches.
     [
-      "checks" | "runs" | "suites" | "suite-runs" | "sessions" | "drafts" | "tunnels" | "environments"
+      "checks" | "runs" | "suites" | "suite-runs" | "sessions" | "agent-runs" | "tunnels" | "environments"
       | "browser-files" | "browser-profiles",
     ] if read => Need::Scope(ChecksRead),
     ["projects"] => pick(ChecksRead, ProjectsWrite),
@@ -313,7 +314,7 @@ pub fn for_route(method: &Method, template: &str) -> Option<Need> {
     | [
       "members" | "invitations" | "api-keys" | "agents" | "agent-policy" | "sso" | "domains" | "group-roles"
       | "scim-tokens" | "audit" | "data-controls" | "data-export" | "observability" | "deleted-projects" | "leave"
-      | "encryption",
+      | "encryption" | "anthropic-key",
       ..,
     ] => Need::Scope(Admin),
     _ => return None,
@@ -332,7 +333,7 @@ fn in_project(segments: &[&str], read: bool) -> Option<Need> {
   let need = match segments {
     // The project itself: its name, access, keys, CI trust and visual
     // settings, and its suites' names, default branches and who they tell.
-    [] | ["api-keys"] | ["members" | "trust-policies" | "suites", ..] | ["visual", "settings"] => {
+    [] | ["api-keys" | "agent-settings"] | ["members" | "trust-policies" | "suites", ..] | ["visual", "settings"] => {
       pick(ChecksRead, Admin)
     },
     // Archiving, the slugs it had before, and what deleting it takes.
@@ -351,7 +352,7 @@ fn in_project(segments: &[&str], read: bool) -> Option<Need> {
     ["tunnels", "ephemeral", ..] if !read => Need::Scope(SuitesRun),
     ["tunnels", ..] => pick(ChecksRead, TunnelsWrite),
     // Export also marks the project's checks as managed by deploy.
-    ["checks" | "drafts" | "share-links", ..] | ["deploy" | "export"] => pick(ChecksRead, ChecksWrite),
+    ["checks" | "agent-runs" | "share-links", ..] | ["deploy" | "export"] => pick(ChecksRead, ChecksWrite),
     // Opening the project (`visit`) writes only to the caller's own Recent list.
     ["visit" | "runs" | "usage"] | ["setup", ..] | ["runs" | "batches" | "jobs", "{id}", ..] => Need::Scope(ChecksRead),
     ["locations"] if read => Need::Scope(ChecksRead),

@@ -393,6 +393,25 @@ impl ControlPlane {
     Ok(())
   }
 
+  /// Tells the control plane whether a value it asked a session to type
+  /// went into the page. Never the value.
+  pub async fn filled_secret(&self, job: Uuid, filled: &ferricheck_core::session::FilledSecret) -> anyhow::Result<()> {
+    let url = self.url(&format!("runner/v1/sessions/{job}/filled"))?;
+    let response = self
+      .authed(self.http.post(url))
+      .timeout(Duration::from_secs(30))
+      .json(filled)
+      .send()
+      .await?;
+    if !response.status().is_success() {
+      bail!(
+        "the control plane refused the answer to a fill: {}",
+        response.text().await.unwrap_or_default()
+      );
+    }
+    Ok(())
+  }
+
   /// The manifest of the tree a suite unit runs in, as stored.
   pub async fn manifest(&self, job: Uuid) -> anyhow::Result<bytes::Bytes> {
     let response = self

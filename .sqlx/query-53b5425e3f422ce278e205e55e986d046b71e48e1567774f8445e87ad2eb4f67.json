@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"explanations!\" FROM ai_calls\n       WHERE org_id = $1 AND feature = 'diagnosis' AND NOT own_key AND at >= date_trunc('month', now(), 'UTC')",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "explanations!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "53b5425e3f422ce278e205e55e986d046b71e48e1567774f8445e87ad2eb4f67"
+}

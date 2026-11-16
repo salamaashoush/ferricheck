@@ -1223,7 +1223,7 @@ async fn handle(runner: &Runner, plane: &ControlPlane, job: &Job, stop: &Cancell
     // A session that is taken away ends at once; its socket and browser go
     // with it.
     Task::Session(task) => tokio::select! {
-      () = session::host(&ctx, plane, job.id, task) => {},
+      () = session::host(&ctx, plane, job.id, task, &job.env) => {},
       () = stop.cancelled() => tracing::info!(job = %job.id, "session stopped"),
     },
     Task::Suite(task) => run_unit(runner, &ctx, plane, job, task, stop).await,
@@ -1283,7 +1283,6 @@ async fn unstarted(plane: &ControlPlane, job: &Job, error: &str) {
             spec: None,
             actions: Vec::new(),
             error: Some(error.to_owned()),
-            snapshot: None,
             evidence: None,
             secrets: Vec::new(),
             profile_state: None,

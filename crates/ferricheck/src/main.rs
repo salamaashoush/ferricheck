@@ -5,6 +5,7 @@
 // when the reader goes away; `println!` panics there.
 #![deny(clippy::print_stdout)]
 
+mod agent;
 mod alerting;
 mod ci;
 mod credentials;
@@ -149,6 +150,13 @@ enum Command {
   ferricheck share list --project storefront
   ferricheck share revoke 0192a3b4-0000-7000-8000-000000000002")]
   Share(share::ShareArgs),
+  /// ferricheck's built-in agent: have it write a browser check in a live
+  /// browser, follow its runs, and approve or reject what it proposes.
+  #[command(after_help = "Examples:
+  ferricheck agent write 'Sign in and open the orders page' --start https://shop.example.com --location eu-west --wait
+  ferricheck agent get 0192a3b4-0000-7000-8000-000000000000
+  ferricheck agent approve 0192a3b4-0000-7000-8000-000000000000 0192a3b4-0000-7000-8000-000000000001")]
+  Agent(agent::AgentArgs),
   /// Run a project's checks now, by tag, by id or all of them; with
   /// `--wait`, fail when any run fails.
   #[command(after_help = "Examples:
@@ -290,6 +298,7 @@ async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
     Command::Run(args) => run::run(*args, out).await,
     Command::Session(args) => session::run(args, out).await,
     Command::Share(args) => share::run(args, out).await,
+    Command::Agent(args) => agent::run(args, out).await,
     Command::Visual(args) => visual::run(args, out).await,
     Command::Projects(args) => projects::run(args, out).await,
     Command::Routes(args) => alerting::routes(args, out).await,

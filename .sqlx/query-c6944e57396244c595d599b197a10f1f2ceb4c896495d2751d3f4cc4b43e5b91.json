@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE api_keys k SET revoked_at = now()\n     WHERE k.agent_run_id = $1 AND k.revoked_at IS NULL\n       AND EXISTS (SELECT 1 FROM agent_runs r WHERE r.id = $1\n                   AND r.status IN ('succeeded', 'failed', 'stopped', 'cancelled'))\n       AND NOT EXISTS (SELECT 1 FROM agent_actions a WHERE a.run_id = $1 AND a.status = 'pending')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c6944e57396244c595d599b197a10f1f2ceb4c896495d2751d3f4cc4b43e5b91"
+}

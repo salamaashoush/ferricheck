@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT anthropic_key FROM organizations WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "anthropic_key",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "anthropic_key"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "a8144aa43dd7519205a6af8fbee65936e4a7310c39a9fddc980725dd4c4b0c92"
+}

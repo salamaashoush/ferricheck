@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE organizations o SET anthropic_key = NULL, anthropic_key_hint = NULL, anthropic_key_set_at = NULL\n     FROM (SELECT id, anthropic_key_hint FROM organizations WHERE id = $1 AND anthropic_key IS NOT NULL FOR UPDATE) old\n     WHERE o.id = old.id RETURNING old.anthropic_key_hint",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "anthropic_key_hint",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "anthropic_key_hint"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "0f393eff6a82345703efe1a19b5070ef2dd35055cfa173b3bd015e6e2693cbd8"
+}

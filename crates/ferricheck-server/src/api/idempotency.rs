@@ -35,7 +35,7 @@ pub const ROUTES: [&str; 9] = [
   "/api/v1/orgs/{org}/projects/{project}/checks/{id}/run",
   "/api/v1/orgs/{org}/projects/{project}/checks/test",
   "/api/v1/orgs/{org}/projects/{project}/batches",
-  "/api/v1/orgs/{org}/projects/{project}/drafts",
+  "/api/v1/orgs/{org}/projects/{project}/agent-runs",
   "/api/v1/orgs/{org}/projects/{project}/deploy",
   "/api/v1/orgs/{org}/projects/{project}/incidents",
   "/api/v1/orgs/{org}/projects/{project}/suite-runs",

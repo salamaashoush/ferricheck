@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE agent_actions SET status = 'rejected', error = $2, decided_at = now()\n     WHERE project_id = $1 AND status = 'pending'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "26dc2d9824587bdcd88ecce5ee85c5d4611287f35b30d497fc591e3f406f7b88"
+}

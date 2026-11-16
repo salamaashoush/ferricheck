@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE projects SET agent_incidents = $2, agent_autonomy = $3, agent_budgets = $4 WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bool",
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8ec415de0733a9e33efe0b4645b10383e0f5c7c8e1598a506c5153bb8bf64d76"
+}

@@ -354,11 +354,10 @@ async fn outdated(tx: &mut Tx<'_>, minimum: Option<&str>) -> anyhow::Result<usiz
 }
 
 /// What called-off work leaves to settle once its transaction commits:
-/// drafts to fail, sessions to end, suite units to give up on.
+/// sessions to end, suite units to give up on.
 #[derive(Debug, Default)]
 #[must_use]
 pub struct CalledOff {
-  drafts: Vec<Uuid>,
   sessions: Vec<Uuid>,
   units: Vec<Uuid>,
   reason: String,
@@ -366,9 +365,6 @@ pub struct CalledOff {
 
 impl CalledOff {
   pub async fn settle(self, state: &AppState) -> anyhow::Result<()> {
-    for draft in &self.drafts {
-      crate::api::drafts::fail(state, *draft, &self.reason).await?;
-    }
     let sessions: Vec<_> = self
       .sessions
       .iter()
@@ -402,7 +398,7 @@ pub async fn call_off(tx: &mut Tx<'_>, location: Uuid, waiting: Waiting, reason:
                     WHERE location_id = $1 AND (status = 'queued' OR ($2 AND status IN ('offered', 'leased')))
                       AND (NOT $3 OR NOT location_grants(location_id, project_id))
                     FOR UPDATE SKIP LOCKED)
-       RETURNING id, org_id, project_id, draft_id, browser_session_id, suite_unit_id"#,
+       RETURNING id, org_id, project_id, browser_session_id, suite_unit_id"#,
     location,
     waiting != Waiting::Queued,
     waiting == Waiting::Ungranted,
@@ -423,7 +419,6 @@ pub async fn call_off(tx: &mut Tx<'_>, location: Uuid, waiting: Waiting, reason:
       json!({ "jobId": job.id, "status": "cancelled" }),
     )
     .await?;
-    called_off.drafts.extend(job.draft_id);
     called_off.sessions.extend(job.browser_session_id);
     called_off.units.extend(job.suite_unit_id);
   }
