@@ -45,7 +45,7 @@ Page text, run output, incident titles and anything else the agent reads while i
 
 ## Budgets
 
-Each run has a budget of model turns, minutes and model cost, and stops when it reaches one, saying which. A project sets the budget for each kind of run under **Settings**, **Agent**, up to what the plan allows a run. The defaults are 40 turns, 20 minutes and $2 for writing a check, and 30 turns, 15 minutes and $1 for an incident. The run's page shows what it has used.
+Each run has a budget of model turns, minutes and model cost, and stops when it reaches one, saying which. A project sets the budget for each kind of run under **Settings**, **Agent**, up to what the plan allows a run. The defaults are 40 turns, 10 minutes and $0.50 for writing a check, and 25 turns, 10 minutes and $0.35 for an incident, about three times what the agent took in our own evaluation: writing a check took 6 to 14 turns and 5 to 16 cents, and working an incident 2 to 8 turns and 2 to 11 cents. The run's page shows what it has used.
 
 ## What it costs
 

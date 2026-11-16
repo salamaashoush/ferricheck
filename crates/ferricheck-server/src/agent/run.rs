@@ -467,8 +467,10 @@ impl Driver {
   /// already open? A call of its own, never a change of the run's model.
   async fn route(&self, incident: Uuid) -> Option<String> {
     let others = sqlx::query!(
+      // The project's own: the run's key reaches no other, so an incident
+      // elsewhere would be a lead it cannot follow.
       "SELECT o.id, o.number, o.title, o.opened_at FROM incidents o JOIN incidents i ON i.id = $1
-       WHERE o.org_id = i.org_id AND o.id <> i.id AND o.status <> 'resolved' AND o.parent_id IS NULL
+       WHERE o.project_id = i.project_id AND o.id <> i.id AND o.status <> 'resolved' AND o.parent_id IS NULL
        ORDER BY o.id DESC LIMIT 20",
       incident
     )

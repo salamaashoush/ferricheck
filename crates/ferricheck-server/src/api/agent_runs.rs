@@ -282,7 +282,9 @@ async fn runs(state: &AppState, within: &Within, cursor: &Cursor, incident: Opti
     RunRow,
     r#"SELECT r.id, r.project_id, p.slug AS project_slug, r.kind, r.status, r.stop_reason, r.summary, r.goal, r.url,
               r.location_id, r.incident_id, r.check_id, r.session_id, r.credentials, r.autonomy, r.model,
-              r.max_turns, r.max_seconds, r.max_micros, r.turns, r.spent_micros, r.waited_ms,
+              r.max_turns, r.max_seconds, r.max_micros, r.turns, r.spent_micros,
+              r.waited_ms + CASE WHEN r.paused_at IS NULL THEN 0
+                ELSE (extract(epoch FROM now() - r.paused_at) * 1000)::bigint END AS "waited_ms!",
               r.cancel_requested_at IS NOT NULL AS "cancel_requested!",
               (SELECT u.name FROM users u WHERE u.id = r.created_by) AS created_by, r.created_via, r.created_at,
               r.started_at, r.finished_at, r.updated_at, r.result,
@@ -353,7 +355,9 @@ pub(crate) async fn one(state: &AppState, access: &ProjectAccess, id: Uuid) -> A
     RunRow,
     r#"SELECT r.id, r.project_id, p.slug AS project_slug, r.kind, r.status, r.stop_reason, r.summary, r.goal, r.url,
               r.location_id, r.incident_id, r.check_id, r.session_id, r.credentials, r.autonomy, r.model,
-              r.max_turns, r.max_seconds, r.max_micros, r.turns, r.spent_micros, r.waited_ms,
+              r.max_turns, r.max_seconds, r.max_micros, r.turns, r.spent_micros,
+              r.waited_ms + CASE WHEN r.paused_at IS NULL THEN 0
+                ELSE (extract(epoch FROM now() - r.paused_at) * 1000)::bigint END AS "waited_ms!",
               r.cancel_requested_at IS NOT NULL AS "cancel_requested!",
               (SELECT u.name FROM users u WHERE u.id = r.created_by) AS created_by, r.created_via, r.created_at,
               r.started_at, r.finished_at, r.updated_at, r.result,

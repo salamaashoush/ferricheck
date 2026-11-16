@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE agent_runs SET cancel_requested_at = coalesce(cancel_requested_at, now()), paused_at = NULL,\n            waited_ms = waited_ms + coalesce((extract(epoch FROM now() - paused_at) * 1000)::bigint, 0),\n            next_step_at = now(), updated_at = now()\n     WHERE id = $1 AND project_id = $2 AND status IN ('queued', 'running', 'paused') RETURNING status",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "agent_runs",
+            "name": "status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "9451dda94d9e57bbc8f5b55049f568085bee9ebc1b4135f77eb9f874af620893"
+}

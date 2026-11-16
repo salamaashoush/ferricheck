@@ -58,6 +58,9 @@ async fn main() -> anyhow::Result<()> {
       "set FERRICHECK_AI_EVAL_DATABASE_URL to a Postgres server; the evaluation makes a database of its own there and drops it after"
     );
   };
+  // The control plane's log on stderr, so a model call that failed (an
+  // explanation that never came, an agent turn retried) says why.
+  let _telemetry = ferricheck_cli_common::telemetry::init(false, true);
   let only: Vec<String> = std::env::args().skip(1).collect();
   let name = format!("ferricheck_ai_eval_{}", Uuid::now_v7().simple());
   let admin = PgPool::connect(&server)
@@ -262,19 +265,19 @@ async fn set_up(pool: PgPool, storage: &std::path::Path) -> anyhow::Result<(Benc
     .as_str()
     .context("location id")?
     .to_owned();
-  let token = api
-    .post(&format!("locations/{location}/runners"), json!({ "name": "eval" }))
+  let key = api
+    .post(&format!("locations/{location}/keys"), json!({ "name": "eval" }))
     .await?["token"]
     .as_str()
-    .context("runner token")?
+    .context("location key")?
     .to_owned();
   let explaining = prepare(&api).await?;
   let shutdown = CancellationToken::new();
   let task = tokio::spawn(ferricheck_runner::run(
     RunnerConfig {
       url: format!("http://{plane}").parse()?,
-      location_key: None,
-      token: Some(token),
+      location_key: Some(key),
+      token: None,
       name: None,
       concurrency: 8,
       browsers: 6,

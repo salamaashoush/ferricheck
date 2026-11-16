@@ -2250,8 +2250,8 @@ async fn an_agent_run_opens_its_browser_and_answers_to_people(pool: PgPool) {
   assert_eq!(started.body["createdVia"], "web");
   assert_eq!(
     started.body["budget"],
-    json!({ "turns": 40, "minutes": 20, "cents": 100 }),
-    "held to Free's credit"
+    json!({ "turns": 40, "minutes": 10, "cents": 50 }),
+    "an author run's defaults"
   );
   let run = started.body["id"].as_str().unwrap().to_owned();
   let session = started.body["sessionId"].as_str().unwrap().to_owned();
@@ -2292,6 +2292,18 @@ async fn an_agent_run_opens_its_browser_and_answers_to_people(pool: PgPool) {
   let taken = app.post(&format!("{at}/take-over"), &cookie, json!({})).await;
   assert_eq!(taken.status, StatusCode::OK, "{}", taken.body);
   assert_eq!(taken.body["status"], "paused");
+  // Ten minutes in a person's hands count against none of the run's time.
+  sqlx::query("UPDATE agent_runs SET started_at = now() - interval '10 minutes', paused_at = now() - interval '10 minutes' WHERE id = $1::uuid")
+    .bind(&run)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  let held = app.get(&at, &cookie).await;
+  assert!(
+    held.body["used"]["seconds"].as_i64().unwrap() < 60,
+    "{}",
+    held.body["used"]
+  );
   let back = app
     .post(
       &format!("{at}/hand-back"),
@@ -2300,6 +2312,11 @@ async fn an_agent_run_opens_its_browser_and_answers_to_people(pool: PgPool) {
     )
     .await;
   assert_eq!(back.body["status"], "running", "{}", back.body);
+  assert!(
+    back.body["used"]["seconds"].as_i64().unwrap() < 60,
+    "{}",
+    back.body["used"]
+  );
   let notes: serde_json::Value = sqlx::query_scalar("SELECT notes FROM agent_runs WHERE id = $1::uuid")
     .bind(&run)
     .fetch_one(&app.state.db)
@@ -3771,6 +3788,49 @@ async fn onboarding_makes_the_organization_and_its_first_project_together(pool: 
   assert_eq!(project.status, StatusCode::OK, "{}", project.body);
   assert_eq!(project.body["name"], "Storefront");
   assert_eq!(project.body["role"], "admin", "its creator administers it");
+}
+
+/// The month's explanations stop at the plan's count, or sooner at the
+/// hidden guard on what they cost: Free's 50 at five times the measured
+/// cent each, $2.50, so a run of unusually dear ones cannot run away.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn explanations_stop_at_their_count_or_their_cost_guard(pool: PgPool) {
+  let app = TestApp::with(pool, |config| config.anthropic_api_key = Some("test-key".to_owned()));
+  let (_, org) = app.signup("salama@example.com", "Acme").await;
+  let org: uuid::Uuid = sqlx::query_scalar("SELECT id FROM organizations WHERE slug = $1")
+    .bind(&org)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  let explained = |micros: i64| {
+    sqlx::query(
+      "INSERT INTO ai_calls (org_id, feature, model, input_tokens, output_tokens, cache_read_tokens,
+                             cache_write_tokens, cost_micros, latency_ms)
+       VALUES ($1, 'diagnosis', 'claude-sonnet-5-5', 0, 0, 0, 0, $2, 0)",
+    )
+    .bind(org)
+    .bind(micros)
+    .execute(&app.state.db)
+  };
+  explained(2_490_000).await.unwrap();
+  assert!(app.state.ai.allowance(org).await.is_ok(), "one call, $2.49");
+  explained(10_000).await.unwrap();
+  let refused = app.state.ai.allowance(org).await.err().unwrap().to_string();
+  assert!(refused.contains("used its 50 AI explanations"), "{refused}");
+
+  sqlx::query("DELETE FROM ai_calls")
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  for _ in 0..49 {
+    explained(9_600).await.unwrap();
+  }
+  assert!(
+    app.state.ai.allowance(org).await.is_ok(),
+    "49 of 50 at the measured average"
+  );
+  explained(9_600).await.unwrap();
+  assert!(app.state.ai.allowance(org).await.is_err(), "the fiftieth");
 }
 
 /// A server with no AI model set up says so as a feature it lacks, not as

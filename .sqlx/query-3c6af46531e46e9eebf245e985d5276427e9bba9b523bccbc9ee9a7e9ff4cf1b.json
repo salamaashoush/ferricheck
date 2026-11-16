@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.id, r.project_id, p.slug AS project_slug, r.kind, r.status, r.stop_reason, r.summary, r.goal, r.url,\n              r.location_id, r.incident_id, r.check_id, r.session_id, r.credentials, r.autonomy, r.model,\n              r.max_turns, r.max_seconds, r.max_micros, r.turns, r.spent_micros, r.waited_ms,\n              r.cancel_requested_at IS NOT NULL AS \"cancel_requested!\",\n              (SELECT u.name FROM users u WHERE u.id = r.created_by) AS created_by, r.created_via, r.created_at,\n              r.started_at, r.finished_at, r.updated_at, r.result,\n              (SELECT count(*) FROM agent_actions a WHERE a.run_id = r.id AND a.status = 'pending') AS \"pending_actions!\",\n              r.messages AS \"messages?\"\n       FROM agent_runs r JOIN projects p ON p.id = r.project_id\n       WHERE r.id = $1 AND r.project_id = $2",
+  "query": "SELECT r.id, r.project_id, p.slug AS project_slug, r.kind, r.status, r.stop_reason, r.summary, r.goal, r.url,\n              r.location_id, r.incident_id, r.check_id, r.session_id, r.credentials, r.autonomy, r.model,\n              r.max_turns, r.max_seconds, r.max_micros, r.turns, r.spent_micros,\n              r.waited_ms + CASE WHEN r.paused_at IS NULL THEN 0\n                ELSE (extract(epoch FROM now() - r.paused_at) * 1000)::bigint END AS \"waited_ms!\",\n              r.cancel_requested_at IS NOT NULL AS \"cancel_requested!\",\n              (SELECT u.name FROM users u WHERE u.id = r.created_by) AS created_by, r.created_via, r.created_at,\n              r.started_at, r.finished_at, r.updated_at, r.result,\n              (SELECT count(*) FROM agent_actions a WHERE a.run_id = r.id AND a.status = 'pending') AS \"pending_actions!\",\n              NULL::jsonb AS messages\n       FROM agent_runs r JOIN projects p ON p.id = r.project_id\n       WHERE ($4::uuid IS NULL OR p.org_id = $4) AND p.deleted_at IS NULL\n         AND ($1::uuid[] IS NULL OR r.project_id = ANY($1)) AND r.id < $2\n         AND ($5::uuid IS NULL OR r.incident_id = $5)\n       ORDER BY r.id DESC LIMIT $3",
   "describe": {
     "columns": [
       {
@@ -236,14 +236,9 @@
       },
       {
         "ordinal": 21,
-        "name": "waited_ms",
+        "name": "waited_ms!",
         "type_info": "Int8",
-        "origin": {
-          "Table": {
-            "table": "agent_runs",
-            "name": "waited_ms"
-          }
-        }
+        "origin": "Expression"
       },
       {
         "ordinal": 22,
@@ -331,18 +326,16 @@
       },
       {
         "ordinal": 31,
-        "name": "messages?",
+        "name": "messages",
         "type_info": "Jsonb",
-        "origin": {
-          "Table": {
-            "table": "agent_runs",
-            "name": "messages"
-          }
-        }
+        "origin": "Expression"
       }
     ],
     "parameters": {
       "Left": [
+        "UuidArray",
+        "Uuid",
+        "Int8",
         "Uuid",
         "Uuid"
       ]
@@ -369,7 +362,7 @@
       false,
       false,
       false,
-      false,
+      null,
       null,
       null,
       false,
@@ -379,8 +372,8 @@
       false,
       true,
       null,
-      false
+      null
     ]
   },
-  "hash": "cd2f37165d2dc3129e56fda4e59cc717450c4abeb51e0d8fcf01571abe1f55f1"
+  "hash": "3c6af46531e46e9eebf245e985d5276427e9bba9b523bccbc9ee9a7e9ff4cf1b"
 }

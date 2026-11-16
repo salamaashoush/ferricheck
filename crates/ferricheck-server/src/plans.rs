@@ -37,7 +37,8 @@ pub struct Limits {
   pub ai_monthly_calls: u32,
   /// A guard against a runaway, never shown: what the month's one-call uses
   /// may cost at the model's list prices, in US cents, five times the count
-  /// at 3 cents an explanation (docs/design/pricing-model.md).
+  /// at a cent an explanation: `just ai-eval` measured 0.91 cents on average
+  /// (docs/design/pricing-model.md).
   #[serde(skip)]
   pub ai_monthly_cents: u32,
   /// The built-in agent's model cost the plan includes each billing period
@@ -169,7 +170,7 @@ const FREE: Limits = Limits {
   trace: Allowance::OnFailure,
   video: Allowance::Never,
   ai_monthly_calls: 50,
-  ai_monthly_cents: 750,
+  ai_monthly_cents: 250,
   agent_monthly_cents: 100,
   ai_calls_per_hour: 20,
   max_sessions: 2,
@@ -198,7 +199,7 @@ const PRO: Limits = Limits {
   trace: Allowance::Always,
   video: Allowance::OnFailure,
   ai_monthly_calls: 500,
-  ai_monthly_cents: 7_500,
+  ai_monthly_cents: 2_500,
   agent_monthly_cents: 1_000,
   ai_calls_per_hour: 60,
   max_sessions: 10,
@@ -227,7 +228,7 @@ const TEAM: Limits = Limits {
   trace: Allowance::Always,
   video: Allowance::OnFailure,
   ai_monthly_calls: 2_000,
-  ai_monthly_cents: 30_000,
+  ai_monthly_cents: 10_000,
   agent_monthly_cents: 5_000,
   ai_calls_per_hour: 120,
   max_sessions: 30,
@@ -256,7 +257,7 @@ const ENTERPRISE: Limits = Limits {
   trace: Allowance::Always,
   video: Allowance::Always,
   ai_monthly_calls: 20_000,
-  ai_monthly_cents: 300_000,
+  ai_monthly_cents: 100_000,
   agent_monthly_cents: 50_000,
   ai_calls_per_hour: 600,
   max_sessions: 200,

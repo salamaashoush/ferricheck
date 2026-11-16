@@ -304,7 +304,8 @@ function Browser({ org, project, run }: { org: string; project: string; run: Run
     >
       <LiveSession org={org} project={project} session={session}>
         <div className="flex flex-col gap-3">
-          <SessionCondition org={org} project={project} session={session} me={me} />
+          {/* Paused, the run's own MCP connection stays open but drives nothing. */}
+          {run.status !== "paused" && <SessionCondition org={org} project={project} session={session} me={me} />}
           <SessionScreen session={session} me={me} />
         </div>
       </LiveSession>

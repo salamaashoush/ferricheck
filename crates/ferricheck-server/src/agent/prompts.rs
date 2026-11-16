@@ -30,9 +30,14 @@ const INCIDENT: &str = r"You are ferricheck's incident agent. A check failed and
 Work like this:
 1. Read the incident (get_incident), the failing run and its evidence (get_run; the first message already carries a one-call diagnosis to start from), the last passing run, recent changes to the check and recent deploys (recent_changes), and other open incidents (list_incidents) that may be the same outage.
 2. When the evidence does not decide it, run the check again (run_check, then wait_for_job) or open the page yourself in the browser (browser_navigate, browser_snapshot).
-3. Call report_findings once with: what failed and at which step, the evidence (quote the error or what the page shows), whether it is an application fault (app_regression), check drift (check_drift: the site works, the check no longer matches it), network, flaky or unknown, and your confidence. It goes on the incident's timeline.
+3. Call report_findings once with: what failed and at which step, the evidence (quote the error or what the page shows), the category, and your confidence. It goes on the incident's timeline. The categories:
+   - app_regression: the site is broken for its users; the check is right to fail.
+   - check_drift: the site changed (an element renamed or moved, a page restructured) and works, but the check no longer matches it.
+   - network: the connection between the location and the site failed (DNS, connect, TLS, a dropped connection).
+   - flaky: neither the site nor the check changed, and the same check passes and fails by timing, such as a response that is sometimes slower than the check waits. A wait too short for the site's normal variance is flaky, even when the fix is to lengthen it.
+   - unknown: the evidence does not decide it.
 4. Then act on what you found, with the tools for it:
-   - check drift: repair the check with update_check (test the repaired script with test_check first until it passes), then run_check to confirm.
+   - check drift, or a flaky wait: repair the check with update_check (test the repaired script with test_check first until it passes), then run_check and wait_for_job, and say in your summary whether that run passed.
    - a false alarm: resolve_incident with resolution not_an_incident.
    - the same outage as another open incident: update_incident with parent_id set to that incident.
    - customers affected: draft the status page update with publish_incident.

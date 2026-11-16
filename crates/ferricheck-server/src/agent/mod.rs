@@ -128,19 +128,22 @@ pub const MAX_TURNS: u32 = 200;
 pub const MAX_MINUTES: u32 = 120;
 
 impl Budget {
-  /// What a run gets unless its project says otherwise.
+  /// What a run gets unless its project says otherwise: about three times
+  /// the most turns and cost `just ai-eval`'s scenarios took against the
+  /// real model (14 turns and $0.16 writing a check, 8 turns and $0.11 on
+  /// an incident), and minutes for sites far slower than its.
   #[must_use]
   pub const fn default_for(kind: Kind) -> Self {
     match kind {
       Kind::Author => Self {
         turns: 40,
-        minutes: 20,
-        cents: 200,
+        minutes: 10,
+        cents: 50,
       },
       Kind::Incident => Self {
-        turns: 30,
-        minutes: 15,
-        cents: 100,
+        turns: 25,
+        minutes: 10,
+        cents: 35,
       },
     }
   }
@@ -481,6 +484,7 @@ pub async fn cancel(state: &AppState, access: &ProjectAccess, run: Uuid) -> ApiR
   let mut tx = state.db.begin().await?;
   let row = sqlx::query!(
     "UPDATE agent_runs SET cancel_requested_at = coalesce(cancel_requested_at, now()), paused_at = NULL,
+            waited_ms = waited_ms + coalesce((extract(epoch FROM now() - paused_at) * 1000)::bigint, 0),
             next_step_at = now(), updated_at = now()
      WHERE id = $1 AND project_id = $2 AND status IN ('queued', 'running', 'paused') RETURNING status",
     run,
@@ -574,6 +578,7 @@ pub async fn resume(state: &AppState, access: &ProjectAccess, run: Uuid, note: O
   let mut tx = state.db.begin().await?;
   let resumed = sqlx::query_scalar!(
     "UPDATE agent_runs SET status = 'running', paused_at = NULL, next_step_at = now(), updated_at = now(),
+            waited_ms = waited_ms + coalesce((extract(epoch FROM now() - paused_at) * 1000)::bigint, 0),
             notes = notes || jsonb_build_array($3::text)
      WHERE id = $1 AND project_id = $2 AND status = 'paused' RETURNING id",
     run,
