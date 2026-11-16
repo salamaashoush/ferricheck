@@ -440,27 +440,27 @@ export function SessionCondition({
         {[
           why && `${why.charAt(0).toUpperCase()}${why.slice(1)}.`,
           session.replay ? "Its replay, console and network are kept for 30 days." : undefined,
-          session.draft ? `It explored the page for the AI draft "${session.draft.goal}".` : undefined,
+          session.agentRun ? "It was the browser of a run of the ferricheck agent." : undefined,
         ]
           .filter(Boolean)
           .join(" ") || undefined}
       </InlineAlert>
     );
   }
-  if (session.draft)
+  if (session.agentRun)
     return (
       <InlineAlert
         tone="neutral"
-        title="An AI draft explored its page here"
+        title="The ferricheck agent is working in this browser"
         action={
           <Button size="sm" variant="outline" asChild>
-            <Link to="/$org/$project/drafts/$draftId" params={{ org, project, draftId: session.draft.id }}>
-              View draft
+            <Link to="/$org/$project/agent-runs/$runId" params={{ org, project, runId: session.agentRun.id }}>
+              View the run
             </Link>
           </Button>
         }
       >
-        {session.draft.goal}
+        {session.agentRun.goal ?? "It is working an incident."}
       </InlineAlert>
     );
   return null;

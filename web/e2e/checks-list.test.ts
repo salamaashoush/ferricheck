@@ -6,7 +6,7 @@ type Made = { id: string; pingUrl: string };
 
 test("a project of several hundred checks loads a page at a time and stays live", async ({ page }) => {
   const org = await signUp(page, "Many checks");
-  // The free plan holds 20 checks.
+  // The free plan holds 10 checks.
   const plan = await page.request.post(`${operatorUrl}/plan`, { data: { org, plan: "enterprise" } });
   expect(plan.status(), await plan.text()).toBe(204);
   const made = new Map<string, Made>();

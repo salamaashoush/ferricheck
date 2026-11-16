@@ -4,8 +4,8 @@ import { expect, open, origin, signUp, test } from "./support";
 
 // The stack takes payments through scripts/fake-stripe.ts: its Checkout
 // page subscribes the organization as paying would, and its prices are
-// Pro at $29 with 1,500 browser minutes then $0.002, Team at $99 with
-// 6,000 then $0.0015.
+// Pro at $29 with 2,000 browser minutes then $0.0025, Team at $99 with
+// 10,000 then $0.002, and the agent past its credit at $1.30 a dollar.
 
 const meter = (page: Page) => page.getByRole("meter", { name: "Browser minutes this period" });
 
@@ -64,11 +64,17 @@ test("the Free plan shows its browser minutes and every plan to choose from", as
   // Every row comes from the catalogue the server enforces.
   const minutes = plans.getByRole("row", { name: /^Browser minutes on ferricheck's locations/ });
   await expect(minutes).toContainText("60 a month");
-  await expect(minutes).toContainText("1,500 a month");
-  await expect(minutes).toContainText("6,000 a month");
-  await expect(plans.getByRole("row", { name: /^Each minute after/ })).toContainText("$0.002");
-  await expect(plans.getByRole("row", { name: /^Browser sessions at once/ })).toContainText("25");
-  await expect(plans.getByRole("row", { name: /^AI drafts and diagnoses/ })).toContainText("$5 of model usage a month");
+  await expect(minutes).toContainText("2,000 a month");
+  await expect(minutes).toContainText("10,000 a month");
+  await expect(plans.getByRole("row", { name: /^Each minute after/ })).toContainText("$0.0025");
+  await expect(plans.getByRole("row", { name: /^Browser sessions at once/ })).toContainText("30");
+  await expect(plans.getByRole("row", { name: /^AI failure explanations a month/ })).toContainText("2,000");
+  await expect(plans.getByRole("row", { name: /^Agent credit a month/ })).toContainText("$10");
+  await expect(plans.getByRole("row", { name: /^Each dollar of agent model cost after/ })).toContainText("$1.30");
+  await expect(page.getByRole("meter", { name: "Agent credit used this period" })).toHaveAttribute(
+    "aria-valuemax",
+    "100",
+  );
   await expect(page.getByText("keep running until they are next edited")).toBeVisible();
 });
 
@@ -77,7 +83,7 @@ test("a trial starts through checkout, then the plan changes, cancels and resume
   await startTrial(page, org, "Pro");
   await expect(page.getByText("Trial", { exact: true })).toBeVisible();
   await expect(page.getByText(/^Free until .+, then \$29 a month/)).toBeVisible();
-  await expect(meter(page)).toHaveAttribute("aria-valuemax", "1500");
+  await expect(meter(page)).toHaveAttribute("aria-valuemax", "2000");
   await expect(
     page.getByText(/Nothing is charged during the trial\. The first invoice, on .+, is \$29\.00/),
   ).toBeVisible();
@@ -89,7 +95,7 @@ test("a trial starts through checkout, then the plan changes, cancels and resume
   await expect(confirm).toContainText("keeps running until it is next edited");
   await confirm.getByRole("button", { name: "Switch to Team" }).click();
   await expect(page.getByRole("heading", { name: "Team plan" })).toBeVisible();
-  await expect(meter(page)).toHaveAttribute("aria-valuemax", "6000");
+  await expect(meter(page)).toHaveAttribute("aria-valuemax", "10000");
   await expect(plans.getByRole("columnheader", { name: /^Team/ })).toContainText("Current");
 
   await page.getByRole("button", { name: "Cancel subscription" }).click();
@@ -130,19 +136,20 @@ test("a paid plan shows what it has used beyond its minutes, and a spend limit h
   await page.reload();
   await expect(page.getByText("Active", { exact: true })).toBeVisible();
 
-  // 1,600 minutes on a plan that includes 1,500.
-  await browserTime(page, org, 1600 * 60);
-  await metered(page, 1600);
+  // 2,100 minutes on a plan that includes 2,000.
+  await browserTime(page, org, 2100 * 60);
+  await metered(page, 2100);
   await expect(page.locator("dt:text-is('Beyond included') + dd")).toHaveText("100");
   await expect(
     page.getByText(
-      "Projected invoice for this period: $29.20 ($29.00 for the plan, $0.20 for minutes beyond the included ones).",
+      "Projected invoice for this period: $29.25 ($29.00 for the plan, $0.25 for minutes beyond the included ones).",
     ),
   ).toBeVisible();
 
   const limit = page.getByLabel("Limit a period, in USD");
+  const spendLimit = page.getByRole("form", { name: "Spend limit" });
   await limit.fill("0.15");
-  await page.getByRole("button", { name: "Save" }).click();
+  await spendLimit.getByRole("button", { name: "Save", exact: true }).click();
   const refusal = page.getByRole("alert").filter({ hasText: "The spend limit is reached" });
   await expect(refusal).toBeVisible();
   await expect(refusal).toContainText("Every other check keeps running");
@@ -172,12 +179,12 @@ test("a paid plan shows what it has used beyond its minutes, and a spend limit h
   // Usage shows the same meter and the same refusal.
   await open(page, `/${org}/usage`);
   await expect(page.getByRole("heading", { name: "Browser minutes this billing period" })).toBeVisible();
-  await expect(meter(page)).toHaveAttribute("aria-valuenow", "1600");
+  await expect(meter(page)).toHaveAttribute("aria-valuenow", "2100");
   await expect(page.getByRole("alert").filter({ hasText: "The spend limit is reached" })).toBeVisible();
 
   await open(page, `/${org}/settings/billing`);
   await limit.fill("");
-  await page.getByRole("button", { name: "Save" }).click();
+  await spendLimit.getByRole("button", { name: "Save", exact: true }).click();
   await expect(refusal).toHaveCount(0);
 });
 
@@ -192,7 +199,33 @@ test("the Free plan's minutes run out, and upgrading starts browsers again", asy
 
   await startTrial(page, org, "Team");
   await expect(refusal).toHaveCount(0);
-  await expect(meter(page)).toHaveAttribute("aria-valuemax", "6000");
+  await expect(meter(page)).toHaveAttribute("aria-valuemax", "10000");
+});
+
+test("an owner stores the organization's own Anthropic key, and only its last four characters come back", async ({
+  page,
+}) => {
+  const org = await signUp(page, "Billing own key");
+  await open(page, `/${org}/settings/billing`);
+  const card = page.getByRole("form", { name: "Anthropic API key" });
+  const key = "sk-ant-api03-e2e-Salama-0000000000000000wxyz";
+  await card.getByLabel("Key").fill(key);
+  await card.getByRole("button", { name: "Save key" }).click();
+  await expect(card.getByText(/A key ending in wxyz has been in use since/)).toBeVisible();
+  await expect(card.getByLabel("Replace the key")).toHaveValue("");
+  const stored = (await (await page.request.get(`/api/v1/orgs/${org}/anthropic-key`)).json()) as Record<
+    string,
+    unknown
+  >;
+  expect(stored.hint).toBe("wxyz");
+  expect(JSON.stringify(stored)).not.toContain("e2e-Salama");
+
+  await card.getByRole("button", { name: "Remove key" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Remove key" }).click();
+  await expect(card.getByText(/A key ending in/)).toHaveCount(0);
+  await open(page, `/${org}/settings/audit`);
+  await expect(page.getByText("Stored the Anthropic API key").first()).toBeVisible();
+  await expect(page.getByText("Removed the Anthropic API key").first()).toBeVisible();
 });
 
 test("deleting a subscribed organization says what happens to the subscription, and cancels it", async ({ page }) => {

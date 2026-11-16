@@ -297,24 +297,42 @@ function Count({ n }: { n: number }) {
   return <span className="tabular-nums">{count(n)}</span>;
 }
 
-const FEATURES: Record<string, string> = { draft: "AI drafts", diagnosis: "Failure diagnoses" };
+const FEATURES: Record<string, string> = {
+  diagnosis: "Failure explanations",
+  agent: "Agent",
+  triage: "Agent triage",
+};
 
 function AiSection({ ai }: { ai: Schemas["AiUsage"] }) {
   return (
     <Section
       id="ai"
       title="AI"
-      description="What the model's drafts and diagnoses cost this month at its list prices. Once the plan's allowance is spent, both wait for the next month."
+      description={
+        ai.ownKey
+          ? "The organization calls the model with its own Anthropic key, so none of this counts against the plan. Costs are at the model's list prices."
+          : "Failure explanations count against the plan's monthly number; the agent's model cost against its monthly credit. Costs are at the model's list prices."
+      }
     >
       <div className="flex flex-col gap-3">
-        <Panel className="flex flex-col gap-3 p-4">
-          {ai.allowanceCents > 0 ? (
-            <Meter label="Spent this month" used={ai.monthMicros / 10_000} limit={ai.allowanceCents} format={dollars} />
-          ) : (
-            <p>AI drafts and diagnoses are not part of this plan.</p>
-          )}
-          <p className="text-muted-foreground">At most {count(ai.callsPerHour)} model calls an hour.</p>
-        </Panel>
+        {!ai.ownKey && (
+          <Panel className="flex flex-col gap-3 p-4">
+            {ai.explanationsAllowed > 0 ? (
+              <Meter label="Failures explained this month" used={ai.explanations} limit={ai.explanationsAllowed} />
+            ) : (
+              <p>Failure explanations are not part of this plan.</p>
+            )}
+            {ai.agentCreditCents > 0 && (
+              <Meter
+                label="Agent credit used this month"
+                used={ai.agentMicros / 10_000}
+                limit={ai.agentCreditCents}
+                format={dollars}
+              />
+            )}
+            <p className="text-muted-foreground">At most {count(ai.callsPerHour)} model calls an hour.</p>
+          </Panel>
+        )}
         {ai.features.length > 0 && (
           <DataTable
             label="AI usage by feature"

@@ -1032,6 +1032,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/agent-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List agent runs across projects
+         * @description The runs of every project the caller reaches, or of those `project` names, newest first.
+         */
+        get: operations["agent_list_org"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/agents": {
         parameters: {
             query?: never;
@@ -1107,6 +1127,34 @@ export interface paths {
         post?: never;
         /** Delete an alert route */
         delete: operations["alerting_delete_route"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/anthropic-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the organization's Anthropic key
+         * @description Whether one is stored, and its last four characters; never the key.
+         */
+        get: operations["organizations_get_key"];
+        /**
+         * Store the organization's Anthropic key
+         * @description Replaces any key stored before. From now on the organization's model calls go out with it, and none counts against the plan's explanations or agent credit.
+         */
+        put: operations["organizations_put_key"];
+        post?: never;
+        /**
+         * Remove the organization's Anthropic key
+         * @description Its model calls go out with ferricheck's key again, within the plan.
+         */
+        delete: operations["organizations_delete_key"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1694,26 +1742,6 @@ export interface paths {
          * @description Looks the TXT record up and, when it is there, marks the domain proven.
          */
         post: operations["sso_verify_domain"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/drafts": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List AI drafts across projects
-         * @description The drafts of every project the caller reaches, or of those `project` names, newest first.
-         */
-        get: operations["drafts_list_org"];
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2335,6 +2363,159 @@ export interface paths {
         head?: never;
         /** Update a project */
         patch: operations["projects_update"];
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/agent-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List agent runs
+         * @description The project's runs of the built-in agent, newest first.
+         */
+        get: operations["agent_list"];
+        put?: never;
+        /**
+         * Write a check with the agent
+         * @description Starts an author run: the agent opens a browser at the location, walks the journey, writes the check, runs it until it passes and proposes it for approval. Counts against the organization's agent credit, unless it stored its own Anthropic key.
+         */
+        post: operations["agent_start"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/agent-runs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get an agent run
+         * @description The run with its transcript and every action it took or proposes.
+         */
+        get: operations["agent_get_run"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/agent-runs/{id}/actions/{action}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve an agent's proposal
+         * @description Carries the action out with the run's credential, if the person approving may do it themselves; answers what it did.
+         */
+        post: operations["agent_approve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/agent-runs/{id}/actions/{action}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reject an agent's proposal */
+        post: operations["agent_reject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/agent-runs/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel an agent run */
+        post: operations["agent_cancel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/agent-runs/{id}/hand-back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Hand an agent run's browser back */
+        post: operations["agent_hand_back"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/agent-runs/{id}/take-over": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take an agent run's browser over
+         * @description The run waits, taking no step, while a person uses its browser; take control of the session itself to drive it.
+         */
+        post: operations["agent_take_over"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/agent-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get the project's agent settings */
+        get: operations["agent_get_settings"];
+        /** Change the project's agent settings */
+        put: operations["agent_put_settings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/orgs/{org}/projects/{project}/alert-routes": {
@@ -3008,67 +3189,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/orgs/{org}/projects/{project}/drafts": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List AI drafts
-         * @description The project's drafts, newest first.
-         */
-        get: operations["drafts_list"];
-        put?: never;
-        /**
-         * Start an AI draft
-         * @description Counts against the organization's monthly AI allowance.
-         */
-        post: operations["drafts_create"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/projects/{project}/drafts/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get an AI draft */
-        get: operations["drafts_get_draft"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/projects/{project}/drafts/{id}/retry": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Retry an AI draft
-         * @description Starts a failed draft again from its page, with a fresh set of attempts, at the location and in the browser it first ran in.
-         */
-        post: operations["drafts_retry"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/orgs/{org}/projects/{project}/environments": {
         parameters: {
             query?: never;
@@ -3224,6 +3344,26 @@ export interface paths {
          * @description Tells everyone (and `PagerDuty`) that someone is on it, and stops the escalation and reminders.
          */
         post: operations["incidents_acknowledge"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/agent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Work an incident with the agent
+         * @description Starts the incident agent on an incident now, whatever the project's setting for incidents opening; a second run of the same incident is started only once the first is over.
+         */
+        post: operations["agent_start_incident"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3788,7 +3928,7 @@ export interface paths {
         };
         /**
          * List browser sessions
-         * @description The project's sessions, newest first, recordings and drafts' among them, with how many each status holds under the other filters.
+         * @description The project's sessions, newest first, recordings and agents' among them, with how many each status holds under the other filters.
          */
         get: operations["sessions_list"];
         put?: never;
@@ -6776,6 +6916,50 @@ export interface components {
             SAMLResponse: string;
             RelayState?: string | null;
         };
+        /** @description What a run did or proposes with a tool that changes something. */
+        AgentAction: {
+            /** Format: uuid */
+            id: string;
+            tool: string;
+            summary: string;
+            input: unknown;
+            /** @description For a check: `{ before, after }`. */
+            diff?: unknown;
+            /** @description `pending`, `done`, `rejected` or `failed`. */
+            status: string;
+            /** @description Carried out without a person, as the project's autonomy allowed. */
+            autonomous: boolean;
+            result?: unknown;
+            error?: string | null;
+            decidedBy?: string | null;
+            /** Format: date-time */
+            decidedAt?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        /**
+         * @description What the agent may do on its own in a project.
+         * @enum {string}
+         */
+        AgentAutonomy: "suggest" | "checks" | "full";
+        /** @description How much one run may take before it stops. */
+        AgentBudget: {
+            /**
+             * Format: int32
+             * @description Model turns.
+             */
+            turns: number;
+            /**
+             * Format: int32
+             * @description Wall-clock minutes, not counting time spent waiting on a person.
+             */
+            minutes: number;
+            /**
+             * Format: int32
+             * @description Model cost in US cents.
+             */
+            cents: number;
+        };
         AgentClients: {
             /**
              * @description Hosts serving Client ID Metadata Documents, such as `claude.ai`: any
@@ -6784,6 +6968,38 @@ export interface components {
             hosts: string[];
             /** @description Client ids: a registered client's, or the ferricheck CLI's. */
             ids: string[];
+        };
+        /** @enum {string} */
+        AgentKind: "author" | "incident";
+        /**
+         * @description The agent's model cost this period, on ferricheck's key, against the
+         *     plan's credit.
+         */
+        AgentMeter: {
+            /** Format: int32 */
+            creditCents: number;
+            /**
+             * Format: int64
+             * @description Millionths of a dollar.
+             */
+            spentMicros: number;
+            /**
+             * Format: int64
+             * @description The part past the credit that is billed, in millionths of a dollar.
+             */
+            billedMicros: number;
+            /**
+             * @description The agent carries on past the credit and the cost beyond it is
+             *     billed; otherwise it stops there until the next period.
+             */
+            billed: boolean;
+        };
+        AgentNoteInput: {
+            /**
+             * @description What to tell the agent: what was done in the browser, or why a
+             *     proposal was rejected.
+             */
+            note?: string | null;
         };
         /** @description One organization a connected agent acts in. */
         AgentOrganization: {
@@ -6810,11 +7026,154 @@ export interface components {
             policy: components["schemas"]["AgentPolicy"];
             clients: components["schemas"]["KnownClient"][];
         };
+        AgentRun: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            projectId: string;
+            projectSlug: string;
+            kind: components["schemas"]["AgentKind"];
+            /**
+             * @description `queued`, `running`, `paused` (a person has the browser), `succeeded`,
+             *     `failed`, `stopped` (at its budget or the plan's credit) or `cancelled`.
+             */
+            status: string;
+            /**
+             * @description Why a run that is over stopped: `completed`, `impossible`,
+             *     `incomplete`, `turns`, `minutes`, `dollars`, `allowance`, `cancelled`,
+             *     `refused` or `error`.
+             */
+            stopReason?: string | null;
+            summary?: string | null;
+            goal?: string | null;
+            url?: string | null;
+            /** Format: uuid */
+            locationId?: string | null;
+            /** Format: uuid */
+            incidentId?: string | null;
+            /** Format: uuid */
+            checkId?: string | null;
+            /**
+             * Format: uuid
+             * @description The run's browser: an ordinary session, live while the run works.
+             */
+            sessionId?: string | null;
+            /** @description Variables the agent may have typed, by name. */
+            credentials: string[];
+            autonomy: components["schemas"]["AgentAutonomy"];
+            model: string;
+            budget: components["schemas"]["AgentBudget"];
+            used: components["schemas"]["AgentUsed"];
+            cancelRequested: boolean;
+            createdBy?: string | null;
+            /** @description `web`, `api`, `mcp`, `cli` or `system`. */
+            createdVia: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            startedAt?: string | null;
+            /** Format: date-time */
+            finishedAt?: string | null;
+            /** Format: date-time */
+            updatedAt: string;
+            /**
+             * @description What the run found, for an incident's: category, confidence,
+             *     evidence; and the tests it ran.
+             */
+            result?: unknown;
+            /**
+             * Format: int64
+             * @description Proposals waiting on a person.
+             */
+            pendingActions: number;
+            /** @description The conversation, on a single run's answer. */
+            transcript?: components["schemas"]["AgentTranscriptEntry"][] | null;
+            /** @description What it did and proposes, on a single run's answer. */
+            actions?: components["schemas"]["AgentAction"][] | null;
+        };
+        /** @description The run of the built-in agent a session is the browser of. */
+        AgentRunRef: {
+            /** Format: uuid */
+            id: string;
+            /** @description `author` or `incident`. */
+            kind: string;
+            /** @description What an author run was asked to check. */
+            goal?: string | null;
+        };
+        /** @description A project's agent settings. */
+        AgentSettings: {
+            /** @description An incident opening starts the incident agent. */
+            incidents: boolean;
+            autonomy: components["schemas"]["AgentAutonomy"];
+            authorBudget: components["schemas"]["AgentBudget"];
+            incidentBudget: components["schemas"]["AgentBudget"];
+            /** @description The most the plan lets a run be given. */
+            ceiling: components["schemas"]["AgentBudget"];
+        };
+        AgentSettingsInput: {
+            /** @description An incident opening starts the incident agent. */
+            incidents: boolean;
+            /**
+             * @description `suggest` (findings and proposals only), `checks` (also repairs and
+             *     re-runs checks) or `full` (also updates incidents and publishes to
+             *     status pages).
+             */
+            autonomy: components["schemas"]["AgentAutonomy"];
+            authorBudget: components["schemas"]["AgentBudget"];
+            incidentBudget: components["schemas"]["AgentBudget"];
+        };
+        AgentStartInput: {
+            /** @description What a user should be able to do, in plain words. */
+            goal: string;
+            /** @description Where the journey starts. */
+            url: string;
+            /**
+             * Format: uuid
+             * @description Where the browser opens and the check is tried.
+             */
+            locationId: string;
+            /**
+             * @description Variables the agent may have the runner type into the site, by name:
+             *     a password, a one-time code's secret. Their values never reach the
+             *     model.
+             */
+            credentials?: string[];
+        };
         /**
          * @description How an agent stands.
          * @enum {string}
          */
         AgentStatus: "online" | "disconnected" | "lost" | "removed";
+        /** @description One entry of a run's transcript, as the run page shows it. */
+        AgentTranscriptEntry: {
+            /**
+             * @description `brief` (what the run was given), `text` (the agent's words),
+             *     `thinking`, `tool_call` or `tool_result`.
+             */
+            kind: string;
+            text?: string | null;
+            /** @description The tool, for a call. */
+            tool?: string | null;
+            input?: unknown;
+            /** @description Pairs a call with its result. */
+            callId?: string | null;
+            isError: boolean;
+        };
+        /** @description What a run has used of its budget. */
+        AgentUsed: {
+            /** Format: int32 */
+            turns: number;
+            /**
+             * Format: int64
+             * @description Wall-clock seconds, not counting time spent waiting on a person.
+             */
+            seconds: number;
+            /**
+             * Format: int64
+             * @description Model cost in millionths of a US dollar.
+             */
+            costMicros: number;
+        };
         AgentUser: {
             /** Format: uuid */
             id: string;
@@ -6853,7 +7212,7 @@ export interface components {
             p99Ms?: number | null;
         };
         AiFeatureUsage: {
-            /** @description `draft` or `diagnosis`. */
+            /** @description `diagnosis`, `agent` or `triage`. */
             feature: string;
             /** Format: int64 */
             calls: number;
@@ -6872,21 +7231,47 @@ export interface components {
             costMicros: number;
         };
         /**
-         * @description The model's work for the organization: drafts and diagnoses, and what
-         *     they cost at the model's list prices against the plan's allowance.
+         * @description The model's work for the organization: failure explanations against the
+         *     plan's monthly count, the agent's cost against its monthly credit, and
+         *     both by feature over the period.
          */
         AiUsage: {
             /**
-             * Format: int32
-             * @description What the plan allows a calendar month, in US cents.
+             * Format: int64
+             * @description Failures explained this calendar month (UTC) on ferricheck's key.
              */
-            allowanceCents: number;
+            explanations: number;
+            /**
+             * Format: int32
+             * @description What the plan explains a calendar month.
+             */
+            explanationsAllowed: number;
             /**
              * Format: int64
-             * @description Spent this calendar month, in millionths of a dollar: what the
-             *     allowance is held to, whatever the period asked.
+             * @description The agent's model cost this billing period (the calendar month off a
+             *     subscription) on ferricheck's key, in millionths of a dollar.
              */
-            monthMicros: number;
+            agentMicros: number;
+            /**
+             * Format: int32
+             * @description The agent's credit a billing period, in US cents.
+             */
+            agentCreditCents: number;
+            /**
+             * Format: int64
+             * @description The part of the agent's cost past its credit that is billed.
+             */
+            agentBilledMicros: number;
+            /**
+             * Format: date-time
+             * @description When the credit renews.
+             */
+            agentRenews: string;
+            /**
+             * @description The organization calls the model with its own Anthropic key, so
+             *     none of its use is counted or metered.
+             */
+            ownKey: boolean;
             /**
              * Format: int32
              * @description Model calls the plan allows the organization an hour.
@@ -6948,6 +7333,18 @@ export interface components {
         AnswerInput: {
             /** @description `done` or `gave_up`. */
             answer: components["schemas"]["PersonAnswer"];
+        };
+        AnthropicKey: {
+            /** @description Whether the organization stored a key. */
+            set: boolean;
+            /** @description The key's last four characters. */
+            hint?: string | null;
+            /** Format: date-time */
+            setAt?: string | null;
+        };
+        AnthropicKeyInput: {
+            /** @description An Anthropic API key, `sk-ant-…`. */
+            key: string;
         };
         ApiKey: {
             /** Format: uuid */
@@ -7069,7 +7466,7 @@ export interface components {
             /** @description The id or name of what was acted on. */
             target: string;
             data: unknown;
-            /** @description `user`, `api_key` or `system`. */
+            /** @description `user`, `api_key`, `agent` (a run of the built-in agent) or `system`. */
             actorKind: string;
             /**
              * Format: uuid
@@ -7082,7 +7479,7 @@ export interface components {
             actorKey?: string | null;
             /**
              * @description `session`, `api_key`, `mcp`, `password`, `github`, `google`, `sso`, `scim`,
-             *     `oidc` (a token a CI job exchanged) or `system`.
+             *     `oidc` (a token a CI job exchanged), `agent` or `system`.
              */
             authMethod: string;
             /** @description The MCP client's name, for changes an agent made through `/mcp`. */
@@ -7095,6 +7492,11 @@ export interface components {
              */
             projectId?: string | null;
             projectSlug?: string | null;
+            /**
+             * Format: uuid
+             * @description The run of the built-in agent the entry came from.
+             */
+            agentRunId?: string | null;
             /** Format: date-time */
             createdAt: string;
         };
@@ -7285,11 +7687,13 @@ export interface components {
             /** Format: date-time */
             periodEnd: string;
             usage: components["schemas"]["BillingMeter"];
+            agent: components["schemas"]["AgentMeter"];
             projected?: components["schemas"]["ProjectedBill"] | null;
             /**
              * Format: int64
-             * @description The most usage beyond the included minutes may cost a period, in
-             *     minor units; none when absent.
+             * @description The most usage beyond what the plan includes, browser minutes and
+             *     the agent's credit together, may cost a period, in minor units; none
+             *     when absent.
              */
             spendLimitMinor?: number | null;
             blocked?: components["schemas"]["BillingBlock"] | null;
@@ -7615,7 +8019,7 @@ export interface components {
             humanRequest?: components["schemas"]["HumanRequest"] | null;
             replay?: components["schemas"]["ReplaySummary"] | null;
             recording?: components["schemas"]["RecordingOutput"] | null;
-            draft?: components["schemas"]["DraftRef"] | null;
+            agentRun?: components["schemas"]["AgentRunRef"] | null;
             connect?: components["schemas"]["ConnectUrl"] | null;
             /** @description What the caller may do with it now. */
             can: components["schemas"]["SessionAction"][];
@@ -8982,50 +9386,6 @@ export interface components {
         DomainInput: {
             domain: string;
         };
-        Draft: {
-            /** Format: uuid */
-            id: string;
-            /** Format: uuid */
-            projectId: string;
-            projectSlug: string;
-            goal: string;
-            url: string;
-            /** @description `exploring`, `writing`, `trying`, `ready`, `failed`. */
-            status: string;
-            script?: string | null;
-            error?: string | null;
-            /** Format: int32 */
-            attempts: number;
-            /** @description What happened at each step, for the user to follow along. */
-            transcript: unknown;
-            /**
-             * Format: uuid
-             * @description The browser session its latest exploration ran in: live while it
-             *     explores, then its replay.
-             */
-            sessionId?: string | null;
-            /** Format: date-time */
-            createdAt: string;
-            /** Format: date-time */
-            updatedAt: string;
-        };
-        DraftInput: {
-            /** @description What a user should be able to do, in plain words. */
-            goal: string;
-            url: string;
-            /**
-             * Format: uuid
-             * @description Where to explore and try the script.
-             */
-            locationId: string;
-            browser?: components["schemas"]["BrowserName"];
-        };
-        /** @description The AI draft a session explored for. */
-        DraftRef: {
-            /** Format: uuid */
-            id: string;
-            goal: string;
-        };
         /** @description The one person whose input the live view takes. */
         Driver: {
             /** Format: uuid */
@@ -9217,7 +9577,7 @@ export interface components {
         Event: {
             /**
              * @description `run.completed`, `job.completed`, `incident.opened`, `incident.updated`,
-             *     `incident.resolved`, `check.updated`, `draft.updated`, `session.updated`,
+             *     `incident.resolved`, `check.updated`, `agent_run.updated` (a run of the built-in agent took a step, proposed an action or ended), `session.updated`,
              *     `location.updated`, `observability.updated`, `config.updated` (secrets,
              *     variables, environments and trust policies), `agent.updated`,
              *     `suite.updated` (a suite run started, recorded results, or got its
@@ -9242,7 +9602,7 @@ export interface components {
          *     type and `Event.type`.
          * @enum {string}
          */
-        EventKind: "run.completed" | "run.diagnosed" | "job.completed" | "incident.opened" | "incident.updated" | "incident.resolved" | "check.updated" | "draft.updated" | "session.updated" | "location.updated" | "runner.updated" | "observability.updated" | "config.updated" | "agent.updated" | "suite.updated" | "tunnel.updated" | "visual.updated" | "project.updated" | "access.updated" | "alerting.updated" | "status_page.updated" | "billing.updated";
+        EventKind: "run.completed" | "run.diagnosed" | "job.completed" | "incident.opened" | "incident.updated" | "incident.resolved" | "check.updated" | "agent_run.updated" | "session.updated" | "location.updated" | "runner.updated" | "observability.updated" | "config.updated" | "agent.updated" | "suite.updated" | "tunnel.updated" | "visual.updated" | "project.updated" | "access.updated" | "alerting.updated" | "status_page.updated" | "billing.updated";
         ExchangeRequest: {
             /** @description The organization's slug. */
             organization: string;
@@ -9833,6 +10193,11 @@ export interface components {
             key: boolean;
             /** Format: date-time */
             createdAt: string;
+            /**
+             * Format: uuid
+             * @description The agent run that wrote it, when the agent did.
+             */
+            agentRunId?: string | null;
         };
         IncidentInput: {
             title: string;
@@ -10166,10 +10531,16 @@ export interface components {
             video: components["schemas"]["Allowance"];
             /**
              * Format: int32
-             * @description What the organization's AI drafts and diagnoses may cost a month at
-             *     the model's list prices, in US cents; 0 turns AI off.
+             * @description One-call AI uses (explanations of a failed run) a month.
              */
-            aiMonthlyCents: number;
+            aiMonthlyCalls: number;
+            /**
+             * Format: int32
+             * @description The built-in agent's model cost the plan includes each billing period
+             *     (each calendar month off a subscription), in US cents. Past it a paid
+             *     plan's agent is billed for the rest; any other stops.
+             */
+            agentMonthlyCents: number;
             /**
              * Format: int32
              * @description Model calls an hour for the whole organization.
@@ -10980,7 +11351,7 @@ export interface components {
          * @description The kinds of object [`resolve`] finds.
          * @enum {string}
          */
-        ObjectKind: "check" | "run" | "incident" | "suite" | "suite_run" | "test" | "session" | "recording" | "draft" | "tunnel";
+        ObjectKind: "check" | "run" | "incident" | "suite" | "suite_run" | "test" | "session" | "recording" | "agent_run" | "tunnel";
         ObservabilityInput: {
             tracePropagation: boolean;
             traceState?: string | null;
@@ -11235,6 +11606,75 @@ export interface components {
             webhookSubscriptions?: boolean | null;
             feeds?: boolean | null;
         };
+        Page_AgentRun: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                /** Format: uuid */
+                projectId: string;
+                projectSlug: string;
+                kind: components["schemas"]["AgentKind"];
+                /**
+                 * @description `queued`, `running`, `paused` (a person has the browser), `succeeded`,
+                 *     `failed`, `stopped` (at its budget or the plan's credit) or `cancelled`.
+                 */
+                status: string;
+                /**
+                 * @description Why a run that is over stopped: `completed`, `impossible`,
+                 *     `incomplete`, `turns`, `minutes`, `dollars`, `allowance`, `cancelled`,
+                 *     `refused` or `error`.
+                 */
+                stopReason?: string | null;
+                summary?: string | null;
+                goal?: string | null;
+                url?: string | null;
+                /** Format: uuid */
+                locationId?: string | null;
+                /** Format: uuid */
+                incidentId?: string | null;
+                /** Format: uuid */
+                checkId?: string | null;
+                /**
+                 * Format: uuid
+                 * @description The run's browser: an ordinary session, live while the run works.
+                 */
+                sessionId?: string | null;
+                /** @description Variables the agent may have typed, by name. */
+                credentials: string[];
+                autonomy: components["schemas"]["AgentAutonomy"];
+                model: string;
+                budget: components["schemas"]["AgentBudget"];
+                used: components["schemas"]["AgentUsed"];
+                cancelRequested: boolean;
+                createdBy?: string | null;
+                /** @description `web`, `api`, `mcp`, `cli` or `system`. */
+                createdVia: string;
+                /** Format: date-time */
+                createdAt: string;
+                /** Format: date-time */
+                startedAt?: string | null;
+                /** Format: date-time */
+                finishedAt?: string | null;
+                /** Format: date-time */
+                updatedAt: string;
+                /**
+                 * @description What the run found, for an incident's: category, confidence,
+                 *     evidence; and the tests it ran.
+                 */
+                result?: unknown;
+                /**
+                 * Format: int64
+                 * @description Proposals waiting on a person.
+                 */
+                pendingActions: number;
+                /** @description The conversation, on a single run's answer. */
+                transcript?: components["schemas"]["AgentTranscriptEntry"][] | null;
+                /** @description What it did and proposes, on a single run's answer. */
+                actions?: components["schemas"]["AgentAction"][] | null;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
         Page_Announcement: {
             items: {
                 /** Format: uuid */
@@ -11308,7 +11748,7 @@ export interface components {
                 /** @description The id or name of what was acted on. */
                 target: string;
                 data: unknown;
-                /** @description `user`, `api_key` or `system`. */
+                /** @description `user`, `api_key`, `agent` (a run of the built-in agent) or `system`. */
                 actorKind: string;
                 /**
                  * Format: uuid
@@ -11321,7 +11761,7 @@ export interface components {
                 actorKey?: string | null;
                 /**
                  * @description `session`, `api_key`, `mcp`, `password`, `github`, `google`, `sso`, `scim`,
-                 *     `oidc` (a token a CI job exchanged) or `system`.
+                 *     `oidc` (a token a CI job exchanged), `agent` or `system`.
                  */
                 authMethod: string;
                 /** @description The MCP client's name, for changes an agent made through `/mcp`. */
@@ -11334,6 +11774,11 @@ export interface components {
                  */
                 projectId?: string | null;
                 projectSlug?: string | null;
+                /**
+                 * Format: uuid
+                 * @description The run of the built-in agent the entry came from.
+                 */
+                agentRunId?: string | null;
                 /** Format: date-time */
                 createdAt: string;
             }[];
@@ -11634,37 +12079,6 @@ export interface components {
                 recordValue: string;
                 /** Format: date-time */
                 createdAt: string;
-            }[];
-            /** Format: uuid */
-            nextCursor?: string | null;
-        };
-        Page_Draft: {
-            items: {
-                /** Format: uuid */
-                id: string;
-                /** Format: uuid */
-                projectId: string;
-                projectSlug: string;
-                goal: string;
-                url: string;
-                /** @description `exploring`, `writing`, `trying`, `ready`, `failed`. */
-                status: string;
-                script?: string | null;
-                error?: string | null;
-                /** Format: int32 */
-                attempts: number;
-                /** @description What happened at each step, for the user to follow along. */
-                transcript: unknown;
-                /**
-                 * Format: uuid
-                 * @description The browser session its latest exploration ran in: live while it
-                 *     explores, then its replay.
-                 */
-                sessionId?: string | null;
-                /** Format: date-time */
-                createdAt: string;
-                /** Format: date-time */
-                updatedAt: string;
             }[];
             /** Format: uuid */
             nextCursor?: string | null;
@@ -13417,6 +13831,11 @@ export interface components {
              *     decimal: `0.2` is a fifth of a cent.
              */
             overagePerMinute: string;
+            /**
+             * @description A cent of the agent's model cost past the plan's credit, in minor
+             *     units, as a decimal; absent when it is not billed.
+             */
+            agentPerCent?: string | null;
         };
         /**
          * @description Who decides the organization's plan.
@@ -13663,8 +14082,11 @@ export interface components {
              * @description Browser sessions, recordings among them.
              */
             sessions: number;
-            /** Format: int64 */
-            drafts: number;
+            /**
+             * Format: int64
+             * @description Runs of the built-in agent.
+             */
+            agentRuns: number;
             /** Format: int64 */
             environments: number;
             /**
@@ -13812,6 +14234,11 @@ export interface components {
              * @description Usage beyond the included minutes so far, at the plan's price.
              */
             overageMinor: number;
+            /**
+             * Format: int64
+             * @description The agent's cost past its credit so far, at the agent's price.
+             */
+            agentMinor: number;
             /** Format: int64 */
             totalMinor: number;
         };
@@ -14108,6 +14535,13 @@ export interface components {
             request: string;
             /** @enum {string} */
             type: "save_state";
+        } | {
+            /** Format: uuid */
+            request: string;
+            name: string;
+            host: string;
+            /** @enum {string} */
+            type: "fill_secret";
         } | {
             /** Format: int32 */
             width: number;
@@ -15678,7 +16112,7 @@ export interface components {
             /** Format: uuid */
             apiKeyId?: string | null;
             apiKeyName?: string | null;
-            /** @description `session` (the web app), `api_key`, `mcp` or `draft`. */
+            /** @description `session` (the web app), `api_key`, `mcp` or `agent`. */
             via: string;
             /** @description The MCP client's name, or the client's user agent. */
             client?: string | null;
@@ -22827,6 +23261,89 @@ export interface operations {
             };
         };
     };
+    agent_list_org: {
+        parameters: {
+            query?: {
+                before?: string;
+                limit?: number;
+                /**
+                 * @description Only these projects', each by slug or id; repeat it for more than
+                 *     one. A project the caller does not reach is not found.
+                 */
+                project?: string[];
+            };
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_AgentRun"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     agents_list: {
         parameters: {
             query?: never;
@@ -23400,6 +23917,269 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    organizations_get_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnthropicKey"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    organizations_put_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnthropicKeyInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnthropicKey"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The change conflicts with the resource as it is now. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    organizations_delete_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No key is stored */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The change conflicts with the resource as it is now. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -26633,89 +27413,6 @@ export interface operations {
             };
             /** @description The record is not there yet */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Too many requests; `Retry-After` says when to try again. */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description The server failed. */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    drafts_list_org: {
-        parameters: {
-            query?: {
-                before?: string;
-                limit?: number;
-                /**
-                 * @description Only these projects', each by slug or id; repeat it for more than
-                 *     one. A project the caller does not reach is not found.
-                 */
-                project?: string[];
-            };
-            header?: never;
-            path: {
-                org: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Page_Draft"];
-                };
-            };
-            /** @description The request is malformed: its query or body could not be read. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description No credentials, or credentials that are not valid. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description The credentials may not do this. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Nothing is there, or the caller does not reach it. */
-            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -31002,6 +31699,931 @@ export interface operations {
             };
         };
     };
+    agent_list: {
+        parameters: {
+            query?: {
+                before?: string;
+                limit?: number;
+                /** @description Only the runs of this incident. */
+                incident?: string | null;
+            };
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_AgentRun"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    agent_start: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409. */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentStartInput"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentRun"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `agent_credit_spent`: the month's agent credit is spent */
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The change conflicts with the resource as it is now. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No browser could open: the session quota is reached or no runner has room */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    agent_get_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentRun"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    agent_approve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+                action: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentRun"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Decided already */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    agent_reject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+                action: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentNoteInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentRun"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Decided already */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    agent_cancel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentRun"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The run is over */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    agent_hand_back: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentNoteInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentRun"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The run is not taken over */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    agent_take_over: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentRun"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The run is not under way */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    agent_get_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentSettings"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    agent_put_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentSettingsInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentSettings"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The change conflicts with the resource as it is now. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     alerting_list_project_routes: {
         parameters: {
             query?: never;
@@ -35017,358 +36639,6 @@ export interface operations {
             };
         };
     };
-    drafts_list: {
-        parameters: {
-            query?: {
-                before?: string;
-                limit?: number;
-            };
-            header?: never;
-            path: {
-                org: string;
-                project: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Page_Draft"];
-                };
-            };
-            /** @description The request is malformed: its query or body could not be read. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description No credentials, or credentials that are not valid. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description The credentials may not do this. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Nothing is there, or the caller does not reach it. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Too many requests; `Retry-After` says when to try again. */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description The server failed. */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    drafts_create: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409. */
-                "Idempotency-Key"?: string;
-            };
-            path: {
-                org: string;
-                project: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DraftInput"];
-            };
-        };
-        responses: {
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Draft"];
-                };
-            };
-            /** @description The request is malformed: its query or body could not be read. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description No credentials, or credentials that are not valid. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description The credentials may not do this. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Nothing is there, or the caller does not reach it. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description The change conflicts with the resource as it is now. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description The input is not valid; `field` names the part at fault. */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description `ai_allowance_spent`: the month's AI allowance is spent */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description The server failed. */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    drafts_get_draft: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                project: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Draft"];
-                };
-            };
-            /** @description The request is malformed: its query or body could not be read. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description No credentials, or credentials that are not valid. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description The credentials may not do this. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Nothing is there, or the caller does not reach it. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Too many requests; `Retry-After` says when to try again. */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description The server failed. */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    drafts_retry: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                project: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Draft"];
-                };
-            };
-            /** @description The request is malformed: its query or body could not be read. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description No credentials, or credentials that are not valid. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description The credentials may not do this. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Nothing is there, or the caller does not reach it. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description The draft has not failed */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description The input is not valid; `field` names the part at fault. */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Too many requests; `Retry-After` says when to try again. */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description The server failed. */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
     environments_list: {
         parameters: {
             query?: never;
@@ -36419,6 +37689,101 @@ export interface operations {
                 };
             };
             /** @description The change conflicts with the resource as it is now. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    agent_start_incident: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentRun"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description A run of the incident is under way */
             409: {
                 headers: {
                     [name: string]: unknown;

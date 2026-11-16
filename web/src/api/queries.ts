@@ -1147,6 +1147,13 @@ export const billingQuery = (org: string) =>
     queryFn: () => load(api.GET("/api/v1/orgs/{org}/billing", { params: { path: { org } } })),
   });
 
+/** Whether the organization stored its own Anthropic key, and its last four characters. */
+export const anthropicKeyQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "anthropic-key"],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/anthropic-key", { params: { path: { org } } })),
+  });
+
 /** Every plan with its limits and, where the server takes payments, its prices. The same for every reader. */
 export const plansQuery = queryOptions({
   queryKey: ["plans"],
@@ -1295,19 +1302,19 @@ export const statusReportQuery = (org: string, page: string, report: string) =>
       ),
   });
 
-export const draftsQuery = (org: string, project: string | null, projects: readonly string[] = []) =>
+export const agentRunsQuery = (org: string, project: string | null, projects: readonly string[] = []) =>
   infiniteQueryOptions({
-    queryKey: [...keys.drafts(org), "list", project ?? "all", projects],
+    queryKey: [...keys.agentRuns(org), "list", project ?? "all", projects],
     queryFn: ({ pageParam }) => {
       const query = { before: pageParam, limit: 50 };
       return project
         ? load(
-            api.GET("/api/v1/orgs/{org}/projects/{project}/drafts", {
+            api.GET("/api/v1/orgs/{org}/projects/{project}/agent-runs", {
               params: { path: { org, project }, query },
             }),
           )
         : load(
-            api.GET("/api/v1/orgs/{org}/drafts", {
+            api.GET("/api/v1/orgs/{org}/agent-runs", {
               params: { path: { org }, query: { ...query, project: [...projects] } },
             }),
           );
@@ -1316,13 +1323,36 @@ export const draftsQuery = (org: string, project: string | null, projects: reado
     getNextPageParam: (page) => page.nextCursor ?? undefined,
   });
 
-export const draftQuery = (org: string, project: string, id: string) =>
+/** An incident's runs of the agent, newest first. */
+export const incidentAgentRunsQuery = (org: string, project: string, incident: string) =>
   queryOptions({
-    queryKey: [...keys.drafts(org), id],
+    queryKey: [...keys.agentRuns(org), "incident", incident],
     queryFn: () =>
       load(
-        api.GET("/api/v1/orgs/{org}/projects/{project}/drafts/{id}", {
+        api.GET("/api/v1/orgs/{org}/projects/{project}/agent-runs", {
+          params: { path: { org, project }, query: { incident, limit: 10 } },
+        }),
+      ),
+  });
+
+export const agentRunQuery = (org: string, project: string, id: string) =>
+  queryOptions({
+    queryKey: [...keys.agentRuns(org), id],
+    queryFn: () =>
+      load(
+        api.GET("/api/v1/orgs/{org}/projects/{project}/agent-runs/{id}", {
           params: { path: { org, project, id } },
+        }),
+      ),
+  });
+
+export const agentSettingsQuery = (org: string, project: string) =>
+  queryOptions({
+    queryKey: [...keys.agentRuns(org), "settings", project],
+    queryFn: () =>
+      load(
+        api.GET("/api/v1/orgs/{org}/projects/{project}/agent-settings", {
+          params: { path: { org, project } },
         }),
       ),
   });

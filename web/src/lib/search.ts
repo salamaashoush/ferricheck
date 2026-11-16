@@ -72,8 +72,8 @@ export const runsSearch = z.object({
 });
 export type RunsSearch = z.infer<typeof runsSearch>;
 
-export const draftsSearch = z.object({ create: z.boolean().optional(), project: projectFacet });
-export type DraftsSearch = z.infer<typeof draftsSearch>;
+export const agentRunsSearch = z.object({ create: z.boolean().optional(), project: projectFacet });
+export type AgentRunsSearch = z.infer<typeof agentRunsSearch>;
 
 export const SESSION_KINDS = ["live", "recording", "cdp", "mcp"] as const;
 

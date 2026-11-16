@@ -8,7 +8,7 @@ export type EventKind = Schemas["EventKind"];
 export type Payload = {
   checkId?: string;
   incidentId?: string;
-  draftId?: string;
+  agentRunId?: string;
   sessionId?: string;
   jobId?: string;
   runId?: string;
@@ -49,10 +49,10 @@ export function stale(org: string, type: EventKind, data: Payload): QueryKey[] {
       ];
     case "check.updated":
       return [keys.checks(org), [...keys.org(org), "setup"], ...check];
-    case "draft.updated":
-      return [keys.drafts(org)];
+    case "agent_run.updated":
+      return [keys.agentRuns(org), [...keys.org(org), "usage"]];
     case "session.updated":
-      return [keys.sessions(org), keys.drafts(org), [...keys.org(org), "setup"]];
+      return [keys.sessions(org), keys.agentRuns(org), [...keys.org(org), "setup"]];
     case "job.completed":
       return data.jobId ? [[...keys.org(org), "jobs", data.jobId]] : [];
     case "location.updated":

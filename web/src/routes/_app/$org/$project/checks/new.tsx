@@ -6,7 +6,6 @@ import { ApiError, api, unwrap } from "#/api/client";
 import { CircleDot } from "lucide-react";
 import {
   browserSessionQuery,
-  draftQuery,
   environmentsQuery,
   keys,
   projectLocationsQuery,
@@ -40,14 +39,12 @@ const KINDS = [
 export const Route = createFileRoute("/_app/$org/$project/checks/new")({
   validateSearch: z.object({
     kind: z.enum(KINDS).optional(),
-    draft: z.string().optional(),
     recording: z.string().optional(),
   }),
-  loaderDeps: ({ search }) => ({ draft: search.draft, recording: search.recording }),
+  loaderDeps: ({ search }) => ({ recording: search.recording }),
   loader: ({ context, params, deps }) =>
     Promise.all([
       context.queryClient.ensureQueryData(projectLocationsQuery(params.org, params.project)),
-      deps.draft ? context.queryClient.ensureQueryData(draftQuery(params.org, params.project, deps.draft)) : null,
       deps.recording
         ? context.queryClient.ensureQueryData(browserSessionQuery(params.org, params.project, deps.recording))
         : null,
@@ -61,8 +58,7 @@ const SLOW = new Set<CheckKind>(["browser", "performance", "accessibility"]);
 
 function NewCheck() {
   const { org, project } = Route.useParams();
-  const { draft: draftId, recording: recordingId, kind: chosen } = Route.useSearch();
-  const draft = useQuery({ ...draftQuery(org, project, draftId ?? ""), enabled: Boolean(draftId) }).data;
+  const { recording: recordingId, kind: chosen } = Route.useSearch();
   const recording = useQuery({
     ...browserSessionQuery(org, project, recordingId ?? ""),
     enabled: Boolean(recordingId),
@@ -70,7 +66,7 @@ function NewCheck() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { data: locations } = useSuspenseQuery(projectLocationsQuery(org, project));
-  const kind: CheckKind | undefined = draftId || recordingId ? "browser" : chosen;
+  const kind: CheckKind | undefined = recordingId ? "browser" : chosen;
   const kept = recording?.recording?.secrets ?? [];
   const environments = useQuery({ ...environmentsQuery(org, project), enabled: kept.length > 0 }).data ?? [];
   const projectSecrets = (useQuery({ ...projectVariablesQuery(org, project), enabled: kept.length > 0 }).data ?? [])
@@ -102,11 +98,6 @@ function NewCheck() {
     initial.intervalSeconds = 600;
     initial.timeoutMs = 60_000;
   }
-  if (draft?.script) {
-    initial.browser.script = draft.script;
-    initial.browser.style = "script";
-    initial.name = draft.goal.slice(0, 80);
-  }
   if (recording?.recording?.spec) {
     initial.browser.script = recording.recording.spec;
     initial.browser.style = recording.recording.style;
@@ -124,7 +115,7 @@ function NewCheck() {
             <KindIcon kind={kind} className="text-muted-foreground" />
             {kindLabel(kind)}
           </>,
-          !draftId && !recordingId && (
+          !recordingId && (
             <Link to="/$org/$project/checks/new" params={{ org, project }} className="text-link hover:underline">
               Change kind
             </Link>

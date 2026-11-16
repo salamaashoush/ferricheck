@@ -127,12 +127,12 @@ function Overview() {
                   </Link>
                   {" · "}
                   <Link
-                    to="/$org/$project/drafts"
+                    to="/$org/$project/agent-runs"
                     params={{ org, project }}
                     search={{ create: true }}
                     className="text-link hover:underline"
                   >
-                    Draft with AI
+                    Write a check with AI
                   </Link>
                 </p>
               </div>

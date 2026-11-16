@@ -55,7 +55,7 @@ test("search finds pages and sections from the keyboard", async ({ page }) => {
   await page.keyboard.press("ControlOrMeta+k");
   const search = page.getByRole("dialog", { name: "Search the docs" });
   await expect(search).toBeVisible();
-  await search.getByRole("combobox", { name: "Search docs" }).fill("agent");
+  await search.getByRole("combobox", { name: "Search docs" }).fill("quickstart with an agent");
   await expect(search.getByRole("option", { name: /Quickstart with an agent/ }).first()).toBeVisible();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/docs\/get-started\/with-an-agent/);

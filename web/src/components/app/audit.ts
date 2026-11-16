@@ -3,8 +3,8 @@ import { isNotFound } from "@tanstack/react-router";
 import type { Schemas } from "#/api/client";
 import {
   browserSessionQuery,
+  agentRunQuery,
   checkQuery,
-  draftQuery,
   incidentQuery,
   locationNamesQuery,
   maintenanceWindowQuery,
@@ -73,6 +73,15 @@ const LABEL: Record<string, string> = {
   "auth.password_reset_requested": "Requested a password reset",
   "auth.password_reset": "Reset password",
   "auth.session_revoked": "Revoked a session",
+  "agent_run.started": "Started an agent run",
+  "agent_run.finished": "Agent run finished",
+  "agent_run.cancelled": "Cancelled an agent run",
+  "agent_run.taken_over": "Took over an agent's browser",
+  "agent_run.handed_back": "Handed the browser back to the agent",
+  "agent_action.proposed": "Agent proposed a change",
+  "agent_action.done": "Agent made a change",
+  "agent_action.approved": "Approved an agent's proposal",
+  "agent_action.rejected": "Rejected an agent's proposal",
   "audit.exported": "Exported the audit log",
   "audit.recorded": "Recorded an audit entry",
   "billing.changed": "Changed plan",
@@ -101,8 +110,11 @@ const LABEL: Record<string, string> = {
   "member.role_changed": "Changed member's role",
   "notification.replayed": "Replayed notification",
   "oidc.exchanged": "Exchanged a CI token",
+  "organization.anthropic_key_set": "Stored the Anthropic API key",
+  "organization.anthropic_key_removed": "Removed the Anthropic API key",
   "organization.data_controls_updated": "Changed data controls",
   "organization.deletion_requested": "Requested organization deletion",
+  "project.agent_updated": "Changed agent settings",
   "project.visual_updated": "Changed visual settings",
   "staff.granted": "Made staff",
   "staff.revoked": "Took staff away",
@@ -183,7 +195,8 @@ export const ACTION_GROUPS: { value: string; label: string }[] = [
   { value: "maintenance.*", label: "Maintenance" },
   { value: "status_page.*", label: "Status pages" },
   { value: "organization.*", label: "Organization and data" },
-  { value: "draft.*", label: "AI drafts" },
+  { value: "agent_run.*", label: "Agent runs" },
+  { value: "agent_action.*", label: "Agent proposals and changes" },
   { value: "run.*", label: "AI diagnoses" },
   { value: "billing.*", label: "Billing" },
   { value: "trust_policy.*", label: "CI trust policies" },
@@ -202,6 +215,7 @@ export const METHODS: Record<string, string> = {
   sso: "Single sign-on",
   scim: "SCIM",
   system: "ferricheck",
+  agent: "The ferricheck agent",
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -213,6 +227,7 @@ export function isId(value: string): boolean {
 /** Who did it, as one name. */
 export function actorName(entry: AuditEntry): string {
   if (entry.actorKind === "system") return "ferricheck";
+  if (entry.actorKind === "agent") return "ferricheck agent";
   return entry.actorName ?? entry.actorKey ?? entry.actorEmail ?? "Unknown";
 }
 
@@ -293,8 +308,8 @@ function projectRoute(prefix: string, id: string): { to: string; params: Record<
       return { to: "/$org/$project/variables", params: {} };
     case "secret":
       return { to: "/$org/$project/variables", params: {} };
-    case "draft":
-      return { to: "/$org/$project/drafts/$draftId", params: { draftId: id } };
+    case "agent_run":
+      return { to: "/$org/$project/agent-runs/$runId", params: { runId: id } };
     case "run":
       return { to: "/$org/$project/runs/$runId", params: { runId: id } };
     case "suite":
@@ -352,8 +367,8 @@ function singleQuery(org: string, project: string | null | undefined, prefix: st
         return checkQuery(org, project, id);
       case "incident":
         return incidentQuery(org, project, id);
-      case "draft":
-        return draftQuery(org, project, id);
+      case "agent_run":
+        return agentRunQuery(org, project, id);
       case "session":
         return browserSessionQuery(org, project, id);
       case "recording":
@@ -380,8 +395,8 @@ function nameOf(prefix: string, record: unknown): string | undefined {
   switch (prefix) {
     case "incident":
       return r.title as string;
-    case "draft":
-      return r.goal as string;
+    case "agent_run":
+      return (r.goal as string | null) ?? "Agent run on an incident";
     case "session":
       return sessionTitle(record as Schemas["BrowserSession"]);
     case "recording":

@@ -322,8 +322,8 @@ function CreateMenu({ org, project }: { org: string; project?: string }) {
         search: { create: true, preset: "recording" },
       }),
     ),
-    inProject("Draft with AI…", <Sparkles />, "checks.edit", checks, (p) =>
-      navigate({ to: "/$org/$project/drafts", params: { org, project: p }, search: { create: true } }),
+    inProject("Write a check with AI…", <Sparkles />, "checks.edit", checks, (p) =>
+      navigate({ to: "/$org/$project/agent-runs", params: { org, project: p }, search: { create: true } }),
     ),
     inProject("New tunnel…", <Cable />, "tunnels.edit", tunnels, (p) =>
       navigate({ to: "/$org/$project/tunnels", params: { org, project: p }, search: { create: true } }),

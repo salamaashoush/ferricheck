@@ -116,8 +116,9 @@ ferricheck tunnel --name office`;
           body: (
             <>
               <p>
-                Write the journey by hand, record it in a remote browser, or describe it and let AI draft it. Whichever
-                way it starts, what runs on the schedule is a plain script: a model never sits in the path of a run.
+                Write the journey by hand, record it in a remote browser, or describe it and watch the agent write it in
+                a live browser. Whichever way it starts, what runs on the schedule is a plain script: a model never sits
+                in the path of a run.
               </p>
               <p>
                 Each browser call is a step on the run page with its timing. <C>check.metric()</C> records a number and
@@ -288,6 +289,30 @@ ferricheck tunnel --name office`;
           ),
           artefact: { shot: "status" },
           more: { path: "/docs/respond/status-pages", label: "Status pages" },
+        },
+        {
+          title: "The agent investigates while the pager is still ringing",
+          body: (
+            <>
+              <p>
+                As an incident opens, ferricheck&rsquo;s agent reads the failing runs, tests the check again where it
+                failed, looks at the page in a browser and checks what changed. It posts what it found on the timeline:
+                the application broke, the check drifted, the network failed or the run was flaky, how sure it is, and
+                the evidence.
+              </p>
+              <p>
+                It proposes the repair, the attachment to another incident or the status update, and a person approves
+                each. A project can let it repair checks, or work the incident end to end, on its own.
+              </p>
+            </>
+          ),
+          artefact: {
+            code: {
+              title: "On the timeline",
+              code: 'ferricheck agent\nCheck drift, 90% sure. The button the script clicks was renamed from "Buy now" to "Add to cart" on Tuesday; the page itself works. Proposed: update the check\'s locator, tested passing from eu-west.',
+            },
+          },
+          more: { path: "/docs/monitor/agent", label: "The incident agent" },
         },
         {
           title: "The postmortem is written where the timeline is",
@@ -641,6 +666,31 @@ ferricheck tunnel --name office`;
       },
       features: [
         {
+          title: "Or let ferricheck's own agent write the check",
+          body: (
+            <>
+              <p>
+                Describe the journey in a sentence. The agent opens a browser at one of your locations, walks the
+                journey while you watch, writes the script and runs it until it passes. Nothing is saved until you
+                approve the check it proposes.
+              </p>
+              <p>
+                Passwords stay on the runner: the agent asks for one by name and the runner types it. When a captcha or
+                a code on your phone stands in the way, it asks, and you take over the browser and hand it back.
+              </p>
+            </>
+          ),
+          artefact: {
+            code: {
+              title: "Terminal",
+              language: "shell",
+              prompt: true,
+              code: "ferricheck agent write 'Sign in and reach the orders page' --start https://shop.example.com --location eu-west --credential SHOP_PASSWORD",
+            },
+          },
+          more: { path: "/docs/monitor/agent", label: "The agent" },
+        },
+        {
           title: "Any MCP client, signed in as you",
           body: (
             <>
@@ -895,7 +945,8 @@ ferricheck tunnel --name office`;
         },
         {
           name: "AI features",
-          value: "Drafts and failure diagnosis turn on with a model key in the configuration.",
+          value:
+            "Failure explanations and the agent turn on with a model key in the configuration, or with each organization's own Anthropic key.",
         },
         {
           name: "Runbooks",

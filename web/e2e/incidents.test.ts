@@ -288,7 +288,7 @@ test("a component drafts a report when its check fails, for a person to publish"
     name: "Card charge",
     kind: "http",
     config: { url: `${apiUrl}/does-not-exist` },
-    intervalSeconds: 60,
+    intervalSeconds: 300,
     failureThreshold: 1,
     locations: [local.id],
   });

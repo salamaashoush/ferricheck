@@ -299,16 +299,42 @@
           "values": []
         },
         {
-          "default": "low",
-          "env": "FERRICHECK_AI_DRAFT_EFFORT",
-          "help": "How much the model thinks while it writes and repairs a draft's script, the main lever on what a draft costs.",
-          "long": "ai-draft-effort",
-          "name": "--ai-draft-effort",
+          "default": "claude-sonnet-5-5",
+          "env": "FERRICHECK_AI_AGENT_MODEL",
+          "help": "The model the built-in agent's conversations run on.",
+          "long": "ai-agent-model",
+          "name": "--ai-agent-model",
           "positional": false,
           "repeated": false,
           "required": false,
           "short": null,
-          "value": "AI_DRAFT_EFFORT",
+          "value": "AI_AGENT_MODEL",
+          "values": []
+        },
+        {
+          "default": "claude-haiku-5-5",
+          "env": "FERRICHECK_AI_TRIAGE_MODEL",
+          "help": "The model for the agent's triage and routing calls, each a call of its own: a conversation never changes model.",
+          "long": "ai-triage-model",
+          "name": "--ai-triage-model",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "AI_TRIAGE_MODEL",
+          "values": []
+        },
+        {
+          "default": "medium",
+          "env": "FERRICHECK_AI_AGENT_EFFORT",
+          "help": "How much the agent thinks between tool calls, the main lever on what a run costs.",
+          "long": "ai-agent-effort",
+          "name": "--ai-agent-effort",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "AI_AGENT_EFFORT",
           "values": [
             {
               "help": null,
@@ -494,6 +520,19 @@
           "required": false,
           "short": null,
           "value": "STRIPE_TEAM_USAGE_PRICE",
+          "values": []
+        },
+        {
+          "default": null,
+          "env": "STRIPE_AGENT_PRICE",
+          "help": "The agent's usage price: metered, per unit, on a meter of its own whose events are cents of model cost. With it, a paid plan's agent carries on past the plan's credit and the cost beyond it is billed.",
+          "long": "stripe-agent-price",
+          "name": "--stripe-agent-price",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "STRIPE_AGENT_PRICE",
           "values": []
         },
         {
@@ -1411,16 +1450,42 @@
           "values": []
         },
         {
-          "default": "low",
-          "env": "FERRICHECK_AI_DRAFT_EFFORT",
-          "help": "How much the model thinks while it writes and repairs a draft's script, the main lever on what a draft costs.",
-          "long": "ai-draft-effort",
-          "name": "--ai-draft-effort",
+          "default": "claude-sonnet-5-5",
+          "env": "FERRICHECK_AI_AGENT_MODEL",
+          "help": "The model the built-in agent's conversations run on.",
+          "long": "ai-agent-model",
+          "name": "--ai-agent-model",
           "positional": false,
           "repeated": false,
           "required": false,
           "short": null,
-          "value": "AI_DRAFT_EFFORT",
+          "value": "AI_AGENT_MODEL",
+          "values": []
+        },
+        {
+          "default": "claude-haiku-5-5",
+          "env": "FERRICHECK_AI_TRIAGE_MODEL",
+          "help": "The model for the agent's triage and routing calls, each a call of its own: a conversation never changes model.",
+          "long": "ai-triage-model",
+          "name": "--ai-triage-model",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "AI_TRIAGE_MODEL",
+          "values": []
+        },
+        {
+          "default": "medium",
+          "env": "FERRICHECK_AI_AGENT_EFFORT",
+          "help": "How much the agent thinks between tool calls, the main lever on what a run costs.",
+          "long": "ai-agent-effort",
+          "name": "--ai-agent-effort",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "AI_AGENT_EFFORT",
           "values": [
             {
               "help": null,
@@ -1606,6 +1671,19 @@
           "required": false,
           "short": null,
           "value": "STRIPE_TEAM_USAGE_PRICE",
+          "values": []
+        },
+        {
+          "default": null,
+          "env": "STRIPE_AGENT_PRICE",
+          "help": "The agent's usage price: metered, per unit, on a meter of its own whose events are cents of model cost. With it, a paid plan's agent carries on past the plan's credit and the cost beyond it is billed.",
+          "long": "stripe-agent-price",
+          "name": "--stripe-agent-price",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "STRIPE_AGENT_PRICE",
           "values": []
         },
         {

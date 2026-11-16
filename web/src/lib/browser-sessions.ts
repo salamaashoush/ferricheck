@@ -20,7 +20,7 @@ export function kindLabel(session: BrowserSession): string {
 }
 
 function offers(session: BrowserSession): string {
-  if (session.draft) return "AI draft";
+  if (session.agentRun) return "Agent";
   if (session.recorder) return "Recording";
   switch (session.kind) {
     case "cdp":
@@ -75,7 +75,7 @@ export function startedBy(session: BrowserSession): string {
   const who = session.startedBy;
   const name = who.userName ?? (who.apiKeyName ? `API key ${who.apiKeyName}` : "Someone");
   if (who.via === "mcp") return `${name} through ${who.client ?? "an MCP client"}`;
-  if (who.via === "draft") return `${name}'s AI draft`;
+  if (who.via === "agent") return "ferricheck agent";
   return name;
 }
 
@@ -88,7 +88,7 @@ export function endedWhy(session: BrowserSession): string | undefined {
     case "time_limit":
       return "time limit";
     case "stopped":
-      return session.draft ? "page read" : session.stoppedBy ? `ended by ${session.stoppedBy}` : "ended";
+      return session.stoppedBy ? `ended by ${session.stoppedBy}` : "ended";
     case "cancelled":
       return session.stoppedBy ? `by ${session.stoppedBy}` : undefined;
     case "runner_lost":

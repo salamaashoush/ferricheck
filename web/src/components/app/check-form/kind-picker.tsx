@@ -66,8 +66,8 @@ export function KindPicker({ org, project }: { org: string; project: string }) {
             </Link>
           </Button>
           <Button variant="outline" asChild>
-            <Link to="/$org/$project/drafts" params={{ org, project }} search={{ create: true }}>
-              <Sparkles /> Draft with AI
+            <Link to="/$org/$project/agent-runs" params={{ org, project }} search={{ create: true }}>
+              <Sparkles /> Write it with AI
             </Link>
           </Button>
         </div>

@@ -12,7 +12,7 @@ export const apiUrl = `http://127.0.0.1:${apiPort}`;
 export const mailUrl = `http://127.0.0.1:${Number(mailPort) + 1}`;
 /** Protocol-level tunnel agents a spec connects (`scripts/tunnel-agent.ts`). */
 export const agentUrl = `http://127.0.0.1:${Number(mailPort) + 2}`;
-/** The stand-in language model AI drafts are written by (`scripts/fake-model.ts`). */
+/** The stand-in language model the agent and failure explanations call (`scripts/fake-model.ts`). */
 export const modelUrl = `http://127.0.0.1:${Number(mailPort) + 3}`;
 /** What the operator does on the control plane's host, such as changing a plan (`scripts/operator.ts`). */
 export const operatorUrl = `http://127.0.0.1:${Number(mailPort) + 4}`;

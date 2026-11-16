@@ -4,7 +4,7 @@ import { useState } from "react";
 import { z } from "zod";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { billingQuery, keys, orgQuery, plansQuery, usageQuery } from "#/api/queries";
+import { anthropicKeyQuery, billingQuery, keys, orgQuery, plansQuery, usageQuery } from "#/api/queries";
 import { BillingNotice, BrowserMinutes, PlanComparison, endsOn, usageLine } from "#/components/app/billing";
 import type { BillingSummary } from "#/components/app/billing";
 import { ConfirmDialog } from "#/components/app/dialog";
@@ -169,6 +169,95 @@ function CurrentPlan({
   );
 }
 
+/** The agent's model cost this period against the plan's credit, and what past it is billed. */
+function AgentCredit({ billing, plan }: { billing: BillingSummary; plan: PlanEntry | undefined }) {
+  const agent = billing.agent;
+  if (agent.creditCents === 0) return null;
+  const perCent = plan?.price?.agentPerCent;
+  const description = agent.billed
+    ? `The agent's model cost at Anthropic's list prices, against the plan's credit. Past the credit it carries on, billed at ${perCent ? amount(Number(perCent) * 100, plan?.price?.currency ?? "usd") : "the agent's price"} for each dollar of model cost.`
+    : "The agent's model cost at Anthropic's list prices, against the plan's credit. The credit renews with each billing period.";
+  return (
+    <SettingsCard title="Agent credit" description={description}>
+      <Meter
+        label="Agent credit used this period"
+        used={Math.min(agent.spentMicros, agent.creditCents * 10_000) / 10_000}
+        limit={agent.creditCents}
+        format={(cents) => money(Math.round(cents), "usd")}
+      />
+      {agent.billedMicros > 0 && (
+        <p className="text-muted-foreground">
+          {money(Math.round(agent.billedMicros / 10_000), "usd")} of model cost past the credit this period.
+        </p>
+      )}
+    </SettingsCard>
+  );
+}
+
+/** The organization's own Anthropic key: write-only, shown by its last four characters. */
+function AnthropicKey({ org }: { org: string }) {
+  const stored = useSuspenseQuery(anthropicKeyQuery(org)).data;
+  const [key, setKey] = useState("");
+  const invalidates = [keys.org(org)];
+  const save = useAction(
+    () => unwrap(api.PUT("/api/v1/orgs/{org}/anthropic-key", { params: { path: { org } }, body: { key: key.trim() } })),
+    { invalidates, success: "Anthropic key saved", onSuccess: () => setKey(""), inline: true },
+  );
+  const remove = useAction(
+    () => unwrap(api.DELETE("/api/v1/orgs/{org}/anthropic-key", { params: { path: { org } } })),
+    {
+      invalidates,
+      success: "Anthropic key removed",
+    },
+  );
+  return (
+    <SettingsCard
+      title="Anthropic API key"
+      description="With the organization's own key, failure explanations and the agent call Anthropic with it: Anthropic bills the organization directly, and nothing counts against the plan."
+      hint="The key is stored encrypted and never shown again."
+      save={{
+        dirty: key.trim() !== "",
+        pending: save.isPending,
+        onSave: () => save.mutate(undefined),
+        label: stored.set ? "Replace key" : "Save key",
+      }}
+      error={save.error}
+      errorTitle="Key not saved"
+      actions={
+        stored.set && (
+          <ConfirmDialog
+            title="Remove the Anthropic key?"
+            description="Explanations and the agent go back to ferricheck's key, within the plan's explanations and agent credit."
+            action="Remove key"
+            onConfirm={() => remove.mutateAsync(undefined)}
+          >
+            <Button variant="outline">Remove key</Button>
+          </ConfirmDialog>
+        )
+      }
+    >
+      <Field>
+        <FieldLabel htmlFor="anthropic-key">{stored.set ? "Replace the key" : "Key"}</FieldLabel>
+        <Input
+          id="anthropic-key"
+          type="password"
+          autoComplete="off"
+          spellCheck={false}
+          placeholder={stored.set ? `sk-ant-…${stored.hint ?? ""}` : "sk-ant-…"}
+          className="max-w-md font-mono"
+          value={key}
+          onChange={(event) => setKey(event.target.value)}
+        />
+        {stored.set && stored.setAt && (
+          <FieldDescription>
+            A key ending in {stored.hint} has been in use since {endsOn(stored.setAt)}.
+          </FieldDescription>
+        )}
+      </Field>
+    </SettingsCard>
+  );
+}
+
 function SpendLimit({ org, billing, owner }: { org: string; billing: BillingSummary; owner: boolean }) {
   const currency = billing.projected?.currency ?? "usd";
   const saved = billing.spendLimitMinor == null ? "" : String(billing.spendLimitMinor / 100);
@@ -196,7 +285,7 @@ function SpendLimit({ org, billing, owner }: { org: string; billing: BillingSumm
   return (
     <SettingsCard
       title="Spend limit"
-      description="The most that browser minutes beyond the included ones may cost in one period. When usage reaches it, browser work on ferricheck's locations waits for the next period; every other check keeps running."
+      description="The most that browser minutes beyond the included ones and the agent beyond its credit may cost together in one period. When usage reaches it, browser work on ferricheck's locations and the agent wait for the next period; every other check keeps running."
       hint={owner ? "Leave empty for no limit." : "Only owners can change the limit."}
       readOnly={!owner}
       save={{ dirty: dirty && valid, pending: save.isPending, onSave: () => save.mutate(draft.limit) }}
@@ -219,7 +308,7 @@ function SpendLimit({ org, billing, owner }: { org: string; billing: BillingSumm
         />
         <FieldDescription>
           {billing.projected
-            ? `Usage beyond the included minutes has cost ${amount(billing.projected.overageMinor, currency)} so far this period.`
+            ? `Usage beyond what the plan includes has cost ${amount(billing.projected.overageMinor + billing.projected.agentMinor, currency)} so far this period.`
             : "Counted from the start of each billing period."}
         </FieldDescription>
       </Field>
@@ -343,12 +432,14 @@ function Billing() {
           <BrowserMinutes billing={billing} />
         </SettingsCard>
       )}
+      <AgentCredit billing={billing} plan={plan} />
       {billing.source === "subscription" && <SpendLimit org={org} billing={billing} owner={owner} />}
+      {owner && <AnthropicKey org={org} />}
       <SettingsCard
         title="Limits"
         description={`Checks run at most ${interval(limits.minIntervalSeconds)} (browser checks ${interval(
           limits.minBrowserIntervalSeconds,
-        )}), from up to ${limits.maxLocationsPerCheck} locations each. Runs are kept ${count(limits.retentionDays)} days. AI drafts and diagnoses have ${money(limits.aiMonthlyCents, "usd")} of model usage a month.`}
+        )}), from up to ${limits.maxLocationsPerCheck === 1 ? "one location" : `${limits.maxLocationsPerCheck} locations`} each. Runs are kept ${count(limits.retentionDays)} days. The plan explains ${count(limits.aiMonthlyCalls)} failures with AI a month and gives the agent ${money(limits.agentMonthlyCents, "usd")} of credit.`}
       >
         <Meter label="Checks" used={usage.checks} limit={limits.maxChecks} />
         <Meter label="Browser checks" used={usage.browserChecks} limit={limits.maxBrowserChecks} />

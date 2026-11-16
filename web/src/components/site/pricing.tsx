@@ -10,7 +10,7 @@ import { DocsLink, MoreLink, Section, SectionHeading } from "#/components/site/p
 import { Button } from "#/components/ui/button";
 import { Slider } from "#/components/ui/slider";
 import { count } from "#/lib/format";
-import { amount, minuteRate, money, overageMinor } from "#/lib/plans";
+import { agentRate, amount, minuteRate, money, overageMinor } from "#/lib/plans";
 import type { PlanCatalogue, PlanEntry } from "#/lib/plans";
 
 /** Minutes in the 30-day month every estimate on this page is for. */
@@ -39,7 +39,8 @@ function holds(plan: PlanEntry): string[] {
     `${count(limits.maxSessions)} browser sessions at once`,
     `${count(limits.maxMembers)} members`,
     `${count(limits.retentionDays)} days of run history`,
-    `${money(limits.aiMonthlyCents, "usd")} of AI drafts and diagnoses a month`,
+    `${count(limits.aiMonthlyCalls)} AI failure explanations a month`,
+    `${money(limits.agentMonthlyCents, "usd")} of agent credit a month`,
   ];
 }
 
@@ -138,23 +139,23 @@ type Example = { title: string; lines: [what: string, value: string][]; minutes:
 
 const EXAMPLES: Example[] = [
   {
-    title: "A checkout journey, every 10 minutes from 2 locations",
+    title: "A checkout journey, every 5 minutes from 2 locations",
     lines: [
       ["One run holds a browser for", "12 s"],
-      ["Runs a day, both locations", "288"],
-      ["Over a 30-day month", "8,640 runs"],
+      ["Runs a day, both locations", "576"],
+      ["Over a 30-day month", "17,280 runs"],
     ],
-    minutes: (12 * 288 * 30) / 60,
+    minutes: (12 * 576 * 30) / 60,
     plan: "pro",
   },
   {
-    title: "A suite of 120 tests on every push, 25 pushes a day",
+    title: "A suite of 120 tests on every push, 40 pushes a day",
     lines: [
       ["Its units hold browsers for", "10 min a run"],
-      ["Runs a day", "25"],
-      ["Over a 30-day month", "750 runs"],
+      ["Runs a day", "40"],
+      ["Over a 30-day month", "1,200 runs"],
     ],
-    minutes: 10 * 25 * 30,
+    minutes: 10 * 40 * 30,
     plan: "team",
   },
 ];
@@ -332,7 +333,7 @@ function Estimator({ catalogue }: { catalogue: PlanCatalogue }) {
             value={estimate.checks}
             shown={count(estimate.checks)}
             min={0}
-            max={60}
+            max={300}
             onChange={(checks) => set({ checks })}
           />
           <Dial
@@ -482,6 +483,7 @@ function SelfHost() {
 
 function questions(catalogue: PlanCatalogue): { question: string; answer: ReactNode }[] {
   const free = catalogue.plans.find((plan) => plan.id === "free");
+  const paid = catalogue.plans.find((plan) => plan.id === "pro");
   const trial = catalogue.trialDays;
   return [
     {
@@ -506,12 +508,27 @@ function questions(catalogue: PlanCatalogue): { question: string; answer: ReactN
       ),
     },
     {
+      question: "How is the agent billed?",
+      answer: (
+        <>
+          Each plan includes agent credit every month: the agent's model cost at Anthropic's list prices, counted as it
+          writes checks and works incidents.
+          {paid?.price && agentRate(paid.price)
+            ? ` On Pro and Team the agent carries on past the credit, and each dollar of model cost after it is billed at ${agentRate(paid.price)}.`
+            : ""}{" "}
+          On Free and during a trial it waits for the next month. An organization that adds its own Anthropic API key
+          pays Anthropic directly, and its agent counts against nothing.
+        </>
+      ),
+    },
+    {
       question: "Can I cap what a month costs?",
       answer: (
         <>
-          Yes. An owner sets a spend limit on the billing page: when usage beyond the included minutes reaches it,
-          browser work on our locations waits for the next period and everything else keeps running. The owners are
-          emailed at 80% and 100% of the included minutes, and when a limit starts holding work back.
+          Yes. An owner sets a spend limit on the billing page: when browser minutes beyond the included ones and the
+          agent beyond its credit reach it together, browser work on our locations and the agent wait for the next
+          period and everything else keeps running. The owners are emailed at 80% and 100% of the included minutes, and
+          when a limit starts holding work back.
         </>
       ),
     },
@@ -587,8 +604,8 @@ export function Pricing({ catalogue, origin }: { catalogue: PlanCatalogue; origi
             A flat price for the plan. Browser time by the minute.
           </h1>
           <p className="site-lede max-w-2xl">
-            Start free. Paid plans include browser minutes on our locations and bill each minute after them at a
-            published price. Checks without a browser, and anything on your own runners, are never metered.
+            Start free. Paid plans include browser minutes on our locations and agent credit, and bill what comes after
+            them at a published price. Checks without a browser, and anything on your own runners, are never metered.
           </p>
         </div>
       </Section>

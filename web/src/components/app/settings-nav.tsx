@@ -10,6 +10,7 @@ import {
   ScrollText,
   Settings,
   ShieldCheck,
+  Sparkles,
   UserRound,
   Users,
   Workflow,
@@ -35,6 +36,7 @@ const ICONS: Record<SettingsKind, Record<string, LucideIcon>> = {
   project: {
     general: Settings,
     access: ShieldCheck,
+    agent: Sparkles,
     audit: ScrollText,
     ci: Workflow,
   },

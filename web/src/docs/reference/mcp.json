@@ -210,6 +210,14 @@
         },
         "IncidentEvent": {
           "properties": {
+            "agentRunId": {
+              "description": "The agent run that wrote it, when the agent did.",
+              "format": "uuid",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "author": {
               "type": [
                 "string",
@@ -590,6 +598,404 @@
     "scope": "incidents:write"
   },
   {
+    "description": "Approve or reject an action the built-in agent proposed (an agent run's `actions` with status `pending`): saving the check it wrote, repairing a check, resolving or attaching an incident, publishing to a status page. Approving carries it out at once, as the agent would have; do it only once the user has seen the action's summary and diff and agreed.",
+    "destructive": true,
+    "idempotent": false,
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "action_id": {
+          "description": "The action's id, from the run's `actions`.",
+          "type": "string"
+        },
+        "approve": {
+          "description": "true to approve and carry it out, false to reject it.",
+          "type": "boolean"
+        },
+        "note": {
+          "description": "Why, for a rejection: the agent is told if it is still working.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project": {
+          "description": "The project, by slug, from `list_projects`.",
+          "type": "string"
+        },
+        "run_id": {
+          "description": "The agent run's id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project",
+        "run_id",
+        "action_id",
+        "approve"
+      ],
+      "type": "object"
+    },
+    "name": "approve_agent_action",
+    "outputSchema": {
+      "$defs": {
+        "AgentAction": {
+          "description": "What a run did or proposes with a tool that changes something.",
+          "properties": {
+            "autonomous": {
+              "description": "Carried out without a person, as the project's autonomy allowed.",
+              "type": "boolean"
+            },
+            "createdAt": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "decidedAt": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "decidedBy": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "diff": {
+              "description": "For a check: `{ before, after }`."
+            },
+            "error": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "input": {},
+            "result": {},
+            "status": {
+              "description": "`pending`, `done`, `rejected` or `failed`.",
+              "type": "string"
+            },
+            "summary": {
+              "type": "string"
+            },
+            "tool": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "tool",
+            "summary",
+            "input",
+            "status",
+            "autonomous",
+            "createdAt"
+          ],
+          "type": "object"
+        },
+        "AgentAutonomy": {
+          "description": "What the agent may do on its own in a project.",
+          "enum": [
+            "suggest",
+            "checks",
+            "full"
+          ],
+          "type": "string"
+        },
+        "AgentBudget": {
+          "description": "How much one run may take before it stops.",
+          "properties": {
+            "cents": {
+              "description": "Model cost in US cents.",
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "minutes": {
+              "description": "Wall-clock minutes, not counting time spent waiting on a person.",
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "turns": {
+              "description": "Model turns.",
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "turns",
+            "minutes",
+            "cents"
+          ],
+          "type": "object"
+        },
+        "AgentKind": {
+          "enum": [
+            "author",
+            "incident"
+          ],
+          "type": "string"
+        },
+        "AgentTranscriptEntry": {
+          "description": "One entry of a run's transcript, as the run page shows it.",
+          "properties": {
+            "callId": {
+              "description": "Pairs a call with its result.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "input": {},
+            "isError": {
+              "type": "boolean"
+            },
+            "kind": {
+              "description": "`brief` (what the run was given), `text` (the agent's words),\n`thinking`, `tool_call` or `tool_result`.",
+              "type": "string"
+            },
+            "text": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "tool": {
+              "description": "The tool, for a call.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "isError"
+          ],
+          "type": "object"
+        },
+        "AgentUsed": {
+          "description": "What a run has used of its budget.",
+          "properties": {
+            "costMicros": {
+              "description": "Model cost in millionths of a US dollar.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "seconds": {
+              "description": "Wall-clock seconds, not counting time spent waiting on a person.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "turns": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "turns",
+            "seconds",
+            "costMicros"
+          ],
+          "type": "object"
+        }
+      },
+      "properties": {
+        "actions": {
+          "description": "What it did and proposes, on a single run's answer.",
+          "items": {
+            "$ref": "#/$defs/AgentAction"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "autonomy": {
+          "$ref": "#/$defs/AgentAutonomy"
+        },
+        "budget": {
+          "$ref": "#/$defs/AgentBudget"
+        },
+        "cancelRequested": {
+          "type": "boolean"
+        },
+        "checkId": {
+          "format": "uuid",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createdAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "createdBy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createdVia": {
+          "description": "`web`, `api`, `mcp`, `cli` or `system`.",
+          "type": "string"
+        },
+        "credentials": {
+          "description": "Variables the agent may have typed, by name.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "finishedAt": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "goal": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "incidentId": {
+          "format": "uuid",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/AgentKind"
+        },
+        "locationId": {
+          "format": "uuid",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "type": "string"
+        },
+        "pendingActions": {
+          "description": "Proposals waiting on a person.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "projectId": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "projectSlug": {
+          "type": "string"
+        },
+        "result": {
+          "description": "What the run found, for an incident's: category, confidence,\nevidence; and the tests it ran."
+        },
+        "sessionId": {
+          "description": "The run's browser: an ordinary session, live while the run works.",
+          "format": "uuid",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "startedAt": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "description": "`queued`, `running`, `paused` (a person has the browser), `succeeded`,\n`failed`, `stopped` (at its budget or the plan's credit) or `cancelled`.",
+          "type": "string"
+        },
+        "stopReason": {
+          "description": "Why a run that is over stopped: `completed`, `impossible`,\n`incomplete`, `turns`, `minutes`, `dollars`, `allowance`, `cancelled`,\n`refused` or `error`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "summary": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "transcript": {
+          "description": "The conversation, on a single run's answer.",
+          "items": {
+            "$ref": "#/$defs/AgentTranscriptEntry"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "updatedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "used": {
+          "$ref": "#/$defs/AgentUsed"
+        }
+      },
+      "required": [
+        "id",
+        "projectId",
+        "projectSlug",
+        "kind",
+        "status",
+        "credentials",
+        "autonomy",
+        "model",
+        "budget",
+        "used",
+        "cancelRequested",
+        "createdVia",
+        "createdAt",
+        "updatedAt",
+        "pendingActions"
+      ],
+      "type": "object"
+    },
+    "readOnly": false,
+    "route": "POST /api/v1/orgs/{org}/projects/{project}/agent-runs/{id}/actions/{action}/approve",
+    "scope": "checks:write"
+  },
+  {
     "description": "Forget every cookie and origin a browser profile holds, so the next session on it starts signed out. Refused while a session writes it: end that session first.",
     "destructive": true,
     "idempotent": true,
@@ -799,6 +1205,14 @@
     "name": "comment_on_incident",
     "outputSchema": {
       "properties": {
+        "agentRunId": {
+          "description": "The agent run that wrote it, when the agent did.",
+          "format": "uuid",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "author": {
           "type": [
             "string",
@@ -5190,6 +5604,31 @@
     "name": "create_session",
     "outputSchema": {
       "$defs": {
+        "AgentRunRef": {
+          "description": "The run of the built-in agent a session is the browser of.",
+          "properties": {
+            "goal": {
+              "description": "What an author run was asked to check.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "kind": {
+              "description": "`author` or `incident`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "kind"
+          ],
+          "type": "object"
+        },
         "BrowserName": {
           "enum": [
             "chromium",
@@ -5238,23 +5677,6 @@
             "endpoint",
             "url",
             "expiresAt"
-          ],
-          "type": "object"
-        },
-        "DraftRef": {
-          "description": "The AI draft a session explored for.",
-          "properties": {
-            "goal": {
-              "type": "string"
-            },
-            "id": {
-              "format": "uuid",
-              "type": "string"
-            }
-          },
-          "required": [
-            "id",
-            "goal"
           ],
           "type": "object"
         },
@@ -5531,7 +5953,7 @@
               ]
             },
             "via": {
-              "description": "`session` (the web app), `api_key`, `mcp` or `draft`.",
+              "description": "`session` (the web app), `api_key`, `mcp` or `agent`.",
               "type": "string"
             }
           },
@@ -5582,6 +6004,17 @@
         }
       },
       "properties": {
+        "agentRun": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/AgentRunRef",
+              "description": "The run of the built-in agent whose browser it is."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "browser": {
           "$ref": "#/$defs/BrowserName",
           "description": "The browser: `chromium`, `firefox` or `webkit`."
@@ -5622,17 +6055,6 @@
           "type": [
             "string",
             "null"
-          ]
-        },
-        "draft": {
-          "oneOf": [
-            {
-              "$ref": "#/$defs/DraftRef",
-              "description": "The AI draft it explored for."
-            },
-            {
-              "type": "null"
-            }
           ]
         },
         "driver": {
@@ -8100,6 +8522,31 @@
     "name": "end_session",
     "outputSchema": {
       "$defs": {
+        "AgentRunRef": {
+          "description": "The run of the built-in agent a session is the browser of.",
+          "properties": {
+            "goal": {
+              "description": "What an author run was asked to check.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "kind": {
+              "description": "`author` or `incident`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "kind"
+          ],
+          "type": "object"
+        },
         "BrowserName": {
           "enum": [
             "chromium",
@@ -8148,23 +8595,6 @@
             "endpoint",
             "url",
             "expiresAt"
-          ],
-          "type": "object"
-        },
-        "DraftRef": {
-          "description": "The AI draft a session explored for.",
-          "properties": {
-            "goal": {
-              "type": "string"
-            },
-            "id": {
-              "format": "uuid",
-              "type": "string"
-            }
-          },
-          "required": [
-            "id",
-            "goal"
           ],
           "type": "object"
         },
@@ -8441,7 +8871,7 @@
               ]
             },
             "via": {
-              "description": "`session` (the web app), `api_key`, `mcp` or `draft`.",
+              "description": "`session` (the web app), `api_key`, `mcp` or `agent`.",
               "type": "string"
             }
           },
@@ -8492,6 +8922,17 @@
         }
       },
       "properties": {
+        "agentRun": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/AgentRunRef",
+              "description": "The run of the built-in agent whose browser it is."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "browser": {
           "$ref": "#/$defs/BrowserName",
           "description": "The browser: `chromium`, `firefox` or `webkit`."
@@ -8532,17 +8973,6 @@
           "type": [
             "string",
             "null"
-          ]
-        },
-        "draft": {
-          "oneOf": [
-            {
-              "$ref": "#/$defs/DraftRef",
-              "description": "The AI draft it explored for."
-            },
-            {
-              "type": "null"
-            }
           ]
         },
         "driver": {
@@ -8844,6 +9274,31 @@
     "name": "extend_session",
     "outputSchema": {
       "$defs": {
+        "AgentRunRef": {
+          "description": "The run of the built-in agent a session is the browser of.",
+          "properties": {
+            "goal": {
+              "description": "What an author run was asked to check.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "kind": {
+              "description": "`author` or `incident`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "kind"
+          ],
+          "type": "object"
+        },
         "BrowserName": {
           "enum": [
             "chromium",
@@ -8892,23 +9347,6 @@
             "endpoint",
             "url",
             "expiresAt"
-          ],
-          "type": "object"
-        },
-        "DraftRef": {
-          "description": "The AI draft a session explored for.",
-          "properties": {
-            "goal": {
-              "type": "string"
-            },
-            "id": {
-              "format": "uuid",
-              "type": "string"
-            }
-          },
-          "required": [
-            "id",
-            "goal"
           ],
           "type": "object"
         },
@@ -9185,7 +9623,7 @@
               ]
             },
             "via": {
-              "description": "`session` (the web app), `api_key`, `mcp` or `draft`.",
+              "description": "`session` (the web app), `api_key`, `mcp` or `agent`.",
               "type": "string"
             }
           },
@@ -9236,6 +9674,17 @@
         }
       },
       "properties": {
+        "agentRun": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/AgentRunRef",
+              "description": "The run of the built-in agent whose browser it is."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "browser": {
           "$ref": "#/$defs/BrowserName",
           "description": "The browser: `chromium`, `firefox` or `webkit`."
@@ -9276,17 +9725,6 @@
           "type": [
             "string",
             "null"
-          ]
-        },
-        "draft": {
-          "oneOf": [
-            {
-              "$ref": "#/$defs/DraftRef",
-              "description": "The AI draft it explored for."
-            },
-            {
-              "type": "null"
-            }
           ]
         },
         "driver": {
@@ -9548,6 +9986,395 @@
     "readOnly": false,
     "route": "POST /api/v1/orgs/{org}/projects/{project}/sessions/{id}/extend",
     "scope": "sessions:run"
+  },
+  {
+    "description": "A run of the built-in agent: its status (`queued`, `running`, `paused` while a person has its browser, `succeeded`, `failed`, `stopped` at its budget, `cancelled`), why it stopped, its summary, cost and budget, its transcript, and the actions it took or proposes, each `pending` until a person decides. With wait_seconds it answers once the run is over or the time is up.",
+    "destructive": false,
+    "idempotent": false,
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project": {
+          "description": "The project, by slug, from `list_projects`.",
+          "type": "string"
+        },
+        "wait_seconds": {
+          "description": "Wait up to this many seconds, at most 120, for the run to be over.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "id"
+      ],
+      "type": "object"
+    },
+    "name": "get_agent_run",
+    "outputSchema": {
+      "$defs": {
+        "AgentAction": {
+          "description": "What a run did or proposes with a tool that changes something.",
+          "properties": {
+            "autonomous": {
+              "description": "Carried out without a person, as the project's autonomy allowed.",
+              "type": "boolean"
+            },
+            "createdAt": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "decidedAt": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "decidedBy": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "diff": {
+              "description": "For a check: `{ before, after }`."
+            },
+            "error": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "input": {},
+            "result": {},
+            "status": {
+              "description": "`pending`, `done`, `rejected` or `failed`.",
+              "type": "string"
+            },
+            "summary": {
+              "type": "string"
+            },
+            "tool": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "tool",
+            "summary",
+            "input",
+            "status",
+            "autonomous",
+            "createdAt"
+          ],
+          "type": "object"
+        },
+        "AgentAutonomy": {
+          "description": "What the agent may do on its own in a project.",
+          "enum": [
+            "suggest",
+            "checks",
+            "full"
+          ],
+          "type": "string"
+        },
+        "AgentBudget": {
+          "description": "How much one run may take before it stops.",
+          "properties": {
+            "cents": {
+              "description": "Model cost in US cents.",
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "minutes": {
+              "description": "Wall-clock minutes, not counting time spent waiting on a person.",
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "turns": {
+              "description": "Model turns.",
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "turns",
+            "minutes",
+            "cents"
+          ],
+          "type": "object"
+        },
+        "AgentKind": {
+          "enum": [
+            "author",
+            "incident"
+          ],
+          "type": "string"
+        },
+        "AgentTranscriptEntry": {
+          "description": "One entry of a run's transcript, as the run page shows it.",
+          "properties": {
+            "callId": {
+              "description": "Pairs a call with its result.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "input": {},
+            "isError": {
+              "type": "boolean"
+            },
+            "kind": {
+              "description": "`brief` (what the run was given), `text` (the agent's words),\n`thinking`, `tool_call` or `tool_result`.",
+              "type": "string"
+            },
+            "text": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "tool": {
+              "description": "The tool, for a call.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "isError"
+          ],
+          "type": "object"
+        },
+        "AgentUsed": {
+          "description": "What a run has used of its budget.",
+          "properties": {
+            "costMicros": {
+              "description": "Model cost in millionths of a US dollar.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "seconds": {
+              "description": "Wall-clock seconds, not counting time spent waiting on a person.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "turns": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "turns",
+            "seconds",
+            "costMicros"
+          ],
+          "type": "object"
+        }
+      },
+      "properties": {
+        "actions": {
+          "description": "What it did and proposes, on a single run's answer.",
+          "items": {
+            "$ref": "#/$defs/AgentAction"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "autonomy": {
+          "$ref": "#/$defs/AgentAutonomy"
+        },
+        "budget": {
+          "$ref": "#/$defs/AgentBudget"
+        },
+        "cancelRequested": {
+          "type": "boolean"
+        },
+        "checkId": {
+          "format": "uuid",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createdAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "createdBy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createdVia": {
+          "description": "`web`, `api`, `mcp`, `cli` or `system`.",
+          "type": "string"
+        },
+        "credentials": {
+          "description": "Variables the agent may have typed, by name.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "finishedAt": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "goal": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "incidentId": {
+          "format": "uuid",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/AgentKind"
+        },
+        "locationId": {
+          "format": "uuid",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "type": "string"
+        },
+        "pendingActions": {
+          "description": "Proposals waiting on a person.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "projectId": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "projectSlug": {
+          "type": "string"
+        },
+        "result": {
+          "description": "What the run found, for an incident's: category, confidence,\nevidence; and the tests it ran."
+        },
+        "sessionId": {
+          "description": "The run's browser: an ordinary session, live while the run works.",
+          "format": "uuid",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "startedAt": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "description": "`queued`, `running`, `paused` (a person has the browser), `succeeded`,\n`failed`, `stopped` (at its budget or the plan's credit) or `cancelled`.",
+          "type": "string"
+        },
+        "stopReason": {
+          "description": "Why a run that is over stopped: `completed`, `impossible`,\n`incomplete`, `turns`, `minutes`, `dollars`, `allowance`, `cancelled`,\n`refused` or `error`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "summary": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "transcript": {
+          "description": "The conversation, on a single run's answer.",
+          "items": {
+            "$ref": "#/$defs/AgentTranscriptEntry"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "updatedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "used": {
+          "$ref": "#/$defs/AgentUsed"
+        }
+      },
+      "required": [
+        "id",
+        "projectId",
+        "projectSlug",
+        "kind",
+        "status",
+        "credentials",
+        "autonomy",
+        "model",
+        "budget",
+        "used",
+        "cancelRequested",
+        "createdVia",
+        "createdAt",
+        "updatedAt",
+        "pendingActions"
+      ],
+      "type": "object"
+    },
+    "readOnly": true,
+    "route": "GET /api/v1/orgs/{org}/projects/{project}/agent-runs/{id}",
+    "scope": "checks:read"
   },
   {
     "description": "A batch's verdict, at once: `pending` until every run settles, then `passed` or `failed`, with each run's status and error. To wait for it, use wait_for_batch.",
@@ -11820,6 +12647,14 @@
         },
         "IncidentEvent": {
           "properties": {
+            "agentRunId": {
+              "description": "The agent run that wrote it, when the agent did.",
+              "format": "uuid",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "author": {
               "type": [
                 "string",
@@ -17288,6 +18123,31 @@
     "name": "get_session",
     "outputSchema": {
       "$defs": {
+        "AgentRunRef": {
+          "description": "The run of the built-in agent a session is the browser of.",
+          "properties": {
+            "goal": {
+              "description": "What an author run was asked to check.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "kind": {
+              "description": "`author` or `incident`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "kind"
+          ],
+          "type": "object"
+        },
         "BrowserName": {
           "enum": [
             "chromium",
@@ -17336,23 +18196,6 @@
             "endpoint",
             "url",
             "expiresAt"
-          ],
-          "type": "object"
-        },
-        "DraftRef": {
-          "description": "The AI draft a session explored for.",
-          "properties": {
-            "goal": {
-              "type": "string"
-            },
-            "id": {
-              "format": "uuid",
-              "type": "string"
-            }
-          },
-          "required": [
-            "id",
-            "goal"
           ],
           "type": "object"
         },
@@ -17629,7 +18472,7 @@
               ]
             },
             "via": {
-              "description": "`session` (the web app), `api_key`, `mcp` or `draft`.",
+              "description": "`session` (the web app), `api_key`, `mcp` or `agent`.",
               "type": "string"
             }
           },
@@ -17680,6 +18523,17 @@
         }
       },
       "properties": {
+        "agentRun": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/AgentRunRef",
+              "description": "The run of the built-in agent whose browser it is."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "browser": {
           "$ref": "#/$defs/BrowserName",
           "description": "The browser: `chromium`, `firefox` or `webkit`."
@@ -17720,17 +18574,6 @@
           "type": [
             "string",
             "null"
-          ]
-        },
-        "draft": {
-          "oneOf": [
-            {
-              "$ref": "#/$defs/DraftRef",
-              "description": "The AI draft it explored for."
-            },
-            {
-              "type": "null"
-            }
           ]
         },
         "driver": {
@@ -23159,6 +24002,31 @@
     "name": "list_sessions",
     "outputSchema": {
       "$defs": {
+        "AgentRunRef": {
+          "description": "The run of the built-in agent a session is the browser of.",
+          "properties": {
+            "goal": {
+              "description": "What an author run was asked to check.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "kind": {
+              "description": "`author` or `incident`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "kind"
+          ],
+          "type": "object"
+        },
         "BrowserName": {
           "enum": [
             "chromium",
@@ -23169,6 +24037,17 @@
         },
         "BrowserSession": {
           "properties": {
+            "agentRun": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/AgentRunRef",
+                  "description": "The run of the built-in agent whose browser it is."
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "browser": {
               "$ref": "#/$defs/BrowserName",
               "description": "The browser: `chromium`, `firefox` or `webkit`."
@@ -23209,17 +24088,6 @@
               "type": [
                 "string",
                 "null"
-              ]
-            },
-            "draft": {
-              "oneOf": [
-                {
-                  "$ref": "#/$defs/DraftRef",
-                  "description": "The AI draft it explored for."
-                },
-                {
-                  "type": "null"
-                }
               ]
             },
             "driver": {
@@ -23521,23 +24389,6 @@
           ],
           "type": "object"
         },
-        "DraftRef": {
-          "description": "The AI draft a session explored for.",
-          "properties": {
-            "goal": {
-              "type": "string"
-            },
-            "id": {
-              "format": "uuid",
-              "type": "string"
-            }
-          },
-          "required": [
-            "id",
-            "goal"
-          ],
-          "type": "object"
-        },
         "Driver": {
           "description": "The one person whose input the live view takes.",
           "properties": {
@@ -23811,7 +24662,7 @@
               ]
             },
             "via": {
-              "description": "`session` (the web app), `api_key`, `mcp` or `draft`.",
+              "description": "`session` (the web app), `api_key`, `mcp` or `agent`.",
               "type": "string"
             }
           },
@@ -26721,6 +27572,14 @@
         },
         "IncidentEvent": {
           "properties": {
+            "agentRunId": {
+              "description": "The agent run that wrote it, when the agent did.",
+              "format": "uuid",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "author": {
               "type": [
                 "string",
@@ -29648,6 +30507,14 @@
         },
         "IncidentEvent": {
           "properties": {
+            "agentRunId": {
+              "description": "The agent run that wrote it, when the agent did.",
+              "format": "uuid",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "author": {
               "type": [
                 "string",
@@ -32837,6 +33704,412 @@
     "readOnly": false,
     "route": "POST /api/v1/orgs/{org}/variables",
     "scope": "secrets:write"
+  },
+  {
+    "description": "Delegate writing a browser check to ferricheck's built-in agent. It opens a browser at the location (a session the team can watch and take over), walks the journey from url, writes the check in the project's style, runs it until it passes and proposes it: nothing is saved until a person approves it with approve_agent_action. Credentials are variable names from list_variables, typed by the runner so no model sees their values. Follow it with get_agent_run. Counts against the organization's agent credit.",
+    "destructive": false,
+    "idempotent": false,
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "credentials": {
+          "default": [],
+          "description": "Variables the agent may have typed into the site, by name.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "goal": {
+          "description": "What a user should be able to do, in plain words: \"sign in and add a\nproduct to the cart\".",
+          "type": "string"
+        },
+        "idempotency_key": {
+          "description": "Any unique string; send the same one when retrying a call that timed\nout, and the run is not started twice.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "location_id": {
+          "description": "Where the browser opens and the check is tried: a location id from\n`list_locations`.",
+          "type": "string"
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project": {
+          "description": "The project, by slug, from `list_projects`.",
+          "type": "string"
+        },
+        "url": {
+          "description": "Where the journey starts.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project",
+        "goal",
+        "url",
+        "location_id"
+      ],
+      "type": "object"
+    },
+    "name": "start_agent_run",
+    "outputSchema": {
+      "$defs": {
+        "AgentAction": {
+          "description": "What a run did or proposes with a tool that changes something.",
+          "properties": {
+            "autonomous": {
+              "description": "Carried out without a person, as the project's autonomy allowed.",
+              "type": "boolean"
+            },
+            "createdAt": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "decidedAt": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "decidedBy": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "diff": {
+              "description": "For a check: `{ before, after }`."
+            },
+            "error": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "input": {},
+            "result": {},
+            "status": {
+              "description": "`pending`, `done`, `rejected` or `failed`.",
+              "type": "string"
+            },
+            "summary": {
+              "type": "string"
+            },
+            "tool": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "tool",
+            "summary",
+            "input",
+            "status",
+            "autonomous",
+            "createdAt"
+          ],
+          "type": "object"
+        },
+        "AgentAutonomy": {
+          "description": "What the agent may do on its own in a project.",
+          "enum": [
+            "suggest",
+            "checks",
+            "full"
+          ],
+          "type": "string"
+        },
+        "AgentBudget": {
+          "description": "How much one run may take before it stops.",
+          "properties": {
+            "cents": {
+              "description": "Model cost in US cents.",
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "minutes": {
+              "description": "Wall-clock minutes, not counting time spent waiting on a person.",
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "turns": {
+              "description": "Model turns.",
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "turns",
+            "minutes",
+            "cents"
+          ],
+          "type": "object"
+        },
+        "AgentKind": {
+          "enum": [
+            "author",
+            "incident"
+          ],
+          "type": "string"
+        },
+        "AgentTranscriptEntry": {
+          "description": "One entry of a run's transcript, as the run page shows it.",
+          "properties": {
+            "callId": {
+              "description": "Pairs a call with its result.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "input": {},
+            "isError": {
+              "type": "boolean"
+            },
+            "kind": {
+              "description": "`brief` (what the run was given), `text` (the agent's words),\n`thinking`, `tool_call` or `tool_result`.",
+              "type": "string"
+            },
+            "text": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "tool": {
+              "description": "The tool, for a call.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "isError"
+          ],
+          "type": "object"
+        },
+        "AgentUsed": {
+          "description": "What a run has used of its budget.",
+          "properties": {
+            "costMicros": {
+              "description": "Model cost in millionths of a US dollar.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "seconds": {
+              "description": "Wall-clock seconds, not counting time spent waiting on a person.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "turns": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "turns",
+            "seconds",
+            "costMicros"
+          ],
+          "type": "object"
+        }
+      },
+      "properties": {
+        "actions": {
+          "description": "What it did and proposes, on a single run's answer.",
+          "items": {
+            "$ref": "#/$defs/AgentAction"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "autonomy": {
+          "$ref": "#/$defs/AgentAutonomy"
+        },
+        "budget": {
+          "$ref": "#/$defs/AgentBudget"
+        },
+        "cancelRequested": {
+          "type": "boolean"
+        },
+        "checkId": {
+          "format": "uuid",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createdAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "createdBy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createdVia": {
+          "description": "`web`, `api`, `mcp`, `cli` or `system`.",
+          "type": "string"
+        },
+        "credentials": {
+          "description": "Variables the agent may have typed, by name.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "finishedAt": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "goal": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "incidentId": {
+          "format": "uuid",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/AgentKind"
+        },
+        "locationId": {
+          "format": "uuid",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "type": "string"
+        },
+        "pendingActions": {
+          "description": "Proposals waiting on a person.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "projectId": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "projectSlug": {
+          "type": "string"
+        },
+        "result": {
+          "description": "What the run found, for an incident's: category, confidence,\nevidence; and the tests it ran."
+        },
+        "sessionId": {
+          "description": "The run's browser: an ordinary session, live while the run works.",
+          "format": "uuid",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "startedAt": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "description": "`queued`, `running`, `paused` (a person has the browser), `succeeded`,\n`failed`, `stopped` (at its budget or the plan's credit) or `cancelled`.",
+          "type": "string"
+        },
+        "stopReason": {
+          "description": "Why a run that is over stopped: `completed`, `impossible`,\n`incomplete`, `turns`, `minutes`, `dollars`, `allowance`, `cancelled`,\n`refused` or `error`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "summary": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "transcript": {
+          "description": "The conversation, on a single run's answer.",
+          "items": {
+            "$ref": "#/$defs/AgentTranscriptEntry"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "updatedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "used": {
+          "$ref": "#/$defs/AgentUsed"
+        }
+      },
+      "required": [
+        "id",
+        "projectId",
+        "projectSlug",
+        "kind",
+        "status",
+        "credentials",
+        "autonomy",
+        "model",
+        "budget",
+        "used",
+        "cancelRequested",
+        "createdVia",
+        "createdAt",
+        "updatedAt",
+        "pendingActions"
+      ],
+      "type": "object"
+    },
+    "readOnly": false,
+    "route": "POST /api/v1/orgs/{org}/projects/{project}/agent-runs",
+    "scope": "checks:write"
   },
   {
     "description": "Start a suite run: a ferridriver suite (JS/TS specs or Cucumber features) run across a location's workers. The run joins the suite its source names. Rerun an earlier run with rerun_of (only_failed for just the tests without a final pass), or name the manifest and listing `ferricheck run` uploaded. wait_for_suite_run returns the verdict.",
@@ -37734,6 +39007,14 @@
         },
         "IncidentEvent": {
           "properties": {
+            "agentRunId": {
+              "description": "The agent run that wrote it, when the agent did.",
+              "format": "uuid",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "author": {
               "type": [
                 "string",

@@ -14,7 +14,7 @@ const EVENTS: Record<EventKind, true> = {
   "incident.updated": true,
   "incident.resolved": true,
   "check.updated": true,
-  "draft.updated": true,
+  "agent_run.updated": true,
   "session.updated": true,
   "job.completed": true,
   "location.updated": true,

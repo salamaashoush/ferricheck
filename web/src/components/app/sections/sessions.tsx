@@ -382,7 +382,7 @@ function columns(org: string): Column<BrowserSession>[] {
           >
             {sessionTitle(session)}
           </Link>
-          {(session.recorder || session.draft) && (
+          {(session.recorder || session.agentRun) && (
             <Badge variant="secondary" className="shrink-0 sm:hidden">
               {kindLabel(session)}
             </Badge>

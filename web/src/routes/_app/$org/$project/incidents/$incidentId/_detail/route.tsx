@@ -8,6 +8,7 @@ import type { Schemas } from "#/api/client";
 import { incidentQuery, keys, locationNamesQuery, projectAccessQuery, statusPagesQuery } from "#/api/queries";
 import { DetailTabs } from "#/components/app/detail-tabs";
 import { InlineAlert } from "#/components/app/inline-alert";
+import { IncidentAgent } from "#/components/app/incident-agent";
 import { IncidentPaging } from "#/components/app/incident-paging";
 import { InlineSelect } from "#/components/app/inline-select";
 import { KeyValue } from "#/components/app/key-value";
@@ -245,6 +246,12 @@ function IncidentDetail() {
           },
         ]
       : []),
+    {
+      id: "agent",
+      section: (
+        <IncidentAgent org={org} project={project} incident={incident.id} open={incident.status !== "resolved"} />
+      ),
+    },
     { id: "paging", section: <IncidentPaging org={org} project={project} incident={incident.id} /> },
     {
       id: "details",

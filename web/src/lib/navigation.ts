@@ -22,7 +22,7 @@ export type SectionKey =
   | "alerts"
   | "suites"
   | "sessions"
-  | "drafts"
+  | "agent"
   | "variables"
   | "tunnels"
   | "locations"
@@ -100,7 +100,7 @@ export const SIDEBAR: readonly Entry[] = [
   { key: "alerts", label: "Alerts", path: "alerts", group: 1, tabs: ALERT_TABS },
   { key: "suites", label: "Suites", path: "suites", group: 2, tabs: SUITE_TABS },
   { key: "sessions", label: "Sessions", path: "sessions", group: 2, tabs: SESSION_TABS },
-  { key: "drafts", label: "AI drafts", path: "drafts", group: 2 },
+  { key: "agent", label: "Agent runs", path: "agent-runs", group: 2 },
   { key: "variables", label: "Variables", path: "variables", group: 3, tabs: VARIABLE_TABS },
   { key: "tunnels", label: "Tunnels", path: "tunnels", group: 3 },
   { key: "locations", label: "Locations", path: "locations", group: 3 },
@@ -182,6 +182,7 @@ export const PROJECT_SETTINGS: readonly SettingsGroup[] = [
     items: [
       { key: "general", label: "General", path: "" },
       { key: "access", label: "Access", path: "access" },
+      { key: "agent", label: "Agent", path: "agent" },
       { key: "audit", label: "Audit log", path: "audit", gate: { project: "audit.read" } },
       { key: "ci", label: "CI", path: "ci" },
       { key: "share-links", label: "Share links", path: "share-links" },

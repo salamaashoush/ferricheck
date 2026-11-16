@@ -1,6 +1,7 @@
 import { test, expect } from "./support";
 import type { Page } from "@ferridriver/test";
 import { apiUrl, open, ready, signUp } from "./support";
+import { operatorUrl } from "./stack";
 
 /** What a runner says about itself when it calls in. */
 const capabilities = {
@@ -249,6 +250,9 @@ test("keys are created and revoked on their own tab, their runners removed with 
 
 test("a check requiring runner labels says which chosen location has no runner carrying them", async ({ page }) => {
   const org = await signUp(page, "Labels");
+  // A check from two locations, past Free's one.
+  const plan = await page.request.post(`${operatorUrl}/plan`, { data: { org, plan: "team" } });
+  expect(plan.status(), await plan.text()).toBe(204);
   await newLocation(page, org, "Subnet A");
   await join(page, await createKey(page), "subnet-a-1", ["subnet:a"]);
   await newLocation(page, org, "Subnet B");

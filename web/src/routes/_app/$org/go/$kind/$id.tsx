@@ -13,7 +13,7 @@ const KINDS: readonly Kind[] = [
   "test",
   "session",
   "recording",
-  "draft",
+  "agent_run",
   "tunnel",
 ];
 

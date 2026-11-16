@@ -112,8 +112,8 @@ function MonitorSomething({ org, project }: { org: string; project: string }) {
           Record a journey
         </Link>
         {" · "}
-        <Link to="/$org/$project/drafts" params={{ org, project }} search={{ create: true }} className={linkClass}>
-          Draft with AI
+        <Link to="/$org/$project/agent-runs" params={{ org, project }} search={{ create: true }} className={linkClass}>
+          Write a check with AI
         </Link>
       </p>
     </div>

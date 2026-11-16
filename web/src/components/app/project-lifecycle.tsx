@@ -85,7 +85,7 @@ function Impact({ org, project }: { org: string; project: Project }) {
     i.checks > 0 && `${plural(i.checks, "check")} with ${plural(i.runs, "run")} and ${plural(i.incidents, "incident")}`,
     i.suites > 0 && `${plural(i.suites, "suite")} (${plural(i.suiteRuns, "run")})`,
     i.sessions > 0 && plural(i.sessions, "browser session"),
-    i.drafts > 0 && plural(i.drafts, "AI draft"),
+    i.agentRuns > 0 && plural(i.agentRuns, "agent run"),
     i.environments > 0 && plural(i.environments, "environment"),
     i.values > 0 && plural(i.values, "variable or secret", "variables and secrets"),
     i.tunnels > 0 && plural(i.tunnels, "tunnel"),

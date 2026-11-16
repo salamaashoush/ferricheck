@@ -93,7 +93,11 @@ export function BrowserMinutes({ billing, className }: { billing: BillingSummary
                 {amount(projected.totalMinor, projected.currency)}
               </span>{" "}
               ({amount(projected.baseMinor, projected.currency)} for the plan,{" "}
-              {amount(projected.overageMinor, projected.currency)} for minutes beyond the included ones).
+              {amount(projected.overageMinor, projected.currency)} for minutes beyond the included ones
+              {projected.agentMinor > 0 && (
+                <>, {amount(projected.agentMinor, projected.currency)} for the agent beyond its credit</>
+              )}
+              ).
             </>
           )}
         </p>

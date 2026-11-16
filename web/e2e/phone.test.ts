@@ -1,5 +1,5 @@
 import type { Page } from "@ferridriver/test";
-import { twilioUrl } from "./stack";
+import { operatorUrl, twilioUrl } from "./stack";
 import { expect, open, origin, signUp, test } from "./support";
 
 type Sent = { sid: string; to: string; body?: string; twiml?: string };
@@ -17,6 +17,9 @@ async function send(page: Page, path: string, data: object) {
 
 test("a person proves their number, is texted and called, and acknowledges by reply", async ({ page }) => {
   const org = await signUp(page, "Phone");
+  // Free pages by email and push; texts and calls start with Pro.
+  const plan = await page.request.post(`${operatorUrl}/plan`, { data: { org, plan: "pro" } });
+  expect(plan.status(), await plan.text()).toBe(204);
   const number = `+1555${String(Math.floor(Math.random() * 10_000_000)).padStart(7, "0")}`;
 
   await open(page, "/account/paging");

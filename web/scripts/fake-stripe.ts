@@ -3,9 +3,10 @@ import { createHmac } from "node:crypto";
 import { createServer } from "node:http";
 import type { ServerResponse } from "node:http";
 
-// The end-to-end stack's Stripe: the prices and the meter the control plane
-// reads its plan catalogue from, Checkout, subscriptions, the portal and
-// meter events, with the webhooks Stripe would send. It keeps everything in
+// The end-to-end stack's Stripe: the prices and the meters the control
+// plane reads its plan catalogue from (browser minutes, and the agent's
+// cents past its credit), Checkout, subscriptions, the portal and meter
+// events, with the webhooks Stripe would send. It keeps everything in
 // memory.
 //   FERRICHECK_API_URL=... STRIPE_WEBHOOK_SECRET=... bun scripts/fake-stripe.ts <port>
 // A Checkout session's URL is a page here: opening it subscribes the
@@ -21,9 +22,12 @@ const api = process.env.FERRICHECK_API_URL ?? "";
 const secret = process.env.STRIPE_WEBHOOK_SECRET ?? "";
 
 const PLANS = {
-  pro: { base: 2900, included: 1500, rate: "0.2" },
-  team: { base: 9900, included: 6000, rate: "0.15" },
+  pro: { base: 2900, included: 2000, rate: "0.25" },
+  team: { base: 9900, included: 10_000, rate: "0.2" },
 } as const;
+/** The agent's price: each cent of model cost past a plan's credit. */
+const AGENT_RATE = "1.3";
+const METERS: Record<string, string> = { mtr_browser: "browser_minutes", mtr_agent: "agent_cents" };
 type PlanName = keyof typeof PLANS;
 
 type Item = { id: string; price: { id: string }; current_period_start: number; current_period_end: number };
@@ -60,6 +64,15 @@ function refuse(response: ServerResponse, status: number, code: string, message:
 }
 
 function price(id: string, expand: boolean) {
+  if (id === "price_agent")
+    return {
+      id,
+      currency: "usd",
+      billing_scheme: "per_unit",
+      unit_amount: null,
+      unit_amount_decimal: AGENT_RATE,
+      recurring: { interval: "month", usage_type: "metered", meter: "mtr_agent" },
+    };
   const match = /^price_(pro|team)(_usage)?$/.exec(id);
   if (!match) return undefined;
   const plan = PLANS[match[1] as PlanName];
@@ -133,6 +146,7 @@ function subscribe(session: Session): Subscription {
       data: [
         item("base", form.get("line_items[0][price]") ?? ""),
         item("usage", form.get("line_items[1][price]") ?? ""),
+        ...(form.get("line_items[2][price]") ? [item("agent", form.get("line_items[2][price]")!)] : []),
       ],
     },
   };
@@ -141,10 +155,21 @@ function subscribe(session: Session): Subscription {
 }
 
 function update(subscription: Subscription, form: URLSearchParams) {
-  for (const index of [0, 1]) {
-    const item = subscription.items.data.find((held) => held.id === form.get(`items[${index}][id]`));
+  for (const index of [0, 1, 2]) {
     const to = form.get(`items[${index}][price]`);
-    if (item && to) item.price.id = to;
+    if (!to) continue;
+    const item = subscription.items.data.find((held) => held.id === form.get(`items[${index}][id]`));
+    if (item) item.price.id = to;
+    // A price without an item is one the subscription takes on.
+    else if (!form.get(`items[${index}][id]`)) {
+      const period = subscription.items.data[0]!;
+      subscription.items.data.push({
+        id: `si_${subscription.id}_${index}`,
+        price: { id: to },
+        current_period_start: period.current_period_start,
+        current_period_end: period.current_period_end,
+      });
+    }
   }
   const cancel = form.get("cancel_at_period_end");
   if (cancel !== null) {
@@ -215,23 +240,26 @@ createServer((request, response) => {
       const found = price(priced[1]!, url.search.includes("expand"));
       return found ? json(response, 200, found) : refuse(response, 404, "resource_missing", "No such price");
     }
-    if (path === "/v1/billing/meters/mtr_browser") {
+    const meter = /^\/v1\/billing\/meters\/(\w+)(\/event_summaries)?$/.exec(path);
+    if (meter && !METERS[meter[1]!]) return refuse(response, 404, "resource_missing", "No such meter");
+    if (meter && !meter[2]) {
       return json(response, 200, {
-        id: "mtr_browser",
+        id: meter[1],
         status: "active",
-        event_name: "browser_minutes",
+        event_name: METERS[meter[1]!],
         default_aggregation: { formula: "sum" },
         customer_mapping: { type: "by_id", event_payload_key: "stripe_customer_id" },
         value_settings: { event_payload_key: "value" },
       });
     }
-    if (path === "/v1/billing/meters/mtr_browser/event_summaries") {
+    if (meter) {
       const from = Number(url.searchParams.get("start_time"));
       const to = Number(url.searchParams.get("end_time"));
       const total = events
         .filter(
           (event) =>
             event["payload[stripe_customer_id]"] === url.searchParams.get("customer") &&
+            event.event_name === METERS[meter[1]!] &&
             Number(event.timestamp) >= from &&
             Number(event.timestamp) < to,
         )

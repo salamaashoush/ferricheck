@@ -49,7 +49,7 @@ function Actor({ entry }: { entry: AuditEntry }) {
         aria-hidden
         className="flex size-6 shrink-0 items-center justify-center rounded-full bg-muted type-label text-muted-foreground"
       >
-        {entry.actorKind === "system" ? <Bot className="size-3" /> : initials(name)}
+        {entry.actorKind === "system" || entry.actorKind === "agent" ? <Bot className="size-3" /> : initials(name)}
       </span>
       <Truncate>{name}</Truncate>
     </span>
@@ -325,6 +325,17 @@ function EntrySheet({
             {METHODS[entry.authMethod] ?? entry.authMethod}
             {entry.mcpClient && <span className="text-muted-foreground"> through {entry.mcpClient}</span>}
           </SheetField>
+          {entry.agentRunId && entry.projectSlug && (
+            <SheetField label="Agent run">
+              <Link
+                to="/$org/$project/agent-runs/$runId"
+                params={{ org, project: entry.projectSlug, runId: entry.agentRunId }}
+                className="text-link hover:underline"
+              >
+                View the run
+              </Link>
+            </SheetField>
+          )}
           <SheetField label="Action">
             <code className="font-mono type-meta">{entry.action}</code>
           </SheetField>

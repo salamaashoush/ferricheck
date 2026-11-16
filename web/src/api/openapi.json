@@ -5777,6 +5777,138 @@
         ]
       }
     },
+    "/api/v1/orgs/{org}/agent-runs": {
+      "get": {
+        "tags": [
+          "agent"
+        ],
+        "summary": "List agent runs across projects",
+        "description": "The runs of every project the caller reaches, or of those `project` names, newest first.",
+        "operationId": "agent_list_org",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Only these projects', each by slug or id; repeat it for more than\none. A project the caller does not reach is not found.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_AgentRun"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "checks:read"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/orgs/{org}/agents": {
       "get": {
         "tags": [
@@ -6597,6 +6729,347 @@
           {
             "api_key": [
               "alerting:write"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orgs/{org}/anthropic-key": {
+      "get": {
+        "tags": [
+          "organizations"
+        ],
+        "summary": "Get the organization's Anthropic key",
+        "description": "Whether one is stored, and its last four characters; never the key.",
+        "operationId": "organizations_get_key",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnthropicKey"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "admin"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "organizations"
+        ],
+        "summary": "Store the organization's Anthropic key",
+        "description": "Replaces any key stored before. From now on the organization's model calls go out with it, and none counts against the plan's explanations or agent credit.",
+        "operationId": "organizations_put_key",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnthropicKeyInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnthropicKey"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "admin"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "organizations"
+        ],
+        "summary": "Remove the organization's Anthropic key",
+        "description": "Its model calls go out with ferricheck's key again, within the plan.",
+        "operationId": "organizations_delete_key",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No key is stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "admin"
             ]
           },
           {
@@ -11185,138 +11658,6 @@
           {
             "api_key": [
               "admin"
-            ]
-          },
-          {
-            "session": []
-          }
-        ]
-      }
-    },
-    "/api/v1/orgs/{org}/drafts": {
-      "get": {
-        "tags": [
-          "drafts"
-        ],
-        "summary": "List AI drafts across projects",
-        "description": "The drafts of every project the caller reaches, or of those `project` names, newest first.",
-        "operationId": "drafts_list_org",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "before",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int32",
-              "minimum": 0
-            }
-          },
-          {
-            "name": "project",
-            "in": "query",
-            "description": "Only these projects', each by slug or id; repeat it for more than\none. A project the caller does not reach is not found.",
-            "required": false,
-            "schema": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Page_Draft"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "The request is malformed: its query or body could not be read.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No credentials, or credentials that are not valid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The credentials may not do this.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Nothing is there, or the caller does not reach it.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Too many requests; `Retry-After` says when to try again.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "The server failed.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "api_key": [
-              "checks:read"
             ]
           },
           {
@@ -17237,6 +17578,1384 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Project"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "admin"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/agent-runs": {
+      "get": {
+        "tags": [
+          "agent"
+        ],
+        "summary": "List agent runs",
+        "description": "The project's runs of the built-in agent, newest first.",
+        "operationId": "agent_list",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "incident",
+            "in": "query",
+            "description": "Only the runs of this incident.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_AgentRun"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "checks:read"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "agent"
+        ],
+        "summary": "Write a check with the agent",
+        "description": "Starts an author run: the agent opens a browser at the location, walks the journey, writes the check, runs it until it passes and proposes it for approval. Counts against the organization's agent credit, unless it stored its own Anthropic key.",
+        "operationId": "agent_start",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 255
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentStartInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentRun"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "`agent_credit_spent`: the month's agent credit is spent"
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "No browser could open: the session quota is reached or no runner has room",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "checks:write"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/agent-runs/{id}": {
+      "get": {
+        "tags": [
+          "agent"
+        ],
+        "summary": "Get an agent run",
+        "description": "The run with its transcript and every action it took or proposes.",
+        "operationId": "agent_get_run",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentRun"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "checks:read"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/agent-runs/{id}/actions/{action}/approve": {
+      "post": {
+        "tags": [
+          "agent"
+        ],
+        "summary": "Approve an agent's proposal",
+        "description": "Carries the action out with the run's credential, if the person approving may do it themselves; answers what it did.",
+        "operationId": "agent_approve",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "action",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentRun"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Decided already",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "checks:write"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/agent-runs/{id}/actions/{action}/reject": {
+      "post": {
+        "tags": [
+          "agent"
+        ],
+        "summary": "Reject an agent's proposal",
+        "operationId": "agent_reject",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "action",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentNoteInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentRun"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Decided already",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "checks:write"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/agent-runs/{id}/cancel": {
+      "post": {
+        "tags": [
+          "agent"
+        ],
+        "summary": "Cancel an agent run",
+        "operationId": "agent_cancel",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentRun"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The run is over",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "checks:write"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/agent-runs/{id}/hand-back": {
+      "post": {
+        "tags": [
+          "agent"
+        ],
+        "summary": "Hand an agent run's browser back",
+        "operationId": "agent_hand_back",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentNoteInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentRun"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The run is not taken over",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "checks:write"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/agent-runs/{id}/take-over": {
+      "post": {
+        "tags": [
+          "agent"
+        ],
+        "summary": "Take an agent run's browser over",
+        "description": "The run waits, taking no step, while a person uses its browser; take control of the session itself to drive it.",
+        "operationId": "agent_take_over",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentRun"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The run is not under way",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "checks:write"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/agent-settings": {
+      "get": {
+        "tags": [
+          "agent"
+        ],
+        "summary": "Get the project's agent settings",
+        "operationId": "agent_get_settings",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "checks:read"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "agent"
+        ],
+        "summary": "Change the project's agent settings",
+        "operationId": "agent_put_settings",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentSettingsInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSettings"
                 }
               }
             }
@@ -23459,536 +25178,6 @@
         ]
       }
     },
-    "/api/v1/orgs/{org}/projects/{project}/drafts": {
-      "get": {
-        "tags": [
-          "drafts"
-        ],
-        "summary": "List AI drafts",
-        "description": "The project's drafts, newest first.",
-        "operationId": "drafts_list",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "project",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "before",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int32",
-              "minimum": 0
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Page_Draft"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "The request is malformed: its query or body could not be read.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No credentials, or credentials that are not valid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The credentials may not do this.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Nothing is there, or the caller does not reach it.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Too many requests; `Retry-After` says when to try again.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "The server failed.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "api_key": [
-              "checks:read"
-            ]
-          },
-          {
-            "session": []
-          }
-        ]
-      },
-      "post": {
-        "tags": [
-          "drafts"
-        ],
-        "summary": "Start an AI draft",
-        "description": "Counts against the organization's monthly AI allowance.",
-        "operationId": "drafts_create",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "project",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "description": "Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409.",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "maxLength": 255
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DraftInput"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Draft"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "The request is malformed: its query or body could not be read.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No credentials, or credentials that are not valid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The credentials may not do this.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Nothing is there, or the caller does not reach it.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The change conflicts with the resource as it is now.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "The input is not valid; `field` names the part at fault.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "`ai_allowance_spent`: the month's AI allowance is spent",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "The server failed.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "api_key": [
-              "checks:write"
-            ]
-          },
-          {
-            "session": []
-          }
-        ]
-      }
-    },
-    "/api/v1/orgs/{org}/projects/{project}/drafts/{id}": {
-      "get": {
-        "tags": [
-          "drafts"
-        ],
-        "summary": "Get an AI draft",
-        "operationId": "drafts_get_draft",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "project",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Draft"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "The request is malformed: its query or body could not be read.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No credentials, or credentials that are not valid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The credentials may not do this.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Nothing is there, or the caller does not reach it.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Too many requests; `Retry-After` says when to try again.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "The server failed.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "api_key": [
-              "checks:read"
-            ]
-          },
-          {
-            "session": []
-          }
-        ]
-      }
-    },
-    "/api/v1/orgs/{org}/projects/{project}/drafts/{id}/retry": {
-      "post": {
-        "tags": [
-          "drafts"
-        ],
-        "summary": "Retry an AI draft",
-        "description": "Starts a failed draft again from its page, with a fresh set of attempts, at the location and in the browser it first ran in.",
-        "operationId": "drafts_retry",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "project",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Draft"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "The request is malformed: its query or body could not be read.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No credentials, or credentials that are not valid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The credentials may not do this.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Nothing is there, or the caller does not reach it.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The draft has not failed",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "The input is not valid; `field` names the part at fault.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Too many requests; `Retry-After` says when to try again.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "The server failed.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "api_key": [
-              "checks:write"
-            ]
-          },
-          {
-            "session": []
-          }
-        ]
-      }
-    },
     "/api/v1/orgs/{org}/projects/{project}/environments": {
       "get": {
         "tags": [
@@ -25588,6 +26777,144 @@
           },
           "409": {
             "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "incidents:write"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/agent": {
+      "post": {
+        "tags": [
+          "agent"
+        ],
+        "summary": "Work an incident with the agent",
+        "description": "Starts the incident agent on an incident now, whatever the project's setting for incidents opening; a second run of the same incident is started only once the first is over.",
+        "operationId": "agent_start_incident",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentRun"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A run of the incident is under way",
             "content": {
               "application/json": {
                 "schema": {
@@ -30242,7 +31569,7 @@
           "sessions"
         ],
         "summary": "List browser sessions",
-        "description": "The project's sessions, newest first, recordings and drafts' among them, with how many each status holds under the other filters.",
+        "description": "The project's sessions, newest first, recordings and agents' among them, with how many each status holds under the other filters.",
         "operationId": "sessions_list",
         "parameters": [
           {
@@ -54928,6 +56255,105 @@
           }
         }
       },
+      "AgentAction": {
+        "type": "object",
+        "description": "What a run did or proposes with a tool that changes something.",
+        "required": [
+          "id",
+          "tool",
+          "summary",
+          "input",
+          "status",
+          "autonomous",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "tool": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "input": {},
+          "diff": {
+            "description": "For a check: `{ before, after }`."
+          },
+          "status": {
+            "type": "string",
+            "description": "`pending`, `done`, `rejected` or `failed`."
+          },
+          "autonomous": {
+            "type": "boolean",
+            "description": "Carried out without a person, as the project's autonomy allowed."
+          },
+          "result": {},
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decidedBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decidedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "AgentAutonomy": {
+        "type": "string",
+        "description": "What the agent may do on its own in a project.",
+        "enum": [
+          "suggest",
+          "checks",
+          "full"
+        ]
+      },
+      "AgentBudget": {
+        "type": "object",
+        "description": "How much one run may take before it stops.",
+        "required": [
+          "turns",
+          "minutes",
+          "cents"
+        ],
+        "properties": {
+          "turns": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Model turns.",
+            "minimum": 0
+          },
+          "minutes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Wall-clock minutes, not counting time spent waiting on a person.",
+            "minimum": 0
+          },
+          "cents": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Model cost in US cents.",
+            "minimum": 0
+          }
+        }
+      },
       "AgentClients": {
         "type": "object",
         "required": [
@@ -54948,6 +56374,56 @@
               "type": "string"
             },
             "description": "Client ids: a registered client's, or the ferricheck CLI's."
+          }
+        }
+      },
+      "AgentKind": {
+        "type": "string",
+        "enum": [
+          "author",
+          "incident"
+        ]
+      },
+      "AgentMeter": {
+        "type": "object",
+        "description": "The agent's model cost this period, on ferricheck's key, against the\nplan's credit.",
+        "required": [
+          "creditCents",
+          "spentMicros",
+          "billedMicros",
+          "billed"
+        ],
+        "properties": {
+          "creditCents": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "spentMicros": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Millionths of a dollar."
+          },
+          "billedMicros": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The part past the credit that is billed, in millionths of a dollar."
+          },
+          "billed": {
+            "type": "boolean",
+            "description": "The agent carries on past the credit and the cost beyond it is\nbilled; otherwise it stops there until the next period."
+          }
+        }
+      },
+      "AgentNoteInput": {
+        "type": "object",
+        "properties": {
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What to tell the agent: what was done in the browser, or why a\nproposal was rejected."
           }
         }
       },
@@ -55040,6 +56516,292 @@
           }
         }
       },
+      "AgentRun": {
+        "type": "object",
+        "required": [
+          "id",
+          "projectId",
+          "projectSlug",
+          "kind",
+          "status",
+          "credentials",
+          "autonomy",
+          "model",
+          "budget",
+          "used",
+          "cancelRequested",
+          "createdVia",
+          "createdAt",
+          "updatedAt",
+          "pendingActions"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "projectSlug": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/AgentKind"
+          },
+          "status": {
+            "type": "string",
+            "description": "`queued`, `running`, `paused` (a person has the browser), `succeeded`,\n`failed`, `stopped` (at its budget or the plan's credit) or `cancelled`."
+          },
+          "stopReason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why a run that is over stopped: `completed`, `impossible`,\n`incomplete`, `turns`, `minutes`, `dollars`, `allowance`, `cancelled`,\n`refused` or `error`."
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "goal": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "locationId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "incidentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "checkId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "sessionId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The run's browser: an ordinary session, live while the run works."
+          },
+          "credentials": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Variables the agent may have typed, by name."
+          },
+          "autonomy": {
+            "$ref": "#/components/schemas/AgentAutonomy"
+          },
+          "model": {
+            "type": "string"
+          },
+          "budget": {
+            "$ref": "#/components/schemas/AgentBudget"
+          },
+          "used": {
+            "$ref": "#/components/schemas/AgentUsed"
+          },
+          "cancelRequested": {
+            "type": "boolean"
+          },
+          "createdBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdVia": {
+            "type": "string",
+            "description": "`web`, `api`, `mcp`, `cli` or `system`."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "startedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "finishedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "result": {
+            "description": "What the run found, for an incident's: category, confidence,\nevidence; and the tests it ran."
+          },
+          "pendingActions": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Proposals waiting on a person."
+          },
+          "transcript": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/AgentTranscriptEntry"
+            },
+            "description": "The conversation, on a single run's answer."
+          },
+          "actions": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/AgentAction"
+            },
+            "description": "What it did and proposes, on a single run's answer."
+          }
+        }
+      },
+      "AgentRunRef": {
+        "type": "object",
+        "description": "The run of the built-in agent a session is the browser of.",
+        "required": [
+          "id",
+          "kind"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`author` or `incident`."
+          },
+          "goal": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What an author run was asked to check."
+          }
+        }
+      },
+      "AgentSettings": {
+        "type": "object",
+        "description": "A project's agent settings.",
+        "required": [
+          "incidents",
+          "autonomy",
+          "authorBudget",
+          "incidentBudget",
+          "ceiling"
+        ],
+        "properties": {
+          "incidents": {
+            "type": "boolean",
+            "description": "An incident opening starts the incident agent."
+          },
+          "autonomy": {
+            "$ref": "#/components/schemas/AgentAutonomy"
+          },
+          "authorBudget": {
+            "$ref": "#/components/schemas/AgentBudget"
+          },
+          "incidentBudget": {
+            "$ref": "#/components/schemas/AgentBudget"
+          },
+          "ceiling": {
+            "$ref": "#/components/schemas/AgentBudget",
+            "description": "The most the plan lets a run be given."
+          }
+        }
+      },
+      "AgentSettingsInput": {
+        "type": "object",
+        "required": [
+          "incidents",
+          "autonomy",
+          "authorBudget",
+          "incidentBudget"
+        ],
+        "properties": {
+          "incidents": {
+            "type": "boolean",
+            "description": "An incident opening starts the incident agent."
+          },
+          "autonomy": {
+            "$ref": "#/components/schemas/AgentAutonomy",
+            "description": "`suggest` (findings and proposals only), `checks` (also repairs and\nre-runs checks) or `full` (also updates incidents and publishes to\nstatus pages)."
+          },
+          "authorBudget": {
+            "$ref": "#/components/schemas/AgentBudget"
+          },
+          "incidentBudget": {
+            "$ref": "#/components/schemas/AgentBudget"
+          }
+        }
+      },
+      "AgentStartInput": {
+        "type": "object",
+        "required": [
+          "goal",
+          "url",
+          "locationId"
+        ],
+        "properties": {
+          "goal": {
+            "type": "string",
+            "description": "What a user should be able to do, in plain words."
+          },
+          "url": {
+            "type": "string",
+            "description": "Where the journey starts."
+          },
+          "locationId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Where the browser opens and the check is tried."
+          },
+          "credentials": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Variables the agent may have the runner type into the site, by name:\na password, a one-time code's secret. Their values never reach the\nmodel."
+          }
+        }
+      },
       "AgentStatus": {
         "type": "string",
         "description": "How an agent stands.",
@@ -55049,6 +56811,69 @@
           "lost",
           "removed"
         ]
+      },
+      "AgentTranscriptEntry": {
+        "type": "object",
+        "description": "One entry of a run's transcript, as the run page shows it.",
+        "required": [
+          "kind",
+          "isError"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "`brief` (what the run was given), `text` (the agent's words),\n`thinking`, `tool_call` or `tool_result`."
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tool": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The tool, for a call."
+          },
+          "input": {},
+          "callId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pairs a call with its result."
+          },
+          "isError": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AgentUsed": {
+        "type": "object",
+        "description": "What a run has used of its budget.",
+        "required": [
+          "turns",
+          "seconds",
+          "costMicros"
+        ],
+        "properties": {
+          "turns": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "seconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Wall-clock seconds, not counting time spent waiting on a person."
+          },
+          "costMicros": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Model cost in millionths of a US dollar."
+          }
+        }
       },
       "AgentUser": {
         "type": "object",
@@ -55156,7 +56981,7 @@
         "properties": {
           "feature": {
             "type": "string",
-            "description": "`draft` or `diagnosis`."
+            "description": "`diagnosis`, `agent` or `triage`."
           },
           "calls": {
             "type": "integer",
@@ -55187,24 +57012,54 @@
       },
       "AiUsage": {
         "type": "object",
-        "description": "The model's work for the organization: drafts and diagnoses, and what\nthey cost at the model's list prices against the plan's allowance.",
+        "description": "The model's work for the organization: failure explanations against the\nplan's monthly count, the agent's cost against its monthly credit, and\nboth by feature over the period.",
         "required": [
-          "allowanceCents",
-          "monthMicros",
+          "explanations",
+          "explanationsAllowed",
+          "agentMicros",
+          "agentCreditCents",
+          "agentBilledMicros",
+          "agentRenews",
+          "ownKey",
           "callsPerHour",
           "features"
         ],
         "properties": {
-          "allowanceCents": {
-            "type": "integer",
-            "format": "int32",
-            "description": "What the plan allows a calendar month, in US cents.",
-            "minimum": 0
-          },
-          "monthMicros": {
+          "explanations": {
             "type": "integer",
             "format": "int64",
-            "description": "Spent this calendar month, in millionths of a dollar: what the\nallowance is held to, whatever the period asked."
+            "description": "Failures explained this calendar month (UTC) on ferricheck's key."
+          },
+          "explanationsAllowed": {
+            "type": "integer",
+            "format": "int32",
+            "description": "What the plan explains a calendar month.",
+            "minimum": 0
+          },
+          "agentMicros": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The agent's model cost this billing period (the calendar month off a\nsubscription) on ferricheck's key, in millionths of a dollar."
+          },
+          "agentCreditCents": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The agent's credit a billing period, in US cents.",
+            "minimum": 0
+          },
+          "agentBilledMicros": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The part of the agent's cost past its credit that is billed."
+          },
+          "agentRenews": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the credit renews."
+          },
+          "ownKey": {
+            "type": "boolean",
+            "description": "The organization calls the model with its own Anthropic key, so\nnone of its use is counted or metered."
           },
           "callsPerHour": {
             "type": "integer",
@@ -55383,6 +57238,44 @@
           "answer": {
             "$ref": "#/components/schemas/PersonAnswer",
             "description": "`done` or `gave_up`."
+          }
+        }
+      },
+      "AnthropicKey": {
+        "type": "object",
+        "required": [
+          "set"
+        ],
+        "properties": {
+          "set": {
+            "type": "boolean",
+            "description": "Whether the organization stored a key."
+          },
+          "hint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The key's last four characters."
+          },
+          "setAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "AnthropicKeyInput": {
+        "type": "object",
+        "required": [
+          "key"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "An Anthropic API key, `sk-ant-…`."
           }
         }
       },
@@ -55767,7 +57660,7 @@
           "data": {},
           "actorKind": {
             "type": "string",
-            "description": "`user`, `api_key` or `system`."
+            "description": "`user`, `api_key`, `agent` (a run of the built-in agent) or `system`."
           },
           "actorId": {
             "type": [
@@ -55798,7 +57691,7 @@
           },
           "authMethod": {
             "type": "string",
-            "description": "`session`, `api_key`, `mcp`, `password`, `github`, `google`, `sso`, `scim`,\n`oidc` (a token a CI job exchanged) or `system`."
+            "description": "`session`, `api_key`, `mcp`, `password`, `github`, `google`, `sso`, `scim`,\n`oidc` (a token a CI job exchanged), `agent` or `system`."
           },
           "mcpClient": {
             "type": [
@@ -55832,6 +57725,14 @@
               "string",
               "null"
             ]
+          },
+          "agentRunId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The run of the built-in agent the entry came from."
           },
           "createdAt": {
             "type": "string",
@@ -56225,6 +58126,7 @@
           "periodStart",
           "periodEnd",
           "usage",
+          "agent",
           "hasBillingAccount"
         ],
         "properties": {
@@ -56280,6 +58182,9 @@
           "usage": {
             "$ref": "#/components/schemas/BillingMeter"
           },
+          "agent": {
+            "$ref": "#/components/schemas/AgentMeter"
+          },
           "projected": {
             "oneOf": [
               {
@@ -56297,7 +58202,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "The most usage beyond the included minutes may cost a period, in\nminor units; none when absent."
+            "description": "The most usage beyond what the plan includes, browser minutes and\nthe agent's credit together, may cost a period, in minor units; none\nwhen absent."
           },
           "blocked": {
             "oneOf": [
@@ -57142,11 +59047,11 @@
               }
             ]
           },
-          "draft": {
+          "agentRun": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/DraftRef",
-                "description": "The AI draft it explored for."
+                "$ref": "#/components/schemas/AgentRunRef",
+                "description": "The run of the built-in agent whose browser it is."
               },
               {
                 "type": "null"
@@ -61275,121 +63180,6 @@
           }
         }
       },
-      "Draft": {
-        "type": "object",
-        "required": [
-          "id",
-          "projectId",
-          "projectSlug",
-          "goal",
-          "url",
-          "status",
-          "attempts",
-          "transcript",
-          "createdAt",
-          "updatedAt"
-        ],
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "projectId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "projectSlug": {
-            "type": "string"
-          },
-          "goal": {
-            "type": "string"
-          },
-          "url": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string",
-            "description": "`exploring`, `writing`, `trying`, `ready`, `failed`."
-          },
-          "script": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "error": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "attempts": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "transcript": {
-            "description": "What happened at each step, for the user to follow along."
-          },
-          "sessionId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid",
-            "description": "The browser session its latest exploration ran in: live while it\nexplores, then its replay."
-          },
-          "createdAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "updatedAt": {
-            "type": "string",
-            "format": "date-time"
-          }
-        }
-      },
-      "DraftInput": {
-        "type": "object",
-        "required": [
-          "goal",
-          "url",
-          "locationId"
-        ],
-        "properties": {
-          "goal": {
-            "type": "string",
-            "description": "What a user should be able to do, in plain words."
-          },
-          "url": {
-            "type": "string"
-          },
-          "locationId": {
-            "type": "string",
-            "format": "uuid",
-            "description": "Where to explore and try the script."
-          },
-          "browser": {
-            "$ref": "#/components/schemas/BrowserName"
-          }
-        }
-      },
-      "DraftRef": {
-        "type": "object",
-        "description": "The AI draft a session explored for.",
-        "required": [
-          "id",
-          "goal"
-        ],
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "goal": {
-            "type": "string"
-          }
-        }
-      },
       "Driver": {
         "type": "object",
         "description": "The one person whose input the live view takes.",
@@ -61870,7 +63660,7 @@
         "properties": {
           "type": {
             "$ref": "#/components/schemas/EventKind",
-            "description": "`run.completed`, `job.completed`, `incident.opened`, `incident.updated`,\n`incident.resolved`, `check.updated`, `draft.updated`, `session.updated`,\n`location.updated`, `observability.updated`, `config.updated` (secrets,\nvariables, environments and trust policies), `agent.updated`,\n`suite.updated` (a suite run started, recorded results, or got its\nverdict), `visual.updated` (screenshot comparisons were approved or\nrejected, or a branch's baselines merged), `project.updated` (a\nproject was created, changed or deleted), `access.updated` (who\nreaches a project, or a member's role, changed), `alerting.updated`\n(an alert route or maintenance window was added, changed or removed),\n`billing.updated` (the plan, the subscription or a usage refusal\nchanged)."
+            "description": "`run.completed`, `job.completed`, `incident.opened`, `incident.updated`,\n`incident.resolved`, `check.updated`, `agent_run.updated` (a run of the built-in agent took a step, proposed an action or ended), `session.updated`,\n`location.updated`, `observability.updated`, `config.updated` (secrets,\nvariables, environments and trust policies), `agent.updated`,\n`suite.updated` (a suite run started, recorded results, or got its\nverdict), `visual.updated` (screenshot comparisons were approved or\nrejected, or a branch's baselines merged), `project.updated` (a\nproject was created, changed or deleted), `access.updated` (who\nreaches a project, or a member's role, changed), `alerting.updated`\n(an alert route or maintenance window was added, changed or removed),\n`billing.updated` (the plan, the subscription or a usage refusal\nchanged)."
           },
           "data": {
             "description": "What the event is about. One too large to pass between replicas keeps\nonly its ids and other short values, with `refetch: true`: read the\nrest again."
@@ -61888,7 +63678,7 @@
           "incident.updated",
           "incident.resolved",
           "check.updated",
-          "draft.updated",
+          "agent_run.updated",
           "session.updated",
           "location.updated",
           "runner.updated",
@@ -63550,6 +65340,14 @@
           "createdAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "agentRunId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The agent run that wrote it, when the agent did."
           }
         }
       },
@@ -64365,7 +66163,8 @@
           "orgRequestsPerMinute",
           "trace",
           "video",
-          "aiMonthlyCents",
+          "aiMonthlyCalls",
+          "agentMonthlyCents",
           "aiCallsPerHour",
           "maxSessions",
           "maxSessionSeconds",
@@ -64449,10 +66248,16 @@
           "video": {
             "$ref": "#/components/schemas/Allowance"
           },
-          "aiMonthlyCents": {
+          "aiMonthlyCalls": {
             "type": "integer",
             "format": "int32",
-            "description": "What the organization's AI drafts and diagnoses may cost a month at\nthe model's list prices, in US cents; 0 turns AI off.",
+            "description": "One-call AI uses (explanations of a failed run) a month.",
+            "minimum": 0
+          },
+          "agentMonthlyCents": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The built-in agent's model cost the plan includes each billing period\n(each calendar month off a subscription), in US cents. Past it a paid\nplan's agent is billed for the rest; any other stops.",
             "minimum": 0
           },
           "aiCallsPerHour": {
@@ -66395,7 +68200,7 @@
           "test",
           "session",
           "recording",
-          "draft",
+          "agent_run",
           "tunnel"
         ]
       },
@@ -67176,6 +68981,200 @@
           }
         }
       },
+      "Page_AgentRun": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "projectId",
+                "projectSlug",
+                "kind",
+                "status",
+                "credentials",
+                "autonomy",
+                "model",
+                "budget",
+                "used",
+                "cancelRequested",
+                "createdVia",
+                "createdAt",
+                "updatedAt",
+                "pendingActions"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "projectId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "projectSlug": {
+                  "type": "string"
+                },
+                "kind": {
+                  "$ref": "#/components/schemas/AgentKind"
+                },
+                "status": {
+                  "type": "string",
+                  "description": "`queued`, `running`, `paused` (a person has the browser), `succeeded`,\n`failed`, `stopped` (at its budget or the plan's credit) or `cancelled`."
+                },
+                "stopReason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Why a run that is over stopped: `completed`, `impossible`,\n`incomplete`, `turns`, `minutes`, `dollars`, `allowance`, `cancelled`,\n`refused` or `error`."
+                },
+                "summary": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "goal": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "url": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "locationId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid"
+                },
+                "incidentId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid"
+                },
+                "checkId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid"
+                },
+                "sessionId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid",
+                  "description": "The run's browser: an ordinary session, live while the run works."
+                },
+                "credentials": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Variables the agent may have typed, by name."
+                },
+                "autonomy": {
+                  "$ref": "#/components/schemas/AgentAutonomy"
+                },
+                "model": {
+                  "type": "string"
+                },
+                "budget": {
+                  "$ref": "#/components/schemas/AgentBudget"
+                },
+                "used": {
+                  "$ref": "#/components/schemas/AgentUsed"
+                },
+                "cancelRequested": {
+                  "type": "boolean"
+                },
+                "createdBy": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "createdVia": {
+                  "type": "string",
+                  "description": "`web`, `api`, `mcp`, `cli` or `system`."
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "startedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "finishedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "updatedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "result": {
+                  "description": "What the run found, for an incident's: category, confidence,\nevidence; and the tests it ran."
+                },
+                "pendingActions": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Proposals waiting on a person."
+                },
+                "transcript": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "$ref": "#/components/schemas/AgentTranscriptEntry"
+                  },
+                  "description": "The conversation, on a single run's answer."
+                },
+                "actions": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "$ref": "#/components/schemas/AgentAction"
+                  },
+                  "description": "What it did and proposes, on a single run's answer."
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
       "Page_Announcement": {
         "type": "object",
         "required": [
@@ -67391,7 +69390,7 @@
                 "data": {},
                 "actorKind": {
                   "type": "string",
-                  "description": "`user`, `api_key` or `system`."
+                  "description": "`user`, `api_key`, `agent` (a run of the built-in agent) or `system`."
                 },
                 "actorId": {
                   "type": [
@@ -67422,7 +69421,7 @@
                 },
                 "authMethod": {
                   "type": "string",
-                  "description": "`session`, `api_key`, `mcp`, `password`, `github`, `google`, `sso`, `scim`,\n`oidc` (a token a CI job exchanged) or `system`."
+                  "description": "`session`, `api_key`, `mcp`, `password`, `github`, `google`, `sso`, `scim`,\n`oidc` (a token a CI job exchanged), `agent` or `system`."
                 },
                 "mcpClient": {
                   "type": [
@@ -67456,6 +69455,14 @@
                     "string",
                     "null"
                   ]
+                },
+                "agentRunId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid",
+                  "description": "The run of the built-in agent the entry came from."
                 },
                 "createdAt": {
                   "type": "string",
@@ -68365,97 +70372,6 @@
                   "type": "string"
                 },
                 "createdAt": {
-                  "type": "string",
-                  "format": "date-time"
-                }
-              }
-            }
-          },
-          "nextCursor": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
-          }
-        }
-      },
-      "Page_Draft": {
-        "type": "object",
-        "required": [
-          "items"
-        ],
-        "properties": {
-          "items": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "required": [
-                "id",
-                "projectId",
-                "projectSlug",
-                "goal",
-                "url",
-                "status",
-                "attempts",
-                "transcript",
-                "createdAt",
-                "updatedAt"
-              ],
-              "properties": {
-                "id": {
-                  "type": "string",
-                  "format": "uuid"
-                },
-                "projectId": {
-                  "type": "string",
-                  "format": "uuid"
-                },
-                "projectSlug": {
-                  "type": "string"
-                },
-                "goal": {
-                  "type": "string"
-                },
-                "url": {
-                  "type": "string"
-                },
-                "status": {
-                  "type": "string",
-                  "description": "`exploring`, `writing`, `trying`, `ready`, `failed`."
-                },
-                "script": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "error": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "attempts": {
-                  "type": "integer",
-                  "format": "int32"
-                },
-                "transcript": {
-                  "description": "What happened at each step, for the user to follow along."
-                },
-                "sessionId": {
-                  "type": [
-                    "string",
-                    "null"
-                  ],
-                  "format": "uuid",
-                  "description": "The browser session its latest exploration ran in: live while it\nexplores, then its replay."
-                },
-                "createdAt": {
-                  "type": "string",
-                  "format": "date-time"
-                },
-                "updatedAt": {
                   "type": "string",
                   "format": "date-time"
                 }
@@ -73077,6 +74993,13 @@
           "overagePerMinute": {
             "type": "string",
             "description": "A browser minute beyond the included ones, in minor units, as a\ndecimal: `0.2` is a fifth of a cent."
+          },
+          "agentPerCent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A cent of the agent's model cost past the plan's credit, in minor\nunits, as a decimal; absent when it is not billed."
           }
         }
       },
@@ -73642,7 +75565,7 @@
           "suites",
           "suiteRuns",
           "sessions",
-          "drafts",
+          "agentRuns",
           "environments",
           "values",
           "tunnels",
@@ -73681,9 +75604,10 @@
             "format": "int64",
             "description": "Browser sessions, recordings among them."
           },
-          "drafts": {
+          "agentRuns": {
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "description": "Runs of the built-in agent."
           },
           "environments": {
             "type": "integer",
@@ -74029,6 +75953,7 @@
           "currency",
           "baseMinor",
           "overageMinor",
+          "agentMinor",
           "totalMinor"
         ],
         "properties": {
@@ -74043,6 +75968,11 @@
             "type": "integer",
             "format": "int64",
             "description": "Usage beyond the included minutes so far, at the plan's price."
+          },
+          "agentMinor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The agent's cost past its credit so far, at the agent's price."
           },
           "totalMinor": {
             "type": "integer",
@@ -74927,6 +76857,34 @@
                 "type": "string",
                 "enum": [
                   "save_state"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Type the job's value `name` into the focused element of the page the\nlive view shows, for `request`, if that page is on `host`. Only the\ncontrol plane sends it; the value never leaves the runner.",
+            "required": [
+              "request",
+              "name",
+              "host",
+              "type"
+            ],
+            "properties": {
+              "request": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string"
+              },
+              "host": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "fill_secret"
                 ]
               }
             }
@@ -79306,7 +81264,7 @@
           },
           "via": {
             "type": "string",
-            "description": "`session` (the web app), `api_key`, `mcp` or `draft`."
+            "description": "`session` (the web app), `api_key`, `mcp` or `agent`."
           },
           "client": {
             "type": [
@@ -85343,7 +87301,7 @@
       "name": "status-pages"
     },
     {
-      "name": "drafts"
+      "name": "agent"
     },
     {
       "name": "sessions"

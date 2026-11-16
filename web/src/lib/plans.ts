@@ -37,6 +37,11 @@ export function minuteRate(price: PlanPrice): string {
   return format(price.currency, 2, 6).format(Number(price.overagePerMinute) / 100);
 }
 
+/** What a dollar of the agent's model cost past its credit is billed: "$1.30". */
+export function agentRate(price: PlanPrice): string | null {
+  return price.agentPerCent ? amount(Number(price.agentPerCent) * 100, price.currency) : null;
+}
+
 /** What `minutes` of browser time in one interval cost beyond the plan's base, in minor units. */
 export function overageMinor(price: PlanPrice, minutes: number): number {
   return Math.round(Math.max(0, minutes - price.includedMinutes) * Number(price.overagePerMinute));
@@ -127,11 +132,13 @@ export function comparison(catalogue: PlanCatalogue): ComparisonGroup[] {
       title: "People and automation",
       rows: [
         limit("Members", (l) => count(l.maxMembers)),
-        limit("AI drafts and diagnoses", (l) =>
-          l.aiMonthlyCents > 0 ? `${money(l.aiMonthlyCents, "usd")} of model usage a month` : null,
-        ),
+        limit("AI failure explanations a month", (l) => (l.aiMonthlyCalls > 0 ? count(l.aiMonthlyCalls) : null)),
+        limit("Agent credit a month", (l) => (l.agentMonthlyCents > 0 ? money(l.agentMonthlyCents, "usd") : null)),
+        row("Each dollar of agent model cost after", (plan) => (plan.price ? agentRate(plan.price) : null)),
         limit("API requests a minute, per key", (l) => count(l.keyRequestsPerMinute)),
-        limit("Texts and calls paging people a month", (l) => (catalogue.phonePaging ? count(l.maxPhonePages) : null)),
+        limit("Texts and calls paging people a month", (l) =>
+          catalogue.phonePaging && l.maxPhonePages > 0 ? count(l.maxPhonePages) : null,
+        ),
       ],
     },
   ];

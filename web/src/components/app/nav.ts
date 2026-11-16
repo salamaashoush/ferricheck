@@ -30,7 +30,7 @@ const ICONS: Record<SectionKey, LucideIcon> = {
   alerts: Bell,
   suites: FlaskConical,
   sessions: MonitorPlay,
-  drafts: Sparkles,
+  agent: Sparkles,
   variables: Braces,
   tunnels: Cable,
   locations: MapPin,

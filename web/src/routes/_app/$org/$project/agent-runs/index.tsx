@@ -1,22 +1,22 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { projectLocationsQuery } from "#/api/queries";
-import { DraftsSection } from "#/components/app/sections/drafts";
+import { AgentRunsSection } from "#/components/app/sections/agent-runs";
 import { PageSkeleton } from "#/components/app/skeletons";
-import { draftsSearch } from "#/lib/search";
+import { agentRunsSearch } from "#/lib/search";
 
-export const Route = createFileRoute("/_app/$org/$project/drafts/")({
-  validateSearch: draftsSearch,
+export const Route = createFileRoute("/_app/$org/$project/agent-runs/")({
+  validateSearch: agentRunsSearch,
   loader: ({ context, params }) =>
     context.queryClient.ensureQueryData(projectLocationsQuery(params.org, params.project)),
   pendingComponent: () => <PageSkeleton template="list" />,
-  component: Drafts,
+  component: AgentRuns,
 });
 
-function Drafts() {
+function AgentRuns() {
   const { org, project } = Route.useParams();
   const navigate = useNavigate({ from: Route.fullPath });
   return (
-    <DraftsSection
+    <AgentRunsSection
       org={org}
       project={project}
       search={Route.useSearch()}

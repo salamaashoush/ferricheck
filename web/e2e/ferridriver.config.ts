@@ -49,7 +49,7 @@ export default {
         timeout: 30000,
       },
       {
-        // Started before the control plane, which writes AI drafts with it.
+        // Started before the control plane, whose agent calls it.
         name: "model",
         command: `bun scripts/fake-model.ts ${Number(mailPort) + 3}`,
         cwd: "..",
@@ -128,6 +128,7 @@ export default {
           STRIPE_PRO_USAGE_PRICE: "price_pro_usage",
           STRIPE_TEAM_PRICE: "price_team",
           STRIPE_TEAM_USAGE_PRICE: "price_team_usage",
+          STRIPE_AGENT_PRICE: "price_agent",
           FERRICHECK_SALES_CONTACT: "sales@example.com",
           // Pages by text and call, through the stand-in for Twilio.
           TWILIO_ACCOUNT_SID: "AC00000000000000000000000000000000",

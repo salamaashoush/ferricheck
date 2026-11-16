@@ -60,7 +60,10 @@ describe("what each live event makes stale", () => {
       JSON.stringify(["org", ORG, "incidents"]),
     ]);
     expect(keys("check.updated")).toContain(JSON.stringify(["org", ORG, "checks"]));
-    expect(keys("draft.updated")).toEqual([JSON.stringify(["org", ORG, "drafts"])]);
+    expect(keys("agent_run.updated")).toEqual([
+      JSON.stringify(["org", ORG, "agent-runs"]),
+      JSON.stringify(["org", ORG, "usage"]),
+    ]);
     expect(keys("session.updated")).toContain(JSON.stringify(["org", ORG, "sessions"]));
     expect(keys("session.updated")).toContain(JSON.stringify(["org", ORG, "setup"]));
     expect(keys("location.updated")).toEqual([JSON.stringify(["org", ORG, "locations"])]);
