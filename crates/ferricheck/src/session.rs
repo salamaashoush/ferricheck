@@ -364,7 +364,7 @@ async fn profiles(command: ProfilesCommand, out: Output) -> anyhow::Result<Value
 
 /// The id of the `listing`'s entry whose slug or id is `wanted`.
 async fn resolve(remote: &Remote, listing: &str, wanted: &str, what: &str) -> anyhow::Result<Value> {
-  let all = remote.send(Method::GET, listing, None).await?;
+  let all = remote.every(listing).await?;
   all
     .as_array()
     .into_iter()

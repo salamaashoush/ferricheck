@@ -142,7 +142,10 @@ fn stand_in(asked: Shared) -> Router {
   Router::new()
     .route(
       "/api/v1/orgs/acme/locations",
-      get(|| async { Json(json!([{ "id": "0192a3b4-0000-7000-8000-00000000000a", "slug": "office" }])) }),
+      get(|| async {
+        let office = json!({ "id": "0192a3b4-0000-7000-8000-00000000000a", "slug": "office" });
+        Json(json!({ "items": [office], "nextCursor": null }))
+      }),
     )
     .route(
       "/api/v1/orgs/acme/projects/web/sessions",
