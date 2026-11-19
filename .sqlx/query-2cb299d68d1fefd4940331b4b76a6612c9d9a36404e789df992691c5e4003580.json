@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE run_compactions SET cleared_to = $2 WHERE target = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2cb299d68d1fefd4940331b4b76a6612c9d9a36404e789df992691c5e4003580"
+}

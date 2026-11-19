@@ -1,0 +1,198 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT hour, location_id, samples, lcp_samples, lcp_sum, fcp_samples, fcp_sum, cls_samples, cls_sum,\n                ttfb_samples, ttfb_sum, load_samples, load_sum, requests_sum, transfer_sum\n         FROM check_vitals_hourly WHERE check_id = $1 AND hour >= $2 AND hour < $3 ORDER BY hour, location_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "hour",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "check_vitals_hourly",
+            "name": "hour"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "location_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "check_vitals_hourly",
+            "name": "location_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "samples",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "check_vitals_hourly",
+            "name": "samples"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "lcp_samples",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "check_vitals_hourly",
+            "name": "lcp_samples"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "lcp_sum",
+        "type_info": "Float8",
+        "origin": {
+          "Table": {
+            "table": "check_vitals_hourly",
+            "name": "lcp_sum"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "fcp_samples",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "check_vitals_hourly",
+            "name": "fcp_samples"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "fcp_sum",
+        "type_info": "Float8",
+        "origin": {
+          "Table": {
+            "table": "check_vitals_hourly",
+            "name": "fcp_sum"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "cls_samples",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "check_vitals_hourly",
+            "name": "cls_samples"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "cls_sum",
+        "type_info": "Float8",
+        "origin": {
+          "Table": {
+            "table": "check_vitals_hourly",
+            "name": "cls_sum"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "ttfb_samples",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "check_vitals_hourly",
+            "name": "ttfb_samples"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "ttfb_sum",
+        "type_info": "Float8",
+        "origin": {
+          "Table": {
+            "table": "check_vitals_hourly",
+            "name": "ttfb_sum"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "load_samples",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "check_vitals_hourly",
+            "name": "load_samples"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "load_sum",
+        "type_info": "Float8",
+        "origin": {
+          "Table": {
+            "table": "check_vitals_hourly",
+            "name": "load_sum"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "requests_sum",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "check_vitals_hourly",
+            "name": "requests_sum"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "transfer_sum",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "check_vitals_hourly",
+            "name": "transfer_sum"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "5c5208d46a039f764297af893f114e6f8dff45491d51fad3082bbc226dffdbe7"
+}

@@ -4,9 +4,10 @@
 
 use std::time::Duration;
 
-use chrono::{DateTime, Datelike, NaiveDate, Utc};
+use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
+use crate::engine::history;
 use crate::events::EventKind;
 use crate::events::publish;
 use crate::plans::{self, DataControls};
@@ -18,6 +19,9 @@ const BATCH: i64 = 1000;
 /// How long dropping a runs partition waits for a query reading it before
 /// it gives up until the next hour.
 const DROP_LOCK_TIMEOUT: &str = "5s";
+/// How long one pass compacts runs past the detail term; what is left goes
+/// on next hour, so passes never overlap.
+const COMPACTION_BUDGET: Duration = Duration::from_mins(20);
 /// Deleting every run of a deleted project or organization is one
 /// statement as long as their history.
 const PURGE_TIMEOUT: &str = "30min";
@@ -130,6 +134,7 @@ pub async fn maintain(state: &AppState) -> anyhow::Result<()> {
   let failed = &mut Vec::new();
   step(failed, "partitions", ensure_partitions(state).await);
   step(failed, "expired partitions", drop_expired_partitions(state).await);
+  step(failed, "run history", history::compact(state, COMPACTION_BUDGET).await);
   step(failed, "organization retention", apply_org_retention(state).await);
   step(failed, "expired artifacts", delete_expired_artifacts(state).await);
   step(failed, "rate limits", crate::limiter::sweep(&state.db).await);
@@ -388,6 +393,7 @@ async fn close_abandoned_tunnels(state: &AppState) -> anyhow::Result<()> {
 /// plan allows, narrowed by its own data controls. Runs never outlive the
 /// server's own retention, which drops whole partitions.
 pub async fn apply_org_retention(state: &AppState) -> anyhow::Result<()> {
+  trim_history(state).await?;
   let orgs = sqlx::query!(
     "SELECT id, plan, run_retention_days, audit_retention_days FROM organizations
      WHERE deletion_requested_at IS NULL"
@@ -417,6 +423,53 @@ pub async fn apply_org_retention(state: &AppState) -> anyhow::Result<()> {
       Utc::now() - chrono::Days::new(u64::from(limits.audit_days)),
     )
     .await?;
+  }
+  Ok(())
+}
+
+/// The hourly rollups a check's history is read from, which go with the
+/// history at its organization's retention.
+const ROLLUPS: [&str; 4] = [
+  "check_stats_hourly",
+  "check_metrics_hourly",
+  "check_unjudged_hourly",
+  "check_vitals_hourly",
+];
+
+/// Deletes each organization's hourly rollups past its run retention a
+/// batch at a time, check by check through their keys.
+async fn trim_history(state: &AppState) -> anyhow::Result<()> {
+  let (plans, days) = history::retentions();
+  let server = i32::try_from(state.config.retention_days).unwrap_or(i32::MAX);
+  for table in ROLLUPS {
+    loop {
+      // The table is one of four names above.
+      let deleted = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "DELETE FROM {table} WHERE (check_id, hour, location_id) IN (
+           SELECT h.check_id, h.hour, h.location_id
+           FROM checks c JOIN organizations o ON o.id = c.org_id
+           CROSS JOIN LATERAL (
+             SELECT h.check_id, h.hour, h.location_id FROM {table} h
+             WHERE h.check_id = c.id AND h.hour < now() - make_interval(days => least(
+               coalesce((SELECT p.days FROM unnest($1::text[], $2::int[]) AS p(plan, days) WHERE p.plan = o.plan),
+                        (SELECT p.days FROM unnest($1::text[], $2::int[]) AS p(plan, days) WHERE p.plan = 'free')),
+               coalesce(o.run_retention_days, 2147483647), $3))
+             LIMIT $4
+           ) h
+           LIMIT $4
+         )"
+      )))
+      .bind(&plans)
+      .bind(&days)
+      .bind(server)
+      .bind(BATCH)
+      .execute(&state.db)
+      .await?
+      .rows_affected();
+      if deleted < u64::try_from(BATCH).unwrap_or(u64::MAX) {
+        break;
+      }
+    }
   }
   Ok(())
 }
@@ -740,47 +793,29 @@ pub async fn purge_deleted_orgs(state: &AppState) -> anyhow::Result<usize> {
   }
 }
 
-/// The current month and the next two always exist, so an insert never
+/// The current week and the next eight always exist, so an insert never
 /// finds no partition even if maintenance stalls for weeks.
-pub async fn ensure_partitions(state: &AppState) -> sqlx::Result<()> {
-  let today = Utc::now().date_naive();
-  for ahead in 0..3 {
-    let month = add_months(first_of_month(today), ahead);
-    sqlx::query!("SELECT ensure_runs_partition($1)", month)
-      .execute(&state.db)
-      .await?;
-  }
-  Ok(())
+pub async fn ensure_partitions(state: &AppState) -> anyhow::Result<()> {
+  history::ensure_partitions(state).await
 }
 
-/// Drops whole months older than the retention period, queueing the
+/// Drops whole partitions past the retention period, queueing the
 /// artifacts their runs point at for deletion in the same transaction. A
-/// month a query is still reading is left for the next hour rather than
+/// partition a query is still reading is left for the next hour rather than
 /// queueing every query on the table behind the drop.
 async fn drop_expired_partitions(state: &AppState) -> anyhow::Result<()> {
-  let cutoff = Utc::now().date_naive() - chrono::Days::new(u64::from(state.config.retention_days));
-  let partitions = sqlx::query_scalar!(
-    r#"SELECT c.relname AS "name!" FROM pg_inherits i
-       JOIN pg_class c ON c.oid = i.inhrelid
-       JOIN pg_class p ON p.oid = i.inhparent
-       WHERE p.relname = 'runs'"#
-  )
-  .fetch_all(&state.db)
-  .await?;
-  for name in partitions {
-    let Some(month) = partition_month(&name) else { continue };
-    // The whole month must be past the cutoff, not just its first day.
-    if add_months(month, 1) > cutoff {
+  let cutoff = Utc::now() - chrono::Days::new(u64::from(state.config.retention_days));
+  for partition in history::partitions(&state.db).await? {
+    // The whole range must be past the cutoff, not just its start.
+    if partition.ends > cutoff {
       continue;
     }
-    // Rebuilt from the parsed date rather than the catalog string, so the
-    // statement can only ever name a runs partition.
-    let table = format!("runs_{:04}_{:02}", month.year(), month.month());
-    match drop_partition(state, month, &table).await {
-      Ok(()) => tracing::info!(partition = table, "dropped expired runs partition"),
+    history::abandon(state, &partition.name).await?;
+    match drop_partition(state, &partition).await {
+      Ok(()) => tracing::info!(partition = partition.name, "dropped expired runs partition"),
       Err(sqlx::Error::Database(error)) if error.code().as_deref() == Some(LOCK_NOT_AVAILABLE) => {
         tracing::warn!(
-          partition = table,
+          partition = partition.name,
           "an expired runs partition is in use; dropping it next hour"
         );
       },
@@ -792,7 +827,11 @@ async fn drop_expired_partitions(state: &AppState) -> anyhow::Result<()> {
 
 const LOCK_NOT_AVAILABLE: &str = "55P03";
 
-async fn drop_partition(state: &AppState, month: NaiveDate, table: &str) -> sqlx::Result<()> {
+async fn drop_partition(state: &AppState, partition: &history::Partition) -> sqlx::Result<()> {
+  let (from, to) = (
+    history::uuid_floor(partition.starts),
+    history::uuid_floor(partition.ends),
+  );
   let mut tx = state.db.begin().await?;
   sqlx::query!("SELECT FROM set_config('lock_timeout', $1, true)", DROP_LOCK_TIMEOUT)
     .execute(&mut *tx)
@@ -800,22 +839,19 @@ async fn drop_partition(state: &AppState, month: NaiveDate, table: &str) -> sqlx
   sqlx::query!(
     r#"INSERT INTO artifact_expiry (key, expires_at)
        SELECT DISTINCT a->>'key', now() FROM runs, jsonb_array_elements(artifacts) AS a
-       WHERE id >= uuid_floor($1::date) AND id < uuid_floor($2::date) AND a ? 'key'
+       WHERE id >= $1 AND id < $2 AND a ? 'key'
        ON CONFLICT (key) DO UPDATE SET expires_at = least(artifact_expiry.expires_at, now())"#,
-    month,
-    add_months(month, 1),
+    from,
+    to,
   )
   .execute(&mut *tx)
   .await?;
-  sqlx::query!(
-    "DELETE FROM test_results WHERE run_id >= uuid_floor($1::date) AND run_id < uuid_floor($2::date)",
-    month,
-    add_months(month, 1),
-  )
-  .execute(&mut *tx)
-  .await?;
-  // A table name cannot be bound; `table` is built from a parsed date.
-  sqlx::query(sqlx::AssertSqlSafe(format!("DROP TABLE IF EXISTS {table}")))
+  sqlx::query!("DELETE FROM test_results WHERE run_id >= $1 AND run_id < $2", from, to)
+    .execute(&mut *tx)
+    .await?;
+  // A table name cannot be bound; `partitions` read it from the catalog and
+  // checked it names a runs partition.
+  sqlx::query(sqlx::AssertSqlSafe(format!("DROP TABLE IF EXISTS {}", partition.name)))
     .execute(&mut *tx)
     .await?;
   tx.commit().await
@@ -853,32 +889,5 @@ pub async fn delete_expired_artifacts(state: &AppState) -> anyhow::Result<usize>
       .execute(&state.db)
       .await?;
     deleted += gone.len();
-  }
-}
-
-fn first_of_month(date: NaiveDate) -> NaiveDate {
-  date.with_day(1).unwrap_or(date)
-}
-
-fn add_months(date: NaiveDate, months: u32) -> NaiveDate {
-  date.checked_add_months(chrono::Months::new(months)).unwrap_or(date)
-}
-
-/// `runs_2026_10` is October 2026.
-fn partition_month(name: &str) -> Option<NaiveDate> {
-  let rest = name.strip_prefix("runs_")?;
-  let (year, month) = rest.split_once('_')?;
-  NaiveDate::from_ymd_opt(year.parse().ok()?, month.parse().ok()?, 1)
-}
-
-#[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn parses_partition_names() {
-    assert_eq!(partition_month("runs_2026_10"), NaiveDate::from_ymd_opt(2026, 10, 1));
-    assert_eq!(partition_month("runs_check"), None);
-    assert_eq!(partition_month("other"), None);
   }
 }

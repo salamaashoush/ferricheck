@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE run_history SET backfill_check = $1, backfill_from = $2, backfill_seed = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5f884b3c37f774b89e9436fed9c0627d22fdbfebf5d9a0ec63debd530ba53e8e"
+}

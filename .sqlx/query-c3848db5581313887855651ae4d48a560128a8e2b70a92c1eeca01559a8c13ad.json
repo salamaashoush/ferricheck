@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT x.indisvalid AS \"valid!\",\n              EXISTS (SELECT 1 FROM pg_inherits i WHERE i.inhrelid = x.indexrelid) AS \"attached!\"\n       FROM pg_index x JOIN pg_class c ON c.oid = x.indexrelid\n       WHERE x.indrelid = to_regclass($1) AND pg_get_expr(x.indpred, x.indrelid) IS NOT NULL\n         AND x.indnatts = 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "valid!",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "pg_index",
+            "name": "indisvalid"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "attached!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "c3848db5581313887855651ae4d48a560128a8e2b70a92c1eeca01559a8c13ad"
+}

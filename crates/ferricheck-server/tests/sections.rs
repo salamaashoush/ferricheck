@@ -71,10 +71,19 @@ async fn fill(app: &TestApp, cookie: &str, org: &str, project: &str, name: &str)
     .await;
   assert_eq!(check.status, StatusCode::CREATED, "{}", check.body);
   let check: Uuid = check.body["id"].as_str().unwrap().parse().unwrap();
+  // A run, with the hourly rollup recording writes beside it.
   let run: Uuid = sqlx::query_scalar(
-    "INSERT INTO runs (org_id, check_id, location_id, trigger, status, started_at, duration_ms)
-     SELECT p.org_id, $1, $2, 'schedule', 'failed', now(), 10 FROM checks c JOIN projects p ON p.id = c.project_id
-     WHERE c.id = $1 RETURNING id",
+    "WITH r AS (
+       INSERT INTO runs (org_id, check_id, location_id, trigger, status, started_at, duration_ms)
+       SELECT p.org_id, $1, $2, 'schedule', 'failed', now(), 10 FROM checks c JOIN projects p ON p.id = c.project_id
+       WHERE c.id = $1 RETURNING id, started_at
+     ),
+     rolled AS (
+       INSERT INTO check_stats_hourly (check_id, location_id, hour, runs, failures, degraded, duration_sum, histogram)
+       SELECT $1, $2, date_trunc('hour', started_at), 1, 1, 0, 10, array_fill(0, ARRAY[2]) || 1 || array_fill(0, ARRAY[22])
+       FROM r
+     )
+     SELECT id FROM r",
   )
   .bind(check)
   .bind(PUBLIC_LOCATION.parse::<Uuid>().unwrap())

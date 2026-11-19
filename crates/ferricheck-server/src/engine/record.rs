@@ -270,12 +270,16 @@ pub async fn record_in(
   if matches!(check.kind.as_str(), "browser" | "performance" | "accessibility") {
     note_capture(tx, &input, status).await?;
   }
+  if let Some(vitals) = &input.report.detail.web_vitals {
+    roll_vitals(tx, &input, vitals).await?;
+  }
 
   if retry_left || platform {
     // An attempt with retries left is shown but judged by its retry, which
     // waits out the backoff so a blip has time to clear. A platform error
     // says nothing about the target: it is shown and retried, but never
     // judged, so it cannot open or hold an incident or cost uptime.
+    roll_unjudged(tx, &input, duration).await?;
     if retry_left {
       queue_retry(tx, &input, &check, run_id).await?;
     } else if !manual && !input.missed_deadline && input.report.cause.is_some_and(ErrorCause::retried_elsewhere) {
@@ -825,6 +829,76 @@ async fn rollup(
   Ok(())
 }
 
+/// Counts a run the hourly rollup does not, so the history counts every run
+/// once its rows are gone.
+async fn roll_unjudged(tx: &mut Transaction<'_, Postgres>, input: &RunInput, duration: i32) -> sqlx::Result<()> {
+  sqlx::query!(
+    r#"INSERT INTO check_unjudged_hourly (check_id, location_id, hour, runs, duration_sum)
+       VALUES ($1, $2, date_trunc('hour', $3::timestamptz), 1, $4)
+       ON CONFLICT (check_id, hour, location_id) DO UPDATE SET
+         runs = check_unjudged_hourly.runs + 1,
+         duration_sum = check_unjudged_hourly.duration_sum + EXCLUDED.duration_sum"#,
+    input.check_id,
+    input.location_id,
+    input.report.started_at,
+    i64::from(duration),
+  )
+  .execute(&mut **tx)
+  .await?;
+  Ok(())
+}
+
+async fn roll_vitals(
+  tx: &mut Transaction<'_, Postgres>,
+  input: &RunInput,
+  vitals: &ferricheck_core::protocol::WebVitals,
+) -> sqlx::Result<()> {
+  let part = |value: Option<f64>| (i32::from(value.is_some()), value.unwrap_or(0.0));
+  let (lcp_samples, lcp) = part(vitals.lcp_ms);
+  let (fcp_samples, fcp) = part(vitals.fcp_ms);
+  let (cls_samples, cls) = part(vitals.cls);
+  let (ttfb_samples, ttfb) = part(vitals.ttfb_ms);
+  let (load_samples, load) = part(vitals.load_ms);
+  sqlx::query!(
+    r#"INSERT INTO check_vitals_hourly (check_id, location_id, hour, samples, lcp_samples, lcp_sum, fcp_samples, fcp_sum,
+                                        cls_samples, cls_sum, ttfb_samples, ttfb_sum, load_samples, load_sum,
+                                        requests_sum, transfer_sum)
+       VALUES ($1, $2, date_trunc('hour', $3::timestamptz), 1, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+       ON CONFLICT (check_id, hour, location_id) DO UPDATE SET
+         samples = check_vitals_hourly.samples + 1,
+         lcp_samples = check_vitals_hourly.lcp_samples + EXCLUDED.lcp_samples,
+         lcp_sum = check_vitals_hourly.lcp_sum + EXCLUDED.lcp_sum,
+         fcp_samples = check_vitals_hourly.fcp_samples + EXCLUDED.fcp_samples,
+         fcp_sum = check_vitals_hourly.fcp_sum + EXCLUDED.fcp_sum,
+         cls_samples = check_vitals_hourly.cls_samples + EXCLUDED.cls_samples,
+         cls_sum = check_vitals_hourly.cls_sum + EXCLUDED.cls_sum,
+         ttfb_samples = check_vitals_hourly.ttfb_samples + EXCLUDED.ttfb_samples,
+         ttfb_sum = check_vitals_hourly.ttfb_sum + EXCLUDED.ttfb_sum,
+         load_samples = check_vitals_hourly.load_samples + EXCLUDED.load_samples,
+         load_sum = check_vitals_hourly.load_sum + EXCLUDED.load_sum,
+         requests_sum = check_vitals_hourly.requests_sum + EXCLUDED.requests_sum,
+         transfer_sum = check_vitals_hourly.transfer_sum + EXCLUDED.transfer_sum"#,
+    input.check_id,
+    input.location_id,
+    input.report.started_at,
+    lcp_samples,
+    lcp,
+    fcp_samples,
+    fcp,
+    cls_samples,
+    cls,
+    ttfb_samples,
+    ttfb,
+    load_samples,
+    load,
+    i64::from(vitals.requests),
+    i64::from(vitals.transfer_bytes),
+  )
+  .execute(&mut **tx)
+  .await?;
+  Ok(())
+}
+
 /// A location's streak after a run, and the failing streak it ended.
 struct Streak {
   failures: i32,
@@ -851,7 +925,8 @@ async fn advance_state(
          last_run_id = EXCLUDED.last_run_id,
          last_run_at = EXCLUDED.last_run_at,
          last_duration_ms = EXCLUDED.last_duration_ms
-       RETURNING consecutive_failures, consecutive_passes, old.consecutive_failures AS "ended?""#,
+       RETURNING consecutive_failures, consecutive_passes, old.consecutive_failures AS "ended?",
+                 old.status AS "was?", old.last_run_id AS "before?""#,
     input.check_id,
     input.judged_location(),
     status.as_str(),
@@ -864,6 +939,16 @@ async fn advance_state(
   )
   .fetch_one(&mut **tx)
   .await?;
+  // A change of status keeps the run that made it and the last one before
+  // it for the history's term, whatever their status.
+  if row.was.as_deref().is_some_and(|was| was != status.as_str()) {
+    sqlx::query!(
+      "UPDATE runs SET keep = true WHERE id = ANY($1) AND NOT keep",
+      &[Some(run_id), row.before].into_iter().flatten().collect::<Vec<_>>(),
+    )
+    .execute(&mut **tx)
+    .await?;
+  }
   Ok(Streak {
     failures: row.consecutive_failures,
     passes: row.consecutive_passes,

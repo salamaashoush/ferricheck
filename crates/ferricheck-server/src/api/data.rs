@@ -82,9 +82,10 @@ pub struct DataSettings {
 
 async fn settings(state: &AppState, org: Uuid) -> ApiResult<DataSettings> {
   let (plan, controls) = load(&state.db, org).await?;
-  let limits = plans::limits(&plan);
+  let limits = plans::limits(&plan).detail_on(state.config.detail_days());
   let mut effective = limits.narrowed(&controls);
   effective.retention_days = effective.retention_days.min(state.config.retention_days);
+  effective.run_detail_days = effective.run_detail_days.min(effective.retention_days);
   Ok(DataSettings {
     controls,
     plan: limits,
@@ -271,6 +272,9 @@ async fn export(State(state): State<AppState>, access: OrgAccess) -> ApiResult<R
            UNION ALL
            SELECT (jsonb_build_object('type', 'run') || (to_jsonb(r) - 'org_id'))::text
            FROM runs r WHERE r.org_id = $1
+           UNION ALL
+           SELECT (jsonb_build_object('type', h.kind) || h.hour)::text
+           FROM check_history_export h JOIN checks c ON c.id = h.check_id WHERE c.org_id = $1
            UNION ALL
            SELECT (jsonb_build_object('type', 'suite_run') || (to_jsonb(s) - 'org_id'))::text FROM suite_runs s WHERE s.org_id = $1
            UNION ALL SELECT (jsonb_build_object('type', 'test') || (to_jsonb(t) - 'org_id'))::text FROM tests t WHERE t.org_id = $1

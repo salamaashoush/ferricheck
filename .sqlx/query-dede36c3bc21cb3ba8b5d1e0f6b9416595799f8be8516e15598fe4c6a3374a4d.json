@@ -1,0 +1,100 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT target, sources, starts_at, ends_at, everything, verified_at, swapped_at FROM run_compactions\n       WHERE target = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "target",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "run_compactions",
+            "name": "target"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "sources",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "run_compactions",
+            "name": "sources"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "starts_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "run_compactions",
+            "name": "starts_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "ends_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "run_compactions",
+            "name": "ends_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "everything",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "run_compactions",
+            "name": "everything"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "verified_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "run_compactions",
+            "name": "verified_at"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "swapped_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "run_compactions",
+            "name": "swapped_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "dede36c3bc21cb3ba8b5d1e0f6b9416595799f8be8516e15598fe4c6a3374a4d"
+}

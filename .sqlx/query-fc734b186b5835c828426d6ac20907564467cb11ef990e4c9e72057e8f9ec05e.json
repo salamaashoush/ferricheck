@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE run_compactions SET copied_to = $2 WHERE target = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fc734b186b5835c828426d6ac20907564467cb11ef990e4c9e72057e8f9ec05e"
+}

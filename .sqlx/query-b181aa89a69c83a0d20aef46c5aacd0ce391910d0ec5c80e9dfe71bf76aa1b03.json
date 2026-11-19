@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO check_unjudged_hourly (check_id, location_id, hour, runs, duration_sum)\n       VALUES ($1, $2, date_trunc('hour', $3::timestamptz), 1, $4)\n       ON CONFLICT (check_id, hour, location_id) DO UPDATE SET\n         runs = check_unjudged_hourly.runs + 1,\n         duration_sum = check_unjudged_hourly.duration_sum + EXCLUDED.duration_sum",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b181aa89a69c83a0d20aef46c5aacd0ce391910d0ec5c80e9dfe71bf76aa1b03"
+}

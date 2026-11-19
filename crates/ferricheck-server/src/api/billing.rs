@@ -133,7 +133,7 @@ async fn catalogue_view(state: &AppState) -> PlanCatalogue {
         PlanEntry {
           id: plan,
           name: plan.name().to_owned(),
-          limits: plan.limits(),
+          limits: plan.limits().detail_on(state.config.detail_days()),
           purchasable: price.is_some(),
           assigned: plan == Plan::Enterprise,
           browser_minutes: match &price {

@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT copied_to FROM run_compactions WHERE target = $1 AND swapped_at IS NULL FOR UPDATE SKIP LOCKED",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "copied_to",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "run_compactions",
+            "name": "copied_to"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "04653ed91899e00eca1ace7ee22ded7de31d7c22608a924c890ca6634e7cc288"
+}

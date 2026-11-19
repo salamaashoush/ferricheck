@@ -603,7 +603,7 @@
         {
           "default": "90",
           "env": "FERRICHECK_RETENTION_DAYS",
-          "help": "Days of raw runs to keep; whole monthly partitions older than this go.",
+          "help": "Days of run history to keep; whole partitions of runs older than this go.",
           "long": "retention-days",
           "name": "--retention-days",
           "positional": false,
@@ -611,6 +611,19 @@
           "required": false,
           "short": null,
           "value": "RETENTION_DAYS",
+          "values": []
+        },
+        {
+          "default": "30",
+          "env": "FERRICHECK_RUN_DETAIL_DAYS",
+          "help": "Days every run's full row is kept. Past them a check keeps its failures, the runs either side of each change of status, and its hourly history, for the rest of its retention. Set it to the retention to keep every run as long; it is never longer.",
+          "long": "run-detail-days",
+          "name": "--run-detail-days",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "RUN_DETAIL_DAYS",
           "values": []
         },
         {
@@ -1754,7 +1767,7 @@
         {
           "default": "90",
           "env": "FERRICHECK_RETENTION_DAYS",
-          "help": "Days of raw runs to keep; whole monthly partitions older than this go.",
+          "help": "Days of run history to keep; whole partitions of runs older than this go.",
           "long": "retention-days",
           "name": "--retention-days",
           "positional": false,
@@ -1762,6 +1775,19 @@
           "required": false,
           "short": null,
           "value": "RETENTION_DAYS",
+          "values": []
+        },
+        {
+          "default": "30",
+          "env": "FERRICHECK_RUN_DETAIL_DAYS",
+          "help": "Days every run's full row is kept. Past them a check keeps its failures, the runs either side of each change of status, and its hourly history, for the rest of its retention. Set it to the retention to keep every run as long; it is never longer.",
+          "long": "run-detail-days",
+          "name": "--run-detail-days",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "RUN_DETAIL_DAYS",
           "values": []
         },
         {

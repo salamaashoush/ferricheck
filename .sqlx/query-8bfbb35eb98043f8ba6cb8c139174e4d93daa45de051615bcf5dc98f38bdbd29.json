@@ -1,0 +1,75 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH judged AS (\n         SELECT hour, sum(runs)::int AS runs, sum(failures)::int AS failures, sum(degraded)::int AS degraded,\n                sum(flaky)::int AS flaky, sum(duration_sum)::bigint AS duration_sum, histogram_sum(histogram) AS histogram\n         FROM check_stats_hourly WHERE check_id = $1 AND hour < $2 AND ($3::uuid IS NULL OR location_id = $3)\n         GROUP BY hour ORDER BY hour DESC LIMIT $4\n       ),\n       unjudged AS (\n         SELECT hour, sum(runs)::bigint AS runs FROM check_unjudged_hourly\n         WHERE check_id = $1 AND hour < $2 AND ($3::uuid IS NULL OR location_id = $3)\n         GROUP BY hour ORDER BY hour DESC LIMIT $4\n       )\n       SELECT coalesce(j.hour, u.hour) AS \"hour!\", coalesce(j.runs, 0) AS \"runs!\",\n              coalesce(j.failures, 0) AS \"failures!\", coalesce(j.degraded, 0) AS \"degraded!\",\n              coalesce(j.flaky, 0) AS \"flaky!\", coalesce(j.duration_sum, 0) AS \"duration_sum!\",\n              coalesce(j.histogram, '{}') AS \"histogram!\", coalesce(u.runs, 0) AS \"not_judged!\"\n       FROM judged j FULL JOIN unjudged u ON u.hour = j.hour\n       ORDER BY 1 DESC LIMIT $4",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "hour!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "runs!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "failures!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "degraded!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "flaky!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "duration_sum!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "histogram!",
+        "type_info": "Int4Array",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "not_judged!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "8bfbb35eb98043f8ba6cb8c139174e4d93daa45de051615bcf5dc98f38bdbd29"
+}

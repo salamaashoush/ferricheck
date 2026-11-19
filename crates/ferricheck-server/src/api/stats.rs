@@ -9,7 +9,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
-use crate::api::types::Page;
+use crate::api::types::{Cursor, Page};
 use crate::auth::{OrgAccess, ProjectAccess, reached_project};
 use crate::error::{ApiError, ApiResult};
 use crate::extract::{Json, Path, Query};
@@ -21,6 +21,7 @@ pub fn router() -> OpenApiRouter<AppState> {
     .routes(routes!(check_stats))
     .routes(routes!(check_metrics))
     .routes(routes!(vitals))
+    .routes(routes!(check_history))
     .routes(routes!(overview))
     .routes(routes!(usage))
 }
@@ -393,19 +394,133 @@ async fn check_stats(
   }))
 }
 
+/// One hour of a check's history.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryHour {
+  /// The hour's start.
+  pub hour: DateTime<Utc>,
+  /// Its judged runs, failures, uptime and latency, every location
+  /// together or the one asked for.
+  #[serde(flatten)]
+  pub stats: Aggregate,
+  /// Runs not judged: attempts a retry judged, and runs ferricheck could
+  /// not run.
+  pub not_judged: i64,
+}
+
+#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+#[serde(rename_all = "camelCase")]
+#[into_params(parameter_in = Query)]
+pub struct HistoryFilter {
+  /// Only this location's runs.
+  pub location: Option<Uuid>,
+}
+
+/// Get a check's hourly history.
+///
+/// The check's runs hour by hour, newest first, from its hourly rollups,
+/// which are kept for the organization's run retention. Without `before`
+/// it starts where every run's full row is no longer kept, so it carries on
+/// from the check's runs; page back with `before` set to the `nextCursor`
+/// answered.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/checks/{id}/history", tag = "runs",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), Cursor, HistoryFilter),
+  responses((status = 200, body = Page<HistoryHour>)))]
+async fn check_history(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
+  Query(cursor): Query<Cursor>,
+  Query(filter): Query<HistoryFilter>,
+) -> ApiResult<Json<Page<HistoryHour>>> {
+  let (_, _, id) = path;
+  let owned = sqlx::query_scalar!(
+    r#"SELECT EXISTS (SELECT 1 FROM checks WHERE id = $1 AND project_id = $2) AS "e!""#,
+    id,
+    access.project_id,
+  )
+  .fetch_one(&state.db)
+  .await?;
+  if !owned {
+    return Err(ApiError::NotFound("check"));
+  }
+  let detailed = Utc::now() - Duration::days(i64::from(state.config.detail_days()));
+  let before = cursor
+    .before
+    .map_or(detailed, crate::engine::history::uuid_time)
+    .duration_trunc(Duration::hours(1))
+    .unwrap_or(detailed);
+  let limit = cursor.limit();
+  let rows = sqlx::query!(
+    r#"WITH judged AS (
+         SELECT hour, sum(runs)::int AS runs, sum(failures)::int AS failures, sum(degraded)::int AS degraded,
+                sum(flaky)::int AS flaky, sum(duration_sum)::bigint AS duration_sum, histogram_sum(histogram) AS histogram
+         FROM check_stats_hourly WHERE check_id = $1 AND hour < $2 AND ($3::uuid IS NULL OR location_id = $3)
+         GROUP BY hour ORDER BY hour DESC LIMIT $4
+       ),
+       unjudged AS (
+         SELECT hour, sum(runs)::bigint AS runs FROM check_unjudged_hourly
+         WHERE check_id = $1 AND hour < $2 AND ($3::uuid IS NULL OR location_id = $3)
+         GROUP BY hour ORDER BY hour DESC LIMIT $4
+       )
+       SELECT coalesce(j.hour, u.hour) AS "hour!", coalesce(j.runs, 0) AS "runs!",
+              coalesce(j.failures, 0) AS "failures!", coalesce(j.degraded, 0) AS "degraded!",
+              coalesce(j.flaky, 0) AS "flaky!", coalesce(j.duration_sum, 0) AS "duration_sum!",
+              coalesce(j.histogram, '{}') AS "histogram!", coalesce(u.runs, 0) AS "not_judged!"
+       FROM judged j FULL JOIN unjudged u ON u.hour = j.hour
+       ORDER BY 1 DESC LIMIT $4"#,
+    id,
+    before,
+    filter.location,
+    limit + 1,
+  )
+  .fetch_all(&state.db)
+  .await?;
+  let hours = rows
+    .into_iter()
+    .map(|row| {
+      let mut hour = Accumulator::default();
+      hour.add(&HourRow {
+        runs: row.runs,
+        failures: row.failures,
+        degraded: row.degraded,
+        flaky: row.flaky,
+        duration_sum: row.duration_sum,
+        histogram: row.histogram,
+      });
+      HistoryHour {
+        hour: row.hour,
+        stats: hour.finish(),
+        not_judged: row.not_judged,
+      }
+    })
+    .collect();
+  Ok(Json(Page::from_overfetch(hours, limit, |hour| {
+    crate::engine::history::uuid_floor(hour.hour)
+  })))
+}
+
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct VitalsPoint {
-  pub run_id: Uuid,
+  /// The run, for a point that is one; absent for an hour past the detail
+  /// term, whose values are the means of its runs.
+  pub run_id: Option<Uuid>,
   pub at: DateTime<Utc>,
   pub location_id: Option<Uuid>,
-  pub status: String,
+  /// The run's status; absent for an hour.
+  pub status: Option<String>,
+  /// The runs the point stands for: one, or an hour's.
+  pub runs: i32,
   pub vitals: ferricheck_core::protocol::WebVitals,
 }
 
 /// Get a check's Web Vitals.
 ///
-/// Web Vitals from each performance run in the window, oldest first.
+/// Web Vitals from each performance run in the window, oldest first: one
+/// point a run while every run is kept, one point an hour and location
+/// before that, with the means of its runs.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/checks/{id}/vitals", tag = "checks",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), WindowQuery), responses((status = 200, body = Page<VitalsPoint>)))]
 async fn vitals(
@@ -425,30 +540,67 @@ async fn vitals(
   if !owned {
     return Err(ApiError::NotFound("check"));
   }
-  let since = Utc::now() - query.window.span();
+  let now = Utc::now();
+  let since = now - query.window.span();
+  // Past the detail term only kept runs remain, so hours come from the
+  // rollup; once the rollup holds the runs from before it.
+  let detailed = (now - Duration::days(i64::from(state.config.detail_days())))
+    .duration_trunc(Duration::hours(1))
+    .unwrap_or(since);
+  let hourly = since < detailed && crate::engine::history::backfilled(&state.db).await?;
+  let mut points = Vec::new();
+  if hourly {
+    let hours = sqlx::query!(
+      r#"SELECT hour, location_id, samples, lcp_samples, lcp_sum, fcp_samples, fcp_sum, cls_samples, cls_sum,
+                ttfb_samples, ttfb_sum, load_samples, load_sum, requests_sum, transfer_sum
+         FROM check_vitals_hourly WHERE check_id = $1 AND hour >= $2 AND hour < $3 ORDER BY hour, location_id"#,
+      id,
+      since.duration_trunc(Duration::hours(1)).unwrap_or(since),
+      detailed,
+    )
+    .fetch_all(&state.db)
+    .await?;
+    let mean = |samples: i32, sum: f64| (samples > 0).then(|| sum / f64::from(samples));
+    let per_run = |sum: i64, samples: i32| u32::try_from(sum / i64::from(samples.max(1))).unwrap_or(u32::MAX);
+    points.extend(hours.into_iter().map(|hour| VitalsPoint {
+      run_id: None,
+      at: hour.hour,
+      location_id: Some(hour.location_id),
+      status: None,
+      runs: hour.samples,
+      vitals: ferricheck_core::protocol::WebVitals {
+        lcp_ms: mean(hour.lcp_samples, hour.lcp_sum),
+        fcp_ms: mean(hour.fcp_samples, hour.fcp_sum),
+        cls: mean(hour.cls_samples, hour.cls_sum),
+        ttfb_ms: mean(hour.ttfb_samples, hour.ttfb_sum),
+        load_ms: mean(hour.load_samples, hour.load_sum),
+        requests: per_run(hour.requests_sum, hour.samples),
+        transfer_bytes: per_run(hour.transfer_sum, hour.samples),
+      },
+    }));
+  }
   let rows = sqlx::query!(
     r#"SELECT r.id, r.started_at, r.location_id, r.status, r.detail->'webVitals' AS "vitals!"
        FROM runs r JOIN checks c ON c.id = r.check_id
-       WHERE r.check_id = $1 AND c.project_id = $2 AND r.id >= uuid_floor($3) AND r.detail ? 'webVitals'
+       WHERE r.check_id = $1 AND c.project_id = $2 AND r.id >= uuid_floor($3::timestamptz - interval '1 day')
+         AND r.started_at >= $3 AND r.detail ? 'webVitals'
        ORDER BY r.id LIMIT 2000"#,
     id,
     access.project_id,
-    since,
+    if hourly { detailed } else { since },
   )
   .fetch_all(&state.db)
   .await?;
-  let points = rows
-    .into_iter()
-    .filter_map(|row| {
-      Some(VitalsPoint {
-        run_id: row.id,
-        at: row.started_at,
-        location_id: row.location_id,
-        status: row.status,
-        vitals: serde_json::from_value(row.vitals).ok()?,
-      })
+  points.extend(rows.into_iter().filter_map(|row| {
+    Some(VitalsPoint {
+      run_id: Some(row.id),
+      at: row.started_at,
+      location_id: row.location_id,
+      status: Some(row.status),
+      runs: 1,
+      vitals: serde_json::from_value(row.vitals).ok()?,
     })
-    .collect();
+  }));
   Ok(Json(Page::all(points)))
 }
 
@@ -692,7 +844,7 @@ async fn usage(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Js
   .fetch_all(&state.db)
   .await?;
   Ok(Json(Usage {
-    limits: plans::limits(&row.plan),
+    limits: plans::limits(&row.plan).detail_on(state.config.detail_days()),
     plan: row.plan,
     checks: row.checks,
     browser_checks: row.browser,

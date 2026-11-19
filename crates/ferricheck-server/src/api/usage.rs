@@ -387,6 +387,47 @@ async fn usage_of(
 ) -> ApiResult<Vec<ProjectUsage>> {
   let start = from.and_time(chrono::NaiveTime::MIN).and_utc();
   let stop: DateTime<Utc> = (to + chrono::Days::new(1)).and_time(chrono::NaiveTime::MIN).and_utc();
+  if crate::engine::history::backfilled(&state.db).await? {
+    // Every run is counted in its check's hourly rollups, which outlive
+    // the runs: those check_stats_hourly judged and the rest.
+    return Ok(
+      sqlx::query_as!(
+        ProjectUsage,
+        r#"SELECT p.id AS project_id, p.slug AS project_slug, p.name AS project_name,
+                  (SELECT count(*) FROM checks c WHERE c.project_id = p.id) AS "checks!",
+                  (SELECT count(*) FROM checks c WHERE c.project_id = p.id AND c.kind IN ('browser', 'performance'))
+                    AS "browser_checks!",
+                  coalesce(r.runs, 0)::bigint AS "runs!", coalesce(r.browser_runs, 0)::bigint AS "browser_runs!",
+                  (coalesce(r.run_ms, 0) / 1000)::bigint AS "run_seconds!",
+                  (SELECT count(*) FROM browser_sessions s
+                   WHERE s.project_id = p.id AND s.created_at >= $3 AND s.created_at < $4) AS "sessions!",
+                  (SELECT count(*) FROM suite_runs s
+                   WHERE s.project_id = p.id AND s.created_at >= $3 AND s.created_at < $4) AS "suite_runs!"
+           FROM projects p
+           LEFT JOIN LATERAL (
+             SELECT sum(h.runs) AS runs,
+                    sum(h.runs) FILTER (WHERE c.kind IN ('browser', 'performance', 'accessibility')) AS browser_runs,
+                    sum(h.duration_sum) AS run_ms
+             FROM checks c CROSS JOIN LATERAL (
+               SELECT s.runs, s.duration_sum FROM check_stats_hourly s
+               WHERE s.check_id = c.id AND s.hour >= $3 AND s.hour < $4
+               UNION ALL
+               SELECT u.runs, u.duration_sum FROM check_unjudged_hourly u
+               WHERE u.check_id = c.id AND u.hour >= $3 AND u.hour < $4
+             ) h
+             WHERE c.project_id = p.id
+           ) r ON true
+           WHERE p.org_id = $1 AND p.deleted_at IS NULL AND ($2::uuid[] IS NULL OR p.id = ANY($2))
+           ORDER BY coalesce(r.runs, 0) DESC, p.name"#,
+        org,
+        projects,
+        start,
+        stop,
+      )
+      .fetch_all(&state.db)
+      .await?,
+    );
+  }
   Ok(
     sqlx::query_as!(
       ProjectUsage,
@@ -465,22 +506,48 @@ async fn project_usage(
     .into_iter()
     .find(|p| p.project_id == access.project_id)
     .ok_or(ApiError::NotFound("project"))?;
-  let days = sqlx::query_as!(
-    ProjectUsageDay,
-    r#"SELECT d.day::date AS "day!",
-              count(r.id) FILTER (WHERE c.kind NOT IN ('browser', 'performance', 'accessibility')) AS "api_runs!",
-              count(r.id) FILTER (WHERE c.kind IN ('browser', 'performance', 'accessibility')) AS "browser_runs!"
-       FROM generate_series($2::date::timestamptz, $3::date::timestamptz, interval '1 day') AS d(day)
-       LEFT JOIN runs r ON r.started_at >= d.day AND r.started_at < d.day + interval '1 day'
-         AND r.check_id IN (SELECT id FROM checks WHERE project_id = $1)
-       LEFT JOIN checks c ON c.id = r.check_id
-       GROUP BY d.day ORDER BY d.day"#,
-    access.project_id,
-    from,
-    to,
-  )
-  .fetch_all(&state.db)
-  .await?;
+  let days = if crate::engine::history::backfilled(&state.db).await? {
+    sqlx::query_as!(
+      ProjectUsageDay,
+      r#"SELECT d.day::date AS "day!",
+                coalesce(sum(h.runs) FILTER (WHERE c.kind NOT IN ('browser', 'performance', 'accessibility')), 0)::bigint
+                  AS "api_runs!",
+                coalesce(sum(h.runs) FILTER (WHERE c.kind IN ('browser', 'performance', 'accessibility')), 0)::bigint
+                  AS "browser_runs!"
+         FROM generate_series($2::date::timestamptz, $3::date::timestamptz, interval '1 day') AS d(day)
+         LEFT JOIN checks c ON c.project_id = $1
+         LEFT JOIN LATERAL (
+           SELECT s.runs FROM check_stats_hourly s
+           WHERE s.check_id = c.id AND s.hour >= d.day AND s.hour < d.day + interval '1 day'
+           UNION ALL
+           SELECT u.runs FROM check_unjudged_hourly u
+           WHERE u.check_id = c.id AND u.hour >= d.day AND u.hour < d.day + interval '1 day'
+         ) h ON true
+         GROUP BY d.day ORDER BY d.day"#,
+      access.project_id,
+      from,
+      to,
+    )
+    .fetch_all(&state.db)
+    .await?
+  } else {
+    sqlx::query_as!(
+      ProjectUsageDay,
+      r#"SELECT d.day::date AS "day!",
+                count(r.id) FILTER (WHERE c.kind NOT IN ('browser', 'performance', 'accessibility')) AS "api_runs!",
+                count(r.id) FILTER (WHERE c.kind IN ('browser', 'performance', 'accessibility')) AS "browser_runs!"
+         FROM generate_series($2::date::timestamptz, $3::date::timestamptz, interval '1 day') AS d(day)
+         LEFT JOIN runs r ON r.started_at >= d.day AND r.started_at < d.day + interval '1 day'
+           AND r.check_id IN (SELECT id FROM checks WHERE project_id = $1)
+         LEFT JOIN checks c ON c.id = r.check_id
+         GROUP BY d.day ORDER BY d.day"#,
+      access.project_id,
+      from,
+      to,
+    )
+    .fetch_all(&state.db)
+    .await?
+  };
   Ok(Json(ProjectUsageReport {
     from,
     to,

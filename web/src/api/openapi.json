@@ -23613,6 +23613,153 @@
         ]
       }
     },
+    "/api/v1/orgs/{org}/projects/{project}/checks/{id}/history": {
+      "get": {
+        "tags": [
+          "runs"
+        ],
+        "summary": "Get a check's hourly history",
+        "description": "The check's runs hour by hour, newest first, from its hourly rollups, which are kept for the organization's run retention. Without `before` it starts where every run's full row is no longer kept, so it carries on from the check's runs; page back with `before` set to the `nextCursor` answered.",
+        "operationId": "runs_check_history",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "location",
+            "in": "query",
+            "description": "Only this location's runs.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_HistoryHour"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "checks:read"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/orgs/{org}/projects/{project}/checks/{id}/metrics": {
       "get": {
         "tags": [
@@ -24043,6 +24190,7 @@
           "runs"
         ],
         "summary": "List a check's runs",
+        "description": "Newest first: every run for the detail term, and before it the check's failures, flaky passes and the runs either side of each change of status. Its history continues hour by hour at `.../history`.",
         "operationId": "runs_check_runs",
         "parameters": [
           {
@@ -24696,7 +24844,7 @@
           "checks"
         ],
         "summary": "Get a check's Web Vitals",
-        "description": "Web Vitals from each performance run in the window, oldest first.",
+        "description": "Web Vitals from each performance run in the window, oldest first: one point a run while every run is kept, one point an hour and location before that, with the means of its runs.",
         "operationId": "checks_vitals",
         "parameters": [
           {
@@ -30418,7 +30566,7 @@
           "runs"
         ],
         "summary": "List runs",
-        "description": "The project's recent runs, newest first.",
+        "description": "The project's runs, newest first: every run for the detail term, and before it each check's failures, flaky passes and the runs either side of each change of status.",
         "operationId": "runs_list_runs",
         "parameters": [
           {
@@ -44828,7 +44976,7 @@
           "runs"
         ],
         "summary": "List runs across projects",
-        "description": "The recent runs of every project the caller reaches, or of those `project` names, newest first.",
+        "description": "The runs of every project the caller reaches, or of those `project` names, newest first, as the project's list holds them.",
         "operationId": "runs_list_org_runs",
         "parameters": [
           {
@@ -62111,7 +62259,7 @@
               "null"
             ],
             "format": "int32",
-            "description": "Days raw runs are kept.",
+            "description": "Days of run history kept: every run for the detail term, then each\ncheck's kept runs and hourly rollups.",
             "minimum": 0
           },
           "artifactRetentionDays": {
@@ -64521,6 +64669,34 @@
           }
         }
       },
+      "HistoryHour": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Aggregate",
+            "description": "Its judged runs, failures, uptime and latency, every location\ntogether or the one asked for."
+          },
+          {
+            "type": "object",
+            "required": [
+              "hour",
+              "notJudged"
+            ],
+            "properties": {
+              "hour": {
+                "type": "string",
+                "format": "date-time",
+                "description": "The hour's start."
+              },
+              "notJudged": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Runs not judged: attempts a retry judged, and runs ferricheck could\nnot run."
+              }
+            }
+          }
+        ],
+        "description": "One hour of a check's history."
+      },
       "Hours": {
         "type": "object",
         "description": "One weekly window a layer is on call in: `day` 0 is Monday; `to` before\n`from` runs past midnight.",
@@ -66155,6 +66331,7 @@
           "maxLocationsPerCheck",
           "maxMembers",
           "retentionDays",
+          "runDetailDays",
           "artifactDays",
           "videoDays",
           "maxVideoMb",
@@ -66204,6 +66381,13 @@
           "retentionDays": {
             "type": "integer",
             "format": "int32",
+            "description": "Days a check's run history is kept: its failures, the runs either\nside of each change of status, and its hourly rollups.",
+            "minimum": 0
+          },
+          "runDetailDays": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Days every run's full row is kept, never more than `retention_days`.",
             "minimum": 0
           },
           "artifactDays": {
@@ -70669,6 +70853,52 @@
           }
         }
       },
+      "Page_HistoryHour": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Aggregate",
+                  "description": "Its judged runs, failures, uptime and latency, every location\ntogether or the one asked for."
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "hour",
+                    "notJudged"
+                  ],
+                  "properties": {
+                    "hour": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "The hour's start."
+                    },
+                    "notJudged": {
+                      "type": "integer",
+                      "format": "int64",
+                      "description": "Runs not judged: attempts a retry judged, and runs ferricheck could\nnot run."
+                    }
+                  }
+                }
+              ],
+              "description": "One hour of a check's history."
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
       "Page_Incident": {
         "type": "object",
         "required": [
@@ -74424,15 +74654,18 @@
             "items": {
               "type": "object",
               "required": [
-                "runId",
                 "at",
-                "status",
+                "runs",
                 "vitals"
               ],
               "properties": {
                 "runId": {
-                  "type": "string",
-                  "format": "uuid"
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid",
+                  "description": "The run, for a point that is one; absent for an hour past the detail\nterm, whose values are the means of its runs."
                 },
                 "at": {
                   "type": "string",
@@ -74446,7 +74679,16 @@
                   "format": "uuid"
                 },
                 "status": {
-                  "type": "string"
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The run's status; absent for an hour."
+                },
+                "runs": {
+                  "type": "integer",
+                  "format": "int32",
+                  "description": "The runs the point stands for: one, or an hour's."
                 },
                 "vitals": {
                   "$ref": "#/components/schemas/WebVitals"
@@ -86988,15 +87230,18 @@
       "VitalsPoint": {
         "type": "object",
         "required": [
-          "runId",
           "at",
-          "status",
+          "runs",
           "vitals"
         ],
         "properties": {
           "runId": {
-            "type": "string",
-            "format": "uuid"
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The run, for a point that is one; absent for an hour past the detail\nterm, whose values are the means of its runs."
           },
           "at": {
             "type": "string",
@@ -87010,7 +87255,16 @@
             "format": "uuid"
           },
           "status": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The run's status; absent for an hour."
+          },
+          "runs": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The runs the point stands for: one, or an hour's."
           },
           "vitals": {
             "$ref": "#/components/schemas/WebVitals"

@@ -85,28 +85,34 @@ async fn every_step_is_done_by_what_exists(pool: PgPool) {
     .fetch_one(&app.state.db)
     .await
     .unwrap();
-  sqlx::query(
-    "INSERT INTO runs (org_id, check_id, trigger, status, started_at, duration_ms)
-     VALUES ($1, $2, 'schedule', 'failed', now(), 1)",
-  )
-  .bind(org_id)
-  .bind(check_id)
-  .execute(&app.state.db)
-  .await
-  .unwrap();
+  // A heartbeat's run, at the control plane, with the hourly rollup
+  // recording writes beside it.
+  let run = |status: &'static str| {
+    sqlx::query(
+      "WITH r AS (
+         INSERT INTO runs (org_id, check_id, location_id, trigger, status, started_at, duration_ms)
+         VALUES ($1, $2, '00000000-0000-0000-0000-000000000001', 'schedule', $3, now(), 1)
+         RETURNING check_id, location_id, started_at, status
+       )
+       INSERT INTO check_stats_hourly (check_id, location_id, hour, runs, failures, degraded, duration_sum, histogram)
+       SELECT check_id, location_id, date_trunc('hour', started_at), 1, (status = 'failed')::int, 0, 1,
+              ARRAY[1] || array_fill(0, ARRAY[24])
+       FROM r
+       ON CONFLICT (check_id, hour, location_id) DO UPDATE SET runs = check_stats_hourly.runs + 1,
+         failures = check_stats_hourly.failures + EXCLUDED.failures, duration_sum = check_stats_hourly.duration_sum + 1,
+         histogram = int_array_add(check_stats_hourly.histogram, EXCLUDED.histogram)",
+    )
+    .bind(org_id)
+    .bind(check_id)
+    .bind(status)
+    .execute(&app.state.db)
+  };
+  run("failed").await.unwrap();
   assert!(
     done(&steps(&app, &cookie, &org).await).contains(&("watchItRun".to_owned(), false)),
     "a failed run is not it"
   );
-  sqlx::query(
-    "INSERT INTO runs (org_id, check_id, trigger, status, started_at, duration_ms)
-     VALUES ($1, $2, 'schedule', 'passed', now(), 1)",
-  )
-  .bind(org_id)
-  .bind(check_id)
-  .execute(&app.state.db)
-  .await
-  .unwrap();
+  run("passed").await.unwrap();
 
   let channel = app
     .post(

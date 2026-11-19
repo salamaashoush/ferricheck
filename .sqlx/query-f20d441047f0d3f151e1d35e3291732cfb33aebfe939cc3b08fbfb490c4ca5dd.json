@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE runs SET keep = true WHERE id = ANY($1) AND NOT keep",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f20d441047f0d3f151e1d35e3291732cfb33aebfe939cc3b08fbfb490c4ca5dd"
+}

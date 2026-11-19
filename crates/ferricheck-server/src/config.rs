@@ -204,9 +204,16 @@ pub struct ServerConfig {
   #[command(flatten)]
   pub twilio: TwilioConfig,
 
-  /// Days of raw runs to keep; whole monthly partitions older than this go.
+  /// Days of run history to keep; whole partitions of runs older than this go.
   #[arg(long, env = "FERRICHECK_RETENTION_DAYS", default_value_t = 90)]
   pub retention_days: u32,
+
+  /// Days every run's full row is kept. Past them a check keeps its
+  /// failures, the runs either side of each change of status, and its
+  /// hourly history, for the rest of its retention. Set it to the retention
+  /// to keep every run as long; it is never longer.
+  #[arg(long, env = "FERRICHECK_RUN_DETAIL_DAYS", default_value_t = 30)]
+  pub run_detail_days: u32,
 
   /// Who may create an account. The first account is always allowed.
   #[arg(long, env = "FERRICHECK_SIGNUP", value_enum, default_value_t = Signup::Open)]
@@ -451,6 +458,12 @@ pub enum Role {
 }
 
 impl ServerConfig {
+  /// Days every run's full row is kept, never past the retention.
+  #[must_use]
+  pub fn detail_days(&self) -> u32 {
+    self.run_detail_days.clamp(1, self.retention_days.max(1))
+  }
+
   #[must_use]
   pub fn cookie_secure(&self) -> bool {
     self.public_url.scheme() == "https"

@@ -1,0 +1,84 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO check_state (check_id, location_id, status, consecutive_failures, consecutive_passes,\n                                last_run_id, last_run_at, last_duration_ms)\n       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)\n       ON CONFLICT (check_id, location_id) DO UPDATE SET\n         status = EXCLUDED.status,\n         consecutive_failures = CASE WHEN $9 THEN check_state.consecutive_failures + 1 ELSE 0 END,\n         consecutive_passes = CASE WHEN $9 THEN 0 ELSE check_state.consecutive_passes + 1 END,\n         last_run_id = EXCLUDED.last_run_id,\n         last_run_at = EXCLUDED.last_run_at,\n         last_duration_ms = EXCLUDED.last_duration_ms\n       RETURNING consecutive_failures, consecutive_passes, old.consecutive_failures AS \"ended?\",\n                 old.status AS \"was?\", old.last_run_id AS \"before?\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "consecutive_failures",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "check_state",
+            "name": "consecutive_failures"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "consecutive_passes",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "check_state",
+            "name": "consecutive_passes"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "ended?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "check_state",
+            "name": "consecutive_failures"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "was?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "check_state",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "before?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "check_state",
+            "name": "last_run_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Int4",
+        "Int4",
+        "Uuid",
+        "Timestamptz",
+        "Int4",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "ae89cf8105408ab198fc23ae09cde6f8ec4d0ab9d101efb5d628691a520c405f"
+}

@@ -17,7 +17,11 @@ pub struct Limits {
   pub min_browser_interval_seconds: u32,
   pub max_locations_per_check: usize,
   pub max_members: i64,
+  /// Days a check's run history is kept: its failures, the runs either
+  /// side of each change of status, and its hourly rollups.
   pub retention_days: u32,
+  /// Days every run's full row is kept, never more than `retention_days`.
+  pub run_detail_days: u32,
   /// Days a run's trace, video and screenshots are kept; its summary stays
   /// as long as the run.
   pub artifact_days: u32,
@@ -153,6 +157,10 @@ impl Plan {
   }
 }
 
+/// Days every plan keeps each run's full row, unless the server keeps them
+/// for another term (`FERRICHECK_RUN_DETAIL_DAYS`, [`Limits::detail_on`]).
+pub const RUN_DETAIL_DAYS: u32 = 30;
+
 const FREE: Limits = Limits {
   max_checks: 10,
   max_browser_checks: 3,
@@ -161,6 +169,7 @@ const FREE: Limits = Limits {
   max_locations_per_check: 1,
   max_members: 3,
   retention_days: 30,
+  run_detail_days: RUN_DETAIL_DAYS,
   artifact_days: 7,
   video_days: 3,
   max_video_mb: 50,
@@ -190,6 +199,7 @@ const PRO: Limits = Limits {
   max_locations_per_check: 3,
   max_members: 10,
   retention_days: 60,
+  run_detail_days: RUN_DETAIL_DAYS,
   artifact_days: 14,
   video_days: 7,
   max_video_mb: 100,
@@ -219,6 +229,7 @@ const TEAM: Limits = Limits {
   max_locations_per_check: 6,
   max_members: 25,
   retention_days: 90,
+  run_detail_days: RUN_DETAIL_DAYS,
   artifact_days: 30,
   video_days: 14,
   max_video_mb: 200,
@@ -248,6 +259,7 @@ const ENTERPRISE: Limits = Limits {
   max_locations_per_check: 20,
   max_members: 10_000,
   retention_days: 400,
+  run_detail_days: RUN_DETAIL_DAYS,
   artifact_days: 90,
   video_days: 30,
   max_video_mb: 500,
@@ -320,7 +332,8 @@ impl Allowance {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DataControls {
-  /// Days raw runs are kept.
+  /// Days of run history kept: every run for the detail term, then each
+  /// check's kept runs and hourly rollups.
   pub run_retention_days: Option<u32>,
   /// Days traces, videos and screenshots are kept.
   pub artifact_retention_days: Option<u32>,
@@ -421,6 +434,15 @@ impl Limits {
       .video_capture
       .map_or(self.video, |chosen| chosen.min(self.video));
     self.session_replays &= controls.session_replays.unwrap_or(true);
+    self.run_detail_days = self.run_detail_days.min(self.retention_days);
+    self
+  }
+
+  /// The limits with the server's term for every run's full row, which is
+  /// never longer than the history the plan keeps.
+  #[must_use]
+  pub fn detail_on(mut self, detail_days: u32) -> Self {
+    self.run_detail_days = detail_days.clamp(1, self.retention_days);
     self
   }
 
@@ -582,6 +604,21 @@ mod tests {
         .iter()
         .all(|plan| plan.purchasable() && plan.monthly_browser_minutes().is_none())
     );
+  }
+
+  #[test]
+  fn every_run_is_kept_no_longer_than_the_history() {
+    for plan in Plan::ALL {
+      let limits = plan.limits();
+      assert!(limits.run_detail_days <= limits.retention_days, "{plan:?}");
+      assert_eq!(limits.detail_on(400).run_detail_days, limits.retention_days, "{plan:?}");
+      assert_eq!(limits.detail_on(7).run_detail_days, 7, "{plan:?}");
+    }
+    let shorter = DataControls {
+      run_retention_days: Some(14),
+      ..DataControls::default()
+    };
+    assert_eq!(limits("team").narrowed(&shorter).run_detail_days, 14);
   }
 
   #[test]

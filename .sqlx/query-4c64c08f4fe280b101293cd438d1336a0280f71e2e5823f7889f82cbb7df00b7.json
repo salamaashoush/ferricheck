@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE run_compactions SET verified_at = now() WHERE target = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4c64c08f4fe280b101293cd438d1336a0280f71e2e5823f7889f82cbb7df00b7"
+}

@@ -1,0 +1,42 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH ordered AS (\n         SELECT id, location_id, status FROM runs\n         WHERE check_id = $1 AND id >= $2 AND id < $3 AND location_id IS NOT NULL\n           AND error_cause IS DISTINCT FROM 'platform'\n         UNION ALL\n         SELECT s.run, s.location, s.status FROM unnest($4::uuid[], $5::uuid[], $6::text[]) AS s(location, run, status)\n       ),\n       compared AS (\n         SELECT id, status, lag(id) OVER w AS before_id, lag(status) OVER w AS before_status\n         FROM ordered WINDOW w AS (PARTITION BY location_id ORDER BY id)\n       ),\n       changed AS (\n         SELECT id FROM compared WHERE before_status <> status\n         UNION SELECT before_id FROM compared WHERE before_status <> status\n       ),\n       marked AS (\n         UPDATE runs SET keep = true WHERE check_id = $1 AND id IN (SELECT id FROM changed) AND NOT keep RETURNING id\n       )\n       SELECT DISTINCT ON (location_id) location_id AS \"location!\", id AS \"id!\", status AS \"status!\"\n       FROM ordered ORDER BY location_id, id DESC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "location!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "status!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "UuidArray",
+        "UuidArray",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "9a84f151b878624f6edc42536be8356060afe8a456f42cbbbbd315009c8d9c53"
+}

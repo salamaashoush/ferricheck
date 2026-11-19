@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.id, r.started_at, r.location_id, r.status, r.detail->'webVitals' AS \"vitals!\"\n       FROM runs r JOIN checks c ON c.id = r.check_id\n       WHERE r.check_id = $1 AND c.project_id = $2 AND r.id >= uuid_floor($3) AND r.detail ? 'webVitals'\n       ORDER BY r.id LIMIT 2000",
+  "query": "SELECT r.id, r.started_at, r.location_id, r.status, r.detail->'webVitals' AS \"vitals!\"\n       FROM runs r JOIN checks c ON c.id = r.check_id\n       WHERE r.check_id = $1 AND c.project_id = $2 AND r.id >= uuid_floor($3::timestamptz - interval '1 day')\n         AND r.started_at >= $3 AND r.detail ? 'webVitals'\n       ORDER BY r.id LIMIT 2000",
   "describe": {
     "columns": [
       {
@@ -69,5 +69,5 @@
       null
     ]
   },
-  "hash": "7ad44eedf07020c133ee5bfee51e2072586e224ef1e1efbb509cc2fa19864619"
+  "hash": "f816a10a4ff3908f2935b64917dbebe8d3fac7836f56312bf73072033811d475"
 }

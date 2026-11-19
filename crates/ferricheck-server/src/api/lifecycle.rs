@@ -687,6 +687,25 @@ pub struct ImpactKey {
   pub prefix: String,
 }
 
+/// Every run in the project's history. The rollups count those whose rows
+/// are gone, once the runs from before them are counted there too.
+async fn runs_in_history(state: &AppState, project: Uuid) -> ApiResult<i64> {
+  Ok(
+    sqlx::query_scalar!(
+      r#"SELECT CASE WHEN (SELECT completed_at IS NOT NULL FROM run_history)
+           THEN (SELECT coalesce(sum(runs), 0) FROM check_stats_hourly
+                 WHERE check_id IN (SELECT id FROM checks WHERE project_id = $1))
+                + (SELECT coalesce(sum(runs), 0) FROM check_unjudged_hourly
+                   WHERE check_id IN (SELECT id FROM checks WHERE project_id = $1))
+           ELSE (SELECT count(*) FROM runs WHERE check_id IN (SELECT id FROM checks WHERE project_id = $1))
+         END::bigint AS "runs!""#,
+      project
+    )
+    .fetch_one(&state.db)
+    .await?,
+  )
+}
+
 /// Get what deleting a project takes.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/impact", tag = "projects",
   params(("org" = String, Path), ("project" = String, Path)), responses((status = 200, body = ProjectImpact)))]
@@ -696,7 +715,6 @@ async fn impact(State(state): State<AppState>, access: ProjectAccess) -> ApiResu
   let counts = sqlx::query!(
     r#"SELECT
          (SELECT count(*) FROM checks WHERE project_id = $1) AS "checks!",
-         (SELECT count(*) FROM runs WHERE check_id IN (SELECT id FROM checks WHERE project_id = $1)) AS "runs!",
          (SELECT count(*) FROM incidents WHERE project_id = $1) AS "incidents!",
          (SELECT count(*) FROM suites WHERE project_id = $1) AS "suites!",
          (SELECT count(*) FROM suite_runs WHERE project_id = $1) AS "suite_runs!",
@@ -769,7 +787,7 @@ async fn impact(State(state): State<AppState>, access: ProjectAccess) -> ApiResu
   .await?;
   Ok(Json(ProjectImpact {
     checks: counts.checks,
-    runs: counts.runs,
+    runs: runs_in_history(&state, id).await?,
     incidents: counts.incidents,
     suites: counts.suites,
     suite_runs: counts.suite_runs,

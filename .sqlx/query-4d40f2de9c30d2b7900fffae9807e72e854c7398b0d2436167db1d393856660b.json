@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT cleared_to FROM run_compactions WHERE target = $1 AND swapped_at IS NOT NULL FOR UPDATE SKIP LOCKED",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "cleared_to",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "run_compactions",
+            "name": "cleared_to"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "4d40f2de9c30d2b7900fffae9807e72e854c7398b0d2436167db1d393856660b"
+}

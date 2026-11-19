@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO check_vitals_hourly (check_id, location_id, hour, samples, lcp_samples, lcp_sum, fcp_samples, fcp_sum,\n                                        cls_samples, cls_sum, ttfb_samples, ttfb_sum, load_samples, load_sum,\n                                        requests_sum, transfer_sum)\n       VALUES ($1, $2, date_trunc('hour', $3::timestamptz), 1, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)\n       ON CONFLICT (check_id, hour, location_id) DO UPDATE SET\n         samples = check_vitals_hourly.samples + 1,\n         lcp_samples = check_vitals_hourly.lcp_samples + EXCLUDED.lcp_samples,\n         lcp_sum = check_vitals_hourly.lcp_sum + EXCLUDED.lcp_sum,\n         fcp_samples = check_vitals_hourly.fcp_samples + EXCLUDED.fcp_samples,\n         fcp_sum = check_vitals_hourly.fcp_sum + EXCLUDED.fcp_sum,\n         cls_samples = check_vitals_hourly.cls_samples + EXCLUDED.cls_samples,\n         cls_sum = check_vitals_hourly.cls_sum + EXCLUDED.cls_sum,\n         ttfb_samples = check_vitals_hourly.ttfb_samples + EXCLUDED.ttfb_samples,\n         ttfb_sum = check_vitals_hourly.ttfb_sum + EXCLUDED.ttfb_sum,\n         load_samples = check_vitals_hourly.load_samples + EXCLUDED.load_samples,\n         load_sum = check_vitals_hourly.load_sum + EXCLUDED.load_sum,\n         requests_sum = check_vitals_hourly.requests_sum + EXCLUDED.requests_sum,\n         transfer_sum = check_vitals_hourly.transfer_sum + EXCLUDED.transfer_sum",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Timestamptz",
+        "Int4",
+        "Float8",
+        "Int4",
+        "Float8",
+        "Int4",
+        "Float8",
+        "Int4",
+        "Float8",
+        "Int4",
+        "Float8",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8be3cc21daffc2026c7f0c3708767643b5aee54111d5cbe5e41fb7981045f456"
+}

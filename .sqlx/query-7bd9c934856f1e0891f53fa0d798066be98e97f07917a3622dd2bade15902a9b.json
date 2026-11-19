@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE run_history SET completed_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "7bd9c934856f1e0891f53fa0d798066be98e97f07917a3622dd2bade15902a9b"
+}

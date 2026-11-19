@@ -170,6 +170,21 @@ pub struct ListRuns {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct CheckHistory {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// The check, by id.
+  pub check_id: String,
+  /// Only runs from this location, by id from `list_locations`.
+  pub location_id: Option<String>,
+  /// How many hours, newest first; 50 when left out, at most 200.
+  pub limit: Option<u32>,
+  /// The `nextCursor` an earlier page answered, for the hours before it;
+  /// when left out, the hours from where every run is no longer kept.
+  pub before: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct ListChecks {
   /// The project, by slug, from `list_projects`.
   pub project: String,
@@ -1790,6 +1805,11 @@ const TOOL_ROUTES: &[(&str, Method, &str)] = &[
   ("list_organizations", Method::GET, "/api/v1/orgs/{org}"),
   ("list_projects", Method::GET, "/api/v1/orgs/{org}/projects"),
   ("list_runs", Method::GET, "/api/v1/orgs/{org}/projects/{project}/runs"),
+  (
+    "get_check_history",
+    Method::GET,
+    "/api/v1/orgs/{org}/projects/{project}/checks/{id}/history",
+  ),
   ("get_project", Method::GET, "/api/v1/orgs/{org}/projects/{project}"),
   (
     "get_project_setup",
@@ -2731,7 +2751,7 @@ impl Mcp {
   }
 
   #[tool(
-    description = "A project's runs, or one check's, newest first: each run's check, location, status, error, duration and trigger. Filter by status (failures for failed and error runs), flaky runs or a location; page back with before set to the nextCursor answered. get_run gives one run in full.",
+    description = "A project's runs, or one check's, newest first: each run's check, location, status, error, duration and trigger. Filter by status (failures for failed and error runs), flaky runs or a location; page back with before set to the nextCursor answered. get_run gives one run in full. Every run is kept for the detail term (30 days unless the server keeps them longer); past it the pages hold the failures and the runs either side of each change of status, and get_check_history gives the check's hours.",
     output_schema = output_shape(json!({
       "type": "object",
       "required": ["items"],
@@ -2759,6 +2779,40 @@ impl Mcp {
           &[
             ("status", p.status.clone()),
             ("flaky", p.flaky.map(|flaky| flaky.to_string())),
+            ("location", p.location_id.clone()),
+            ("limit", p.limit.map(|limit| limit.to_string())),
+            ("before", p.before.clone()),
+          ],
+        );
+        self.call(&parts, Method::GET, &path, None).await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "A check's history hour by hour, newest first, kept for its organization's run retention: judged runs, failures, degraded and flaky runs, uptime, p50, p95 and p99 latency, and runs not judged. Starts where list_runs stops holding every run unless before says otherwise; page back with before set to the nextCursor answered.",
+    output_schema = output_shape(json!({
+      "type": "object",
+      "required": ["items"],
+      "properties": {
+        "items": { "type": "array", "items": { "$ref": "#/components/schemas/HistoryHour" } },
+        "nextCursor": { "type": ["string", "null"], "description": "Pass as before for the next page; null at the end." },
+      },
+    })),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn get_check_history(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<CheckHistory>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        let path = with_query(
+          format!("{base}/checks/{}/history", p.check_id),
+          &[
             ("location", p.location_id.clone()),
             ("limit", p.limit.map(|limit| limit.to_string())),
             ("before", p.before.clone()),
@@ -5398,8 +5452,8 @@ pub const INSTRUCTIONS: &str = "ferricheck runs synthetic checks against website
   wait_for_suite_run; read what failed with list_failing_tests, or get_run and diagnose_run for a check; fix and \
   run again; ship with deploy, dry_run first. With a shell, `ferricheck login` then `ferricheck run` runs a \
   suite from its directory, node_modules included. list_checks shows what \
-  is failing; get_check and get_run give detail, list_runs pages through a project's or a check's runs, and \
-  diagnose_run explains a failed run. Everything a project \
+  is failing; get_check and get_run give detail, list_runs pages through a project's or a check's runs, \
+  get_check_history through a check's hours, and diagnose_run explains a failed run. Everything a project \
   holds is reached through it: every such tool takes `project`, a slug from list_projects. Every tool takes `org`, \
   a slug from list_organizations, which it needs when the credentials reach more than one organization. Work an incident with \
   acknowledge_incident, comment_on_incident, update_incident and resolve_incident (not_an_incident for a false \

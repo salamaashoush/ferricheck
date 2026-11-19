@@ -1,0 +1,74 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT legacy_before, backfill_check, backfill_from, backfill_seed, completed_at FROM run_history\n     FOR UPDATE SKIP LOCKED",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "legacy_before",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "run_history",
+            "name": "legacy_before"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "backfill_check",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "run_history",
+            "name": "backfill_check"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "backfill_from",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "run_history",
+            "name": "backfill_from"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "backfill_seed",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "run_history",
+            "name": "backfill_seed"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "completed_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "run_history",
+            "name": "completed_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      false,
+      true
+    ]
+  },
+  "hash": "69a5158b793047f63af5a72584a521503443df22672051f4e526c16fceb45773"
+}

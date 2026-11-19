@@ -86,7 +86,9 @@ fn statuses(filter: &RunFilter) -> Option<Vec<String>> {
 
 /// List runs.
 ///
-/// The project's recent runs, newest first.
+/// The project's runs, newest first: every run for the detail term, and
+/// before it each check's failures, flaky passes and the runs either side
+/// of each change of status.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/runs", tag = "runs", params(("org" = String, Path), ("project" = String, Path), Cursor, RunFilter),
   responses((status = 200, body = Page<RunSummary>)))]
 async fn list_runs(
@@ -100,8 +102,8 @@ async fn list_runs(
 
 /// List runs across projects.
 ///
-/// The recent runs of every project the caller reaches, or of those
-/// `project` names, newest first.
+/// The runs of every project the caller reaches, or of those `project`
+/// names, newest first, as the project's list holds them.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/runs", tag = "runs", params(("org" = String, Path), Cursor, RunFilter, ProjectFacet),
   responses((status = 200, body = Page<RunSummary>)))]
 async fn list_org_runs(
@@ -145,6 +147,10 @@ async fn runs(state: &AppState, within: &Within, cursor: &Cursor, filter: &RunFi
 }
 
 /// List a check's runs.
+///
+/// Newest first: every run for the detail term, and before it the check's
+/// failures, flaky passes and the runs either side of each change of
+/// status. Its history continues hour by hour at `.../history`.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/checks/{id}/runs", tag = "runs",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), Cursor, RunFilter), responses((status = 200, body = Page<RunSummary>)))]
 async fn check_runs(

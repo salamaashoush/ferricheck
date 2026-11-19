@@ -27,6 +27,12 @@ the run path: a scheduled run is a plain script.
 Every control-plane loop is safe to run in every replica: work is claimed with
 `FOR UPDATE SKIP LOCKED`, so replicas share it rather than duplicate it, and a
 replica that dies mid-claim leaves a lease that expires and is retaken. The
+scheduler holds the schedules it claims while it inserts their jobs, whose
+foreign keys read the check, project, organization and location; every
+write that changes schedules (an edit, a deletion, a pause, a move, a
+deploy, archiving a project, deleting an organization or a location) locks
+them before any of those rows (`checks::hold_schedules`), so the two take
+them in one order and neither waits on the other in a cycle. The
 MCP endpoint keeps no session either: each tool call forwards to the API
 in-process with the caller's credential, so any replica answers it.
 
@@ -84,15 +90,33 @@ for the platform it is deployed on; the control plane never calls it.
   most, a purge deletes for 30 minutes; migrations run on a connection
   with none.
 - **Recording a result.** One transaction: insert the run, upsert the hourly
-  rollup, update the check's state, open or resolve an incident, enqueue
-  notifications. No read-modify-write outside it.
+  rollup (the judged runs', or the rest's, and Web Vitals), update the
+  check's state, mark the runs either side of a change of status, open or
+  resolve an incident, enqueue notifications. No read-modify-write outside
+  it.
 - **Dashboards.** Read `check_state` (one row per check and location) and
   `check_stats_hourly` (fixed-bucket latency histograms, so percentiles over
   any window come from summing buckets), never the raw runs.
-- **Runs table.** Range-partitioned by month on its UUIDv7 id, whose leading
+- **Runs table.** Range-partitioned by week on its UUIDv7 id, whose leading
   48 bits are the creation time. A lookup by id prunes to one partition with
   no extra column, and retention drops whole partitions instead of deleting
-  rows.
+  rows. Every run's full row is kept for the detail term
+  (`FERRICHECK_RUN_DETAIL_DAYS`, 30 days); a week wholly past it is
+  compacted (`engine/history.rs`): its kept runs (failures, flaky passes,
+  the runs either side of each change of status at a location, marked
+  `keep` as they are recorded) are copied a batch at a time into a table of
+  their own, the hourly rollups of its hours are checked against its runs
+  and completed where they count fewer, and one transaction with a five
+  second lock timeout detaches the week and attaches the kept table in its
+  place, so no reader ever misses a kept run and none waits more than the
+  swap. The detached week's artifacts and test results are then let go a
+  batch at a time and it is dropped; kept weeks are merged into 28-day
+  partitions. Each check's history past the detail term is its hourly
+  rollups: `check_stats_hourly` for judged runs, `check_unjudged_hourly`
+  for the rest, `check_vitals_hourly` for Web Vitals, kept for the
+  organization's run retention. Runs recorded before these rollups existed
+  are backfilled a check and a week at a time under a lock on
+  `run_history`, and nothing is compacted until that is done.
 - **Live updates.** One `LISTEN` connection per replica fans out through a
   broadcast channel to SSE clients, filtered by organization. The web app
   refetches what an event makes stale at once after a quiet spell and at
@@ -2341,9 +2365,11 @@ right-most `X-Forwarded-For` entry, the one the proxy appended. Responses carry
 
 ## Data controls
 
-An organization narrows what its plan allows: days of raw runs, artifacts,
-videos and audit log, and the most any check may keep of its trace and
-video. Videos, the heaviest artifact, expire on their own clock: the
+An organization narrows what its plan allows: days of run history,
+artifacts, videos and audit log, and the most any check may keep of its
+trace and video. Run history is every run for the detail term, then each
+check's kept runs and hourly rollups; the rollups go with the history at
+the organization's retention. Videos, the heaviest artifact, expire on their own clock: the
 plan's `videoDays` (never more than its artifact days) or the
 organization's shorter choice, for a check's runs and a suite's results
 alike, while a suite's other files go with its run.

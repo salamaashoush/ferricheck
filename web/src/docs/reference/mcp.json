@@ -12267,6 +12267,186 @@
     "scope": "checks:read"
   },
   {
+    "description": "A check's history hour by hour, newest first, kept for its organization's run retention: judged runs, failures, degraded and flaky runs, uptime, p50, p95 and p99 latency, and runs not judged. Starts where list_runs stops holding every run unless before says otherwise; page back with before set to the nextCursor answered.",
+    "destructive": false,
+    "idempotent": false,
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "before": {
+          "description": "The `nextCursor` an earlier page answered, for the hours before it;\nwhen left out, the hours from where every run is no longer kept.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "check_id": {
+          "description": "The check, by id.",
+          "type": "string"
+        },
+        "limit": {
+          "description": "How many hours, newest first; 50 when left out, at most 200.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "location_id": {
+          "description": "Only runs from this location, by id from `list_locations`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project": {
+          "description": "The project, by slug, from `list_projects`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project",
+        "check_id"
+      ],
+      "type": "object"
+    },
+    "name": "get_check_history",
+    "outputSchema": {
+      "$defs": {
+        "Aggregate": {
+          "properties": {
+            "avgMs": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "degraded": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "failures": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "flakeRate": {
+              "description": "Percent of runs that were flaky; `null` with no runs.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "flaky": {
+              "description": "Runs that passed only on a retry after a failed attempt.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "p50Ms": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "p95Ms": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "p99Ms": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "runs": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "uptime": {
+              "description": "Percent of runs that did not fail; `null` with no runs.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "runs",
+            "failures",
+            "degraded",
+            "flaky"
+          ],
+          "type": "object"
+        },
+        "HistoryHour": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Aggregate",
+              "description": "Its judged runs, failures, uptime and latency, every location\ntogether or the one asked for."
+            },
+            {
+              "properties": {
+                "hour": {
+                  "description": "The hour's start.",
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "notJudged": {
+                  "description": "Runs not judged: attempts a retry judged, and runs ferricheck could\nnot run.",
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "hour",
+                "notJudged"
+              ],
+              "type": "object"
+            }
+          ],
+          "description": "One hour of a check's history."
+        }
+      },
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/HistoryHour"
+          },
+          "type": "array"
+        },
+        "nextCursor": {
+          "description": "Pass as before for the next page; null at the end.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "readOnly": true,
+    "route": "GET /api/v1/orgs/{org}/projects/{project}/checks/{id}/history",
+    "scope": "checks:read"
+  },
+  {
     "description": "What a check's next run would read for each name its definition reads: where each value comes from (source test, check, environment, project or organization; none when nothing defines it), its kind and version, a plain value, and changed when its last run read something else. Look here when a check broke after a value changed.",
     "destructive": false,
     "idempotent": false,
@@ -23784,7 +23964,7 @@
     "scope": "checks:read"
   },
   {
-    "description": "A project's runs, or one check's, newest first: each run's check, location, status, error, duration and trigger. Filter by status (failures for failed and error runs), flaky runs or a location; page back with before set to the nextCursor answered. get_run gives one run in full.",
+    "description": "A project's runs, or one check's, newest first: each run's check, location, status, error, duration and trigger. Filter by status (failures for failed and error runs), flaky runs or a location; page back with before set to the nextCursor answered. get_run gives one run in full. Every run is kept for the detail term (30 days unless the server keeps them longer); past it the pages hold the failures and the runs either side of each change of status, and get_check_history gives the check's hours.",
     "destructive": false,
     "idempotent": false,
     "inputSchema": {

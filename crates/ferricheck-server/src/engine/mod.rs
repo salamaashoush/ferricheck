@@ -3,6 +3,7 @@
 
 pub mod digest;
 pub mod encryption;
+pub mod history;
 pub mod locations;
 pub mod maintenance;
 pub mod metering;
@@ -28,6 +29,7 @@ pub fn spawn_all(state: &AppState) {
   until_shutdown(state, scheduler::run_offers(state.clone()));
   until_shutdown(state, maintenance::run_maintenance(state.clone()));
   until_shutdown(state, maintenance::run_purges(state.clone()));
+  until_shutdown(state, history::run_backfill(state.clone()));
   until_shutdown(state, digest::run_digests(state.clone()));
   until_shutdown(state, crate::notify::run_notifier(state.clone()));
   until_shutdown(state, crate::mail::run_outbox(state.clone()));

@@ -121,6 +121,7 @@ pub fn config(database_url: String) -> ServerConfig {
     ai_agent_effort: ferricheck_server::ai::messages::Effort::Low,
     ai_diagnosis_effort: ferricheck_server::ai::messages::Effort::Low,
     retention_days: 90,
+    run_detail_days: 30,
     github_client_id: None,
     github_client_secret: None,
     google_client_id: None,

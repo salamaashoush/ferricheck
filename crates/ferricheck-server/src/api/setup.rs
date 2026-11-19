@@ -90,8 +90,8 @@ async fn setup(State(state): State<AppState>, access: ProjectAccess) -> ApiResul
     r#"SELECT
          EXISTS (SELECT 1 FROM checks WHERE project_id = $1)
            OR EXISTS (SELECT 1 FROM suite_runs WHERE project_id = $1) AS "monitor!",
-         EXISTS (SELECT 1 FROM runs r JOIN checks c ON c.id = r.check_id
-                 WHERE c.project_id = $1 AND r.org_id = $2 AND r.status = 'passed')
+         EXISTS (SELECT 1 FROM check_stats_hourly h JOIN checks c ON c.id = h.check_id
+                 WHERE c.project_id = $1 AND c.org_id = $2 AND h.runs > h.failures + h.degraded)
            OR EXISTS (SELECT 1 FROM suite_runs WHERE project_id = $1 AND status = 'passed') AS "watch_it_run!",
          EXISTS (SELECT 1 FROM alert_channels WHERE org_id = $2 AND deleted_at IS NULL)
            OR EXISTS (SELECT 1 FROM alert_routes WHERE org_id = $2 AND NOT fallback

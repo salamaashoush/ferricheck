@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO run_compactions (target, sources, starts_at, ends_at, everything)\n       VALUES ($1, $2, $3, $4, true) ON CONFLICT (target) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "TextArray",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fd2bea1a7bb13fd73674ed376fdbef08028b5aa24d92fccfd945bc888526b975"
+}
