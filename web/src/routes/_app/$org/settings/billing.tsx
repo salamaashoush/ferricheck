@@ -19,7 +19,7 @@ import { Button } from "#/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { count, interval } from "#/lib/format";
-import { amount, basePrice, money } from "#/lib/plans";
+import { amount, basePrice, everyRun, money } from "#/lib/plans";
 import type { PlanCatalogue, PlanEntry } from "#/lib/plans";
 
 export const Route = createFileRoute("/_app/$org/settings/billing")({
@@ -439,7 +439,7 @@ function Billing() {
         title="Limits"
         description={`Checks run at most ${interval(limits.minIntervalSeconds)} (browser checks ${interval(
           limits.minBrowserIntervalSeconds,
-        )}), from up to ${limits.maxLocationsPerCheck === 1 ? "one location" : `${limits.maxLocationsPerCheck} locations`} each. Runs are kept ${count(limits.retentionDays)} days. The plan explains ${count(limits.aiMonthlyCalls)} failures with AI a month and gives the agent ${money(limits.agentMonthlyCents, "usd")} of credit.`}
+        )}), from up to ${limits.maxLocationsPerCheck === 1 ? "one location" : `${limits.maxLocationsPerCheck} locations`} each. Run history is kept ${count(limits.retentionDays)} days, ${everyRun(limits)}. The plan explains ${count(limits.aiMonthlyCalls)} failures with AI a month and gives the agent ${money(limits.agentMonthlyCents, "usd")} of credit.`}
       >
         <Meter label="Checks" used={usage.checks} limit={limits.maxChecks} />
         <Meter label="Browser checks" used={usage.browserChecks} limit={limits.maxBrowserChecks} />

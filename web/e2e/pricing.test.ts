@@ -27,6 +27,8 @@ test("the pricing page is rendered on the server from the plan catalogue", async
   await expect(card("Pro").first()).toContainText("100 checks, 50 of them in a browser");
   await expect(card("Pro").first()).toContainText("500 AI failure explanations a month");
   await expect(card("Pro").first()).toContainText("$10 of agent credit a month");
+  await expect(card("Team").first()).toContainText("90 days of run history, every run for 30");
+  await expect(card("Free").first()).toContainText("30 days of run history, every run");
   await expect(card("Pro").first().getByRole("link", { name: "Start 14-day trial" })).toHaveAttribute(
     "href",
     "/signup",

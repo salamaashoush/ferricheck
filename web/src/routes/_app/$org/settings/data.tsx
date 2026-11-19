@@ -47,7 +47,11 @@ const DAYS: {
   label: string;
   hint: string;
 }[] = [
-  { key: "runRetentionDays", label: "Runs", hint: "Raw results; hourly rollups and reports outlive them." },
+  {
+    key: "runRetentionDays",
+    label: "Run history",
+    hint: "Each check's failures, the runs either side of a change of status, and its hourly uptime and latency.",
+  },
   {
     key: "artifactRetentionDays",
     label: "Traces, videos and screenshots",
@@ -139,7 +143,9 @@ function Retention({ org, settings, admin }: { org: string; settings: Settings; 
             <span className="text-muted-foreground">days</span>
           </div>
           <FieldDescription>
-            {hint} Now {nowOf[key]} days; your plan allows {limitOf[key]}.
+            {hint}
+            {key === "runRetentionDays" && ` Every run is kept for the first ${effective.runDetailDays} days.`} Now{" "}
+            {nowOf[key]} days; your plan allows {limitOf[key]}.
           </FieldDescription>
         </Field>
       ))}

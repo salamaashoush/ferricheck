@@ -2978,6 +2978,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/projects/{project}/checks/{id}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a check's hourly history
+         * @description The check's runs hour by hour, newest first, from its hourly rollups, which are kept for the organization's run retention. Without `before` it starts where every run's full row is no longer kept, so it carries on from the check's runs; page back with `before` set to the `nextCursor` answered.
+         */
+        get: operations["runs_check_history"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/projects/{project}/checks/{id}/metrics": {
         parameters: {
             query?: never;
@@ -3042,7 +3062,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List a check's runs */
+        /**
+         * List a check's runs
+         * @description Newest first: every run for the detail term, and before it the check's failures, flaky passes and the runs either side of each change of status. Its history continues hour by hour at `.../history`.
+         */
         get: operations["runs_check_runs"];
         put?: never;
         post?: never;
@@ -3138,7 +3161,7 @@ export interface paths {
         };
         /**
          * Get a check's Web Vitals
-         * @description Web Vitals from each performance run in the window, oldest first.
+         * @description Web Vitals from each performance run in the window, oldest first: one point a run while every run is kept, one point an hour and location before that, with the means of its runs.
          */
         get: operations["checks_vitals"];
         put?: never;
@@ -3754,7 +3777,7 @@ export interface paths {
         };
         /**
          * List runs
-         * @description The project's recent runs, newest first.
+         * @description The project's runs, newest first: every run for the detail term, and before it each check's failures, flaky passes and the runs either side of each change of status.
          */
         get: operations["runs_list_runs"];
         put?: never;
@@ -5527,7 +5550,7 @@ export interface paths {
         };
         /**
          * List runs across projects
-         * @description The recent runs of every project the caller reaches, or of those `project` names, newest first.
+         * @description The runs of every project the caller reaches, or of those `project` names, newest first, as the project's list holds them.
          */
         get: operations["runs_list_org_runs"];
         put?: never;
@@ -8979,7 +9002,8 @@ export interface components {
         DataControls: {
             /**
              * Format: int32
-             * @description Days raw runs are kept.
+             * @description Days of run history kept: every run for the detail term, then each
+             *     check's kept runs and hourly rollups.
              */
             runRetentionDays?: number | null;
             /**
@@ -9923,6 +9947,20 @@ export interface components {
             /** @description With `level` `environment`, its name. */
             environment?: string | null;
         };
+        /** @description One hour of a check's history. */
+        HistoryHour: components["schemas"]["Aggregate"] & {
+            /**
+             * Format: date-time
+             * @description The hour's start.
+             */
+            hour: string;
+            /**
+             * Format: int64
+             * @description Runs not judged: attempts a retry judged, and runs ferricheck could
+             *     not run.
+             */
+            notJudged: number;
+        };
         /**
          * @description One weekly window a layer is on call in: `day` 0 is Monday; `to` before
          *     `from` runs past midnight.
@@ -10494,8 +10532,17 @@ export interface components {
             maxLocationsPerCheck: number;
             /** Format: int64 */
             maxMembers: number;
-            /** Format: int32 */
+            /**
+             * Format: int32
+             * @description Days a check's run history is kept: its failures, the runs either
+             *     side of each change of status, and its hourly rollups.
+             */
             retentionDays: number;
+            /**
+             * Format: int32
+             * @description Days every run's full row is kept, never more than `retention_days`.
+             */
+            runDetailDays: number;
             /**
              * Format: int32
              * @description Days a run's trace, video and screenshots are kept; its summary stays
@@ -12186,6 +12233,23 @@ export interface components {
             /** Format: uuid */
             nextCursor?: string | null;
         };
+        Page_HistoryHour: {
+            items: (components["schemas"]["Aggregate"] & {
+                /**
+                 * Format: date-time
+                 * @description The hour's start.
+                 */
+                hour: string;
+                /**
+                 * Format: int64
+                 * @description Runs not judged: attempts a retry judged, and runs ferricheck could
+                 *     not run.
+                 */
+                notJudged: number;
+            })[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
         Page_Incident: {
             items: {
                 /** Format: uuid */
@@ -13608,13 +13672,23 @@ export interface components {
         };
         Page_VitalsPoint: {
             items: {
-                /** Format: uuid */
-                runId: string;
+                /**
+                 * Format: uuid
+                 * @description The run, for a point that is one; absent for an hour past the detail
+                 *     term, whose values are the means of its runs.
+                 */
+                runId?: string | null;
                 /** Format: date-time */
                 at: string;
                 /** Format: uuid */
                 locationId?: string | null;
-                status: string;
+                /** @description The run's status; absent for an hour. */
+                status?: string | null;
+                /**
+                 * Format: int32
+                 * @description The runs the point stands for: one, or an hour's.
+                 */
+                runs: number;
                 vitals: components["schemas"]["WebVitals"];
             }[];
             /** Format: uuid */
@@ -18296,13 +18370,23 @@ export interface components {
             rejected: number;
         };
         VitalsPoint: {
-            /** Format: uuid */
-            runId: string;
+            /**
+             * Format: uuid
+             * @description The run, for a point that is one; absent for an hour past the detail
+             *     term, whose values are the means of its runs.
+             */
+            runId?: string | null;
             /** Format: date-time */
             at: string;
             /** Format: uuid */
             locationId?: string | null;
-            status: string;
+            /** @description The run's status; absent for an hour. */
+            status?: string | null;
+            /**
+             * Format: int32
+             * @description The runs the point stands for: one, or an hour's.
+             */
+            runs: number;
             vitals: components["schemas"]["WebVitals"];
         };
         WebVitals: {
@@ -35654,6 +35738,88 @@ export interface operations {
             };
             /** @description The input is not valid; `field` names the part at fault. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    runs_check_history: {
+        parameters: {
+            query?: {
+                before?: string;
+                limit?: number;
+                /** @description Only this location's runs. */
+                location?: string;
+            };
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_HistoryHour"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

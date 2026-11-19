@@ -14,14 +14,29 @@ import { SQL } from "bun";
 //   POST /browser-time {"org": "<slug>", "seconds": 5400}
 // And it proves a domain an organization claims, as its DNS record would.
 //   POST /domain {"org": "<slug>", "domain": "acme.example"}
+// And it stands in for a check's runs from weeks past the detail term,
+// which no spec can wait for: the hourly history recording leaves, an hour
+// of a run a minute with one failure, for each of the organization's
+// checks and their locations.
+//   POST /history {"org": "<slug>", "hours": 3}
 
 const [port] = process.argv.slice(2).map(Number);
 if (!port) throw new Error("usage: bun scripts/operator.ts <port>");
 const database = process.env.DATABASE_URL ? new SQL(process.env.DATABASE_URL) : undefined;
 
-type Request = { org: string; plan?: string; seconds?: number; domain?: string };
+type Request = { org: string; plan?: string; seconds?: number; domain?: string; hours?: number };
 
-async function act(path: string, { org, plan, seconds, domain }: Request, sql: SQL): Promise<number> {
+async function act(path: string, { org, plan, seconds, domain, hours }: Request, sql: SQL): Promise<number> {
+  if (path === "/history") {
+    const rows = await sql`
+        INSERT INTO check_stats_hourly (check_id, location_id, hour, runs, failures, degraded, duration_sum, histogram)
+        SELECT c.id, cl.location_id, date_trunc('hour', now() - interval '40 days') - make_interval(hours => n),
+               60, 1, 0, 60 * 120, array_fill(0, ARRAY[7]) || 60 || array_fill(0, ARRAY[17])
+        FROM organizations o JOIN checks c ON c.org_id = o.id JOIN check_locations cl ON cl.check_id = c.id,
+             generate_series(0, ${(hours ?? 1) - 1}::int) AS n
+        WHERE o.slug = ${org}`;
+    return rows.count > 0 ? 204 : 404;
+  }
   if (path === "/plan") {
     const rows = await sql`UPDATE organizations SET assigned_plan = ${plan === "free" ? null : (plan ?? null)}
                            WHERE slug = ${org}`;

@@ -73,7 +73,7 @@ test("data controls keep less than the plan allows", async ({ page }) => {
   await expect(page.getByText("Now 30 days; your plan allows 30.").first()).toBeVisible();
   // Retention and capture are separate cards, each saving its own values.
   const retention = page.getByRole("form", { name: "Retention" });
-  await retention.getByLabel("Runs").fill("7");
+  await retention.getByLabel("Run history").fill("7");
   await retention.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText("Retention saved", { exact: true })).toBeVisible();
   const capture = page.getByRole("form", { name: "Capture" });
@@ -82,7 +82,7 @@ test("data controls keep less than the plan allows", async ({ page }) => {
   await capture.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText("Capture limits saved", { exact: true })).toBeVisible();
   await open(page, `/${org}/settings/data`);
-  await expect(page.getByLabel("Runs")).toHaveValue("7");
+  await expect(page.getByLabel("Run history")).toHaveValue("7");
   await expect(page.getByText("Now 7 days; your plan allows 30.")).toBeVisible();
   await expect(page.getByRole("combobox", { name: "Traces" })).toContainText("Never");
   await expect(page.getByRole("link", { name: "Download export" })).toHaveAttribute(

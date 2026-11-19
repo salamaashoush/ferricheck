@@ -10,7 +10,7 @@ import { DocsLink, MoreLink, Section, SectionHeading } from "#/components/site/p
 import { Button } from "#/components/ui/button";
 import { Slider } from "#/components/ui/slider";
 import { count } from "#/lib/format";
-import { agentRate, amount, minuteRate, money, overageMinor } from "#/lib/plans";
+import { agentRate, amount, everyRun, minuteRate, money, overageMinor } from "#/lib/plans";
 import type { PlanCatalogue, PlanEntry } from "#/lib/plans";
 
 /** Minutes in the 30-day month every estimate on this page is for. */
@@ -38,7 +38,7 @@ function holds(plan: PlanEntry): string[] {
     `Checks as often as every ${every(limits.minIntervalSeconds)}`,
     `${count(limits.maxSessions)} browser sessions at once`,
     `${count(limits.maxMembers)} members`,
-    `${count(limits.retentionDays)} days of run history`,
+    `${count(limits.retentionDays)} days of run history, ${everyRun(limits)}`,
     `${count(limits.aiMonthlyCalls)} AI failure explanations a month`,
     `${money(limits.agentMonthlyCents, "usd")} of agent credit a month`,
   ];

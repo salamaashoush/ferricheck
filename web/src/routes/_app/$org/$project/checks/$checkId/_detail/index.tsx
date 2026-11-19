@@ -5,6 +5,7 @@ import { z } from "zod";
 import { checkQuery, checkRunsQuery, locationNamesQuery } from "#/api/queries";
 import { PanelSkeleton, PanelToolbar, tabTitle } from "#/components/app/detail-tabs";
 import { EmptyState } from "#/components/app/empty-state";
+import { RunHours } from "#/components/app/run-hours";
 import { RunsTable } from "#/components/app/runs-table";
 import { SegmentedControl } from "#/components/app/toolbar";
 import { useRights } from "#/hooks/use-rights";
@@ -28,7 +29,7 @@ function RunsTab() {
   const runnable = useRights(org).project(check.projectId, "checks.run");
   return (
     <>
-      <PanelToolbar description="Every result, newest first. A run opens with what failed and the evidence for it.">
+      <PanelToolbar description="Every recent result, newest first; older history keeps the failures and the runs either side of each change of status. A run opens with what failed and the evidence for it.">
         <SegmentedControl
           label="Runs"
           size="sm"
@@ -73,6 +74,7 @@ function RunsTab() {
           />
         }
       />
+      {filter === "all" && <RunHours org={org} project={project} checkId={checkId} />}
     </>
   );
 }

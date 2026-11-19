@@ -58,6 +58,11 @@ function span(seconds: number): string {
   return `${count(seconds / 3600)} h`;
 }
 
+/** How long a plan keeps every run's full row within its history: "every run for 30" days, or "every run" throughout. */
+export function everyRun(limits: PlanEntry["limits"]): string {
+  return limits.runDetailDays >= limits.retentionDays ? "every run" : `every run for ${count(limits.runDetailDays)}`;
+}
+
 const KEEP: Record<Schemas["Allowance"], string | null> = {
   never: null,
   on_failure: "On failure",
@@ -119,7 +124,7 @@ export function comparison(catalogue: PlanCatalogue): ComparisonGroup[] {
     {
       title: "Evidence and history",
       rows: [
-        limit("Run history", (l) => days(l.retentionDays)),
+        limit("Run history", (l) => `${days(l.retentionDays)}, ${everyRun(l)}`),
         limit("Traces and screenshots kept", (l) => days(l.artifactDays)),
         limit("Trace recorded", (l) => KEEP[l.trace]),
         limit("Video recorded", (l) => KEEP[l.video]),

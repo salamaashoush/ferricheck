@@ -30,6 +30,10 @@ Settings, Billing shows the plan, its limits and the billing period
   call is counted as it returns. An organization with its own Anthropic
   key sees its use here too, counted against nothing.
 
+Each project's runs and the time they took are counted from its checks'
+hourly history ([Run history](/docs/administer/data-controls#run-history)),
+so a period months back counts every run it held.
+
 Usage is counted within a minute of a job ending; concurrency and results
 are written when each hour closes, five minutes after it ends, by
 whichever replica gets to it, and that is also when the hour's browser

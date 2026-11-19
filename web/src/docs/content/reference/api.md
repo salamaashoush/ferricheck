@@ -39,6 +39,8 @@ Every list answers one shape:
 
 `nextCursor` is set when more items follow. Send it back as `before` for the next page, with `limit` for its size (50 by default, at most 200); the list of checks takes it as `cursor` instead. A list that is always short answers whole, with `nextCursor` null.
 
+The lists of runs (`.../runs`, `.../checks/{id}/runs`) hold every run for the first 30 days of the run history and, older than that, each check's failures, its passes that took a retry and the runs either side of each change of status ([Run history](/docs/administer/data-controls#run-history)). `.../checks/{id}/history` continues a check's list hour by hour, newest first: every run of each hour counted, with its uptime and latency percentiles, for the rest of the history.
+
 ## Retries and confirmations
 
 A request that starts work or creates something takes an `Idempotency-Key` header: the same key and body within 24 hours answers the first response again instead of repeating the work. A change made with an API key that deletes or touches many things at once (a deploy that deletes checks, a bulk delete) answers 428 with its plan and a `confirmation` token; send the request again with the token once a person approves.

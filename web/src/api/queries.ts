@@ -465,6 +465,20 @@ export const checkRunsQuery = (org: string, project: string, id: string, filter:
     getNextPageParam: (page) => page.nextCursor ?? undefined,
   });
 
+/** A check's history by the hour, from where every run is no longer kept back. */
+export const checkHistoryQuery = (org: string, project: string, id: string) =>
+  infiniteQueryOptions({
+    queryKey: [...keys.check(org, id), "history"],
+    queryFn: ({ pageParam }) =>
+      load(
+        api.GET("/api/v1/orgs/{org}/projects/{project}/checks/{id}/history", {
+          params: { path: { org, project, id }, query: { before: pageParam, limit: 48 } },
+        }),
+      ),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
+  });
+
 export const projectRunsQuery = (
   org: string,
   project: string | null,
