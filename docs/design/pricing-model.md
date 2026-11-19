@@ -56,9 +56,9 @@ them, then backfilled and compacted:
 
 | | 1,000,000 runs | 10,000,000 runs |
 |---|---|---|
-| Backfill (rollups and changes of status) | 27.8 s, 35,925 runs a second | 268.1 s, 37,294 runs a second |
-| Compaction | 5.0 s: copy and verify 3.0 s, swap 0.5 s, clear and drop 1.5 s | 50.7 s: copy and verify 32.0 s, swap 5.6 s, clear and drop 13.2 s |
-| Longest a run list waited meanwhile | 14 ms | 31 ms |
+| Backfill (rollups and changes of status) | 31.2 s, 32,101 runs a second | 292.3 s, 34,212 runs a second |
+| Compaction | 4.9 s: copy and verify 3.2 s, swap 0.12 s, clear and drop 1.6 s | 43.4 s: copy and verify 32.8 s, swap 0.68 s, clear and drop 9.9 s |
+| Longest a run list waited meanwhile | 57 ms | 504 ms |
 | The week before | 2,048 MB table, 207 MB indexes | 20,485 MB table, 2,074 MB indexes |
 | Its kept runs after | 14,000 rows (1.4%), 28 MB, 2 MB indexes | 140,000 rows (1.4%), 286 MB, 29 MB indexes |
 | Hourly rollups | 168,001 rows, 311 bytes each | 1,670,004 rows, 312 bytes each |
@@ -66,13 +66,14 @@ them, then backfilled and compacted:
 Both grow with the rows and nothing else. At 100 million runs (a Team
 organization's worst case keeps about 320 million in full) the one-time
 backfill takes about 45 minutes, a check and a week at a time. A week
-compacts in about 51 seconds for every 10 million rows it holds, so 100
-million rows take about 8.5 minutes across the weeks they fill. Readers of
-runs wait only for the swap's detach and attach, 31 ms at most here. The
-swap holds writes to the week it replaces for about half a second for
-every million rows; only an explanation or a change of status at its last
-run writes there. The figures below take 1.4% of runs kept and 311 bytes a
-check, location and hour.
+compacts in about 45 seconds for every 10 million rows it holds, so 100
+million rows take about 7.5 minutes across the weeks they fill. The swap
+holds `runs` while it brings the copy up to date with the runs that
+changed or went since it began and puts it in their place, so readers
+and writers of runs wait for it: under 0.7 seconds for a week of 10
+million rows, as it reads only the kept runs and the changes. The
+figures below take 1.4% of runs kept and 311 bytes a check, location and
+hour.
 
 Volumes for Postgres beyond the control plane's disk are taken at €0.05 a
 GB-month; Hetzner prices volumes in its console rather than on its public
