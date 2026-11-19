@@ -820,7 +820,7 @@ async fn verify(state: &AppState, compaction: &Compaction) -> anyhow::Result<()>
   .fetch_one(&mut *tx)
   .await?;
   sqlx::query!(
-    "UPDATE run_compactions SET verified_at = now() WHERE target = $1",
+    "UPDATE run_compactions SET verified_at = clock_timestamp() WHERE target = $1",
     compaction.target
   )
   .execute(&mut *tx)
@@ -920,7 +920,7 @@ async fn swap_in(state: &AppState, tx: &mut Transaction<'_, Postgres>, compactio
   .execute(&mut **tx)
   .await?;
   sqlx::query!(
-    "UPDATE run_compactions SET swapped_at = now() WHERE target = $1",
+    "UPDATE run_compactions SET swapped_at = clock_timestamp() WHERE target = $1",
     compaction.target
   )
   .execute(&mut **tx)

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE run_compactions SET verified_at = clock_timestamp() WHERE target = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5d0c378bdd161eacab2b5aed6a4739b8cb02cb12e8da1c55d418dda6bed53756"
+}

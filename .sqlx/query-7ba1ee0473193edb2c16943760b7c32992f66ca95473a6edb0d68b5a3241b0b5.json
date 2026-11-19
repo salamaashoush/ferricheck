@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE run_compactions SET swapped_at = clock_timestamp() WHERE target = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7ba1ee0473193edb2c16943760b7c32992f66ca95473a6edb0d68b5a3241b0b5"
+}
