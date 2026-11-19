@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT FROM schedules WHERE check_id = ANY($1) ORDER BY check_id, location_id FOR UPDATE",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "08865dd07ab1ea86588974e35b2f684f7c920b23a6a05fa3874dc502bfaab9a2"
+}

@@ -15,7 +15,9 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::access::ProjectAction;
-use crate::api::checks::{Check, CheckInput, FirstRun, load, store, sync_schedules, validate};
+use crate::api::checks::{
+  Check, CheckInput, FirstRun, Scheduled, hold_schedules, load, store, sync_schedules, validate,
+};
 use crate::api::locations::Patch;
 use crate::api::types::Page;
 use crate::api::{audit, confirm};
@@ -512,6 +514,7 @@ type Tx<'a> = Transaction<'a, Postgres>;
 
 /// Locks the checks for the action, once they are all the project's.
 async fn lock(tx: &mut Tx<'_>, project: Uuid, ids: &[Uuid]) -> ApiResult<()> {
+  hold_schedules(tx, Scheduled::Checks(ids)).await?;
   let found = sqlx::query_scalar!(
     "SELECT id FROM checks WHERE id = ANY($1) AND project_id = $2 FOR UPDATE",
     ids,

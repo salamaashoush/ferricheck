@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 use crate::access::OrgAction;
 use crate::api::audit;
-use crate::api::checks::{FirstRun, sync_schedules};
+use crate::api::checks::{FirstRun, Scheduled, hold_schedules, sync_schedules};
 use crate::api::runner::LOCATION_KEY_PREFIX;
 use crate::api::runs::RunSummary;
 use crate::api::types::{Cursor, Page, required, slugify};
@@ -1251,6 +1251,7 @@ async fn delete(
   access.require(OrgAction::LocationsManage)?;
   owned_location(&state, &access, id).await?;
   let mut tx = state.db.begin().await?;
+  hold_schedules(&mut tx, Scheduled::Location(id)).await?;
   let name = sqlx::query_scalar!(
     "SELECT name FROM locations WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
     id

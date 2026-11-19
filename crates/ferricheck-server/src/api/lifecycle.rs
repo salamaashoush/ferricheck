@@ -22,7 +22,7 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::access::ProjectAction;
-use crate::api::checks::{FirstRun, sync_schedules};
+use crate::api::checks::{FirstRun, Scheduled, hold_schedules, sync_schedules};
 use crate::api::projects::{self, Project, project_slug};
 use crate::api::types::Page;
 use crate::api::{audit, sessions};
@@ -249,6 +249,7 @@ async fn archive(State(state): State<AppState>, mut access: ProjectAccess) -> Ap
   access.allow(ProjectAction::ProjectArchive)?;
   let id = access.project_id;
   let mut tx = state.db.begin().await?;
+  hold_schedules(&mut tx, Scheduled::Project(id)).await?;
   let archived = sqlx::query_scalar!(
     "UPDATE projects SET archived_at = now(), archived_by_user = $2, archived_by_key = $3, updated_at = now()
      WHERE id = $1 AND archived_at IS NULL AND deleted_at IS NULL RETURNING id",
@@ -291,6 +292,7 @@ async fn unarchive(State(state): State<AppState>, mut access: ProjectAccess) -> 
   access.allow(ProjectAction::ProjectArchive)?;
   let id = access.project_id;
   let mut tx = state.db.begin().await?;
+  hold_schedules(&mut tx, Scheduled::Project(id)).await?;
   let unarchived = sqlx::query_scalar!(
     "UPDATE projects SET archived_at = NULL, archived_by_user = NULL, archived_by_key = NULL, updated_at = now()
      WHERE id = $1 AND archived_at IS NOT NULL RETURNING id",
@@ -394,6 +396,7 @@ pub(crate) async fn delete(state: &AppState, access: &ProjectAccess) -> ApiResul
   access.allow(ProjectAction::ProjectDelete)?;
   let id = access.project_id;
   let mut tx = state.db.begin().await?;
+  hold_schedules(&mut tx, Scheduled::Project(id)).await?;
   let archived = sqlx::query_scalar!(
     r#"SELECT archived_at IS NOT NULL AS "archived!" FROM projects WHERE id = $1 AND deleted_at IS NULL FOR UPDATE"#,
     id
@@ -497,6 +500,7 @@ async fn restore(
     .map(|slug| project_slug(Some(slug), slug))
     .transpose()?;
   let mut tx = state.db.begin().await?;
+  hold_schedules(&mut tx, Scheduled::Project(id)).await?;
   let project = sqlx::query!(
     r#"SELECT slug, archived_at IS NOT NULL AS "archived!" FROM projects
        WHERE id = $1 AND org_id = $2 AND deleted_at IS NOT NULL FOR UPDATE"#,

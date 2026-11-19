@@ -1079,6 +1079,66 @@ pub(crate) enum FirstRun {
   Spread,
 }
 
+/// Whose schedules [`hold_schedules`] locks.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Scheduled<'a> {
+  Checks(&'a [Uuid]),
+  Project(Uuid),
+  Organization(Uuid),
+  /// Every schedule of the checks that run at the location.
+  Location(Uuid),
+}
+
+/// Locks the schedules a write may change, before anything else it locks.
+/// The scheduler holds the schedules it claims while it inserts their
+/// jobs, and each job's foreign keys read its check, project, organization
+/// and location. A write holding one of those rows more strongly than a
+/// key share (a check edited or deleted, a project deleted, an organization
+/// renamed) that then waited on a claimed schedule would be waited on in
+/// turn: Postgres breaks that cycle by failing one of them. Taken first,
+/// the schedules give every such write the scheduler's own order, and the
+/// scheduler, which skips locked schedules, never waits on one.
+pub(crate) async fn hold_schedules(tx: &mut Transaction<'_, Postgres>, scope: Scheduled<'_>) -> sqlx::Result<()> {
+  match scope {
+    Scheduled::Checks(checks) => {
+      sqlx::query!(
+        "SELECT FROM schedules WHERE check_id = ANY($1) ORDER BY check_id, location_id FOR UPDATE",
+        checks
+      )
+      .execute(&mut **tx)
+      .await?
+    },
+    Scheduled::Project(project) => {
+      sqlx::query!(
+        "SELECT FROM schedules WHERE check_id IN (SELECT id FROM checks WHERE project_id = $1)
+         ORDER BY check_id, location_id FOR UPDATE",
+        project
+      )
+      .execute(&mut **tx)
+      .await?
+    },
+    Scheduled::Organization(org) => {
+      sqlx::query!(
+        "SELECT FROM schedules WHERE check_id IN (SELECT id FROM checks WHERE org_id = $1)
+         ORDER BY check_id, location_id FOR UPDATE",
+        org
+      )
+      .execute(&mut **tx)
+      .await?
+    },
+    Scheduled::Location(location) => {
+      sqlx::query!(
+        "SELECT FROM schedules WHERE check_id IN (SELECT check_id FROM check_locations WHERE location_id = $1)
+         ORDER BY check_id, location_id FOR UPDATE",
+        location
+      )
+      .execute(&mut **tx)
+      .await?
+    },
+  };
+  Ok(())
+}
+
 /// Brings `schedules` and `heartbeat_deadlines` in line with the check: a
 /// row per enabled location, removed when disabled or the location dropped.
 pub(crate) async fn sync_schedules(
@@ -1316,6 +1376,9 @@ pub(crate) async fn store(
 ) -> ApiResult<(Uuid, bool)> {
   let org = access.org_id;
   access.allow(ProjectAction::ChecksEdit)?;
+  if let Some(id) = existing {
+    hold_schedules(tx, Scheduled::Checks(&[id])).await?;
+  }
   let kind = valid.config.kind();
   // Checked again under the hold a variable's deletion waits on, so a check
   // never ends up reading a name deleted while it was being saved.
@@ -1498,6 +1561,7 @@ async fn delete(
   let (_, _, id) = path;
   access.allow(ProjectAction::ChecksEdit)?;
   let mut tx = state.db.begin().await?;
+  hold_schedules(&mut tx, Scheduled::Checks(&[id])).await?;
   crate::api::status::components::refuse_shown(&mut tx, access.project_id, &[id]).await?;
   let name = sqlx::query_scalar!(
     "DELETE FROM checks WHERE id = $1 AND project_id = $2 RETURNING name",

@@ -1939,3 +1939,137 @@ async fn an_incident_tool_acknowledges_and_resolves_what_it_was_sent(pool: PgPoo
   .unwrap();
   assert_eq!((status.as_str(), said.as_str()), ("resolved", "In PagerDuty"));
 }
+
+/// Whether a backend of this test's database waits on a lock in a statement
+/// containing `fragment`.
+async fn waits_in(pool: &PgPool, fragment: &str) -> bool {
+  sqlx::query_scalar(
+    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                    WHERE datname = current_database() AND wait_event_type = 'Lock' AND strpos(query, $1) > 0)",
+  )
+  .bind(fragment)
+  .fetch_one(pool)
+  .await
+  .unwrap()
+}
+
+/// Polls until `ready` holds, for ten seconds at most.
+async fn until<F, Fut>(what: &str, mut ready: F)
+where
+  F: FnMut() -> Fut,
+  Fut: std::future::Future<Output = bool>,
+{
+  for _ in 0..200 {
+    if ready().await {
+      return;
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+  }
+  panic!("timed out waiting until {what}");
+}
+
+/// An edit and the scheduler take a check's row and its schedules in one
+/// order. The edit is held after it has locked the check, on a location it
+/// reads `FOR SHARE` that a third connection holds; the scheduler then
+/// claims the due schedules and inserts their jobs, whose foreign key reads
+/// the check; then the location is let go and the edit moves the schedules
+/// on. Taken in opposite orders, Postgres broke the cycle by failing one.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn editing_a_check_beside_the_scheduler_never_deadlocks(pool: PgPool) {
+  let setup = setup(pool.clone(), json!({})).await;
+  let [office, branch] = setup.locations;
+  sqlx::query("UPDATE schedules SET next_run_at = now() - interval '1 second' WHERE check_id = $1")
+    .bind(setup.check)
+    .execute(&pool)
+    .await
+    .unwrap();
+  let mut holder = pool.begin().await.unwrap();
+  sqlx::query("SELECT 1 FROM locations WHERE id = $1 FOR NO KEY UPDATE")
+    .bind(office)
+    .execute(&mut *holder)
+    .await
+    .unwrap();
+
+  let held = "FROM locations WHERE id = ANY($1) FOR SHARE";
+  let path = format!("/api/v1/orgs/{}/projects/web/checks/{}", setup.slug, setup.check);
+  let edit = setup.app.request(
+    axum::http::Method::PUT,
+    &path,
+    Some(&setup.cookie),
+    Some(json!({ "name": "Health", "kind": "http", "intervalSeconds": 30,
+      "config": { "url": "https://example.com/health" }, "locations": [office, branch] })),
+  );
+  let scheduled = std::sync::atomic::AtomicBool::new(false);
+  let schedule = async {
+    until("the edit waits on the location", || waits_in(&pool, held)).await;
+    let outcome = ferricheck_server::engine::scheduler::schedule_due(&setup.app.state).await;
+    scheduled.store(true, std::sync::atomic::Ordering::SeqCst);
+    outcome
+  };
+  let release = async {
+    until("the edit waits on the location", || waits_in(&pool, held)).await;
+    // The statement's text is cut short where Postgres keeps it, so it is
+    // known by its start.
+    until("the scheduler is done or waits", || async {
+      scheduled.load(std::sync::atomic::Ordering::SeqCst) || waits_in(&pool, "FROM schedules s").await
+    })
+    .await;
+    holder.commit().await.unwrap();
+  };
+  let (edited, claimed, ()) = tokio::join!(edit, schedule, release);
+  assert_eq!(edited.status, StatusCode::OK, "{}", edited.body);
+  claimed.expect("the scheduler's claim is not chosen to break a deadlock");
+}
+
+/// Deleting a project locks its row and then drops its checks' schedules,
+/// while a job the scheduler inserts reads the project through its foreign
+/// key. Held after the project by a check a third connection holds `FOR
+/// SHARE`, the deletion meets a claim of the same check's schedules.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn deleting_a_project_beside_the_scheduler_never_deadlocks(pool: PgPool) {
+  let setup = setup(pool.clone(), json!({})).await;
+  let other = setup
+    .app
+    .post(
+      &format!("/api/v1/orgs/{}/projects", setup.slug),
+      &setup.cookie,
+      json!({ "name": "Spare" }),
+    )
+    .await;
+  assert_eq!(other.status, StatusCode::CREATED, "{}", other.body);
+  sqlx::query("UPDATE schedules SET next_run_at = now() - interval '1 second' WHERE check_id = $1")
+    .bind(setup.check)
+    .execute(&pool)
+    .await
+    .unwrap();
+  let mut holder = pool.begin().await.unwrap();
+  sqlx::query("SELECT 1 FROM checks WHERE id = $1 FOR SHARE")
+    .bind(setup.check)
+    .execute(&mut *holder)
+    .await
+    .unwrap();
+
+  let held = "UPDATE checks SET enabled = false, paused_with_project = true";
+  let path = format!("/api/v1/orgs/{}/projects/web", setup.slug);
+  let delete = setup
+    .app
+    .request(axum::http::Method::DELETE, &path, Some(&setup.cookie), None);
+  let scheduled = std::sync::atomic::AtomicBool::new(false);
+  let schedule = async {
+    until("the deletion waits on the check", || waits_in(&pool, held)).await;
+    let outcome = ferricheck_server::engine::scheduler::schedule_due(&setup.app.state).await;
+    scheduled.store(true, std::sync::atomic::Ordering::SeqCst);
+    outcome
+  };
+  let release = async {
+    until("the deletion waits on the check", || waits_in(&pool, held)).await;
+    until("the scheduler is done or waits", || async {
+      scheduled.load(std::sync::atomic::Ordering::SeqCst) || waits_in(&pool, "FROM schedules s").await
+    })
+    .await;
+    holder.commit().await.unwrap();
+  };
+  let (deleted, claimed, ()) = tokio::join!(delete, schedule, release);
+  assert_eq!(deleted.status, StatusCode::OK, "{}", deleted.body);
+  claimed.expect("the scheduler's claim is not chosen to break a deadlock");
+}

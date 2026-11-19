@@ -388,6 +388,7 @@ async fn update_org(
 async fn delete_org(State(state): State<AppState>, access: OrgAccess) -> ApiResult<StatusCode> {
   access.require(OrgAction::OrganizationDelete)?;
   let mut tx = state.db.begin().await?;
+  crate::api::checks::hold_schedules(&mut tx, crate::api::checks::Scheduled::Organization(access.org_id)).await?;
   audit::record(
     &mut *tx,
     &access,

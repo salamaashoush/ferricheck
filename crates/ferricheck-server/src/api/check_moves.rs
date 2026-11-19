@@ -15,7 +15,7 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::access::ProjectAction;
-use crate::api::checks::{Check, hold_usable, load, tunnel_in};
+use crate::api::checks::{Check, Scheduled, hold_schedules, hold_usable, load, tunnel_in};
 use crate::api::{audit, browser_files};
 use crate::auth::{ProjectAccess, resolve_project};
 use crate::engine::record::CONTROL_PLANE_LOCATION;
@@ -454,6 +454,8 @@ async fn apply(
 ) -> ApiResult<()> {
   let source = access.project_id;
   let mut tx = state.db.begin().await?;
+  let moving: Vec<Uuid> = planned.iter().map(|plan| plan.check.id).collect();
+  hold_schedules(&mut tx, Scheduled::Checks(&moving)).await?;
   for plan in planned {
     let id = plan.check.id;
     hold_usable(&mut tx, target, &plan.check.locations, "checks").await?;

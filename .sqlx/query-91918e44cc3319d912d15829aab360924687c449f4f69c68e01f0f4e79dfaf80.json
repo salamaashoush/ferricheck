@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT FROM schedules WHERE check_id IN (SELECT id FROM checks WHERE org_id = $1)\n         ORDER BY check_id, location_id FOR UPDATE",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "91918e44cc3319d912d15829aab360924687c449f4f69c68e01f0f4e79dfaf80"
+}

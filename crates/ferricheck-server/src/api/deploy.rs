@@ -24,7 +24,9 @@ use uuid::Uuid;
 
 use crate::access::ProjectAction;
 use crate::api::check_edits::record_version;
-use crate::api::checks::{CheckFilter, CheckInput, Declared, FirstRun, Validated, fetch_all, store, validate_with};
+use crate::api::checks::{
+  CheckFilter, CheckInput, Declared, FirstRun, Scheduled, Validated, fetch_all, hold_schedules, store, validate_with,
+};
 use crate::api::deploy_alerts::{self, Changes, DeployAlerts, DeployWindow};
 use crate::api::variables::{self, Scope};
 use crate::api::{audit, confirm};
@@ -564,6 +566,8 @@ async fn deploy(
     ..DeployResult::default()
   };
   let mut tx = state.db.begin().await?;
+  let current: Vec<Uuid> = existing.values().copied().collect();
+  hold_schedules(&mut tx, Scheduled::Checks(&current)).await?;
   configuration.apply(&mut tx, &access, &mut result).await?;
   let changed = store_all(&mut tx, &access, &validated, &mut result).await?;
   let pruned = if request.prune {
