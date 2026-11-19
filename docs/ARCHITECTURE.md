@@ -106,12 +106,20 @@ for the platform it is deployed on; the control plane never calls it.
   the runs either side of each change of status at a location, marked
   `keep` as they are recorded) are copied a batch at a time into a table of
   their own, the hourly rollups of its hours are checked against its runs
-  and completed where they count fewer, and one transaction with a five
-  second lock timeout detaches the week and attaches the kept table in its
-  place, so no reader ever misses a kept run and none waits more than the
-  swap. The detached week's artifacts and test results are then let go a
-  batch at a time and it is dropped; kept weeks are merged into 28-day
-  partitions. Each check's history past the detail term is its hourly
+  and completed where they count fewer. A trigger put on the week before
+  the copy notes every run that changes or goes after it began (a check,
+  project or organization deleted, an organization's retention, an
+  explanation written, a change of status marking a run), and one
+  transaction with a five second lock timeout locks `runs` (before any
+  partition, as every writer does), brings exactly those runs and any
+  organization's shortened history up to date in the copy, detaches the
+  week and attaches the copy in its place. No reader ever misses a kept run
+  or sees a deleted one, and none waits more than the swap. The detached
+  week's artifacts and test results are then let go a batch at a time and
+  it is dropped; kept weeks are merged into 28-day partitions the same way.
+  A compaction not yet swapped in is given up when its week reaches the
+  retention or the server comes to keep every run, and one swapped in is
+  finished before its kept partition is dropped. Each check's history past the detail term is its hourly
   rollups: `check_stats_hourly` for judged runs, `check_unjudged_hourly`
   for the rest, `check_vitals_hourly` for Web Vitals, kept for the
   organization's run retention. Runs recorded before these rollups existed

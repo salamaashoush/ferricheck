@@ -810,7 +810,13 @@ async fn drop_expired_partitions(state: &AppState) -> anyhow::Result<()> {
     if partition.ends > cutoff {
       continue;
     }
-    history::abandon(state, &partition.name).await?;
+    if !history::retire(state, &partition.name).await? {
+      tracing::warn!(
+        partition = partition.name,
+        "the sources a compaction detached for this partition are in use; dropping it next hour"
+      );
+      continue;
+    }
     match drop_partition(state, &partition).await {
       Ok(()) => tracing::info!(partition = partition.name, "dropped expired runs partition"),
       Err(sqlx::Error::Database(error)) if error.code().as_deref() == Some(LOCK_NOT_AVAILABLE) => {

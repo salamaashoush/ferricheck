@@ -115,11 +115,15 @@ fn base() -> DateTime<Utc> {
 }
 
 async fn record(setup: &Setup, attempt: Attempt) -> Uuid {
+  record_on(setup, setup.check, attempt).await
+}
+
+async fn record_on(setup: &Setup, check: Uuid, attempt: Attempt) -> Uuid {
   let outcome = record_run(
     &setup.app.state,
     RunInput {
       org_id: setup.org,
-      check_id: setup.check,
+      check_id: check,
       location_id: attempt.location,
       runner_id: None,
       job: None,
@@ -737,42 +741,7 @@ async fn a_history_no_longer_than_the_detail_term_keeps_nothing_past_it(pool: Pg
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn kept_weeks_are_merged_into_one_partition(pool: PgPool) {
   let setup = setup(pool.clone(), "enterprise", |config| config.retention_days = 400).await;
-  let block = {
-    let epoch = DateTime::parse_from_rfc3339("1970-01-05T00:00:00Z")
-      .unwrap()
-      .with_timezone(&Utc);
-    let at = Utc::now() - Duration::days(120);
-    epoch + Duration::days((at - epoch).num_days().div_euclid(28) * 28)
-  };
-  let mut weeks = Vec::new();
-  for week in 0..2 {
-    let starts = block + Duration::days(7 * week);
-    let ends = starts + Duration::days(7);
-    let name = format!("runs_{}_{}", starts.format("%Y%m%d"), ends.format("%Y%m%d"));
-    sqlx::query(sqlx::AssertSqlSafe(format!(
-      "CREATE TABLE {name} PARTITION OF runs FOR VALUES FROM ('{}') TO ('{}')",
-      history::uuid_floor(starts),
-      history::uuid_floor(ends)
-    )))
-    .execute(&pool)
-    .await
-    .unwrap();
-    for (offset, status) in [(1, "failed"), (2, "passed"), (3, "failed")] {
-      sqlx::query(
-        "INSERT INTO runs (id, org_id, check_id, location_id, trigger, status, started_at, duration_ms)
-         VALUES (uuid_floor($1), $2, $3, $4, 'schedule', $5, $1, 10)",
-      )
-      .bind(starts + Duration::days(offset))
-      .bind(setup.org)
-      .bind(setup.check)
-      .bind(setup.locations[0])
-      .bind(status)
-      .execute(&pool)
-      .await
-      .unwrap();
-    }
-    weeks.push(name);
-  }
+  let (block, weeks) = two_weeks(&setup, &pool).await;
   compact(&setup).await;
   compact(&setup).await;
   let names = partition_names(&pool).await;
@@ -794,4 +763,475 @@ async fn kept_weeks_are_merged_into_one_partition(pool: PgPool) {
     .await
     .unwrap();
   assert_eq!(failures, 4, "the failures of both weeks");
+}
+
+/// Two adjacent weeks at the start of a 28-day block four months back, each
+/// with two failures and a pass of the check. Returns the block's start and
+/// the weeks' names.
+async fn two_weeks(setup: &Setup, pool: &PgPool) -> (DateTime<Utc>, Vec<String>) {
+  let block = {
+    let epoch = DateTime::parse_from_rfc3339("1970-01-05T00:00:00Z")
+      .unwrap()
+      .with_timezone(&Utc);
+    let at = Utc::now() - Duration::days(120);
+    epoch + Duration::days((at - epoch).num_days().div_euclid(28) * 28)
+  };
+  let mut weeks = Vec::new();
+  for week in 0..2 {
+    let starts = block + Duration::days(7 * week);
+    let ends = starts + Duration::days(7);
+    let name = format!("runs_{}_{}", starts.format("%Y%m%d"), ends.format("%Y%m%d"));
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+      "CREATE TABLE {name} PARTITION OF runs FOR VALUES FROM ('{}') TO ('{}')",
+      history::uuid_floor(starts),
+      history::uuid_floor(ends)
+    )))
+    .execute(pool)
+    .await
+    .unwrap();
+    for (offset, status) in [(1, "failed"), (2, "passed"), (3, "failed")] {
+      sqlx::query(
+        "INSERT INTO runs (id, org_id, check_id, location_id, trigger, status, started_at, duration_ms)
+         VALUES (uuid_floor($1), $2, $3, $4, 'schedule', $5, $1, 10)",
+      )
+      .bind(starts + Duration::days(offset))
+      .bind(setup.org)
+      .bind(setup.check)
+      .bind(setup.locations[0])
+      .bind(status)
+      .execute(pool)
+      .await
+      .unwrap();
+    }
+    weeks.push(name);
+  }
+  (block, weeks)
+}
+
+/// The compaction rows as they stand: target, swapped, whether every row
+/// is copied.
+async fn compactions(pool: &PgPool) -> Vec<(String, bool, bool)> {
+  sqlx::query_as(
+    "SELECT target, swapped_at IS NOT NULL, copied_to >= uuid_floor(ends_at) FROM run_compactions ORDER BY target",
+  )
+  .fetch_all(pool)
+  .await
+  .unwrap()
+}
+
+/// Compacts while a reader holds `runs`, so the swap gives up at its lock
+/// timeout: every run is copied and nothing is swapped in.
+async fn copy_without_swapping(setup: &Setup, pool: &PgPool) {
+  let mut reader = pool.begin().await.unwrap();
+  sqlx::query("SELECT 1 FROM runs LIMIT 1")
+    .execute(&mut *reader)
+    .await
+    .unwrap();
+  compact(setup).await;
+  reader.commit().await.unwrap();
+  let pending = compactions(pool).await;
+  assert!(!pending.is_empty(), "a compaction is under way");
+  assert!(
+    pending.iter().all(|(_, swapped, copied)| !swapped && *copied),
+    "copied and waiting to swap: {pending:?}"
+  );
+}
+
+async fn delete_check(setup: &Setup, check: Uuid) {
+  let deleted = setup
+    .app
+    .request(
+      axum::http::Method::DELETE,
+      &format!("/api/v1/orgs/{}/projects/web/checks/{check}", setup.slug),
+      Some(&setup.cookie),
+      None,
+    )
+    .await;
+  assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+}
+
+/// Changes noted for compactions, and the triggers noting them.
+async fn noted(pool: &PgPool) -> (i64, i64) {
+  sqlx::query_as(
+    "SELECT (SELECT count(*) FROM run_compaction_changes),
+            (SELECT count(*) FROM pg_trigger WHERE tgname = 'run_compaction_noted')",
+  )
+  .fetch_one(pool)
+  .await
+  .unwrap()
+}
+
+async fn count_runs(pool: &PgPool, check: Uuid) -> i64 {
+  sqlx::query_scalar("SELECT count(*) FROM runs WHERE check_id = $1")
+    .bind(check)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+/// A check deleted after its week's kept runs were copied, and before they
+/// were swapped in, leaves none of them behind.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_check_deleted_while_its_week_is_compacted_keeps_no_runs(pool: PgPool) {
+  let setup = setup(pool.clone(), "team", |_| {}).await;
+  record_history(&setup).await;
+  let week = age(&pool).await;
+  copy_without_swapping(&setup, &pool).await;
+  delete_check(&setup, setup.check).await;
+  compact(&setup).await;
+  assert!(!partition_names(&pool).await.contains(&week), "swapped in");
+  assert_eq!(compactions(&pool).await, Vec::new(), "and finished");
+  assert_eq!(count_runs(&pool, setup.check).await, 0);
+  assert_eq!(noted(&pool).await, (0, 0), "the changes noted for the swap go with it");
+}
+
+/// The same for kept weeks being merged.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_check_deleted_while_its_weeks_are_merged_keeps_no_runs(pool: PgPool) {
+  let setup = setup(pool.clone(), "enterprise", |config| config.retention_days = 400).await;
+  let (block, _) = two_weeks(&setup, &pool).await;
+  compact(&setup).await;
+  assert_eq!(count_runs(&pool, setup.check).await, 4, "each week kept its failures");
+  copy_without_swapping(&setup, &pool).await;
+  delete_check(&setup, setup.check).await;
+  compact(&setup).await;
+  let merged = format!(
+    "runs_kept_{}_{}",
+    block.format("%Y%m%d"),
+    (block + Duration::days(14)).format("%Y%m%d")
+  );
+  assert!(partition_names(&pool).await.contains(&merged), "merged");
+  assert_eq!(count_runs(&pool, setup.check).await, 0);
+  assert_eq!(noted(&pool).await, (0, 0), "the changes noted for the swap go with it");
+}
+
+/// An organization's retention applied after its week's kept runs were
+/// copied, and before they were swapped in, leaves none of the runs it
+/// deleted behind.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn an_organization_s_retention_applied_while_its_week_is_compacted_holds(pool: PgPool) {
+  let setup = setup(pool.clone(), "team", |_| {}).await;
+  record_history(&setup).await;
+  age(&pool).await;
+  copy_without_swapping(&setup, &pool).await;
+  // Still past the detail term, so the week's runs are still kept, but no
+  // longer as far back as the week.
+  sqlx::query("UPDATE organizations SET run_retention_days = 45 WHERE id = $1")
+    .bind(setup.org)
+    .execute(&pool)
+    .await
+    .unwrap();
+  ferricheck_server::engine::maintenance::apply_org_retention(&setup.app.state)
+    .await
+    .unwrap();
+  compact(&setup).await;
+  assert_eq!(compactions(&pool).await, Vec::new());
+  assert_eq!(count_runs(&pool, setup.check).await, 0);
+}
+
+/// A history shortened to the detail term after the copy keeps nothing of
+/// the week either: the swap holds what the week keeps when it swaps.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_history_shortened_while_its_week_is_compacted_keeps_nothing(pool: PgPool) {
+  let setup = setup(pool.clone(), "team", |_| {}).await;
+  record_history(&setup).await;
+  age(&pool).await;
+  copy_without_swapping(&setup, &pool).await;
+  sqlx::query("UPDATE organizations SET run_retention_days = 30 WHERE id = $1")
+    .bind(setup.org)
+    .execute(&pool)
+    .await
+    .unwrap();
+  compact(&setup).await;
+  assert_eq!(compactions(&pool).await, Vec::new());
+  assert_eq!(count_runs(&pool, setup.check).await, 0);
+}
+
+/// Every kept run of the check, as JSON, by id.
+async fn kept_rows(pool: &PgPool, check: Uuid) -> Vec<(Uuid, Value)> {
+  sqlx::query_as(
+    "SELECT id, to_jsonb(r) FROM runs r WHERE check_id = $1
+       AND (keep OR flaky OR status = 'failed' OR (status = 'error' AND error_cause IS DISTINCT FROM 'platform'))
+     ORDER BY id",
+  )
+  .bind(check)
+  .fetch_all(pool)
+  .await
+  .unwrap()
+}
+
+/// Runs that changed after they were copied are swapped in as they are
+/// now: one an explanation was written on, and the last pass before a
+/// change of status that a new failure marked, which was not kept when the
+/// week was copied.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn runs_changed_while_their_week_is_compacted_are_kept_as_they_are(pool: PgPool) {
+  use RunStatus::Failed;
+  let setup = setup(pool.clone(), "team", |_| {}).await;
+  record_history(&setup).await;
+  age(&pool).await;
+  let last_pass: Uuid = sqlx::query_scalar(
+    "SELECT r.id FROM runs r JOIN check_state s ON s.last_run_id = r.id WHERE s.check_id = $1 AND s.location_id = $2",
+  )
+  .bind(setup.check)
+  .bind(setup.locations[0])
+  .fetch_one(&pool)
+  .await
+  .unwrap();
+  assert!(
+    !kept(&pool, setup.check).await.contains(&last_pass),
+    "not kept when copied"
+  );
+  copy_without_swapping(&setup, &pool).await;
+  // What explaining a failure writes on its run.
+  sqlx::query(
+    "UPDATE runs SET diagnosis = '{\"summary\": \"The API answered 503\"}'
+     WHERE id = (SELECT id FROM runs WHERE check_id = $1 AND status = 'failed' ORDER BY id LIMIT 1)",
+  )
+  .bind(setup.check)
+  .execute(&pool)
+  .await
+  .unwrap();
+  // The check's last attempt, so it is judged and changes the status.
+  let now = record(
+    &setup,
+    Attempt {
+      number: 1,
+      ..Attempt::new(setup.locations[0], 0, Failed, 120)
+    },
+  )
+  .await;
+  let expected: Vec<(Uuid, Value)> = kept_rows(&pool, setup.check)
+    .await
+    .into_iter()
+    .filter(|(id, _)| *id != now)
+    .collect();
+  assert!(expected.iter().any(|(id, _)| *id == last_pass), "marked by the change");
+  compact(&setup).await;
+  assert_eq!(compactions(&pool).await, Vec::new());
+  let after: Vec<(Uuid, Value)> = kept_rows(&pool, setup.check)
+    .await
+    .into_iter()
+    .filter(|(id, _)| *id != now)
+    .collect();
+  assert_eq!(after, expected);
+  let all: BTreeSet<Uuid> = all_runs(&pool, setup.check).await;
+  let kept_ids: BTreeSet<Uuid> = after.iter().map(|(id, _)| *id).chain([now]).collect();
+  assert_eq!(all, kept_ids, "and nothing else");
+}
+
+/// A server set to keep every run for its retention while a week was being
+/// compacted gives the compaction up: the week stays whole.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn keeping_every_run_gives_up_a_compaction_not_swapped_in(pool: PgPool) {
+  let setup = setup(pool.clone(), "team", |_| {}).await;
+  record_history(&setup).await;
+  let week = age(&pool).await;
+  let before = all_runs(&pool, setup.check).await;
+  copy_without_swapping(&setup, &pool).await;
+  let target = week.replacen("runs_", "runs_kept_", 1);
+  let whole = TestApp::with(pool.clone(), |config| config.run_detail_days = 90);
+  history::compact(&whole.state, Elapsed::from_secs(120)).await.unwrap();
+  assert_eq!(compactions(&pool).await, Vec::new());
+  assert!(partition_names(&pool).await.contains(&week));
+  assert_eq!(all_runs(&pool, setup.check).await, before);
+  let copy: bool = sqlx::query_scalar("SELECT to_regclass($1) IS NOT NULL")
+    .bind(&target)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+  assert!(!copy, "its copy is dropped");
+  assert_eq!(noted(&pool).await, (0, 0), "and the week notes nothing more");
+}
+
+/// An artifact and a test result for every run, as a browser check's
+/// runs have them.
+async fn give_evidence(pool: &PgPool) {
+  for statement in [
+    "UPDATE runs SET artifacts = jsonb_build_array(jsonb_build_object('name', 'trace.zip', 'key', 'evidence/' || id))",
+    "INSERT INTO tests (org_id, project_id, source, stable_id, title_path, file, check_id)
+     SELECT org_id, project_id, 'check:' || id, 'pays', '{pays}', 'check.test.ts', id FROM checks",
+    "INSERT INTO test_results (org_id, test_id, seq, attempt, final, status, duration_ms, run_id)
+     SELECT r.org_id, t.id, 0, 0, true, 'passed', 1, r.id FROM runs r JOIN tests t ON t.check_id = r.check_id",
+  ] {
+    sqlx::query(statement).execute(pool).await.unwrap();
+  }
+}
+
+/// Of `runs`: those whose artifact is queued for deletion, and those with a
+/// test result left.
+async fn evidence(pool: &PgPool, runs: &BTreeSet<Uuid>) -> (BTreeSet<Uuid>, BTreeSet<Uuid>) {
+  let ids: Vec<Uuid> = runs.iter().copied().collect();
+  let queued: Vec<Uuid> = sqlx::query_scalar(
+    "SELECT id FROM unnest($1::uuid[]) AS id WHERE EXISTS (SELECT 1 FROM artifact_expiry WHERE key = 'evidence/' || id)",
+  )
+  .bind(&ids)
+  .fetch_all(pool)
+  .await
+  .unwrap();
+  let results: Vec<Uuid> = sqlx::query_scalar("SELECT DISTINCT run_id FROM test_results WHERE run_id = ANY($1)")
+    .bind(&ids)
+    .fetch_all(pool)
+    .await
+    .unwrap();
+  (queued.into_iter().collect(), results.into_iter().collect())
+}
+
+/// A compaction under way, stopped in its first clear, after the swap, on
+/// a lock `holder` keeps on the artifacts' queue.
+struct Stopped {
+  holder: sqlx::Transaction<'static, sqlx::Postgres>,
+  compaction: tokio::task::JoinHandle<anyhow::Result<()>>,
+}
+
+async fn compact_until_cleared(setup: &Setup, pool: &PgPool) -> Stopped {
+  let mut holder = pool.begin().await.unwrap();
+  sqlx::query("LOCK TABLE artifact_expiry IN SHARE ROW EXCLUSIVE MODE")
+    .execute(&mut *holder)
+    .await
+    .unwrap();
+  let state = setup.app.state.clone();
+  let compaction = tokio::spawn(async move { history::compact(&state, Elapsed::from_secs(120)).await });
+  for _ in 0..400 {
+    let waiting: bool = sqlx::query_scalar(
+      "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+                      AND wait_event_type = 'Lock' AND strpos(query, 'INSERT INTO artifact_expiry') > 0)",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    if waiting {
+      let state = compactions(pool).await;
+      assert!(state.iter().all(|(_, swapped, _)| *swapped), "{state:?}");
+      return Stopped { holder, compaction };
+    }
+    tokio::time::sleep(Elapsed::from_millis(50)).await;
+  }
+  panic!("the compaction never reached its clear");
+}
+
+/// Between the swap and the end of the clear, the week's runs are read
+/// from the kept partition and its detached source still exists. A check
+/// deleted then takes its runs out of the kept partition; the clear lets
+/// go of the artifacts and results of every run not kept, the deleted
+/// check's included, and of no run still kept.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn runs_deleted_after_the_swap_go_and_kept_runs_keep_their_evidence(pool: PgPool) {
+  use RunStatus::{Failed, Passed};
+  let setup = setup(pool.clone(), "team", |_| {}).await;
+  record_history(&setup).await;
+  let other = setup
+    .app
+    .post(
+      &format!("/api/v1/orgs/{}/projects/web/checks", setup.slug),
+      &setup.cookie,
+      json!({ "name": "Login", "kind": "http", "intervalSeconds": 60, "failureThreshold": 10,
+              "config": { "url": "https://example.com/login" }, "locations": [setup.locations[0]] }),
+    )
+    .await;
+  assert_eq!(other.status, StatusCode::CREATED, "{}", other.body);
+  let other: Uuid = other.body["id"].as_str().unwrap().parse().unwrap();
+  for (hour, status) in [(0, Passed), (1, Failed), (2, Passed), (3, Passed)] {
+    record_on(&setup, other, Attempt::new(setup.locations[0], hour, status, 90)).await;
+  }
+  age(&pool).await;
+  give_evidence(&pool).await;
+  let kept_here = kept(&pool, setup.check).await;
+  let gone_here: BTreeSet<Uuid> = all_runs(&pool, setup.check)
+    .await
+    .difference(&kept_here)
+    .copied()
+    .collect();
+  let others = all_runs(&pool, other).await;
+  let others_kept = kept(&pool, other).await;
+  assert!(
+    !others_kept.is_empty() && others_kept.len() < others.len(),
+    "{others_kept:?}"
+  );
+
+  let Stopped { holder, compaction } = compact_until_cleared(&setup, &pool).await;
+  tokio::time::timeout(Elapsed::from_secs(30), delete_check(&setup, other))
+    .await
+    .expect("deleting the check waits on nothing the clear holds");
+  assert_eq!(
+    count_runs(&pool, other).await,
+    0,
+    "gone from the kept partition at once"
+  );
+  holder.commit().await.unwrap();
+  compaction.await.unwrap().unwrap();
+
+  assert_eq!(compactions(&pool).await, Vec::new());
+  assert_eq!(all_runs(&pool, setup.check).await, kept_here);
+  let (queued, results) = evidence(&pool, &kept_here).await;
+  assert_eq!(queued, BTreeSet::new(), "no kept run's artifacts are let go");
+  assert_eq!(results, kept_here, "every kept run keeps its results");
+  let (queued, results) = evidence(&pool, &gone_here).await;
+  assert_eq!(queued, gone_here, "every other run's artifacts are let go");
+  assert_eq!(results, BTreeSet::new());
+  let (queued, results) = evidence(&pool, &others).await;
+  assert_eq!(queued, others, "the deleted check's runs leave nothing behind");
+  assert_eq!(results, BTreeSet::new());
+}
+
+/// A compaction swapped in and stopped before it finished clearing, as a
+/// replica dying would stop it, leaves its detached source and its row.
+/// When the kept partition reaches the retention, both go with it, and so
+/// do the artifacts and results of every run the source held.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_kept_partition_past_the_retention_takes_an_unfinished_compaction_with_it(pool: PgPool) {
+  let setup = setup(pool.clone(), "team", |_| {}).await;
+  record_history(&setup).await;
+  let week = age(&pool).await;
+  give_evidence(&pool).await;
+  let every = all_runs(&pool, setup.check).await;
+
+  let Stopped { holder, compaction } = compact_until_cleared(&setup, &pool).await;
+  sqlx::query(
+    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database()
+       AND wait_event_type = 'Lock' AND strpos(query, 'INSERT INTO artifact_expiry') > 0",
+  )
+  .execute(&pool)
+  .await
+  .unwrap();
+  assert!(compaction.await.unwrap().is_err(), "the compaction died clearing");
+  holder.commit().await.unwrap();
+  let source_exists = || async {
+    sqlx::query_scalar::<_, bool>("SELECT to_regclass($1) IS NOT NULL")
+      .bind(&week)
+      .fetch_one(&pool)
+      .await
+      .unwrap()
+  };
+  assert!(source_exists().await, "the detached week is still there");
+  assert_eq!(compactions(&pool).await.len(), 1);
+
+  let later = TestApp::with(pool.clone(), |config| config.retention_days = 60);
+  for run in &every {
+    later
+      .state
+      .storage
+      .put(&format!("evidence/{run}"), b"trace".to_vec().into())
+      .await
+      .unwrap();
+  }
+  ferricheck_server::engine::maintenance::maintain(&later.state)
+    .await
+    .unwrap();
+  assert_eq!(compactions(&pool).await, Vec::new(), "no compaction is left behind");
+  assert!(!source_exists().await, "nor its detached week");
+  let kept_week = week.replacen("runs_", "runs_kept_", 1);
+  assert!(!partition_names(&pool).await.contains(&kept_week), "the kept week went");
+  assert_eq!(count_runs(&pool, setup.check).await, 0);
+  // The same pass deleted from the store what the drop queued.
+  let mut stored = BTreeSet::new();
+  for run in &every {
+    if later.state.storage.size(&format!("evidence/{run}")).await.is_ok() {
+      stored.insert(*run);
+    }
+  }
+  assert_eq!(stored, BTreeSet::new(), "every run's artifacts are let go");
+  let (queued, results) = evidence(&pool, &every).await;
+  assert_eq!(queued, BTreeSet::new(), "and their deletion done");
+  assert_eq!(results, BTreeSet::new(), "and every run's results");
 }

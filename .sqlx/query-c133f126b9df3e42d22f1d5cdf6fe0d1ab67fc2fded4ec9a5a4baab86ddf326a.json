@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "DELETE FROM run_compactions WHERE $1 = ANY(sources) AND swapped_at IS NULL RETURNING target",
+  "query": "SELECT target FROM run_compactions WHERE target = $1 AND swapped_at IS NOT NULL",
   "describe": {
     "columns": [
       {
@@ -24,5 +24,5 @@
       false
     ]
   },
-  "hash": "ab66a6acb8043aa726ff8f32134971ff28888e0c8a5b68e0e97e3df2721829bf"
+  "hash": "c133f126b9df3e42d22f1d5cdf6fe0d1ab67fc2fded4ec9a5a4baab86ddf326a"
 }

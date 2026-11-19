@@ -183,3 +183,22 @@ CREATE TABLE run_compactions (
   cleared_to  uuid,
   created_at  timestamptz NOT NULL DEFAULT now()
 );
+
+-- The runs of a source that changed or went after its compaction began,
+-- noted by a trigger the compaction puts on the source before it copies
+-- anything: the swap brings exactly those up to date in the copy, so it
+-- holds runs for as long as they take rather than for a pass over every
+-- kept run.
+CREATE TABLE run_compaction_changes (
+  source text NOT NULL,
+  id     uuid NOT NULL,
+  PRIMARY KEY (source, id)
+);
+
+CREATE FUNCTION note_run_change() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  INSERT INTO run_compaction_changes (source, id) VALUES (TG_TABLE_NAME, OLD.id) ON CONFLICT DO NOTHING;
+  RETURN NULL;
+END
+$$;

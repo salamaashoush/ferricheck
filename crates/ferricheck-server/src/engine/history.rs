@@ -462,29 +462,71 @@ struct Compaction {
 /// Plans and works the compactions due, for at most `budget`: each detail
 /// week past the detail term becomes its kept runs, and the kept weeks of a
 /// block past it become one partition. A server keeping every run for its
-/// whole retention compacts nothing, and nothing is compacted before the
-/// backfill is done.
+/// whole retention compacts nothing, giving up what it had not swapped in
+/// yet, and nothing is compacted before the backfill is done. A compaction
+/// already swapped in is always finished: its sources are read by nothing.
 pub async fn compact(state: &AppState, budget: Elapsed) -> anyhow::Result<()> {
-  let detail = state.config.detail_days();
-  if detail >= state.config.retention_days || !backfilled(&state.db).await? {
-    return Ok(());
-  }
-  let now = Utc::now();
-  let detail_cutoff = now - Duration::days(i64::from(detail));
-  let retention_cutoff = now - Duration::days(i64::from(state.config.retention_days));
-  plan(state, detail_cutoff, retention_cutoff).await?;
   let deadline = Instant::now() + budget;
-  let targets = sqlx::query_scalar!("SELECT target FROM run_compactions ORDER BY created_at, target")
-    .fetch_all(&state.db)
-    .await?;
-  for target in targets {
+  let detail = state.config.detail_days();
+  let keeping_all = detail >= state.config.retention_days;
+  let swapping = !keeping_all && backfilled(&state.db).await?;
+  if keeping_all {
+    let unswapped = sqlx::query!("DELETE FROM run_compactions WHERE swapped_at IS NULL RETURNING target, sources")
+      .fetch_all(&state.db)
+      .await?;
+    for compaction in unswapped {
+      give_up(state, &compaction.target, &compaction.sources).await?;
+    }
+  }
+  if swapping {
+    let now = Utc::now();
+    let detail_cutoff = now - Duration::days(i64::from(detail));
+    let retention_cutoff = now - Duration::days(i64::from(state.config.retention_days));
+    plan(state, detail_cutoff, retention_cutoff).await?;
+  }
+  let compactions = sqlx::query!(
+    r#"SELECT target, swapped_at IS NOT NULL AS "swapped!" FROM run_compactions ORDER BY created_at, target"#
+  )
+  .fetch_all(&state.db)
+  .await?;
+  for compaction in compactions {
     if Instant::now() >= deadline {
       break;
     }
-    work(state, &target, deadline).await?;
+    if swapping || compaction.swapped {
+      work(state, &compaction.target, Some(deadline)).await?;
+    }
   }
   Ok(())
 }
+
+/// Undoes a compaction that never swapped in, whose row is gone: its copy
+/// is dropped, and its sources, still partitions of `runs`, stop noting
+/// their changes.
+async fn give_up(state: &AppState, target: &str, sources: &[String]) -> anyhow::Result<()> {
+  let mut statements: Vec<String> = sources
+    .iter()
+    .filter(|source| safe(source))
+    .map(|source| format!("DROP TRIGGER IF EXISTS run_compaction_noted ON {source}"))
+    .collect();
+  if safe(target) {
+    statements.push(format!("DROP TABLE IF EXISTS {target}"));
+  }
+  for statement in statements {
+    // A source dropped meanwhile has no trigger left to drop.
+    match ddl(&state.db, std::slice::from_ref(&statement)).await {
+      Ok(_) => {},
+      Err(sqlx::Error::Database(error)) if error.code().as_deref() == Some(UNDEFINED_TABLE) => {},
+      Err(error) => return Err(error.into()),
+    }
+  }
+  sqlx::query!("DELETE FROM run_compaction_changes WHERE source = ANY($1)", sources)
+    .execute(&state.db)
+    .await?;
+  Ok(())
+}
+
+const UNDEFINED_TABLE: &str = "42P01";
 
 async fn plan(state: &AppState, detail_cutoff: DateTime<Utc>, retention_cutoff: DateTime<Utc>) -> anyhow::Result<()> {
   let busy: Vec<String> = sqlx::query_scalar!(r#"SELECT unnest(sources) AS "name!" FROM run_compactions"#)
@@ -565,14 +607,25 @@ async fn load(db: &PgPool, target: &str) -> sqlx::Result<Option<Compaction>> {
   )
 }
 
-async fn work(state: &AppState, target: &str, deadline: Instant) -> anyhow::Result<()> {
+/// Whether `deadline`, if any, has passed.
+fn late(deadline: Option<Instant>) -> bool {
+  deadline.is_some_and(|deadline| Instant::now() >= deadline)
+}
+
+async fn work(state: &AppState, target: &str, deadline: Option<Instant>) -> anyhow::Result<()> {
   let Some(compaction) = load(&state.db, target).await? else {
     return Ok(());
   };
   if !compaction.swapped {
-    prepare(state, &compaction).await?;
+    if !prepare(state, &compaction).await? {
+      tracing::warn!(
+        target = compaction.target,
+        "runs is busy; preparing the compaction next hour"
+      );
+      return Ok(());
+    }
     loop {
-      if Instant::now() >= deadline {
+      if late(deadline) {
         return Ok(());
       }
       match copy(state, &compaction).await? {
@@ -593,14 +646,21 @@ async fn work(state: &AppState, target: &str, deadline: Instant) -> anyhow::Resu
       return Ok(());
     }
   }
+  finish(state, &compaction, deadline).await?;
+  Ok(())
+}
+
+/// Clears a swapped compaction's detached sources and drops them, by
+/// `deadline` if one is given; `true` once nothing of it is left.
+async fn finish(state: &AppState, compaction: &Compaction, deadline: Option<Instant>) -> anyhow::Result<bool> {
   loop {
-    if Instant::now() >= deadline {
-      return Ok(());
+    if late(deadline) {
+      return Ok(false);
     }
-    match clear(state, &compaction).await? {
+    match clear(state, compaction).await? {
       Batch::More => {},
       Batch::Done => break,
-      Batch::Busy => return Ok(()),
+      Batch::Busy => return Ok(false),
     }
   }
   let statements: Vec<String> = compaction
@@ -609,24 +669,31 @@ async fn work(state: &AppState, target: &str, deadline: Instant) -> anyhow::Resu
     .map(|source| format!("DROP TABLE IF EXISTS {source}"))
     .collect();
   if !ddl(&state.db, &statements).await? {
-    return Ok(());
+    return Ok(false);
   }
   sqlx::query!("DELETE FROM run_compactions WHERE target = $1", compaction.target)
     .execute(&state.db)
     .await?;
+  sqlx::query!(
+    "DELETE FROM run_compaction_changes WHERE source = ANY($1)",
+    &compaction.sources
+  )
+  .execute(&state.db)
+  .await?;
   tracing::info!(
     target = compaction.target,
     sources = ?compaction.sources,
     "compacted runs"
   );
-  Ok(())
+  Ok(true)
 }
 
 /// The target table, shaped and indexed as a partition of `runs` with a
 /// constraint matching its range, so attaching it neither builds an index
-/// nor scans it; and each source's kept runs indexed, as partitions made
-/// before the index were not.
-async fn prepare(state: &AppState, compaction: &Compaction) -> anyhow::Result<()> {
+/// nor scans it; each source's kept runs indexed, as partitions made
+/// before the index were not; and each source noting what changes in it.
+/// `false` when a table stayed busy past the lock timeout.
+async fn prepare(state: &AppState, compaction: &Compaction) -> anyhow::Result<bool> {
   let target = &compaction.target;
   let ranged: bool = sqlx::query_scalar!(
     r#"SELECT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = $1) AS "e!""#,
@@ -666,13 +733,38 @@ async fn prepare(state: &AppState, compaction: &Compaction) -> anyhow::Result<()
       statements.push(definition);
     }
   }
-  ddl(&state.db, &statements).await?;
+  if !ddl(&state.db, &statements).await? {
+    return Ok(false);
+  }
   if !compaction.everything {
     for source in &compaction.sources {
       index_kept(state, source).await?;
     }
   }
-  Ok(())
+  // Before anything is copied, each source notes the runs that change or
+  // go from then on, for the swap to bring up to date.
+  for source in &compaction.sources {
+    let noted: bool = sqlx::query_scalar!(
+      r#"SELECT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = to_regclass($1) AND tgname = 'run_compaction_noted')
+         AS "e!""#,
+      source
+    )
+    .fetch_one(&state.db)
+    .await?;
+    if !noted
+      && !ddl(
+        &state.db,
+        &[format!(
+          "CREATE TRIGGER run_compaction_noted AFTER UPDATE OR DELETE ON {source}
+           FOR EACH ROW EXECUTE FUNCTION note_run_change()"
+        )],
+      )
+      .await?
+    {
+      return Ok(false);
+    }
+  }
+  Ok(true)
 }
 
 /// `CREATE INDEX runs_x ON ONLY public.runs USING …` as the same index of
@@ -837,10 +929,11 @@ async fn verify(state: &AppState, compaction: &Compaction) -> anyhow::Result<()>
   Ok(())
 }
 
-/// Puts the target in the sources' place in one transaction: what changed
-/// in them since it was copied is copied again under a lock that holds
-/// their writes, then they are detached and it is attached. `false` when
-/// `runs` stayed busy past the lock timeout, for the next pass to retry.
+/// Puts the target in the sources' place in one transaction: under a lock
+/// on `runs`, the target is made to hold exactly the runs its sources hold
+/// now (their kept runs, for a week), then they are detached and it is
+/// attached. `false` when `runs` stayed busy past the lock timeout, for the
+/// next pass to retry.
 async fn swap(state: &AppState, compaction: &Compaction) -> anyhow::Result<bool> {
   let mut tx = state.db.begin().await?;
   sqlx::query!("SELECT FROM set_config('lock_timeout', $1, true)", LOCK_TIMEOUT)
@@ -874,15 +967,40 @@ async fn swap(state: &AppState, compaction: &Compaction) -> anyhow::Result<bool>
 async fn swap_in(state: &AppState, tx: &mut Transaction<'_, Postgres>, compaction: &Compaction) -> sqlx::Result<()> {
   let target = &compaction.target;
   let (plans, days) = retentions();
-  for source in &compaction.sources {
-    sqlx::query(sqlx::AssertSqlSafe(format!("LOCK TABLE {source} IN SHARE MODE")))
-      .execute(&mut **tx)
-      .await?;
-    sqlx::query(sqlx::AssertSqlSafe(format!(
-      "DELETE FROM {target} t USING {source} r WHERE t.id = r.id AND to_jsonb(t) IS DISTINCT FROM to_jsonb(r)"
-    )))
+  // Every writer to runs locks the table before its partitions, so the swap
+  // takes the one lock it needs, on the table, before anything else: held
+  // from here, no run of a source changes or goes until they are detached.
+  sqlx::query("LOCK TABLE runs IN ACCESS EXCLUSIVE MODE")
     .execute(&mut **tx)
     .await?;
+  // Every run that changed or went in a source since the compaction began
+  // leaves the copy: one deleted with its check, project or organization,
+  // or by an organization's retention, stays out, and one changed (an
+  // explanation written, a change of status marking it) is copied again
+  // below as it is now.
+  sqlx::query(sqlx::AssertSqlSafe(format!(
+    "DELETE FROM {target} t USING run_compaction_changes c WHERE c.source = ANY($1) AND c.id = t.id"
+  )))
+  .bind(&compaction.sources)
+  .execute(&mut **tx)
+  .await?;
+  if !compaction.everything {
+    // An organization's history shortened to the detail term keeps none
+    // of the week, though none of its runs changed.
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+      "DELETE FROM {target} r USING organizations o
+       WHERE o.id = r.org_id AND r.id >= $1 AND r.id < $2 AND NOT ({KEPT_RUNS})"
+    )))
+    .bind(uuid_floor(compaction.starts))
+    .bind(uuid_floor(compaction.ends))
+    .bind(&plans)
+    .bind(&days)
+    .bind(i32::try_from(state.config.retention_days).unwrap_or(i32::MAX))
+    .bind(i32::try_from(state.config.detail_days()).unwrap_or(i32::MAX))
+    .execute(&mut **tx)
+    .await?;
+  }
+  for source in &compaction.sources {
     if compaction.everything {
       sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO {target} SELECT r.* FROM {source} r WHERE NOT EXISTS (SELECT 1 FROM {target} t WHERE t.id = r.id)"
@@ -989,19 +1107,38 @@ async fn clear(state: &AppState, compaction: &Compaction) -> anyhow::Result<Batc
   Ok(Batch::More)
 }
 
-/// Gives up the compactions a partition being dropped at the retention
-/// takes part in, with whatever they had copied.
-pub async fn abandon(state: &AppState, partition: &str) -> anyhow::Result<()> {
-  let targets = sqlx::query_scalar!(
-    "DELETE FROM run_compactions WHERE $1 = ANY(sources) AND swapped_at IS NULL RETURNING target",
+/// Settles the compactions a partition being dropped at the retention takes
+/// part in, before it goes: one not yet swapped in is given up with
+/// whatever it had copied, and one that swapped the partition in is
+/// finished, so its detached sources let go of their runs' artifacts and
+/// results and are dropped rather than left behind. `false` when a source
+/// could not be dropped yet, for the next pass.
+pub async fn retire(state: &AppState, partition: &str) -> anyhow::Result<bool> {
+  let unswapped = sqlx::query!(
+    "DELETE FROM run_compactions WHERE $1 = ANY(sources) AND swapped_at IS NULL RETURNING target, sources",
     partition
   )
   .fetch_all(&state.db)
   .await?;
-  for target in targets.into_iter().filter(|target| safe(target)) {
-    ddl(&state.db, &[format!("DROP TABLE IF EXISTS {target}")]).await?;
+  for compaction in unswapped {
+    give_up(state, &compaction.target, &compaction.sources).await?;
   }
-  Ok(())
+  sqlx::query!("DELETE FROM run_compaction_changes WHERE source = $1", partition)
+    .execute(&state.db)
+    .await?;
+  let swapped = sqlx::query_scalar!(
+    "SELECT target FROM run_compactions WHERE target = $1 AND swapped_at IS NOT NULL",
+    partition
+  )
+  .fetch_optional(&state.db)
+  .await?;
+  match swapped {
+    Some(target) => match load(&state.db, &target).await? {
+      Some(compaction) => finish(state, &compaction, None).await,
+      None => Ok(true),
+    },
+    None => Ok(true),
+  }
 }
 
 #[cfg(test)]
