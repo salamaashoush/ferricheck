@@ -48,10 +48,10 @@ clap = { version = "4", features = ["derive", "env"] }
 croner = "4"
 # Exactly the release the images install the ferridriver CLI of, so the
 # trace format and its analysis come from the same source.
-ferridriver-perf = "=0.6.0"
-ferridriver-trace = "=0.6.0"
-ferridriver-types = "=0.6.0"
-ferridriver-viewer = { version = "=0.6.0", default-features = false }
+ferridriver-perf = "=0.7.0"
+ferridriver-trace = "=0.7.0"
+ferridriver-types = "=0.7.0"
+ferridriver-viewer = { version = "=0.7.0", default-features = false }
 flate2 = "1"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 futures = "0.3"

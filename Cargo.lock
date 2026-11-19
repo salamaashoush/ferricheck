@@ -1922,9 +1922,9 @@ dependencies = [
 
 [[package]]
 name = "ferridriver-perf"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "457f1b18c515b483d253bcc6ff1e0e67d9ed4161d49dee2b223872105c620371"
+checksum = "cfbe029ad7ba33660fa9757d334c4e0741bacaa443dbf95f39b7b3cada3b68cf"
 dependencies = [
  "regex",
  "rustc-hash",
@@ -1935,9 +1935,9 @@ dependencies = [
 
 [[package]]
 name = "ferridriver-trace"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d2f38bf7c0fb913b32982915aa95dc138b95b70fe98b1e04ef9392d62d40c135"
+checksum = "66c665f97268a66bd97cbb4d217064e25dadda9576e91a8b0461f39a7e232c3d"
 dependencies = [
  "base64 0.23.1",
  "serde",
@@ -1947,9 +1947,9 @@ dependencies = [
 
 [[package]]
 name = "ferridriver-types"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "57b4be3842d18d1ce2f7a0610f11a9273587ab568d797e1e9eb3408deca8ff3b"
+checksum = "c7c56363b2bff808366bd5fa9a7181f5af1db72394aeae2dfd088c2e39ea527c"
 dependencies = [
  "serde",
  "serde_json",
@@ -1957,9 +1957,9 @@ dependencies = [
 
 [[package]]
 name = "ferridriver-viewer"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b896f13fcf780c4317ee31726017795657eefe1fa7c5485229587ca9bd0893dc"
+checksum = "e9c7fff4d56c116259962ee4fa607dae663cd9ee2642d01ae26b56b9231e9d5d"
 dependencies = [
  "bytes",
  "ferridriver-trace",

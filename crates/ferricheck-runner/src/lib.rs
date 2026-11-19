@@ -1603,7 +1603,7 @@ mod tests {
       &path,
       r#"#!/bin/sh
 case "$*" in
-  *--version*) echo "ferridriver 0.6.0 (test)" ;;
+  *--version*) echo "ferridriver 0.7.0 (test)" ;;
   *chromium*)
     if [ -e chromium-failed ]; then echo '{"status":"ok","value":"Chrome/157.0.8103.78"}'
     else : > chromium-failed; echo "Timeout 30000ms exceeded" >&2; exit 1; fi ;;
