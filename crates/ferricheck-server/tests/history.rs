@@ -689,6 +689,33 @@ async fn a_server_keeping_every_run_for_its_retention_compacts_nothing(pool: PgP
   assert_eq!(team["runDetailDays"], 90);
 }
 
+/// A partition made before the kept runs' index, as every month of a
+/// database from before this release is, gets its share of it, built
+/// without blocking its writes, and is compacted like any week.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_partition_from_before_the_kept_index_is_indexed_then_compacted(pool: PgPool) {
+  let setup = setup(pool.clone(), "team", |_| {}).await;
+  record_history(&setup).await;
+  let index = "CREATE INDEX runs_kept ON ONLY runs (id) WHERE keep OR status IN ('failed', 'error') OR flaky";
+  sqlx::query("DROP INDEX runs_kept").execute(&pool).await.unwrap();
+  let week = age(&pool).await;
+  sqlx::query(index).execute(&pool).await.unwrap();
+  let indexed = || async {
+    sqlx::query_scalar::<_, bool>(
+      "SELECT EXISTS (SELECT 1 FROM pg_index x JOIN pg_inherits i ON i.inhrelid = x.indexrelid
+                      WHERE i.inhparent = 'runs_kept'::regclass AND x.indisvalid)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap()
+  };
+  assert!(!indexed().await, "the aged week has no share of the index");
+  let keep = kept(&pool, setup.check).await;
+  compact(&setup).await;
+  assert!(!partition_names(&pool).await.contains(&week));
+  assert_eq!(all_runs(&pool, setup.check).await, keep);
+}
+
 /// An organization whose history ends with the detail term keeps nothing
 /// past it, failures included.
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
