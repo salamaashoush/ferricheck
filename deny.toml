@@ -19,6 +19,8 @@ unmaintained = "all"
 yanked = "deny"
 ignore = [
   { id = "RUSTSEC-2023-0071", reason = "No fixed rsa exists. openidconnect only verifies with it (public-key operations). The issuer's one private-key operation, signing store tokens, is blinded with a random source (issuer.rs), and ferricheck never decrypts with RSA." },
+  { id = "RUSTSEC-2026-0543", reason = "chrono is reported unmaintained, with no known flaw. Beyond ferricheck's own crates it comes through sqlx-postgres, croner, object_store, oauth2 and openidconnect, rmcp, schemars and tsp-ltv, none of which has a release without it, so replacing it in ferricheck alone would not take it out of the build." },
+  { id = "RUSTSEC-2026-0542", reason = "humantime is reported unmaintained because it wraps chrono, with no known flaw of its own. It comes only through object_store, whose latest release (0.14.2) still depends on it." },
 ]
 
 [licenses]
