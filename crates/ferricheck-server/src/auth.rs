@@ -41,6 +41,8 @@ pub enum SessionMethod {
   OAuth,
   /// An organization's own identity provider.
   Sso,
+  /// A passkey, which is a second factor in itself.
+  Passkey,
 }
 
 impl SessionMethod {
@@ -50,6 +52,7 @@ impl SessionMethod {
       Self::Password => "password",
       Self::OAuth => "oauth",
       Self::Sso => "sso",
+      Self::Passkey => "passkey",
     }
   }
 
@@ -57,6 +60,7 @@ impl SessionMethod {
     match text {
       "oauth" => Self::OAuth,
       "sso" => Self::Sso,
+      "passkey" => Self::Passkey,
       _ => Self::Password,
     }
   }

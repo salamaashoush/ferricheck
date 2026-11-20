@@ -5,6 +5,7 @@ pub mod agent;
 pub mod agent_policy;
 pub mod ai;
 pub mod api;
+pub mod audit_stream;
 pub mod auth;
 pub mod billing;
 pub mod config;

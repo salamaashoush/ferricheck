@@ -124,6 +124,13 @@ const SEALED: &[Sealed] = &[
     column: "anthropic_key",
     purpose: Purpose::AnthropicKey,
   },
+  Sealed {
+    table: "audit_destinations",
+    from: "audit_destinations t",
+    org: "t.org_id",
+    column: "secret",
+    purpose: Purpose::AuditDestination,
+  },
 ];
 
 /// Rows per batch, each batch its own transaction.

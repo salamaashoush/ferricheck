@@ -488,7 +488,7 @@ async fn list_members(
   let rows = sqlx::query!(
     r#"SELECT u.id AS user_id, u.name, u.email::text AS "email!", m.role, m.custom_role_id,
               m.suspended_at IS NOT NULL AS "suspended!",
-              u.totp_enabled_at IS NOT NULL AS "mfa!",
+              (u.totp_enabled_at IS NOT NULL OR EXISTS (SELECT 1 FROM passkeys pk WHERE pk.user_id = u.id)) AS "mfa!",
               m.created_at AS joined_at,
               coalesce((SELECT array_agg(pm.project_id ORDER BY pm.project_id) FROM project_members pm
                         WHERE pm.org_id = m.org_id AND pm.user_id = m.user_id

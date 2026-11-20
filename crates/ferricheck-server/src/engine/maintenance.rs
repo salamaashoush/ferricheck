@@ -221,8 +221,22 @@ async fn sweep_credentials(state: &AppState, failed: &mut Vec<&'static str>) {
   );
   step(
     failed,
+    "passkey ceremonies",
+    sqlx::query!("DELETE FROM passkey_ceremonies WHERE expires_at < now()")
+      .execute(&state.db)
+      .await,
+  );
+  step(
+    failed,
     "network recovery passes",
     sqlx::query!("DELETE FROM network_recovery_passes WHERE expires_at < now()")
+      .execute(&state.db)
+      .await,
+  );
+  step(
+    failed,
+    "delivered audit batches",
+    sqlx::query!("DELETE FROM audit_batches WHERE delivered_at < now() - interval '30 days'")
       .execute(&state.db)
       .await,
   );
@@ -805,7 +819,9 @@ pub async fn purge_deleted_orgs(state: &AppState) -> anyhow::Result<usize> {
       "SELECT o.id FROM organizations o
        WHERE o.deletion_requested_at IS NOT NULL
          AND (o.deletion_requested_at < now() - interval '1 hour'
-              OR NOT EXISTS (SELECT 1 FROM notifications n WHERE n.org_id = o.id AND n.status = 'pending'))
+              OR (NOT EXISTS (SELECT 1 FROM notifications n WHERE n.org_id = o.id AND n.status = 'pending')
+                  AND NOT EXISTS (SELECT 1 FROM audit_deliveries x JOIN audit_destinations d ON d.id = x.destination_id
+                                  WHERE d.org_id = o.id AND d.enabled)))
        ORDER BY o.deletion_requested_at LIMIT 1"
     )
     .fetch_optional(&state.db)

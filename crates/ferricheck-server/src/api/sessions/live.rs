@@ -1248,7 +1248,7 @@ impl FromRequestParts<AppState> for EndpointCaller {
       let actor = crate::api::audit::Actor {
         user: row.created_by,
         key: row.api_key_id,
-        method: "session_url",
+        method: if row.api_key_id.is_some() { "api_key" } else { "session" },
         client: Some(&client),
       };
       let route = parts

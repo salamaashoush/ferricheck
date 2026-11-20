@@ -1,5 +1,6 @@
 //! A second factor for accounts that sign in with a password or a social
-//! provider: TOTP, with single-use recovery codes. A sign-in that owes the
+//! provider: TOTP, with single-use recovery codes, or a passkey
+//! (`passkeys.rs`). A sign-in that owes the
 //! second factor leaves a challenge (a short-lived row named by an HTTP-only
 //! cookie) instead of a session, and the session starts only once a code
 //! passes. Sessions from an organization's own identity provider skip this:
@@ -57,7 +58,10 @@ pub fn router() -> OpenApiRouter<AppState> {
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MfaStatus {
+  /// An authenticator app is set up.
   pub enabled: bool,
+  /// Passkeys registered, each a second factor too.
+  pub passkeys: i64,
   /// Recovery codes not yet used.
   pub recovery_codes_left: i64,
   /// Organizations of yours that require a second factor.
@@ -70,6 +74,7 @@ async fn status(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Mfa
   let user = auth.user()?;
   let row = sqlx::query!(
     r#"SELECT u.totp_enabled_at IS NOT NULL AS "enabled!",
+              (SELECT count(*) FROM passkeys p WHERE p.user_id = u.id) AS "passkeys!",
               (SELECT count(*) FROM recovery_codes r WHERE r.user_id = u.id AND r.used_at IS NULL) AS "left!",
               coalesce((SELECT array_agg(o.name ORDER BY o.name) FROM memberships m JOIN organizations o ON o.id = m.org_id
                         WHERE m.user_id = u.id AND o.require_mfa AND m.suspended_at IS NULL), '{}') AS "required_by!"
@@ -80,6 +85,7 @@ async fn status(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Mfa
   .await?;
   Ok(Json(MfaStatus {
     enabled: row.enabled,
+    passkeys: row.passkeys,
     recovery_codes_left: row.left,
     required_by: row.required_by,
   }))
@@ -118,7 +124,7 @@ async fn setup(
 ) -> ApiResult<Json<TotpSetup>> {
   let user = auth.user()?;
   let row = sqlx::query!(
-    r#"SELECT email::text AS "email!", password_hash, totp_enabled_at IS NOT NULL AS "enabled!" FROM users WHERE id = $1"#,
+    r#"SELECT email::text AS "email!", totp_enabled_at IS NOT NULL AS "enabled!" FROM users WHERE id = $1"#,
     user
   )
   .fetch_one(&state.db)
@@ -128,21 +134,7 @@ async fn setup(
       "two-factor authentication is already on; turn it off first to change authenticators".to_owned(),
     ));
   }
-  if let Some(hash) = row.password_hash {
-    crate::api::auth::attempt(&state, &format!("reauth:{user}"), "too many attempts, try again later").await?;
-    let given = body.password;
-    let ok = tokio::task::spawn_blocking(move || verify_password(&given, &hash))
-      .await
-      .map_err(anyhow::Error::from)?;
-    if !ok {
-      return Err(ApiError::invalid("password", "the password is wrong"));
-    }
-  } else if !fresh_session(&state, &auth).await? {
-    // With no password to ask for, a recent sign-in stands in for it.
-    return Err(ApiError::Forbidden(
-      "sign in again, then set up two-factor authentication within 15 minutes",
-    ));
-  }
+  reauthenticate(&state, &auth, user, body.password).await?;
   let secret = totp::new_secret();
   sqlx::query!(
     "UPDATE users SET totp_secret = $2, totp_last_step = NULL WHERE id = $1 AND totp_enabled_at IS NULL",
@@ -223,25 +215,23 @@ async fn confirm(
 
 /// Turn off two-factor authentication.
 ///
-/// Turns two-factor authentication off, given a current code or a recovery
-/// code. Refused while an organization you belong to requires it.
+/// Turns the authenticator app off, given a current code or a recovery
+/// code. Refused while an organization you belong to requires a second
+/// factor and you have no passkey.
 #[utoipa::path(delete, path = "/api/v1/me/mfa/totp", tag = "auth", request_body = CodeRequest,
   responses((status = 204), (status = 409, description = "An organization requires it")))]
 async fn disable(State(state): State<AppState>, auth: Auth, Json(body): Json<CodeRequest>) -> ApiResult<StatusCode> {
   let user = auth.user()?;
-  let requiring = sqlx::query_scalar!(
-    "SELECT o.name FROM memberships m JOIN organizations o ON o.id = m.org_id
-     WHERE m.user_id = $1 AND o.require_mfa AND m.suspended_at IS NULL ORDER BY o.name LIMIT 1",
+  let mut tx = state.db.begin().await?;
+  let passkeys = sqlx::query_scalar!(
+    r#"SELECT EXISTS (SELECT 1 FROM passkeys WHERE user_id = $1) AS "e!""#,
     user
   )
-  .fetch_optional(&state.db)
+  .fetch_one(&mut *tx)
   .await?;
-  if let Some(org) = requiring {
-    return Err(ApiError::Conflict(format!(
-      "{org} requires two-factor authentication, so it stays on"
-    )));
+  if !passkeys {
+    refuse_if_required(&mut tx, user).await?;
   }
-  let mut tx = state.db.begin().await?;
   if !check_code(&mut tx, &state, user, &body.code).await? {
     return Err(wrong_code("use a current code or a recovery code"));
   }
@@ -254,16 +244,78 @@ async fn disable(State(state): State<AppState>, auth: Auth, Json(body): Json<Cod
   sqlx::query!("DELETE FROM recovery_codes WHERE user_id = $1", user)
     .execute(&mut *tx)
     .await?;
-  // With no factor left, nothing the account signed in with before counts
-  // as one if an organization asks for it later.
-  sqlx::query!("UPDATE sessions SET second_factor = false WHERE user_id = $1", user)
-    .execute(&mut *tx)
-    .await?;
-  sqlx::query!("UPDATE oauth_grants SET second_factor = false WHERE user_id = $1", user)
-    .execute(&mut *tx)
-    .await?;
+  if !passkeys {
+    forget_factor(&mut tx, user).await?;
+  }
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
+}
+
+/// Refuses taking away an account's last second factor while an
+/// organization it belongs to requires one.
+pub(crate) async fn refuse_if_required(conn: &mut PgConnection, user: Uuid) -> ApiResult<()> {
+  let requiring = sqlx::query_scalar!(
+    "SELECT o.name FROM memberships m JOIN organizations o ON o.id = m.org_id
+     WHERE m.user_id = $1 AND o.require_mfa AND m.suspended_at IS NULL ORDER BY o.name LIMIT 1",
+    user
+  )
+  .fetch_optional(&mut *conn)
+  .await?;
+  match requiring {
+    Some(org) => Err(ApiError::Conflict(format!(
+      "{org} requires two-factor authentication, so your last second factor stays"
+    ))),
+    None => Ok(()),
+  }
+}
+
+/// Whether the account still has a second factor: an authenticator app or
+/// a passkey.
+pub(crate) async fn factor_left(conn: &mut PgConnection, user: Uuid) -> sqlx::Result<bool> {
+  sqlx::query_scalar!(
+    r#"SELECT (u.totp_enabled_at IS NOT NULL OR EXISTS (SELECT 1 FROM passkeys p WHERE p.user_id = u.id)) AS "e!"
+       FROM users u WHERE u.id = $1"#,
+    user
+  )
+  .fetch_one(&mut *conn)
+  .await
+}
+
+/// With no factor left, nothing the account signed in with before counts
+/// as one if an organization asks for it later.
+pub(crate) async fn forget_factor(conn: &mut PgConnection, user: Uuid) -> sqlx::Result<()> {
+  sqlx::query!("UPDATE sessions SET second_factor = false WHERE user_id = $1", user)
+    .execute(&mut *conn)
+    .await?;
+  sqlx::query!("UPDATE oauth_grants SET second_factor = false WHERE user_id = $1", user)
+    .execute(&mut *conn)
+    .await?;
+  Ok(())
+}
+
+/// Holds a change to how the account signs in to proof it is the account's
+/// owner at the keyboard: its password, or for an account without one a
+/// sign-in in the last 15 minutes. A borrowed session alone must not bind
+/// someone else's authenticator.
+pub(crate) async fn reauthenticate(state: &AppState, auth: &Auth, user: Uuid, password: String) -> ApiResult<()> {
+  let hash = sqlx::query_scalar!("SELECT password_hash FROM users WHERE id = $1", user)
+    .fetch_one(&state.db)
+    .await?;
+  if let Some(hash) = hash {
+    crate::api::auth::attempt(state, &format!("reauth:{user}"), "too many attempts, try again later").await?;
+    let ok = tokio::task::spawn_blocking(move || verify_password(&password, &hash))
+      .await
+      .map_err(anyhow::Error::from)?;
+    if !ok {
+      return Err(ApiError::invalid("password", "the password is wrong"));
+    }
+  } else if !fresh_session(state, auth).await? {
+    // With no password to ask for, a recent sign-in stands in for it.
+    return Err(ApiError::Forbidden(
+      "sign in again, then change how you sign in within 15 minutes",
+    ));
+  }
+  Ok(())
 }
 
 /// Make new recovery codes.
@@ -387,7 +439,8 @@ fn wrong_code(hint: &str) -> ApiError {
 pub(crate) async fn enrolled(state: &AppState, user: Uuid) -> ApiResult<bool> {
   Ok(
     sqlx::query_scalar!(
-      r#"SELECT totp_enabled_at IS NOT NULL AS "e!" FROM users WHERE id = $1"#,
+      r#"SELECT (totp_enabled_at IS NOT NULL OR EXISTS (SELECT 1 FROM passkeys WHERE user_id = $1)) AS "e!"
+         FROM users WHERE id = $1"#,
       user
     )
     .fetch_one(&state.db)

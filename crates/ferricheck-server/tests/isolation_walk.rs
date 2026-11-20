@@ -35,6 +35,7 @@ const MADE: &[&str] = &[
   "invitations",
   "browser-profiles",
   "roles",
+  "audit-destinations",
 ];
 
 /// The rest, given an id no one has: a refusal there still shows the route
@@ -199,6 +200,12 @@ async fn victim(app: &TestApp) -> Victim {
       "roles",
       &org,
       json!({ "name": "Responder", "base": "viewer", "projectActions": ["incidents.respond"] }),
+    ),
+    (
+      "audit-destinations",
+      &org,
+      json!({ "name": "SIEM", "secret": "hec-token",
+              "config": { "kind": "splunk", "url": "https://splunk.example.com:8088" } }),
     ),
   ];
   for (kind, under, body) in rest {

@@ -110,6 +110,10 @@ url = { version = "2", features = ["serde"] }
 webpki-roots = "1"
 x509-parser = "0.18"
 uuid = { version = "1", features = ["v7", "v4", "serde"] }
+# Passkeys. webauthn-rs needs an rsa release candidate the SAML stack's rsa
+# 0.10 rules out; this relying party is pure RustCrypto. Ceremony state is
+# serialized only into the database.
+webauthn_rp = { version = "0.3", features = ["serde_relaxed", "serializable_server_state"] }
 utoipa = { version = "6", features = ["axum_extras", "uuid", "chrono", "preserve_order"] }
 utoipa-axum = "0.3"
 

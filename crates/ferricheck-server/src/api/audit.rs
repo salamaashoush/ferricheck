@@ -2,8 +2,9 @@
 //! it. Each row keeps a snapshot of who acted (name, email, key name), how
 //! they authenticated and from where, so it reads the same after the actor
 //! is gone. Writing a row also queues it for every webhook subscribed to
-//! `audit.recorded` (the stream), and check and deploy changes for the
-//! webhooks subscribed to those events, in the same statement.
+//! `audit.recorded` (the stream), for each of the organization's audit
+//! destinations (`crate::audit_stream`), and check and deploy changes for
+//! the webhooks subscribed to those events, in the same statement.
 
 use axum::extract::State;
 use axum::response::Response;
@@ -168,7 +169,11 @@ where
          SELECT orgs.id, $3, $4, u.name, u.email::text, k.name, $5, $6, $7, $8, $9, $10, $11::text::inet, $14,
                 k.agent_run_id
          FROM orgs LEFT JOIN users u ON u.id = $3 LEFT JOIN api_keys k ON k.id = $4
-         RETURNING org_id, target, data, created_at, audit_entry_json(audit_log) AS entry
+         RETURNING id, org_id, target, data, created_at, audit_entry_json(audit_log) AS entry
+       ), streamed AS (
+         INSERT INTO audit_deliveries (destination_id, entry_id, hour, entry)
+         SELECT d.id, e.id, date_trunc('hour', e.created_at), e.entry
+         FROM entry e JOIN audit_destinations d ON d.org_id = e.org_id
        )
        INSERT INTO notifications (org_id, channel_id, event, payload)
        SELECT e.org_id, ch.id, ev.kind,

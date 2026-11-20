@@ -42,7 +42,7 @@ const RECOVERY_ATTEMPTS: Quota = Quota {
 
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct NetworkEntry {
+pub struct AllowedNetwork {
   /// An IPv4 or IPv6 address, or a range in CIDR notation.
   pub cidr: String,
   #[serde(default)]
@@ -53,7 +53,7 @@ pub struct NetworkEntry {
 #[serde(rename_all = "camelCase")]
 pub struct NetworkSettings {
   /// Empty: every address is admitted.
-  pub entries: Vec<NetworkEntry>,
+  pub entries: Vec<AllowedNetwork>,
   /// The address this request came from, as the list judges it.
   pub your_address: Option<String>,
   /// Whether the list admits `yourAddress`.
@@ -70,7 +70,7 @@ pub struct NetworkSettings {
 
 async fn settings(state: &AppState, access: &OrgAccess, code: Option<String>) -> ApiResult<NetworkSettings> {
   let entries = sqlx::query_as!(
-    NetworkEntry,
+    AllowedNetwork,
     r#"SELECT cidr::text AS "cidr!", note FROM org_networks WHERE org_id = $1 ORDER BY cidr"#,
     access.org_id
   )
@@ -108,7 +108,7 @@ async fn get_network(State(state): State<AppState>, access: OrgAccess) -> ApiRes
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NetworkInput {
   /// The whole list; empty admits every address.
-  pub entries: Vec<NetworkEntry>,
+  pub entries: Vec<AllowedNetwork>,
   /// Save a list that does not admit the address this request came from,
   /// which ends the caller's own access from here.
   #[serde(default)]
@@ -130,7 +130,7 @@ async fn put_network(
   Json(input): Json<NetworkInput>,
 ) -> ApiResult<Json<NetworkSettings>> {
   access.require(OrgAction::NetworkManage)?;
-  let mut entries: Vec<NetworkEntry> = Vec::with_capacity(input.entries.len());
+  let mut entries: Vec<AllowedNetwork> = Vec::with_capacity(input.entries.len());
   for entry in &input.entries {
     let cidr = parse_cidr(&entry.cidr).map_err(|message| ApiError::invalid("entries", message))?;
     let note = entry.note.trim().to_owned();
@@ -140,7 +140,7 @@ async fn put_network(
     if entries.iter().any(|seen| seen.cidr == cidr) {
       return Err(ApiError::invalid("entries", format!("{cidr} is listed twice")));
     }
-    entries.push(NetworkEntry { cidr, note });
+    entries.push(AllowedNetwork { cidr, note });
   }
   let max = crate::api::data::effective(&state.db, access.org_id)
     .await?

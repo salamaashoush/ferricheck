@@ -32,6 +32,7 @@ pub fn spawn_all(state: &AppState) {
   until_shutdown(state, history::run_backfill(state.clone()));
   until_shutdown(state, digest::run_digests(state.clone()));
   until_shutdown(state, crate::notify::run_notifier(state.clone()));
+  until_shutdown(state, crate::audit_stream::run_delivery(state.clone()));
   until_shutdown(state, crate::mail::run_outbox(state.clone()));
   until_shutdown(state, crate::notify::alerts::run_escalations(state.clone()));
   until_shutdown(state, crate::api::status::deliver::run_deliveries(state.clone()));

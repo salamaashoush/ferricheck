@@ -7,6 +7,7 @@ pub mod agents;
 pub mod alert_routes;
 pub mod anthropic_key;
 pub mod audit;
+pub mod audit_destinations;
 pub mod auth;
 pub mod authorize;
 pub mod batches;
@@ -47,6 +48,7 @@ pub mod orgs;
 pub mod owner;
 pub mod paging;
 pub mod paging_me;
+pub mod passkeys;
 pub mod ping;
 pub mod postmortems;
 pub mod projects;
@@ -165,6 +167,7 @@ fn request_router() -> OpenApiRouter<AppState> {
   OpenApiRouter::with_openapi(ApiDoc::openapi())
     .merge(auth::router())
     .merge(mfa::router())
+    .merge(passkeys::router())
     .merge(oauth::router())
     .merge(sso::router())
     .merge(trust_policies::router())
@@ -222,6 +225,7 @@ fn request_router() -> OpenApiRouter<AppState> {
     .merge(tunnels::router())
     .merge(editor::router())
     .merge(audit::router())
+    .merge(audit_destinations::router())
     .merge(data::router())
     .merge(billing::router())
     .merge(admin::router())
