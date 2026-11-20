@@ -81,7 +81,8 @@ func (r *auditDestinationResource) Schema(_ context.Context, _ resource.SchemaRe
 				Required:  true,
 				Sensitive: true,
 				Description: "The bucket's secret access key, or the collector's HEC token. Sealed by the server " +
-					"and never read back.",
+					"and never read back; sent with every change, since the server takes a destination somewhere " +
+					"else (another URL, endpoint, region or bucket) only with its secret given again.",
 			},
 			"enabled": schema.BoolAttribute{
 				Optional:    true,
@@ -205,9 +206,7 @@ func (r *auditDestinationResource) Update(ctx context.Context, req resource.Upda
 		"name":    plan.Name.ValueString(),
 		"enabled": plan.Enabled.ValueBool(),
 		"config":  plan.config(),
-	}
-	if plan.Secret.ValueString() != state.Secret.ValueString() {
-		body["secret"] = plan.Secret.ValueString()
+		"secret":  plan.Secret.ValueString(),
 	}
 	var saved auditDestinationAPI
 	if err := r.client.do(ctx, http.MethodPatch, r.path(state.ID.ValueString()), body, &saved); err != nil {

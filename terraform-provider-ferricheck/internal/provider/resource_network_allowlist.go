@@ -45,7 +45,9 @@ func (r *networkAllowlistResource) Schema(_ context.Context, _ resource.SchemaRe
 	resp.Schema = schema.Schema{
 		Description: "The organization's network allowlist: the IPv4 and IPv6 addresses and ranges its members, " +
 			"API keys, agents and SCIM reach it from. One per organization; destroying it admits every address " +
-			"again. Runners, tunnels, status pages and webhooks are not held to it.",
+			"again. Runners, tunnels, status pages and webhooks are not held to it. A list naming any " +
+			"network is refused until an owner of the organization holds its network recovery code: an owner " +
+			"takes one, signed in, under Settings, Network, or saving a list there gives them one.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{Computed: true, Description: "The organization's slug."},
 			"entries": schema.ListNestedAttribute{

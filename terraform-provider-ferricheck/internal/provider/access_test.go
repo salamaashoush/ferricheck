@@ -1,11 +1,32 @@
 package provider
 
 import (
+	"net/http"
+	"os"
 	"regexp"
 	"testing"
 
 	acc "github.com/hashicorp/terraform-plugin-testing/helper/resource"
 )
+
+// issueRecoveryCode has the Enterprise organization's owner, signed in,
+// take its network recovery code, which a list needs before it is in force.
+func issueRecoveryCode(t *testing.T) {
+	t.Helper()
+	base := os.Getenv("FERRICHECK_URL")
+	request, _ := http.NewRequestWithContext(t.Context(), http.MethodPost,
+		base+"/api/v1/orgs/"+enterpriseOrg+"/network/recovery-code", nil)
+	request.Header.Set("Origin", base)
+	request.Header.Set("Cookie", os.Getenv("FERRICHECK_ACC_OWNER_COOKIE"))
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusCreated {
+		t.Fatalf("issuing the recovery code answered %d", response.StatusCode)
+	}
+}
 
 func TestAccRole(t *testing.T) {
 	provider := enterpriseProvider()
@@ -65,6 +86,14 @@ func TestAccNetworkAllowlist(t *testing.T) {
 	provider := enterpriseProvider()
 	enterpriseCase(t,
 		acc.TestStep{
+			Config: provider + `
+resource "ferricheck_network_allowlist" "this" {
+  entries = [{ cidr = "127.0.0.1/32" }]
+}`,
+			ExpectError: regexp.MustCompile(`no owner holds a network recovery code`),
+		},
+		acc.TestStep{
+			PreConfig: func() { issueRecoveryCode(t) },
 			Config: provider + `
 resource "ferricheck_network_allowlist" "this" {
   entries = [
@@ -161,11 +190,23 @@ resource "ferricheck_audit_destination" "archive" {
 			),
 		},
 		acc.TestStep{
+			// Somewhere else with the same secret: the provider gives it
+			// again, as the server asks.
 			Config: provider + `
 resource "ferricheck_audit_destination" "siem" {
   name   = "Terraform SIEM"
   kind   = "splunk"
-  url    = "https://splunk.example.com:8088"
+  url    = "https://siem.example.net:8088"
+  secret = "rotated-token"
+}`,
+			Check: acc.TestCheckResourceAttr("ferricheck_audit_destination.siem", "url", "https://siem.example.net:8088"),
+		},
+		acc.TestStep{
+			Config: provider + `
+resource "ferricheck_audit_destination" "siem" {
+  name   = "Terraform SIEM"
+  kind   = "splunk"
+  url    = "https://siem.example.net:8088"
   secret = "rotated-token"
 }`,
 			ResourceName:            "ferricheck_audit_destination.siem",

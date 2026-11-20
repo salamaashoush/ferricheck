@@ -39,7 +39,7 @@ resource "ferricheck_audit_destination" "siem" {
 
 - `kind` (String) `s3` or `splunk`; changing it replaces the destination.
 - `name` (String) Its name, unique in the organization.
-- `secret` (String, Sensitive) The bucket's secret access key, or the collector's HEC token. Sealed by the server and never read back.
+- `secret` (String, Sensitive) The bucket's secret access key, or the collector's HEC token. Sealed by the server and never read back; sent with every change, since the server takes a destination somewhere else (another URL, endpoint, region or bucket) only with its secret given again.
 
 ### Optional
 

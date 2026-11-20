@@ -60,13 +60,17 @@ func startControlPlane() (func(), error) {
 	if err != nil {
 		return nil, err
 	}
+	mail, err := startMailSink()
+	if err != nil {
+		return nil, err
+	}
 	server := exec.Command(binary, "serve")
 	server.Env = append(os.Environ(),
 		"DATABASE_URL="+database,
 		"FERRICHECK_BIND="+address,
 		"FERRICHECK_PUBLIC_URL="+base,
 		"FERRICHECK_SECRET_KEY=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
-		"FERRICHECK_EMAIL=off",
+		"FERRICHECK_SMTP_URL=smtp://"+mail.address,
 		"FERRICHECK_AUTH_ATTEMPTS=100000",
 		// The operator's organization is on the Enterprise plan: the
 		// resources only it carries are tested there.
@@ -104,11 +108,16 @@ func startControlPlane() (func(), error) {
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
-	org, key, err := bootstrap(base)
+	org, key, email, cookie, err := bootstrap(base)
 	if err != nil {
 		stop()
 		return nil, fmt.Errorf("%w\n%s", err, output.String())
 	}
+	if err := makeOwner(base, binary, database, mail, email); err != nil {
+		stop()
+		return nil, fmt.Errorf("%w\n%s", err, output.String())
+	}
+	_ = os.Setenv("FERRICHECK_ACC_OWNER_COOKIE", cookie)
 	_ = os.Setenv("FERRICHECK_URL", base)
 	_ = os.Setenv("FERRICHECK_ORG", org)
 	_ = os.Setenv("FERRICHECK_API_KEY", key)
@@ -142,9 +151,47 @@ provider "ferricheck" {
 `, os.Getenv("FERRICHECK_ACC_ENTERPRISE_ORG"), os.Getenv("FERRICHECK_ACC_ENTERPRISE_KEY"))
 }
 
+// makeOwner makes the person who signed up an owner of the Enterprise
+// organization, as the operator grants anyone a role there: on the host,
+// for an address that is verified. The verification link comes by mail.
+func makeOwner(base, binary, database string, mail *mailSink, email string) error {
+	deadline := time.Now().Add(60 * time.Second)
+	var token string
+	for {
+		found, ok := mail.find("/verify-email?token=")
+		if ok {
+			token = found
+			break
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("no verification mail reached the sink")
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	encoded, _ := json.Marshal(map[string]string{"token": token})
+	request, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, base+"/api/v1/auth/verify-email", bytes.NewReader(encoded))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Origin", base)
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		return err
+	}
+	_ = response.Body.Close()
+	if response.StatusCode > 299 {
+		return fmt.Errorf("verifying the address answered %d", response.StatusCode)
+	}
+	grant := exec.Command(binary, "operator", "grant", email, "--role", "owner")
+	grant.Env = append(os.Environ(), "DATABASE_URL="+database, "FERRICHECK_OPERATOR_ORG="+enterpriseOrg)
+	if said, err := grant.CombinedOutput(); err != nil {
+		return fmt.Errorf("granting the owner role: %w: %s", err, said)
+	}
+	return nil
+}
+
 // bootstrap signs someone up, makes their organization with a project
-// `web`, and an admin key for it.
-func bootstrap(base string) (string, string, error) {
+// `web`, and an admin key for it, answering the organization, the key, the
+// person's address and their session.
+func bootstrap(base string) (string, string, string, string, error) {
 	cookie := ""
 	send := func(path string, body any, out any) error {
 		encoded, _ := json.Marshal(body)
@@ -172,11 +219,11 @@ func bootstrap(base string) (string, string, error) {
 		}
 		return nil
 	}
+	email := fmt.Sprintf("terraform-%d@example.com", time.Now().UnixNano())
 	if err := send("/api/v1/auth/signup", map[string]string{
-		"name": "Salama", "email": fmt.Sprintf("terraform-%d@example.com", time.Now().UnixNano()),
-		"password": "correct horse battery",
+		"name": "Salama", "email": email, "password": "correct horse battery",
 	}, nil); err != nil {
-		return "", "", err
+		return "", "", "", "", err
 	}
 	var org struct {
 		Slug string `json:"slug"`
@@ -184,15 +231,15 @@ func bootstrap(base string) (string, string, error) {
 	if err := send("/api/v1/orgs", map[string]any{
 		"name": "Acme", "project": map[string]string{"name": "Web", "slug": "web"},
 	}, &org); err != nil {
-		return "", "", err
+		return "", "", "", "", err
 	}
 	var key struct {
 		Token string `json:"token"`
 	}
 	if err := send("/api/v1/orgs/"+org.Slug+"/api-keys", map[string]any{"name": "terraform", "role": "admin"}, &key); err != nil {
-		return "", "", err
+		return "", "", "", "", err
 	}
-	return org.Slug, key.Token, nil
+	return org.Slug, key.Token, email, cookie, nil
 }
 
 func preCheck(t *testing.T) {
