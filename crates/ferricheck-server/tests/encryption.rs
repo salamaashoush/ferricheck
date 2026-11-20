@@ -498,3 +498,66 @@ async fn a_rotation_moves_a_destination_s_secret_past_audit_writes(pool: PgPool)
   writing.rollback().await.unwrap();
   assert_ne!(after[1..17], before[1..17], "the secret moved to the new key");
 }
+
+/// A destination whose lease is written all the time still has its secret
+/// moved: the move finds its row by its key, not where the row lies.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_rotation_moves_the_secret_of_a_destination_written_all_the_time(pool: PgPool) {
+  let app = TestApp::new(pool.clone());
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  sqlx::query("UPDATE organizations SET assigned_plan = 'enterprise' WHERE slug = $1")
+    .bind(&org)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  let made = app
+    .post(
+      &format!("/api/v1/orgs/{org}/audit-destinations"),
+      &cookie,
+      serde_json::json!({ "name": "SIEM", "secret": "hec-token",
+                          "config": { "kind": "splunk", "url": "https://splunk.example.com" } }),
+    )
+    .await;
+  let id: Uuid = made.body["id"].as_str().unwrap().parse().unwrap();
+  let before: Vec<u8> = sqlx::query_scalar("SELECT secret FROM audit_destinations WHERE id = $1")
+    .bind(id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+  let rotated = app
+    .request(
+      Method::POST,
+      &format!("/api/v1/orgs/{org}/encryption/rotate"),
+      Some(&cookie),
+      None,
+    )
+    .await;
+  assert_eq!(rotated.status, StatusCode::OK, "{}", rotated.body);
+  // Delivery writes the row's lease over and over, each write a new row
+  // version somewhere else in the table.
+  let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+  let writer = {
+    let (pool, stop) = (pool.clone(), stop.clone());
+    tokio::spawn(async move {
+      while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+        sqlx::query("UPDATE audit_destinations SET leased_until = clock_timestamp() WHERE id = $1")
+          .bind(id)
+          .execute(&pool)
+          .await
+          .unwrap();
+      }
+    })
+  };
+  tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+  for _ in 0..3 {
+    ferricheck_server::engine::encryption::rotate(&app.state).await.unwrap();
+  }
+  stop.store(true, std::sync::atomic::Ordering::SeqCst);
+  writer.await.unwrap();
+  let after: Vec<u8> = sqlx::query_scalar("SELECT secret FROM audit_destinations WHERE id = $1")
+    .bind(id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+  assert_ne!(after[1..17], before[1..17], "the secret moved to the new key");
+}

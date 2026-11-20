@@ -16,6 +16,8 @@ use crate::state::AppState;
 /// A column holding an organization's sealed values.
 struct Sealed {
   table: &'static str,
+  /// The table's primary key, each column with its type.
+  key: &'static [(&'static str, &'static str)],
   /// The rows, aliased `t`, joined to what names their organization.
   from: &'static str,
   org: &'static str,
@@ -28,6 +30,7 @@ struct Sealed {
 const SEALED: &[Sealed] = &[
   Sealed {
     table: "variables",
+    key: &[("id", "uuid")],
     from: "variables t",
     org: "t.org_id",
     column: "ciphertext",
@@ -35,6 +38,7 @@ const SEALED: &[Sealed] = &[
   },
   Sealed {
     table: "variable_versions",
+    key: &[("variable_id", "uuid"), ("version", "integer")],
     from: "variable_versions t JOIN variables v ON v.id = t.variable_id",
     org: "v.org_id",
     column: "ciphertext",
@@ -42,6 +46,7 @@ const SEALED: &[Sealed] = &[
   },
   Sealed {
     table: "browser_files",
+    key: &[("id", "uuid")],
     from: "browser_files t",
     org: "t.org_id",
     column: "ciphertext",
@@ -49,6 +54,7 @@ const SEALED: &[Sealed] = &[
   },
   Sealed {
     table: "alert_channels",
+    key: &[("id", "uuid")],
     from: "alert_channels t",
     org: "t.org_id",
     column: "config",
@@ -56,6 +62,7 @@ const SEALED: &[Sealed] = &[
   },
   Sealed {
     table: "org_observability",
+    key: &[("org_id", "uuid")],
     from: "org_observability t",
     org: "t.org_id",
     column: "otlp_headers",
@@ -63,6 +70,7 @@ const SEALED: &[Sealed] = &[
   },
   Sealed {
     table: "secret_stores",
+    key: &[("id", "uuid")],
     from: "secret_stores t",
     org: "t.org_id",
     column: "credential",
@@ -70,6 +78,7 @@ const SEALED: &[Sealed] = &[
   },
   Sealed {
     table: "sso_connections",
+    key: &[("org_id", "uuid")],
     from: "sso_connections t",
     org: "t.org_id",
     column: "client_secret",
@@ -77,6 +86,7 @@ const SEALED: &[Sealed] = &[
   },
   Sealed {
     table: "status_subscribers",
+    key: &[("id", "uuid")],
     from: "status_subscribers t JOIN status_pages p ON p.id = t.page_id",
     org: "p.org_id",
     column: "webhook_url",
@@ -84,6 +94,7 @@ const SEALED: &[Sealed] = &[
   },
   Sealed {
     table: "status_subscribers",
+    key: &[("id", "uuid")],
     from: "status_subscribers t JOIN status_pages p ON p.id = t.page_id",
     org: "p.org_id",
     column: "webhook_secret",
@@ -91,6 +102,7 @@ const SEALED: &[Sealed] = &[
   },
   Sealed {
     table: "status_subscribers",
+    key: &[("id", "uuid")],
     from: "status_subscribers t JOIN status_pages p ON p.id = t.page_id",
     org: "p.org_id",
     column: "token_sealed",
@@ -98,6 +110,7 @@ const SEALED: &[Sealed] = &[
   },
   Sealed {
     table: "browser_session_secrets",
+    key: &[("session_id", "uuid"), ("name", "text")],
     from: "browser_session_secrets t JOIN browser_sessions s ON s.id = t.session_id",
     org: "s.org_id",
     column: "ciphertext",
@@ -105,6 +118,7 @@ const SEALED: &[Sealed] = &[
   },
   Sealed {
     table: "browser_profiles",
+    key: &[("id", "uuid")],
     from: "browser_profiles t",
     org: "t.org_id",
     column: "ciphertext",
@@ -112,6 +126,7 @@ const SEALED: &[Sealed] = &[
   },
   Sealed {
     table: "saml_sp_keys",
+    key: &[("org_id", "uuid")],
     from: "saml_sp_keys t",
     org: "t.org_id",
     column: "private_key",
@@ -119,6 +134,7 @@ const SEALED: &[Sealed] = &[
   },
   Sealed {
     table: "organizations",
+    key: &[("id", "uuid")],
     from: "organizations t",
     org: "t.id",
     column: "anthropic_key",
@@ -126,6 +142,7 @@ const SEALED: &[Sealed] = &[
   },
   Sealed {
     table: "audit_destinations",
+    key: &[("id", "uuid")],
     from: "audit_destinations t",
     org: "t.org_id",
     column: "secret",
@@ -248,43 +265,60 @@ async fn reseal_push(db: &PgPool, crypto: &Crypto) -> anyhow::Result<()> {
 /// Values of `sealed` still under a retired data key, moved to their
 /// organization's current one. Nothing is locked while a value is
 /// re-sealed, which may call the key service: each row is read unlocked
-/// and replaced only if it still holds what was read, so a row changed
-/// meanwhile is taken again next pass, and no row is skipped for being
-/// busy, so the retired key drains. The update takes only the lock any
-/// update of a non-key column does, which audit writes queuing rows that
-/// name the row (a key-share lock) never wait on.
+/// and replaced, by its primary key, only if it still holds what was read.
+/// A row whose other columns change all the time (a destination's lease)
+/// still matches, so the retired key drains; one whose value changed is
+/// taken again next pass. The update takes only the lock any update of a
+/// non-key column does, which audit writes queuing rows that name the row
+/// (a key-share lock) never wait on.
 async fn move_off_retired(db: &PgPool, keys: &OrgKeys, sealed: &Sealed) -> anyhow::Result<()> {
   // Built from the constant table above, never from input, which is why
-  // these two statements are not checked macros.
+  // these two statements are not checked macros; the key's values are
+  // bound as text and cast to the column's own type, so its index is used.
+  let named: Vec<String> = sealed
+    .key
+    .iter()
+    .enumerate()
+    .map(|(at, (column, _))| format!("t.{column}::text AS key{at}"))
+    .collect();
   let select = format!(
-    "SELECT t.ctid::text AS at, {org} AS org, t.{column} AS sealed FROM {from}
+    "SELECT {named}, {org} AS org, t.{column} AS sealed FROM {from}
      JOIN org_keys k ON k.org_id = {org} AND k.retired_at IS NOT NULL
        AND substring(t.{column} FROM 2 FOR 16) = uuid_send(k.id)
      LIMIT $1",
+    named = named.join(", "),
     org = sealed.org,
     column = sealed.column,
     from = sealed.from,
   );
+  let matched: Vec<String> = sealed
+    .key
+    .iter()
+    .enumerate()
+    .map(|(at, (column, kind))| format!("{column} = ${}::{kind}", at + 3))
+    .collect();
   let update = format!(
-    "UPDATE {table} SET {column} = $2 WHERE ctid = $1::tid AND {column} = $3",
+    "UPDATE {table} SET {column} = $1 WHERE {column} = $2 AND {matched}",
     table = sealed.table,
-    column = sealed.column
+    column = sealed.column,
+    matched = matched.join(" AND "),
   );
   let rows = sqlx::query(sqlx::AssertSqlSafe(select.as_str()))
     .bind(BATCH)
     .fetch_all(db)
     .await?;
   for row in rows {
-    let at: String = row.try_get("at")?;
     let org: Uuid = row.try_get("org")?;
     let value: Vec<u8> = row.try_get("sealed")?;
     let moved = keys.reseal(org, sealed.purpose, &value).await?;
-    sqlx::query(sqlx::AssertSqlSafe(update.as_str()))
-      .bind(at)
+    let mut statement = sqlx::query(sqlx::AssertSqlSafe(update.as_str()))
       .bind(moved)
-      .bind(value)
-      .execute(db)
-      .await?;
+      .bind(value);
+    for at in 0..sealed.key.len() {
+      let key: String = row.try_get(format!("key{at}").as_str())?;
+      statement = statement.bind(key);
+    }
+    statement.execute(db).await?;
   }
   Ok(())
 }
