@@ -181,9 +181,7 @@ async fn put_network(
     )));
   }
   let mut tx = state.db.begin().await?;
-  sqlx::query!("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", access.org_id)
-    .fetch_one(&mut *tx)
-    .await?;
+  crate::api::orgs::lock_org(&mut tx, access.org_id).await?;
   let before = sqlx::query_scalar!(
     r#"SELECT cidr::text AS "cidr!" FROM org_networks WHERE org_id = $1 ORDER BY cidr"#,
     access.org_id
@@ -298,7 +296,8 @@ pub(crate) async fn release_owner(
   user: uuid::Uuid,
   departure: Departure,
 ) -> ApiResult<()> {
-  let organization = sqlx::query!("SELECT name, slug FROM organizations WHERE id = $1 FOR UPDATE", org)
+  crate::api::orgs::lock_org(&mut *tx, org).await?;
+  let organization = sqlx::query!("SELECT name, slug FROM organizations WHERE id = $1", org)
     .fetch_one(&mut *tx)
     .await?;
   let stranded = sqlx::query_scalar!(

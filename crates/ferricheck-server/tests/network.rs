@@ -1020,3 +1020,83 @@ async fn a_calendar_feed_carries_an_allowlisted_organization_only_if_made_inside
   let inside = feed(minted(INSIDE).await).await;
   assert!(inside.contains("Allowlisted rota"), "{inside}");
 }
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn an_owner_leaving_while_being_taken_away_never_deadlocks(pool: PgPool) {
+  let app = TestApp::with(pool, |config| {
+    config.trust_proxy = true;
+    config.auth_attempts = 1_000;
+  });
+  for n in 0..24_u32 {
+    let at = stranded(&app, 100 + n).await;
+    let (third, _) = add_owner(&app, &at.org, &format!("third@org{}.example", 100 + n)).await;
+    let base = format!("/api/v1/orgs/{}", at.org);
+    let scim = if n % 3 == 2 {
+      let token = from(
+        &app,
+        Method::POST,
+        &format!("{base}/scim-tokens"),
+        &third,
+        INSIDE,
+        Some(json!({ "name": "Okta" })),
+      )
+      .await
+      .body["secret"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+      Some(format!("Bearer {token}"))
+    } else {
+      None
+    };
+    let taking = async {
+      match n % 3 {
+        0 => {
+          from(
+            &app,
+            Method::DELETE,
+            &format!("{base}/members/{}", at.holder_id),
+            &at.other,
+            INSIDE,
+            None,
+          )
+          .await
+        },
+        1 => {
+          from(
+            &app,
+            Method::PATCH,
+            &format!("{base}/members/{}", at.holder_id),
+            &at.other,
+            INSIDE,
+            Some(json!({ "role": "admin" })),
+          )
+          .await
+        },
+        _ => {
+          app
+            .request_with(
+              Method::PATCH,
+              &format!("/scim/v2/Users/{}", at.holder_id),
+              None,
+              Some(json!({ "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+                           "Operations": [{ "op": "replace", "path": "active", "value": false }] })),
+              &[("authorization", scim.as_deref().unwrap()), ("x-forwarded-for", INSIDE)],
+            )
+            .await
+        },
+      }
+    };
+    let leave = format!("{base}/leave");
+    let leaving = from(&app, Method::POST, &leave, &at.holder, INSIDE, None);
+    let (taken, left) = tokio::join!(taking, leaving);
+    for (what, reply) in [("taking away", &taken), ("leaving", &left)] {
+      assert!(
+        !reply.status.is_server_error(),
+        "round {n}, {what}: {} {}",
+        reply.status,
+        reply.body
+      );
+    }
+  }
+}

@@ -585,6 +585,7 @@ async fn update_member(
   let (_, user) = path;
   access.require(OrgAction::MembersManage)?;
   let mut tx = state.db.begin().await?;
+  lock_org(&mut tx, access.org_id).await?;
   let held = sqlx::query!(
     "SELECT role, custom_role_id FROM memberships WHERE org_id = $1 AND user_id = $2 FOR UPDATE",
     access.org_id,
@@ -718,11 +719,13 @@ pub(crate) async fn cut_off(tx: &mut Transaction<'_, Postgres>, org: Uuid, user:
   .await
 }
 
-/// Takes the organization's row lock, which every change to who owns it
-/// takes before counting owners, so two changes at once cannot each count
-/// on the other's owner.
+/// Takes the organization's row lock, which every change to who owns it,
+/// or to the network allowlist and its recovery codes, takes first, before
+/// any membership's: two changes at once cannot each count on the other's
+/// owner, and none waits on a membership another holds while holding this.
+/// `NO KEY UPDATE`, so rows naming the organization are still inserted.
 pub(crate) async fn lock_org(tx: &mut sqlx::PgConnection, org: Uuid) -> ApiResult<()> {
-  sqlx::query!("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", org)
+  sqlx::query!("SELECT id FROM organizations WHERE id = $1 FOR NO KEY UPDATE", org)
     .fetch_one(&mut *tx)
     .await?;
   Ok(())
@@ -772,6 +775,7 @@ async fn remove_member(
     ));
   }
   let mut tx = state.db.begin().await?;
+  lock_org(&mut tx, access.org_id).await?;
   let held = sqlx::query!(
     "SELECT role, custom_role_id FROM memberships WHERE org_id = $1 AND user_id = $2 FOR UPDATE",
     access.org_id,

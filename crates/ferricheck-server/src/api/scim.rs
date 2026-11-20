@@ -773,6 +773,7 @@ async fn update_user(
   user: Uuid,
   fields: UserFields,
 ) -> ScimResult<()> {
+  crate::api::orgs::lock_org(tx, scim.org).await?;
   let membership = sqlx::query!(
     r#"SELECT m.suspended_at IS NOT NULL AS "suspended!", m.role, u.email::text AS "email!"
        FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.org_id = $1 AND m.user_id = $2 FOR UPDATE OF m"#,
@@ -957,6 +958,7 @@ async fn patch_user(
 
 async fn delete_user(State(state): State<AppState>, scim: Scim, Path(id): Path<Uuid>) -> ScimResult<Response> {
   let mut tx = state.db.begin().await?;
+  crate::api::orgs::lock_org(&mut tx, scim.org).await?;
   let membership = sqlx::query!(
     r#"SELECT m.role, u.email::text AS "email!" FROM memberships m JOIN users u ON u.id = m.user_id
        WHERE m.org_id = $1 AND m.user_id = $2 FOR UPDATE OF m"#,

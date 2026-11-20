@@ -221,6 +221,9 @@ pub async fn grant(
     record(&mut tx, org, "staff.granted", user.id, json!({ "email": email })).await?;
   }
   if let Some(role) = change.role {
+    crate::api::orgs::lock_org(&mut tx, org)
+      .await
+      .map_err(|error| anyhow::anyhow!("{error}"))?;
     let previous = sqlx::query_scalar!(
       "SELECT role FROM memberships WHERE org_id = $1 AND user_id = $2",
       org,
@@ -296,6 +299,9 @@ pub async fn revoke(
     record(&mut tx, org, "staff.revoked", user.id, json!({ "email": email })).await?;
   }
   if change.role.is_some() {
+    crate::api::orgs::lock_org(&mut tx, org)
+      .await
+      .map_err(|error| anyhow::anyhow!("{error}"))?;
     let held = sqlx::query_scalar!(
       "SELECT role FROM memberships WHERE org_id = $1 AND user_id = $2",
       org,
@@ -307,9 +313,6 @@ pub async fn revoke(
       if held == "owner" {
         // The operator's organization may be left without members, so only
         // the recovery code is checked, not that another owner stays.
-        crate::api::orgs::lock_org(&mut tx, org)
-          .await
-          .map_err(|error| anyhow::anyhow!("{error}"))?;
         crate::api::network::release_owner(
           &mut tx,
           mailer.teller(),
