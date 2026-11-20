@@ -43,3 +43,18 @@ CREATE TABLE network_recovery_passes (
 ALTER TABLE mail_outbox DROP CONSTRAINT mail_outbox_kind_check;
 ALTER TABLE mail_outbox
   ADD CONSTRAINT mail_outbox_kind_check CHECK (kind IN ('verify', 'invitation', 'reset', 'digest', 'billing', 'security'));
+
+-- An owner the allowlist shuts out redeems the recovery code at
+-- /network-recovery, so no organization may be called that. One already
+-- called so moves aside, as in 0111.
+UPDATE organizations o
+   SET slug = o.slug || '-' || substr(replace(o.id::text, '-', ''), 1, 8)
+ WHERE o.slug = 'network-recovery';
+
+ALTER TABLE organizations DROP CONSTRAINT organizations_slug_reserved;
+ALTER TABLE organizations
+  ADD CONSTRAINT organizations_slug_reserved CHECK (
+    slug NOT IN ('account', 'api', 'assets', 'authorize', 'device', 'docs', 'forgot-password', 'install',
+                 'invite', 'login', 'mcp', 'network-recovery', 'onboarding', 'ping', 'pricing', 'product',
+                 'reset-password', 'respond', 'self-hosting', 'shared', 'signup', 'site', 'sockets', 'status',
+                 'trace', 'verify-email'));
