@@ -647,3 +647,143 @@ async fn a_sweep_of_a_hundred_thousand_stuck_jobs_holds_a_batch_at_a_time(pool: 
   let most: i64 = scalar(db, "SELECT max(rows) FROM statement_rows").await;
   assert!(most <= 1000, "one statement changed {most} jobs");
 }
+
+/// What a public pool's runner with `slots` CPU and browser slots, `free`
+/// of each, says about itself.
+fn pool_runner(slots: u32, free: u32) -> Value {
+  serde_json::json!({
+    "kinds": ["run", "trial"],
+    "browsers": [{ "name": "chromium", "version": "1.0" }],
+    "browsersProbed": true,
+    "os": "linux",
+    "arch": "x86_64",
+    "slots": { "cpu": { "total": slots, "free": free }, "browser": { "total": slots, "free": free } },
+    "labels": [],
+    "isolation": "sandbox",
+  })
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn one_organization_s_burst_leaves_a_shared_pool_room_for_the_others(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let db = &app.state.db;
+  let location = public_location(db).await;
+  let tenants = tenants(db, 2).await;
+  let (busy, other) = (&tenants[0], &tenants[1]);
+  sqlx::query("UPDATE organizations SET assigned_plan = 'team' WHERE id = $1")
+    .bind(busy.org)
+    .execute(db)
+    .await
+    .unwrap();
+  let team = ferricheck_server::plans::limits("team");
+  // A thousand tests in a browser, waiting long enough to rank with
+  // scheduled runs.
+  sqlx::query(
+    "INSERT INTO jobs (org_id, project_id, location_id, kind, trigger, payload, scheduled_at)
+     SELECT $1, $2, $3, 'trial', 'manual',
+            jsonb_build_object('config', jsonb_build_object('kind', 'browser', 'config',
+              jsonb_build_object('script', 'test(''x'', async () => {})', 'browser', 'chromium'))),
+            now() - interval '10 minutes'
+     FROM generate_series(1, 1000)",
+  )
+  .bind(busy.org)
+  .bind(busy.project)
+  .bind(location)
+  .execute(db)
+  .await
+  .unwrap();
+  let mut runners = Vec::new();
+  for n in 0..4 {
+    let token = ferricheck_server::crypto::new_token("fcr");
+    sqlx::query("INSERT INTO runners (location_id, name, token_hash) VALUES ($1, $2, $3)")
+      .bind(location)
+      .bind(format!("shared-{n}"))
+      .bind(ferricheck_server::crypto::hash_token(&token))
+      .execute(db)
+      .await
+      .unwrap();
+    runners.push((token, 0u32));
+  }
+  let claim = |token: String, free: u32| {
+    let app = &app;
+    async move {
+      let answer = app
+        .post(
+          "/runner/v1/claim",
+          &token,
+          serde_json::json!({ "capacity": free, "waitMs": 0, "version": "test", "protocol": common::PROTOCOL,
+                              "capabilities": pool_runner(32, free) }),
+        )
+        .await;
+      assert_eq!(answer.status, axum::http::StatusCode::OK, "{}", answer.body);
+      answer.body["offers"]
+        .as_array()
+        .map(|offers| {
+          offers
+            .iter()
+            .map(|offer| offer["id"].as_str().unwrap().parse::<Uuid>().unwrap())
+            .collect::<Vec<_>>()
+        })
+        .unwrap_or_default()
+    }
+  };
+  let held = |org: Uuid| async move {
+    sqlx::query_scalar::<_, i64>("SELECT count(*) FROM jobs WHERE org_id = $1 AND status = 'offered'")
+      .bind(org)
+      .fetch_one(db)
+      .await
+      .unwrap()
+  };
+  // Every runner takes what it is given until nothing more is.
+  loop {
+    let mut offered = 0;
+    for (token, holding) in &mut runners {
+      let taken = claim(token.clone(), 32 - *holding).await;
+      *holding += u32::try_from(taken.len()).unwrap();
+      offered += taken.len();
+      assert!(held(busy.org).await <= team.max_concurrent_browser_jobs);
+    }
+    if offered == 0 {
+      break;
+    }
+  }
+  assert_eq!(
+    held(busy.org).await,
+    team.max_concurrent_browser_jobs,
+    "the burst holds its plan's browser jobs, no more"
+  );
+
+  let check: Uuid = sqlx::query_scalar(
+    "INSERT INTO checks (org_id, project_id, name, kind, config, interval_seconds, timeout_ms)
+     VALUES ($1, $2, 'checkout', 'browser',
+             '{\"script\": \"test(''x'', async () => {})\", \"browser\": \"chromium\"}', 300, 60000)
+     RETURNING id",
+  )
+  .bind(other.org)
+  .bind(other.project)
+  .fetch_one(db)
+  .await
+  .unwrap();
+  let due: Uuid = sqlx::query_scalar(
+    "INSERT INTO jobs (org_id, project_id, check_id, location_id, kind, trigger, deadline)
+     VALUES ($1, $2, $3, $4, 'run', 'schedule', now() + interval '300 seconds') RETURNING id",
+  )
+  .bind(other.org)
+  .bind(other.project)
+  .bind(check)
+  .bind(location)
+  .fetch_one(db)
+  .await
+  .unwrap();
+  let mut started = false;
+  for (token, holding) in &runners {
+    if claim(token.clone(), 32 - holding).await.contains(&due) {
+      started = true;
+      break;
+    }
+  }
+  assert!(
+    started,
+    "the other organization's browser check starts while the burst waits"
+  );
+}

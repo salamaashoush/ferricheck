@@ -25,6 +25,23 @@ applies: browser time is not metered there.
 The pricing page and the comparison on the billing page are generated from
 the catalogue the server enforces, with prices read from Stripe.
 
+## Running at once
+
+On ferricheck's locations each plan runs this many jobs at once, across
+every location, with browser jobs (browser checks, their tests and suite
+units) counted apart. Work past it waits its turn and starts as the
+organization's own jobs finish, so another organization's checks start on
+time whatever a large suite asks for.
+
+- **Free**: 10 jobs, 2 of them in a browser.
+- **Pro**: 50 jobs, 10 in a browser.
+- **Team**: 200 jobs, 50 in a browser.
+- **Enterprise**: 2,000 jobs, 500 in a browser.
+
+Browser sessions count against the plan's sessions at once instead. A
+[private location](/docs/monitor/private-locations) runs as much at once as
+its runners hold.
+
 ## Browser minutes
 
 A browser minute is a minute a browser runs for you on one of ferricheck's

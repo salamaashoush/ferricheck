@@ -56,6 +56,14 @@ pub struct Limits {
   pub max_sessions: i64,
   /// The longest one session may be kept, in seconds.
   pub max_session_seconds: u32,
+  /// Jobs without a browser (HTTP, TCP, DNS, SSL and multistep runs, and
+  /// their tests) running at once on ferricheck's own locations. Private
+  /// locations run as many as their runners hold.
+  pub max_concurrent_jobs: i64,
+  /// Jobs with a browser (browser checks, their tests and suite units)
+  /// running at once on ferricheck's own locations. Browser sessions are
+  /// held to the sessions open at once instead.
+  pub max_concurrent_browser_jobs: i64,
   /// Tunnels with an agent connected at once, ephemeral ones included.
   pub max_tunnels: i64,
   /// Browser sessions keep a replay: frames, pages, console and network.
@@ -184,6 +192,8 @@ const FREE: Limits = Limits {
   ai_calls_per_hour: 20,
   max_sessions: 2,
   max_session_seconds: 3600,
+  max_concurrent_jobs: 10,
+  max_concurrent_browser_jobs: 2,
   max_tunnels: 2,
   session_replays: true,
   max_browser_profiles: 3,
@@ -214,6 +224,8 @@ const PRO: Limits = Limits {
   ai_calls_per_hour: 60,
   max_sessions: 10,
   max_session_seconds: 2 * 3600,
+  max_concurrent_jobs: 50,
+  max_concurrent_browser_jobs: 10,
   max_tunnels: 5,
   session_replays: true,
   max_browser_profiles: 25,
@@ -244,6 +256,8 @@ const TEAM: Limits = Limits {
   ai_calls_per_hour: 120,
   max_sessions: 30,
   max_session_seconds: 4 * 3600,
+  max_concurrent_jobs: 200,
+  max_concurrent_browser_jobs: 50,
   max_tunnels: 10,
   session_replays: true,
   max_browser_profiles: 100,
@@ -274,6 +288,8 @@ const ENTERPRISE: Limits = Limits {
   ai_calls_per_hour: 600,
   max_sessions: 200,
   max_session_seconds: 12 * 3600,
+  max_concurrent_jobs: 2_000,
+  max_concurrent_browser_jobs: 500,
   max_tunnels: 200,
   session_replays: true,
   max_browser_profiles: 10_000,
@@ -533,6 +549,26 @@ mod tests {
       assert!(less.max_session_seconds < more.max_session_seconds, "{pair:?}");
     }
     assert_eq!(limits("unknown").max_sessions, Plan::Free.limits().max_sessions);
+  }
+
+  #[test]
+  fn shared_pools_hold_more_at_once_on_each_plan_up() {
+    for pair in Plan::ALL.windows(2) {
+      let (less, more) = (pair[0].limits(), pair[1].limits());
+      assert!(less.max_concurrent_jobs < more.max_concurrent_jobs, "{pair:?}");
+      assert!(
+        less.max_concurrent_browser_jobs < more.max_concurrent_browser_jobs,
+        "{pair:?}"
+      );
+    }
+    for plan in Plan::ALL {
+      let limits = plan.limits();
+      assert!(limits.max_concurrent_browser_jobs > 0, "{plan:?}");
+      assert!(
+        limits.max_concurrent_browser_jobs <= limits.max_concurrent_jobs,
+        "{plan:?}"
+      );
+    }
   }
 
   #[test]

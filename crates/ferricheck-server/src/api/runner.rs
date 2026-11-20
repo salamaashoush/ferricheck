@@ -37,7 +37,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::events::EventKind;
 use crate::events::{publish, wake_location};
 use crate::extract::{Json, Path, Reported};
-use crate::plans::Allowance;
+use crate::plans::{Allowance, Plan};
 use crate::state::AppState;
 use crate::storage::{Storage, valid_artifact_name};
 
@@ -633,7 +633,10 @@ impl TakenRow {
 ///
 /// A location's cap on the jobs its runners hold (`location_room`) is read
 /// without locking the location, so concurrent claims may pass it by one
-/// claim's batch rather than queue behind each other.
+/// claim's batch rather than queue behind each other. On a public location
+/// an organization's plan caps the jobs it holds at once across every
+/// public location (`max_concurrent_jobs`, `max_concurrent_browser_jobs`),
+/// read the same way.
 ///
 /// Ranking reads only the candidates `claim_candidates` picks through the
 /// queue's indexes, so a claim costs the same with a hundred jobs waiting
@@ -646,6 +649,7 @@ async fn take(state: &AppState, runner: RunnerAuth, capabilities: &Capabilities,
   let kinds: Vec<&str> = capabilities.kinds.iter().map(|kind| kind.as_str()).collect();
   let browsers: Vec<&str> = capabilities.browsers.iter().map(|build| build.name.as_str()).collect();
   let window = i64::from(room.cpu) * 4 + 64;
+  let caps = SharedCaps::of_every_plan();
   let rows = sqlx::query_as!(
     TakenRow,
     r#"WITH held AS (
@@ -662,7 +666,7 @@ async fn take(state: &AppState, runner: RunnerAuth, capabilities: &Capabilities,
            AND NOT EXISTS (SELECT 1 FROM runners r WHERE r.id = $3 AND coalesce(r.paused_at, r.drain_at) IS NOT NULL)
        ),
        due AS (
-         SELECT c.id, c.resource, c.tier, c.due_by,
+         SELECT c.id, c.org_id, c.kind, c.resource, c.tier, c.due_by,
                 coalesce(h.n, 0) + row_number() OVER (PARTITION BY c.org_id, c.tier ORDER BY c.due_by, c.id) AS turn
          FROM (SELECT *,
                       -- 30 is a scheduled run's priority (job_priority), the highest work has.
@@ -671,11 +675,27 @@ async fn take(state: &AppState, runner: RunnerAuth, capabilities: &Capabilities,
                FROM candidates) c
          LEFT JOIN held h ON h.org_id = c.org_id
        ),
+       -- On a shared pool each organization holds at most its plan's jobs.
+       room AS (
+         SELECT w.org_id, s.cpu, s.browser
+         FROM (SELECT DISTINCT org_id FROM due) w CROSS JOIN LATERAL shared_room(w.org_id, $15, $16, $17) s
+         WHERE EXISTS (SELECT 1 FROM locations l WHERE l.id = $1 AND l.org_id IS NULL)
+       ),
+       allowed AS (
+         SELECT d.* FROM (
+           SELECT due.*, row_number() OVER (PARTITION BY org_id, resource, kind = 'session'
+                                            ORDER BY tier DESC, turn, due_by, id) AS taken
+           FROM due
+         ) d
+         LEFT JOIN room m ON m.org_id = d.org_id
+         WHERE d.kind = 'session' OR m.org_id IS NULL
+            OR d.taken <= CASE d.resource WHEN 'browser' THEN m.browser ELSE m.cpu END
+       ),
        ranked AS (
          SELECT id, resource,
                 row_number() OVER (ORDER BY tier DESC, turn, due_by, id) AS place,
                 row_number() OVER (PARTITION BY resource ORDER BY tier DESC, turn, due_by, id) AS nth
-         FROM due
+         FROM allowed
        ),
        browser_jobs AS (
          SELECT j.id, r.place FROM ranked r JOIN jobs j ON j.id = r.id
@@ -714,9 +734,17 @@ async fn take(state: &AppState, runner: RunnerAuth, capabilities: &Capabilities,
     capabilities.slots.browser.total > 0,
     window,
     QUEUE_AGING.as_secs_f64(),
+    &caps.plans as &[&str],
+    &caps.cpu,
+    &caps.browser,
   )
   .fetch_all(&state.db)
   .await?;
+  handed_out(rows, &tokens, &hashes)
+}
+
+/// The jobs a claim took, each with the token its hash was made from.
+fn handed_out(rows: Vec<TakenRow>, tokens: &[String], hashes: &[Vec<u8>]) -> ApiResult<Vec<Taken>> {
   let mut taken = Vec::with_capacity(rows.len());
   for row in rows {
     let Some(at) = hashes.iter().position(|hash| *hash == row.hash) else {
@@ -731,6 +759,26 @@ async fn take(state: &AppState, runner: RunnerAuth, capabilities: &Capabilities,
     });
   }
   Ok(taken)
+}
+
+/// Each plan's caps on shared pools, as `shared_room` takes them.
+struct SharedCaps {
+  plans: Vec<&'static str>,
+  cpu: Vec<i64>,
+  browser: Vec<i64>,
+}
+
+impl SharedCaps {
+  fn of_every_plan() -> Self {
+    Self {
+      plans: Plan::ALL.iter().map(|plan| plan.as_str()).collect(),
+      cpu: Plan::ALL.iter().map(|plan| plan.limits().max_concurrent_jobs).collect(),
+      browser: Plan::ALL
+        .iter()
+        .map(|plan| plan.limits().max_concurrent_browser_jobs)
+        .collect(),
+    }
+  }
 }
 
 /// Renews the leases of the jobs the runner is running and passes on any

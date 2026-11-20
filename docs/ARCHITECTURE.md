@@ -79,7 +79,11 @@ for the platform it is deployed on; the control plane never calls it.
   is left under it once the jobs held there are counted
   (`location_room`), read without locking the location, so concurrent
   claims may pass it by one claim's batch rather than queue behind each
-  other. A runner with nothing to do long-polls, parked in its location's
+  other. On a public location an organization's plan caps the jobs it
+  holds at once across every public location, browser jobs apart
+  (`max_concurrent_jobs`, `max_concurrent_browser_jobs`; sessions have
+  `max_sessions`), counted through `jobs_held_by_org` and read the same
+  way, so one tenant's suite cannot take every browser of a shared pool. A runner with nothing to do long-polls, parked in its location's
   lane in the order it arrived, so idle runners cost no queries. The
   scheduler's `NOTIFY` wakes the first runner in the lane; once it has
   looked, it passes the wakeup to the next while due work is left at the

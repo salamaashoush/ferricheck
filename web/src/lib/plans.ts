@@ -118,6 +118,8 @@ export function comparison(catalogue: PlanCatalogue): ComparisonGroup[] {
         limit("Shortest interval", (l) => span(l.minIntervalSeconds)),
         limit("Shortest browser interval", (l) => span(l.minBrowserIntervalSeconds)),
         limit("Locations per check", (l) => count(l.maxLocationsPerCheck)),
+        limit("Jobs at once on ferricheck's locations", (l) => count(l.maxConcurrentJobs)),
+        limit("Browser jobs at once on ferricheck's locations", (l) => count(l.maxConcurrentBrowserJobs)),
         limit("Tunnels into private networks", (l) => count(l.maxTunnels)),
       ],
     },

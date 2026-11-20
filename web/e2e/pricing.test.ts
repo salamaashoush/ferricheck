@@ -55,6 +55,18 @@ test("the pricing page is rendered on the server from the plan catalogue", async
   const row = (name: RegExp) => table.getByRole("row", { name });
   await expect(row(/^Browser sessions at once/).getByRole("cell")).toHaveText(["2", "10", "30", "200"]);
   await expect(row(/^Checks 10/).getByRole("cell")).toHaveText(["10", "100", "500", "100,000"]);
+  await expect(row(/^Jobs at once on ferricheck's locations/).getByRole("cell")).toHaveText([
+    "10",
+    "50",
+    "200",
+    "2,000",
+  ]);
+  await expect(row(/^Browser jobs at once on ferricheck's locations/).getByRole("cell")).toHaveText([
+    "2",
+    "10",
+    "50",
+    "500",
+  ]);
   await expect(row(/^Agent credit a month/).getByRole("cell")).toHaveText(["$1", "$10", "$50", "$500"]);
   await expect(row(/^Each dollar of agent model cost after/).getByRole("cell")).toHaveText(["", "$1.30", "$1.30", ""]);
   await expect(row(/^Browser time on your own runners/).getByRole("cell")).toHaveText([

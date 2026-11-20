@@ -36,6 +36,7 @@ function holds(plan: PlanEntry): string[] {
     ...(minutes ? [minutes] : []),
     `${count(limits.maxChecks)} checks, ${count(limits.maxBrowserChecks)} of them in a browser`,
     `Checks as often as every ${every(limits.minIntervalSeconds)}`,
+    `${count(limits.maxConcurrentJobs)} jobs at once on our locations, ${count(limits.maxConcurrentBrowserJobs)} of them in a browser`,
     `${count(limits.maxSessions)} browser sessions at once`,
     `${count(limits.maxMembers)} members`,
     `${count(limits.retentionDays)} days of run history, ${everyRun(limits)}`,
