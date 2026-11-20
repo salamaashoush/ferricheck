@@ -2244,6 +2244,45 @@
           "short": null,
           "value": "OPERATOR_ORG",
           "values": []
+        },
+        {
+          "default": null,
+          "env": "FERRICHECK_SECRET_KEY",
+          "help": "Seals the mail an owner is sent when a change leaves the network allowlist with no recovery code an owner holds.",
+          "long": "secret-key",
+          "name": "--secret-key",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "SECRET_KEY",
+          "values": []
+        },
+        {
+          "default": null,
+          "env": "FERRICHECK_SECRET_KEYS_PREVIOUS",
+          "help": null,
+          "long": "secret-keys-previous",
+          "name": "--secret-keys-previous",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "SECRET_KEYS_PREVIOUS",
+          "values": []
+        },
+        {
+          "default": "http://localhost:3000",
+          "env": "FERRICHECK_PUBLIC_URL",
+          "help": "Where that mail's links point.",
+          "long": "public-url",
+          "name": "--public-url",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "PUBLIC_URL",
+          "values": []
         }
       ],
       "examples": [
@@ -2340,6 +2379,45 @@
               "short": null,
               "value": "OPERATOR_ORG",
               "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_SECRET_KEY",
+              "help": "Seals the mail an owner is sent when a change leaves the network allowlist with no recovery code an owner holds.",
+              "long": "secret-key",
+              "name": "--secret-key",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "SECRET_KEY",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_SECRET_KEYS_PREVIOUS",
+              "help": null,
+              "long": "secret-keys-previous",
+              "name": "--secret-keys-previous",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "SECRET_KEYS_PREVIOUS",
+              "values": []
+            },
+            {
+              "default": "http://localhost:3000",
+              "env": "FERRICHECK_PUBLIC_URL",
+              "help": "Where that mail's links point.",
+              "long": "public-url",
+              "name": "--public-url",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "PUBLIC_URL",
+              "values": []
             }
           ],
           "examples": [
@@ -2422,6 +2500,45 @@
               "short": null,
               "value": "OPERATOR_ORG",
               "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_SECRET_KEY",
+              "help": "Seals the mail an owner is sent when a change leaves the network allowlist with no recovery code an owner holds.",
+              "long": "secret-key",
+              "name": "--secret-key",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "SECRET_KEY",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_SECRET_KEYS_PREVIOUS",
+              "help": null,
+              "long": "secret-keys-previous",
+              "name": "--secret-keys-previous",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "SECRET_KEYS_PREVIOUS",
+              "values": []
+            },
+            {
+              "default": "http://localhost:3000",
+              "env": "FERRICHECK_PUBLIC_URL",
+              "help": "Where that mail's links point.",
+              "long": "public-url",
+              "name": "--public-url",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "PUBLIC_URL",
+              "values": []
             }
           ],
           "examples": [
@@ -2464,6 +2581,45 @@
               "required": false,
               "short": null,
               "value": "OPERATOR_ORG",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_SECRET_KEY",
+              "help": "Seals the mail an owner is sent when a change leaves the network allowlist with no recovery code an owner holds.",
+              "long": "secret-key",
+              "name": "--secret-key",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "SECRET_KEY",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_SECRET_KEYS_PREVIOUS",
+              "help": null,
+              "long": "secret-keys-previous",
+              "name": "--secret-keys-previous",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "SECRET_KEYS_PREVIOUS",
+              "values": []
+            },
+            {
+              "default": "http://localhost:3000",
+              "env": "FERRICHECK_PUBLIC_URL",
+              "help": "Where that mail's links point.",
+              "long": "public-url",
+              "name": "--public-url",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "PUBLIC_URL",
               "values": []
             }
           ],

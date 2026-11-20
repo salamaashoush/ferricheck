@@ -268,7 +268,7 @@ async fn an_agent_reads_what_is_left_to_set_up(pool: PgPool) {
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn the_operators_organization_is_made_at_start_and_granted_only_explicitly(pool: PgPool) {
   use ferricheck_core::Role;
-  use ferricheck_server::engine::operator::{Change, bootstrap, grant, revoke};
+  use ferricheck_server::engine::operator::{Change, Mailer, bootstrap, grant, revoke};
   let key = ferricheck_server::crypto::new_token("fck");
   let app = TestApp::with(pool.clone(), |config| {
     config.operator_org = Some("ops".to_owned());
@@ -309,15 +309,30 @@ async fn the_operators_organization_is_made_at_start_and_granted_only_explicitly
     staff: true,
     role: Some(Role::Owner),
   };
-  let unverified = grant(&pool, "ops", "salama@example.com", owner).await.unwrap_err();
+  let mailer = Mailer {
+    crypto: &app.state.crypto,
+    public_url: &app.state.config.public_url,
+  };
+  let unverified = grant(&pool, mailer, "ops", "salama@example.com", owner)
+    .await
+    .unwrap_err();
   assert!(unverified.to_string().contains("has not verified"), "{unverified}");
   sqlx::query!("UPDATE users SET email_verified_at = now() WHERE email = 'salama@example.com'")
     .execute(&pool)
     .await
     .unwrap();
-  let granted = grant(&pool, "ops", "salama@example.com", owner).await.unwrap();
+  let granted = grant(&pool, mailer, "ops", "salama@example.com", owner).await.unwrap();
   assert!(granted.staff);
   assert_eq!(granted.role.as_deref(), Some("owner"));
+  // Granting another role goes through the owner checks every demotion does.
+  let admin = Change {
+    staff: false,
+    role: Some(Role::Admin),
+  };
+  let demoted = grant(&pool, mailer, "ops", "salama@example.com", admin)
+    .await
+    .unwrap_err();
+  assert!(demoted.to_string().contains("at least one owner"), "{demoted}");
   let me = app.get("/api/v1/me", &cookie).await;
   assert_eq!(me.body["user"]["isStaff"], true, "{}", me.body);
   let audited: Vec<(String, String)> = sqlx::query!(
@@ -339,7 +354,7 @@ async fn the_operators_organization_is_made_at_start_and_granted_only_explicitly
     ]
   );
 
-  let revoked = revoke(&pool, "ops", "salama@example.com", owner).await.unwrap();
+  let revoked = revoke(&pool, mailer, "ops", "salama@example.com", owner).await.unwrap();
   assert!(!revoked.staff);
   assert_eq!(revoked.role, None);
   let me = app.get("/api/v1/me", &cookie).await;

@@ -5,7 +5,8 @@
 //! granted, and every change is in the operator's audit log.
 
 use ferricheck_core::Role;
-use ferricheck_server::engine::operator::{self, Change, Operator};
+use ferricheck_server::crypto::Crypto;
+use ferricheck_server::engine::operator::{self, Change, Mailer, Operator};
 use serde_json::Value;
 
 use ferricheck_cli_common::output::{Output, table};
@@ -17,6 +18,26 @@ pub struct OperatorArgs {
   /// The operator's organization, as the control plane names it.
   #[arg(long, env = "FERRICHECK_OPERATOR_ORG", global = true)]
   operator_org: Option<String>,
+  /// Seals the mail an owner is sent when a change leaves the network
+  /// allowlist with no recovery code an owner holds.
+  #[arg(long, env = "FERRICHECK_SECRET_KEY", global = true, hide_env_values = true)]
+  secret_key: Option<String>,
+  #[arg(
+    long,
+    env = "FERRICHECK_SECRET_KEYS_PREVIOUS",
+    global = true,
+    default_value = "",
+    hide_env_values = true
+  )]
+  secret_keys_previous: String,
+  /// Where that mail's links point.
+  #[arg(
+    long,
+    env = "FERRICHECK_PUBLIC_URL",
+    global = true,
+    default_value = "http://localhost:3000"
+  )]
+  public_url: url::Url,
   #[command(subcommand)]
   command: OperatorCommand,
 }
@@ -60,6 +81,15 @@ struct Revoke {
   role: bool,
 }
 
+fn crypto(secret_key: Option<&str>, previous: &str) -> anyhow::Result<Crypto> {
+  let secret_key = secret_key.ok_or_else(|| {
+    anyhow::anyhow!(
+      "FERRICHECK_SECRET_KEY seals the mail owners are sent when a change leaves them without a recovery code"
+    )
+  })?;
+  Crypto::new(secret_key, previous)
+}
+
 pub async fn run(args: OperatorArgs, out: Output) -> anyhow::Result<Value> {
   let database_url = args
     .database_url
@@ -74,7 +104,12 @@ pub async fn run(args: OperatorArgs, out: Output) -> anyhow::Result<Value> {
         staff: grant.staff,
         role: grant.role.as_deref().map(role).transpose()?,
       };
-      let operator = operator::grant(&pool, &org, grant.email.trim(), change).await?;
+      let crypto = crypto(args.secret_key.as_deref(), &args.secret_keys_previous)?;
+      let mailer = Mailer {
+        crypto: &crypto,
+        public_url: &args.public_url,
+      };
+      let operator = operator::grant(&pool, mailer, &org, grant.email.trim(), change).await?;
       out.line(describe(&operator, &org));
       Ok(serde_json::to_value(operator)?)
     },
@@ -83,7 +118,12 @@ pub async fn run(args: OperatorArgs, out: Output) -> anyhow::Result<Value> {
         staff: revoke.staff,
         role: revoke.role.then_some(Role::Member),
       };
-      let operator = operator::revoke(&pool, &org, revoke.email.trim(), change).await?;
+      let crypto = crypto(args.secret_key.as_deref(), &args.secret_keys_previous)?;
+      let mailer = Mailer {
+        crypto: &crypto,
+        public_url: &args.public_url,
+      };
+      let operator = operator::revoke(&pool, mailer, &org, revoke.email.trim(), change).await?;
       out.line(describe(&operator, &org));
       Ok(serde_json::to_value(operator)?)
     },

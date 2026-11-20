@@ -242,16 +242,63 @@ async fn held_by_owner(conn: &mut sqlx::PgConnection, org: uuid::Uuid) -> sqlx::
   .await
 }
 
-/// Ends `user` being an owner of `org` as far as the allowlist goes: refused
-/// while the organization's list names any network and no other current
-/// owner holds a recovery code, since the list would then be in force with
-/// no way back in; otherwise the code `user` held is forgotten. Every path
-/// that ends someone's ownership calls it, as it calls
-/// `ensure_another_owner`. The organization's row is locked, as saving the
-/// list locks it, so two owners leaving at once cannot each count on the
-/// other's code.
-pub(crate) async fn release_owner(tx: &mut sqlx::PgConnection, org: uuid::Uuid, user: uuid::Uuid) -> ApiResult<()> {
-  sqlx::query!("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", org)
+/// Whether `org`'s list is in force with no recovery code held by a current
+/// owner, which owners are shown until one of them takes a code.
+pub(crate) async fn needs_recovery_code(conn: &mut sqlx::PgConnection, org: uuid::Uuid) -> sqlx::Result<bool> {
+  let listed = sqlx::query_scalar!(
+    r#"SELECT EXISTS (SELECT 1 FROM org_networks WHERE org_id = $1) AS "e!""#,
+    org
+  )
+  .fetch_one(&mut *conn)
+  .await?;
+  Ok(listed && !held_by_owner(conn, org).await?)
+}
+
+/// Who ends someone's ownership, which decides what happens when they hold
+/// the last recovery code an owner has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Departure {
+  /// The owner, leaving or demoting themselves: refused, since they can
+  /// first make sure another owner holds a code.
+  Own,
+  /// Someone else, an identity provider or the operator: taking access
+  /// away always goes through, and the remaining owners are told.
+  ByOther,
+}
+
+/// What telling the remaining owners takes: the key mail is sealed under,
+/// and the address links point at.
+#[derive(Clone, Copy)]
+pub(crate) struct Teller<'a> {
+  pub crypto: &'a crate::crypto::Crypto,
+  pub public_url: &'a url::Url,
+}
+
+impl<'a> Teller<'a> {
+  pub(crate) fn of(state: &'a AppState) -> Self {
+    Self {
+      crypto: &state.crypto,
+      public_url: &state.config.public_url,
+    }
+  }
+}
+
+/// Ends `user` being an owner of `org` as far as the allowlist goes: the
+/// code they held is forgotten. When that leaves the organization's list in
+/// force with no code a current owner holds, the owner's own departure is
+/// refused; one by someone else goes through, is audited, and every
+/// remaining owner is emailed and shown a notice until one takes a code.
+/// Every path that ends someone's ownership calls it, after
+/// `ensure_another_owner`, under the organization's row lock, so two owners
+/// leaving at once cannot each count on the other's code.
+pub(crate) async fn release_owner(
+  tx: &mut sqlx::PgConnection,
+  teller: Teller<'_>,
+  org: uuid::Uuid,
+  user: uuid::Uuid,
+  departure: Departure,
+) -> ApiResult<()> {
+  let organization = sqlx::query!("SELECT name, slug FROM organizations WHERE id = $1 FOR UPDATE", org)
     .fetch_one(&mut *tx)
     .await?;
   let stranded = sqlx::query_scalar!(
@@ -265,7 +312,7 @@ pub(crate) async fn release_owner(tx: &mut sqlx::PgConnection, org: uuid::Uuid, 
   )
   .fetch_one(&mut *tx)
   .await?;
-  if stranded {
+  if stranded && departure == Departure::Own {
     return Err(ApiError::ConflictOn {
       field: "recoveryCode".to_owned(),
       message: "no other owner holds a network recovery code, so the allowlist would be left with no way back in; \
@@ -273,13 +320,59 @@ pub(crate) async fn release_owner(tx: &mut sqlx::PgConnection, org: uuid::Uuid, 
         .to_owned(),
     });
   }
-  sqlx::query!(
+  let held = sqlx::query!(
     "DELETE FROM network_recovery_codes WHERE org_id = $1 AND issued_to = $2",
     org,
     user
   )
   .execute(&mut *tx)
-  .await?;
+  .await?
+  .rows_affected()
+    > 0;
+  if stranded && held {
+    audit::write(
+      &mut *tx,
+      audit::Scope::Org(org),
+      audit::Actor::SYSTEM,
+      "network.recovery_code_lost",
+      &organization.slug,
+      json!({ "userId": user }),
+    )
+    .await?;
+    let owners = sqlx::query_scalar!(
+      r#"SELECT u.email::text AS "email!" FROM memberships m JOIN users u ON u.id = m.user_id
+         WHERE m.org_id = $1 AND m.role = 'owner' AND m.suspended_at IS NULL AND m.user_id <> $2"#,
+      org,
+      user,
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    let link = format!(
+      "{}/{}/settings/network",
+      teller.public_url.as_str().trim_end_matches('/'),
+      organization.slug
+    );
+    for email in owners {
+      crate::mail::queue(
+        &mut *tx,
+        teller.crypto,
+        crate::mail::Kind::Security,
+        &crate::mail::Mail {
+          to: email,
+          subject: format!("{}: no owner holds a network recovery code", organization.name),
+          text: format!(
+            "The owner who held {}'s last network recovery code is no longer an owner, and the network \
+             allowlist is still in force. Until an owner takes a recovery code, nobody it shuts out can reopen \
+             it.\n\nTake one now, from inside the networks listed: {link}",
+            organization.name
+          ),
+          html: None,
+        },
+      )
+      .await
+      .map_err(ApiError::Internal)?;
+    }
+  }
   Ok(())
 }
 
@@ -407,9 +500,10 @@ async fn recover(
   }
   let mut tx = state.db.begin().await?;
   let spent = sqlx::query_scalar!(
-    "DELETE FROM network_recovery_codes WHERE org_id = $1 AND code_hash = $2 RETURNING org_id",
+    "DELETE FROM network_recovery_codes WHERE org_id = $1 AND code_hash = $2 AND issued_to = $3 RETURNING org_id",
     org.id,
     hash_token(input.code.trim()),
+    *user_id,
   )
   .fetch_optional(&mut *tx)
   .await?;

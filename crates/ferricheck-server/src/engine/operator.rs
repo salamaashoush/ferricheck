@@ -168,15 +168,40 @@ pub struct Change {
   pub role: Option<Role>,
 }
 
+/// Where mail to the operator organization's owners is sealed and what its
+/// links point at, for a change that takes away an owner's recovery code.
+#[derive(Clone, Copy)]
+pub struct Mailer<'a> {
+  pub crypto: &'a crate::crypto::Crypto,
+  pub public_url: &'a url::Url,
+}
+
+impl<'a> Mailer<'a> {
+  fn teller(self) -> crate::api::network::Teller<'a> {
+    crate::api::network::Teller {
+      crypto: self.crypto,
+      public_url: self.public_url,
+    }
+  }
+}
+
 /// Gives the account with `email` what `change` says: staff, a role in the
 /// operator's organization, or both. Only a verified address is granted
-/// anything, and each change is in the operator's audit log.
+/// anything, and each change is in the operator's audit log. An owner given
+/// another role goes through the owner checks every demotion does.
 ///
 /// # Errors
 ///
 /// When the operator's organization `slug` is not made, no verified account
-/// has the address, or the database fails.
-pub async fn grant(pool: &PgPool, slug: &str, email: &str, change: Change) -> anyhow::Result<Operator> {
+/// has the address, the change would leave it without an owner, or the
+/// database fails.
+pub async fn grant(
+  pool: &PgPool,
+  mailer: Mailer<'_>,
+  slug: &str,
+  email: &str,
+  change: Change,
+) -> anyhow::Result<Operator> {
   if !change.staff && change.role.is_none() {
     bail!("name what to grant: staff, a role in the operator's organization, or both");
   }
@@ -204,6 +229,17 @@ pub async fn grant(pool: &PgPool, slug: &str, email: &str, change: Change) -> an
     .fetch_optional(&mut *tx)
     .await?;
     if previous.as_deref() != Some(role.as_str()) {
+      if previous.as_deref() == Some(Role::Owner.as_str()) {
+        crate::api::orgs::ensure_another_owner(
+          &mut tx,
+          mailer.teller(),
+          org,
+          user.id,
+          crate::api::network::Departure::ByOther,
+        )
+        .await
+        .map_err(|error| anyhow::anyhow!("{error}"))?;
+      }
       sqlx::query!(
         "INSERT INTO memberships (org_id, user_id, role) VALUES ($1, $2, $3)
          ON CONFLICT (org_id, user_id) DO UPDATE SET role = EXCLUDED.role",
@@ -240,7 +276,13 @@ pub async fn grant(pool: &PgPool, slug: &str, email: &str, change: Change) -> an
 ///
 /// When the operator's organization `slug` is not made, no account has the
 /// address, or the database fails.
-pub async fn revoke(pool: &PgPool, slug: &str, email: &str, change: Change) -> anyhow::Result<Operator> {
+pub async fn revoke(
+  pool: &PgPool,
+  mailer: Mailer<'_>,
+  slug: &str,
+  email: &str,
+  change: Change,
+) -> anyhow::Result<Operator> {
   if !change.staff && change.role.is_none() {
     bail!("name what to revoke: staff, the place in the operator's organization, or both");
   }
@@ -263,9 +305,20 @@ pub async fn revoke(pool: &PgPool, slug: &str, email: &str, change: Change) -> a
     .await?;
     if let Some(held) = held {
       if held == "owner" {
-        crate::api::network::release_owner(&mut tx, org, user.id)
+        // The operator's organization may be left without members, so only
+        // the recovery code is checked, not that another owner stays.
+        crate::api::orgs::lock_org(&mut tx, org)
           .await
           .map_err(|error| anyhow::anyhow!("{error}"))?;
+        crate::api::network::release_owner(
+          &mut tx,
+          mailer.teller(),
+          org,
+          user.id,
+          crate::api::network::Departure::ByOther,
+        )
+        .await
+        .map_err(|error| anyhow::anyhow!("{error}"))?;
       }
       crate::api::orgs::leave(&mut tx, org, user.id).await?;
       record(

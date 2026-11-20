@@ -32,6 +32,7 @@ use uuid::Uuid;
 
 use crate::access::OrgAction;
 use crate::api::audit;
+use crate::api::network::{Departure, Teller};
 use crate::api::orgs::{cut_off, ensure_another_owner, leave};
 use crate::api::sso::apply_group_roles;
 use crate::api::types::Page;
@@ -767,6 +768,7 @@ async fn create_user(State(state): State<AppState>, scim: Scim, Json(body): Json
 /// as `active` says.
 async fn update_user(
   tx: &mut Transaction<'_, Postgres>,
+  teller: Teller<'_>,
   scim: &Scim,
   user: Uuid,
   fields: UserFields,
@@ -811,7 +813,7 @@ async fn update_user(
   match fields.active {
     Some(false) if !membership.suspended => {
       if membership.role == Role::Owner.as_str() {
-        ensure_another_owner(tx, scim.org, user).await?;
+        ensure_another_owner(tx, teller, scim.org, user, Departure::ByOther).await?;
       }
       sqlx::query!(
         "UPDATE memberships SET suspended_at = now() WHERE org_id = $1 AND user_id = $2",
@@ -867,7 +869,7 @@ async fn replace_user(
     fields.external_id = ExternalId::Set(None);
   }
   let mut tx = state.db.begin().await?;
-  update_user(&mut tx, &scim, id, fields).await?;
+  update_user(&mut tx, Teller::of(&state), &scim, id, fields).await?;
   let resource = load_user(&mut tx, &state, scim.org, id).await?;
   tx.commit().await?;
   Ok(scim_ok(resource))
@@ -947,7 +949,7 @@ async fn patch_user(
     fields.active = found.active.or(fields.active);
   }
   let mut tx = state.db.begin().await?;
-  update_user(&mut tx, &scim, id, fields).await?;
+  update_user(&mut tx, Teller::of(&state), &scim, id, fields).await?;
   let resource = load_user(&mut tx, &state, scim.org, id).await?;
   tx.commit().await?;
   Ok(scim_ok(resource))
@@ -966,7 +968,7 @@ async fn delete_user(State(state): State<AppState>, scim: Scim, Path(id): Path<U
   .ok_or_else(|| ScimError::not_found("user"))?;
   scim.may_change(&mut tx, &membership.role, &membership.email).await?;
   if membership.role == Role::Owner.as_str() {
-    ensure_another_owner(&mut tx, scim.org, id).await?;
+    ensure_another_owner(&mut tx, Teller::of(&state), scim.org, id, Departure::ByOther).await?;
   }
   leave(&mut tx, scim.org, id).await?;
   audit::write(

@@ -692,36 +692,69 @@ async fn add_owner(app: &TestApp, org: &str, email: &str) -> (String, uuid::Uuid
   (cookie, user)
 }
 
-#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
-async fn the_owner_holding_the_only_code_stays_an_owner_while_the_list_is_in_force(pool: PgPool) {
-  let app = behind_proxy(pool);
-  let (first, org) = app.signup("salama@example.com", "Acme").await;
-  enterprise(&app, &org).await;
-  let first_id: uuid::Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'salama@example.com'")
+/// An organization whose list is in force with one recovery code, held by
+/// `holder`; `other` is a second owner holding none.
+struct Stranded {
+  org: String,
+  holder: String,
+  holder_id: uuid::Uuid,
+  other: String,
+  other_email: String,
+}
+
+async fn stranded(app: &TestApp, n: u32) -> Stranded {
+  let domain = format!("org{n}.example");
+  let (holder, org) = app.signup(&format!("holder@{domain}"), &format!("Org {n}")).await;
+  enterprise(app, &org).await;
+  let holder_id: uuid::Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
+    .bind(format!("holder@{domain}"))
     .fetch_one(&app.state.db)
     .await
     .unwrap();
-  let (second, _) = add_owner(&app, &org, "second@example.com").await;
-  // The first owner saves the list and is given the code.
-  restrict(&app, &first, &org).await;
-  let base = format!("/api/v1/orgs/{org}");
-  let shown = from(&app, Method::GET, &format!("{base}/network"), &second, INSIDE, None).await;
-  assert_eq!(shown.body["recoveryCodeIssued"], true);
-  assert_eq!(shown.body["youHoldRecoveryCode"], false, "{}", shown.body);
+  let other_email = format!("other@{domain}");
+  let (other, _) = add_owner(app, &org, &other_email).await;
+  restrict(app, &holder, &org).await;
+  sqlx::query(
+    "INSERT INTO org_domains (org_id, domain, token, verified_at) SELECT id, $2, 't', now() FROM organizations WHERE slug = $1",
+  )
+  .bind(&org)
+  .bind(&domain)
+  .execute(&app.state.db)
+  .await
+  .unwrap();
+  Stranded {
+    org,
+    holder,
+    holder_id,
+    other,
+    other_email,
+  }
+}
 
-  // Demoting, removing or the holder leaving would leave the list with no
-  // owner holding a code.
-  for (method, path, by, body) in [
+async fn codes_in(app: &TestApp, org: &str) -> i64 {
+  sqlx::query_scalar(
+    "SELECT count(*) FROM network_recovery_codes c JOIN organizations o ON o.id = c.org_id WHERE o.slug = $1",
+  )
+  .bind(org)
+  .fetch_one(&app.state.db)
+  .await
+  .unwrap()
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn the_only_code_holder_cannot_give_up_ownership_themselves(pool: PgPool) {
+  let app = behind_proxy(pool);
+  let at = stranded(&app, 1).await;
+  let base = format!("/api/v1/orgs/{}", at.org);
+  for (method, path, body) in [
+    (Method::POST, format!("{base}/leave"), None),
     (
       Method::PATCH,
-      format!("{base}/members/{first_id}"),
-      &second,
+      format!("{base}/members/{}", at.holder_id),
       Some(json!({ "role": "admin" })),
     ),
-    (Method::DELETE, format!("{base}/members/{first_id}"), &second, None),
-    (Method::POST, format!("{base}/leave"), &first, None),
   ] {
-    let refused = from(&app, method.clone(), &path, by, INSIDE, body).await;
+    let refused = from(&app, method.clone(), &path, &at.holder, INSIDE, body).await;
     assert_eq!(
       refused.status,
       StatusCode::CONFLICT,
@@ -730,103 +763,208 @@ async fn the_owner_holding_the_only_code_stays_an_owner_while_the_list_is_in_for
     );
     assert!(refused.body.to_string().contains("recovery code"), "{}", refused.body);
   }
-  // Nor can the identity provider deactivate or delete them.
-  sqlx::query(
-    "INSERT INTO org_domains (org_id, domain, token, verified_at)
-     SELECT id, 'example.com', 't', now() FROM organizations WHERE slug = $1",
-  )
-  .bind(&org)
-  .execute(&app.state.db)
-  .await
-  .unwrap();
-  let scim = from(
-    &app,
-    Method::POST,
-    &format!("{base}/scim-tokens"),
-    &second,
-    INSIDE,
-    Some(json!({ "name": "Okta" })),
-  )
-  .await
-  .body["secret"]
-    .as_str()
-    .unwrap()
-    .to_owned();
-  let bearer = format!("Bearer {scim}");
-  let user = format!("/scim/v2/Users/{first_id}");
-  for (method, body) in [
-    (
-      Method::PATCH,
-      Some(json!({ "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
-                   "Operations": [{ "op": "replace", "path": "active", "value": false }] })),
-    ),
-    (Method::DELETE, None),
-  ] {
-    let refused = app
-      .request_with(
-        method.clone(),
-        &user,
-        None,
-        body,
-        &[("authorization", bearer.as_str()), ("x-forwarded-for", INSIDE)],
-      )
-      .await;
-    assert_eq!(refused.status, StatusCode::CONFLICT, "SCIM {method}: {}", refused.body);
-  }
-  let role: String = sqlx::query_scalar("SELECT role FROM memberships WHERE user_id = $1")
-    .bind(first_id)
+  assert_eq!(codes_in(&app, &at.org).await, 1);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn taking_away_the_only_code_holder_goes_through_and_tells_the_other_owners(pool: PgPool) {
+  let app = behind_proxy(pool);
+  for (n, path) in ["demote", "remove", "deactivate", "delete"].into_iter().enumerate() {
+    let at = stranded(&app, u32::try_from(n).unwrap() + 10).await;
+    let base = format!("/api/v1/orgs/{}", at.org);
+    let shown = from(&app, Method::GET, &base, &at.other, INSIDE, None).await;
+    assert_eq!(shown.body["networkNeedsRecoveryCode"], false, "{}", shown.body);
+    let done = match path {
+      "demote" => {
+        from(
+          &app,
+          Method::PATCH,
+          &format!("{base}/members/{}", at.holder_id),
+          &at.other,
+          INSIDE,
+          Some(json!({ "role": "admin" })),
+        )
+        .await
+      },
+      "remove" => {
+        from(
+          &app,
+          Method::DELETE,
+          &format!("{base}/members/{}", at.holder_id),
+          &at.other,
+          INSIDE,
+          None,
+        )
+        .await
+      },
+      scim => {
+        let token = from(
+          &app,
+          Method::POST,
+          &format!("{base}/scim-tokens"),
+          &at.other,
+          INSIDE,
+          Some(json!({ "name": "Okta" })),
+        )
+        .await
+        .body["secret"]
+          .as_str()
+          .unwrap()
+          .to_owned();
+        let bearer = format!("Bearer {token}");
+        let (method, body) = if scim == "deactivate" {
+          (
+            Method::PATCH,
+            Some(json!({ "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+                         "Operations": [{ "op": "replace", "path": "active", "value": false }] })),
+          )
+        } else {
+          (Method::DELETE, None)
+        };
+        app
+          .request_with(
+            method,
+            &format!("/scim/v2/Users/{}", at.holder_id),
+            None,
+            body,
+            &[("authorization", bearer.as_str()), ("x-forwarded-for", INSIDE)],
+          )
+          .await
+      },
+    };
+    assert!(done.status.is_success(), "{path}: {} {}", done.status, done.body);
+    assert_eq!(codes_in(&app, &at.org).await, 0, "{path}: the leaver's code is gone");
+    let (audited, told): (i64, i64) = sqlx::query_as(
+      "SELECT (SELECT count(*) FROM audit_log a JOIN organizations o ON o.id = a.org_id
+               WHERE o.slug = $1 AND a.action = 'network.recovery_code_lost'),
+              (SELECT count(*) FROM mail_outbox WHERE kind = 'security' AND recipient = $2)",
+    )
+    .bind(&at.org)
+    .bind(&at.other_email)
     .fetch_one(&app.state.db)
     .await
     .unwrap();
-  assert_eq!(role, "owner");
+    assert_eq!((audited, told), (1, 1), "{path}: audited and the other owner told");
+    let shown = from(&app, Method::GET, &base, &at.other, INSIDE, None).await;
+    assert_eq!(shown.body["networkNeedsRecoveryCode"], true, "{path}: {}", shown.body);
+    let network = from(&app, Method::GET, &format!("{base}/network"), &at.other, INSIDE, None).await;
+    assert_eq!(network.body["recoveryCodeIssued"], false, "{}", network.body);
 
-  // Once the other owner holds a code of their own, the first may go, and
-  // their code goes with them.
-  let issued = from(
+    if path == "demote" {
+      // The notice stands until an owner takes a code.
+      let taken = from(
+        &app,
+        Method::POST,
+        &format!("{base}/network/recovery-code"),
+        &at.other,
+        INSIDE,
+        None,
+      )
+      .await;
+      assert_eq!(taken.status, StatusCode::CREATED, "{}", taken.body);
+      let shown = from(&app, Method::GET, &base, &at.other, INSIDE, None).await;
+      assert_eq!(shown.body["networkNeedsRecoveryCode"], false, "{}", shown.body);
+    }
+  }
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn an_owner_redeems_only_their_own_recovery_code(pool: PgPool) {
+  let app = behind_proxy(pool);
+  let at = stranded(&app, 20).await;
+  let base = format!("/api/v1/orgs/{}", at.org);
+  // `stranded` saved the list as the holder; read the holder's code anew.
+  let holders = from(
     &app,
     Method::POST,
     &format!("{base}/network/recovery-code"),
-    &second,
+    &at.holder,
     INSIDE,
     None,
   )
   .await;
-  assert_eq!(issued.status, StatusCode::CREATED, "{}", issued.body);
-  let shown = from(&app, Method::GET, &format!("{base}/network"), &first, INSIDE, None).await;
-  assert_eq!(shown.body["youHoldRecoveryCode"], true, "each owner keeps their own");
-  let left = from(&app, Method::POST, &format!("{base}/leave"), &first, INSIDE, None).await;
-  assert_eq!(left.status, StatusCode::NO_CONTENT, "{}", left.body);
-  let codes: Vec<uuid::Uuid> = sqlx::query_scalar(
-    "SELECT c.issued_to FROM network_recovery_codes c JOIN organizations o ON o.id = c.org_id WHERE o.slug = $1",
+  let code = holders.body["code"].as_str().unwrap().to_owned();
+  let others = from(
+    &app,
+    Method::POST,
+    &format!("{base}/network/recovery-code"),
+    &at.other,
+    INSIDE,
+    None,
   )
-  .bind(&org)
-  .fetch_all(&app.state.db)
-  .await
-  .unwrap();
-  assert_eq!(codes.len(), 1, "only the remaining owner's code is left");
-  assert_ne!(codes[0], first_id);
+  .await;
+  assert_eq!(others.status, StatusCode::CREATED, "{}", others.body);
+  let recover = format!("{base}/network/recover");
+  let refused = from(
+    &app,
+    Method::POST,
+    &recover,
+    &at.other,
+    OUTSIDE,
+    Some(json!({ "code": code })),
+  )
+  .await;
+  assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+  assert_eq!(codes_in(&app, &at.org).await, 2, "another owner's code is not spent");
+  let redeemed = from(
+    &app,
+    Method::POST,
+    &recover,
+    &at.holder,
+    OUTSIDE,
+    Some(json!({ "code": code })),
+  )
+  .await;
+  assert_eq!(redeemed.status, StatusCode::CREATED, "{}", redeemed.body);
+}
 
-  // With no list in force, ownership comes and goes as before.
-  from(
-    &app,
-    Method::PUT,
-    &format!("{base}/network"),
-    &second,
-    INSIDE,
-    Some(json!({ "entries": [] })),
-  )
-  .await;
-  let (_, third) = add_owner(&app, &org, "third@example.com").await;
-  let removed = from(
-    &app,
-    Method::DELETE,
-    &format!("{base}/members/{third}"),
-    &second,
-    INSIDE,
-    None,
-  )
-  .await;
-  assert_eq!(removed.status, StatusCode::NO_CONTENT, "{}", removed.body);
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn two_owners_taking_each_other_s_ownership_at_once_leave_one(pool: PgPool) {
+  let app = behind_proxy(pool);
+  for n in 0..10_u32 {
+    let (first, org) = app.signup(&format!("first{n}@example.com"), &format!("Race {n}")).await;
+    let ids: Vec<uuid::Uuid> = {
+      let (second, second_id) = add_owner(&app, &org, &format!("second{n}@example.com")).await;
+      let first_id: uuid::Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
+        .bind(format!("first{n}@example.com"))
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap();
+      let base = format!("/api/v1/orgs/{org}");
+      let demote = |by: String, whom: uuid::Uuid| {
+        let (app, path) = (&app, format!("{base}/members/{whom}"));
+        async move { from(app, Method::PATCH, &path, &by, INSIDE, Some(json!({ "role": "admin" }))).await }
+      };
+      let leave = |by: String| {
+        let (app, path) = (&app, format!("{base}/leave"));
+        async move { from(app, Method::POST, &path, &by, INSIDE, None).await }
+      };
+      // Even runs demote each other; odd runs one owner demotes the other
+      // while leaving. Either way exactly one of the two goes through.
+      let (a, b) = if n % 2 == 0 {
+        tokio::join!(demote(first.clone(), second_id), demote(second.clone(), first_id))
+      } else {
+        tokio::join!(demote(first.clone(), second_id), leave(first.clone()))
+      };
+      assert!(
+        a.status.is_success() != b.status.is_success(),
+        "{} {}",
+        a.status,
+        b.status
+      );
+      vec![first_id, second_id]
+    };
+    let owners: i64 = sqlx::query_scalar(
+      "SELECT count(*) FROM memberships m JOIN organizations o ON o.id = m.org_id
+       WHERE o.slug = $1 AND m.role = 'owner' AND m.user_id = ANY($2)",
+    )
+    .bind(&org)
+    .bind(&ids)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(owners, 1, "run {n} left {owners} owners");
+  }
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]

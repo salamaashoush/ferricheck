@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use crate::access::OrgAction;
 use crate::api::audit;
+use crate::api::network::{Departure, Teller};
 use crate::api::projects::ProjectGrant;
 use crate::api::types::Page;
 use crate::api::types::{non_empty, slugify};
@@ -264,7 +265,19 @@ pub struct Organization {
   pub require_mfa: bool,
   /// Members may create projects; admins always may.
   pub members_create_projects: bool,
+  /// For an owner: the network allowlist is in force and no owner holds a
+  /// recovery code, so one should take a code now.
+  pub network_needs_recovery_code: bool,
   pub created_at: DateTime<Utc>,
+}
+
+/// Whether to show the caller that the allowlist has no code an owner holds.
+async fn needs_code(state: &AppState, access: &OrgAccess) -> ApiResult<bool> {
+  if access.role != Role::Owner {
+    return Ok(false);
+  }
+  let mut conn = state.db.acquire().await?;
+  Ok(crate::api::network::needs_recovery_code(&mut conn, access.org_id).await?)
 }
 
 /// Get an organization.
@@ -286,6 +299,7 @@ async fn get_org(State(state): State<AppState>, access: OrgAccess) -> ApiResult<
     can: access.can(),
     require_mfa: row.require_mfa,
     members_create_projects: row.members_create_projects,
+    network_needs_recovery_code: needs_code(&state, &access).await?,
     created_at: row.created_at,
   }))
 }
@@ -372,6 +386,7 @@ async fn update_org(
     can: access.can(),
     require_mfa: row.require_mfa,
     members_create_projects: row.members_create_projects,
+    network_needs_recovery_code: needs_code(&state, &access).await?,
     created_at: row.created_at,
   }))
 }
@@ -583,7 +598,12 @@ async fn update_member(
   // Someone holding more than the caller could give is not theirs to change.
   crate::api::roles::may_replace(&mut tx, &access, current, held.custom_role_id).await?;
   if current == Role::Owner && role != Role::Owner {
-    ensure_another_owner(&mut tx, access.org_id, user).await?;
+    let departure = if access.actor.user_id() == Some(user) {
+      Departure::Own
+    } else {
+      Departure::ByOther
+    };
+    ensure_another_owner(&mut tx, Teller::of(&state), access.org_id, user, departure).await?;
   }
   let custom_id = custom.map(|custom| custom.id);
   sqlx::query!(
@@ -698,14 +718,26 @@ pub(crate) async fn cut_off(tx: &mut Transaction<'_, Postgres>, org: Uuid, user:
   .await
 }
 
-/// Refuses `leaving` ceasing to be an owner when they are the only one, or
-/// when they hold the only recovery code an owner has while the network
-/// allowlist names any network ([`crate::api::network::release_owner`]).
+/// Takes the organization's row lock, which every change to who owns it
+/// takes before counting owners, so two changes at once cannot each count
+/// on the other's owner.
+pub(crate) async fn lock_org(tx: &mut sqlx::PgConnection, org: Uuid) -> ApiResult<()> {
+  sqlx::query!("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", org)
+    .fetch_one(&mut *tx)
+    .await?;
+  Ok(())
+}
+
+/// Refuses `leaving` ceasing to be an owner when they are the only one, and
+/// lets their recovery code go ([`crate::api::network::release_owner`]).
 pub(crate) async fn ensure_another_owner(
   tx: &mut Transaction<'_, Postgres>,
+  teller: Teller<'_>,
   org: Uuid,
   leaving: Uuid,
+  departure: Departure,
 ) -> ApiResult<()> {
+  lock_org(tx, org).await?;
   let others = sqlx::query_scalar!(
     r#"SELECT count(*) AS "n!" FROM memberships WHERE org_id = $1 AND role = 'owner' AND user_id <> $2 AND suspended_at IS NULL"#,
     org,
@@ -719,7 +751,7 @@ pub(crate) async fn ensure_another_owner(
     ));
   }
   // The owner leaving may hold the only recovery code an owner has.
-  crate::api::network::release_owner(tx, org, leaving).await
+  crate::api::network::release_owner(tx, teller, org, leaving, departure).await
 }
 
 /// Remove a member.
@@ -751,7 +783,7 @@ async fn remove_member(
   let role: Role = held.role.parse()?;
   crate::api::roles::may_replace(&mut tx, &access, role, held.custom_role_id).await?;
   if role == Role::Owner {
-    ensure_another_owner(&mut tx, access.org_id, user).await?;
+    ensure_another_owner(&mut tx, Teller::of(&state), access.org_id, user, Departure::ByOther).await?;
   }
   leave(&mut tx, access.org_id, user).await?;
   audit::record(&mut *tx, &access, "member.removed", user, json!({})).await?;
@@ -771,6 +803,7 @@ async fn leave_org(State(state): State<AppState>, access: OrgAccess) -> ApiResul
   };
   let user = *user;
   let mut tx = state.db.begin().await?;
+  lock_org(&mut tx, access.org_id).await?;
   let role: Role = sqlx::query_scalar!(
     "SELECT role FROM memberships WHERE org_id = $1 AND user_id = $2 FOR UPDATE",
     access.org_id,
@@ -781,10 +814,8 @@ async fn leave_org(State(state): State<AppState>, access: OrgAccess) -> ApiResul
   .ok_or(ApiError::NotFound("membership"))?
   .parse()?;
   if role == Role::Owner {
-    // Every owner's row, so two owners leaving at once cannot both go.
     let others = sqlx::query_scalar!(
-      "SELECT user_id FROM memberships WHERE org_id = $1 AND role = 'owner' AND user_id <> $2 AND suspended_at IS NULL
-       FOR UPDATE",
+      "SELECT user_id FROM memberships WHERE org_id = $1 AND role = 'owner' AND user_id <> $2 AND suspended_at IS NULL",
       access.org_id,
       user
     )
@@ -795,7 +826,7 @@ async fn leave_org(State(state): State<AppState>, access: OrgAccess) -> ApiResul
         "you are the organization's only owner; make someone else an owner before you leave".to_owned(),
       ));
     }
-    crate::api::network::release_owner(&mut tx, access.org_id, user).await?;
+    crate::api::network::release_owner(&mut tx, Teller::of(&state), access.org_id, user, Departure::Own).await?;
   }
   leave(&mut tx, access.org_id, user).await?;
   audit::record(&mut *tx, &access, "member.left", user, json!({ "role": role })).await?;
