@@ -31,7 +31,12 @@ Member access to the organization, however it arrives:
 - links in pages that act as the person paged (acknowledge, resolve), and
   the connect URLs of browser sessions;
 - previews of unpublished status pages, and your on-call shifts across
-  organizations.
+  organizations;
+- calendar feeds of your shifts: a feed carries an organization with a
+  list only if its URL was made from an address the list admits. Calendar
+  servers read the feed from wherever they run, so the address reading it
+  decides nothing; make the URL again from inside the list to add the
+  organization's shifts.
 
 A live view, CDP or MCP connection to a browser session, or the live event
 stream, that is open when the list changes to leave its address out ends
@@ -45,7 +50,7 @@ the refusal, and no role or scope.
 
 What is not member access works from anywhere: runners and tunnel agents
 (which hold their own keys), public status pages and their subscriptions,
-share links, calendar feeds, heartbeat pings, and inbound webhooks from
+share links, heartbeat pings, and inbound webhooks from
 Stripe, Twilio and incident tools. ferricheck's own staff, granted by the
 operator and audited, look in read only and are held to the list like
 everyone else.
@@ -61,13 +66,17 @@ Saving a list that leaves out the address you are saving from is refused
 unless you confirm it (`"confirm": true`), since it ends your own access
 from there at once.
 
-A list naming any network is in force only while an owner holds the
-organization's recovery code. An owner saving the first list, signed in,
-is given one with it, shown once; an owner can also take one under
+A list naming any network is in force only while an owner holds a recovery
+code. Each owner may hold their own: an owner saving the first list, signed
+in, is given one with it, shown once, and any owner can take one under
 Settings, Network (`POST /api/v1/orgs/{org}/network/recovery-code`), which
-replaces the old. Until an owner holds one, anyone else saving a list, an
-admin or an API key such as Terraform's, is refused with `409`. A code held
-by someone who is no longer an owner does not count.
+replaces only their own. Until an owner holds one, anyone else saving a
+list, an admin or an API key such as Terraform's, is refused with `409`.
+
+While a list is in force, the last owner holding a code cannot stop being
+an owner: demoting, removing or suspending them, their leaving, and SCIM
+deactivating or deleting them are refused with `409` until another owner
+takes a code, as making someone stop being the last owner is refused.
 
 Keep the code somewhere you can reach from outside the networks you list.
 If the list ever shuts every owner out, an owner signs in as usual, from

@@ -59,8 +59,15 @@ out roles within its own actions. In a project, `access.edit` gives roles
 up to what its holder has there.
 
 The same holds for taking away. A role, a membership in the organization
-or in a project, a group's mapping or a key's role allowing more than
-someone could give is not theirs to change, remove or delete.
+or in a project, a group's mapping, an API key, an invitation, or a
+connected agent of someone holding more than the caller could give is not
+theirs to change, revoke, remove or delete.
+
+Single sign-on (`sso.manage`) stays with the built-in roles that hold it,
+as owning the organization does: whoever sets up the identity provider and
+its SCIM tokens can sign in as, and provision, any address in the
+organization's domains, which no narrower role could bound. A SCIM token an
+owner made is revoked only by an owner.
 
 An edit applies to every holder from their next request, on every server:
 nothing is cached past a request. A role nobody holds is deleted at once.

@@ -74,7 +74,8 @@ looked up by its acknowledgement before it is ever sent again. Failures are
 retried with a wait growing from 30 seconds to an hour.
 
 A destination failing for three days on end, or with more than 100,000
-entries waiting, is paused: what waits for it is dropped, a gap names the
+entries due and waiting (a bucket's entries are due once their hour is
+closed, so a busy hour in progress counts for nothing), is paused: what waits for it is dropped, a gap names the
 stretch it did not get and how many entries, the organization's owners are
 told by email, and `audit_destination.paused` is in the audit log. Every
 entry stays in the audit log itself, to export the gap from.

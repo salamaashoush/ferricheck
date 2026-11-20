@@ -289,12 +289,16 @@ archived". It resolves:
   from a cache, so an edit applies to every holder on their next request
   on every replica, and `access.updated` makes the event stream resolve
   its reach again. Owners' actions (`owners.manage`, deleting the
-  organization) cannot be put in one. Nobody grants, makes or edits a role
+  organization) cannot be put in one, nor single sign-on: whoever sets up
+  the identity provider and its SCIM tokens can sign in as and provision
+  any address in the organization's domains, which no narrower role could
+  bound. Nobody grants, makes or edits a role
   reading as more than their own base, or holding an organization action
   they cannot take or a project action they cannot take everywhere
   (`may_grant`); nobody changes, removes or deletes what someone holds
-  that they could not have given (`may_replace`, `may_replace_in`), so
-  delegated access cannot take a stronger holder down. A role in use is
+  that they could not have given (`may_replace`, `may_replace_in`,
+  `may_replace_all` for a key's, an invitation's or an agent's person's
+  projects too), so delegated access cannot take a stronger holder down. A role in use is
   deleted only with a replacement its holders move to in the same
   transaction; revoked keys and accepted invitations let go of it first.
 - **Network allowlist** (`org_networks`, `network.rs`): an organization
@@ -307,23 +311,31 @@ archived". It resolves:
   never reads a forwarded header again. The same check guards the SCIM
   routes, status page previews, the person's shifts across organizations,
   the event stream and every socket to a browser session: open
-  connections are checked again on each `access.updated` and every minute
-  (`auth::guarded`), and a check that cannot run ends them. A refusal is
+  connections are checked again on each `access.updated` that may concern
+  them (one naming another member or key does not) and every minute
+  (`auth::guarded`), by the rule opening them applied (`auth::may_drive`
+  for driving a session: its starter or the project's admin), and a check
+  that cannot run ends them. A person's recheck is one query. A refusal is
   403 and an audit entry, at most one per address in ten minutes and
   thirty per organization an hour; the rest are counted by the hour
   (`network_refusals_suppressed`) and written as one entry once the hour
   is over, so a scan can neither fill the log nor silence it. From outside
   the list, `GET /me` names the organization in `refusedOrganizations` and
-  nothing else. Runners, tunnel agents, public status pages, share links,
-  pings, calendar feeds and inbound webhooks authenticate as nobody's
-  session and are not held to it. Staff, an explicit audited grant from
+  nothing else. A calendar feed carries an organization with a list only
+  if its URL was made from an address the list admits
+  (`calendar_tokens.minted_from`), since calendar servers read it from
+  anywhere. Runners, tunnel agents, public status pages, share links,
+  pings and inbound webhooks authenticate as nobody's session and are not
+  held to it. Staff, an explicit audited grant from
   the operator, are held to it as members are. Saving a list that leaves
   out the saver's own address answers 409 until it is confirmed. The
-  list's way back in is a recovery code an owner holds
+  list's way back in is a recovery code, one per owner who takes one
   (`network_recovery_codes`, its hash, single use), and no list naming a
-  network is saved unless an owner holds one: an owner saving the first is
-  issued one in the answer, anyone else is refused until an owner has
-  taken one. Redeemed by a signed-in owner from any address (five tries an
+  network is in force unless a current owner holds one: an owner saving
+  the first is issued one in the answer, anyone else is refused until an
+  owner has taken one, and every path that ends someone's ownership
+  refuses to end the last code holder's (`release_owner`, beside
+  `ensure_another_owner`). Redeemed by a signed-in owner from any address (five tries an
   hour, the organization's MFA policy applying), it gives that session
   alone a fifteen-minute pass to the allowlist's own routes and nothing
   else, every owner is emailed, and the answer issues the owner its
@@ -403,7 +415,8 @@ fifteen minutes). Each use stores the signature counter and flags back, so
 a cloned authenticator's stale counter is refused. A ceremony is spent in
 a statement of its own before its answer is checked, so a wrong answer
 cannot be tried again on the same challenge, and starting a sign-in is
-rate-limited per address and in all, which bounds the ceremonies waiting.
+rate-limited per address, while the sign-ins waiting are capped (the
+oldest give way), so many addresses together delay no one's sign-in.
 Removing a factor, TOTP or passkey, takes a current code, a recovery code
 or a passkey verifying the person (`mfa::prove`), with the user's row
 locked before the factors left are counted, so two removals cannot each
@@ -2504,18 +2517,20 @@ heard, and a replica dying after that finishes the batch without asking
 again; a batch whose answer was lost is asked about rather than sent
 again, and is resent only after ten minutes unindexed, its events marked
 as possibly repeated. An object key already holding other content gets
-the batch beside it, under a key naming the batch. A batch leaves the
+the batch beside it, under a key naming the batch; what is there is read
+no further than the batch's own length. A batch leaves the
 queue in the transaction that records its delivery. Failures back off
 from 30 seconds to an hour and show on the destination with its last
 error. A destination switched off queues nothing; one failing for three
-days or with more than 100,000 entries waiting is switched off by
+days or with more than 100,000 entries due (a bucket's once their hour
+is closed) is switched off by
 maintenance, which records the gap, audits it and emails the owners, and
 deletes what waited a batch at a time (`dropped_through`, `purge`), as it
 does a removed destination's queue. Credentials are sealed with the
 organization's data key, given again whenever where they are sent
 changes, and the endpoint goes through the egress client. Moving a
-retired data key's values reads them unlocked and replaces each only if
-it still holds what was read, so neither a key service call nor an audit
+retired data key's values reads them unlocked and replaces each, by its
+primary key, only if it still holds what was read, so neither a key service call nor an audit
 write ever waits on the other.
 
 ## Rate limits
