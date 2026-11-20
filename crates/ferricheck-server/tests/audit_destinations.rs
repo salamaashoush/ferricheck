@@ -39,6 +39,11 @@ struct Behaviour {
 struct Bucket {
   objects: Mutex<BTreeMap<String, Vec<u8>>>,
   behaviour: Behaviour,
+  /// A key whose object is far larger than any batch: a customer's store
+  /// can answer with anything.
+  endless: Mutex<Option<String>>,
+  /// How much of that object was sent.
+  served: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 async fn bucket_object(
@@ -85,6 +90,24 @@ async fn bucket_object(
         std::future::pending::<()>().await;
       }
       ([("etag", "\"stand-in\"")], "").into_response()
+    },
+    Method::GET if bucket.endless.lock().unwrap().as_deref() == Some(key.as_str()) => {
+      const CHUNK: usize = 64 * 1024;
+      let served = bucket.served.clone();
+      let chunks = futures::StreamExt::take(
+        futures::stream::repeat_with(move || {
+          served.fetch_add(CHUNK, Ordering::SeqCst);
+          Ok::<_, std::io::Error>(Bytes::from(vec![b'x'; CHUNK]))
+        }),
+        ENDLESS / CHUNK,
+      );
+      let mut headers = dated.to_vec();
+      headers.push(("content-length", ENDLESS.to_string()));
+      let mut response = axum::body::Body::from_stream(chunks).into_response();
+      for (name, value) in headers {
+        response.headers_mut().insert(name, value.parse().unwrap());
+      }
+      response
     },
     Method::GET | Method::HEAD => match bucket.objects.lock().unwrap().get(&key).cloned() {
       Some(bytes) => {
@@ -215,6 +238,8 @@ async fn serve(router: Router) -> String {
   tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
   format!("http://{address}")
 }
+
+const ENDLESS: usize = 256 * 1024 * 1024;
 
 async fn bucket() -> (Arc<Bucket>, String) {
   let bucket = Arc::new(Bucket::default());
@@ -908,12 +933,13 @@ async fn a_destination_stuck_for_days_or_over_its_cap_is_paused_and_its_queue_dr
     .unwrap();
   assert_eq!(told, 1, "the owner is told");
 
-  // Over its cap, a bucket is paused too.
+  // Over its cap of entries due, a bucket is paused too.
   let (_, bucket_url) = bucket().await;
   let archive = destination(&app, &owner, &org, s3(&bucket_url)).await;
   sqlx::query(
     "INSERT INTO audit_deliveries (destination_id, entry_id, hour, entry)
-     SELECT $1::uuid, uuidv7(), date_trunc('hour', now()), '{}'::jsonb FROM generate_series(1, $2)",
+     SELECT $1::uuid, uuidv7(), date_trunc('hour', now()) - interval '2 hours', '{}'::jsonb
+     FROM generate_series(1, $2)",
   )
   .bind(&archive)
   .bind(i32::try_from(ferricheck_server::audit_stream::MAX_WAITING).unwrap() + 1)
@@ -1104,4 +1130,70 @@ async fn destination_changes_reach_every_replica(pool: PgPool) {
   })
   .await;
   assert_eq!(heard, Ok(3), "made, changed and removed are each published");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_busy_hour_still_open_pauses_no_bucket(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  plan(&app, &org, "enterprise").await;
+  let (_, url) = bucket().await;
+  let archive = destination(&app, &owner, &org, s3(&url)).await;
+  sqlx::query(
+    "INSERT INTO audit_deliveries (destination_id, entry_id, hour, entry)
+     SELECT $1::uuid, uuidv7(), date_trunc('hour', now()), '{}'::jsonb FROM generate_series(1, $2)",
+  )
+  .bind(&archive)
+  .bind(i32::try_from(ferricheck_server::audit_stream::MAX_WAITING).unwrap() + 1)
+  .execute(&app.state.db)
+  .await
+  .unwrap();
+  assert_eq!(
+    ferricheck_server::audit_stream::pause_stuck(&app.state).await.unwrap(),
+    0,
+    "an hour still open is not yet due"
+  );
+  close_hours(&app).await;
+  assert_eq!(
+    ferricheck_server::audit_stream::pause_stuck(&app.state).await.unwrap(),
+    1
+  );
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn an_object_there_is_read_no_further_than_the_batch(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  plan(&app, &org, "enterprise").await;
+  let (bucket, url) = bucket().await;
+  let id: uuid::Uuid = destination(&app, &owner, &org, s3(&url)).await.parse().unwrap();
+  changes(&app, &owner, &org, 2).await;
+  close_hours(&app).await;
+  let hour: chrono::DateTime<chrono::Utc> = sqlx::query_scalar("SELECT min(hour) FROM audit_deliveries")
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  let key = ferricheck_server::audit_stream::object_key("acme/", hour, id, 0);
+  bucket.objects.lock().unwrap().insert(key.clone(), Vec::new());
+  *bucket.endless.lock().unwrap() = Some(key.clone());
+  tokio::time::timeout(
+    Duration::from_secs(60),
+    ferricheck_server::audit_stream::deliver_due(&app.state),
+  )
+  .await
+  .expect("the object there was read to its end")
+  .unwrap();
+  let served = bucket.served.load(Ordering::SeqCst);
+  assert!(
+    served < 4 * 1024 * 1024,
+    "read {served} bytes of an object far longer than the batch"
+  );
+  let beside = bucket
+    .objects
+    .lock()
+    .unwrap()
+    .keys()
+    .filter(|other| **other != key)
+    .count();
+  assert_eq!(beside, 1, "the batch went beside the object it could not match");
 }

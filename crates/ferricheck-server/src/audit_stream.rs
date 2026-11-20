@@ -572,8 +572,19 @@ pub async fn put_once(store: &dyn ObjectStore, key: &str, bytes: Vec<u8>) -> any
   {
     Ok(_) => Ok(Written::Done),
     Err(object_store::Error::AlreadyExists { .. }) => {
-      let there = store.get(&path).await?.bytes().await?;
-      if there.as_ref() == bytes.as_slice() {
+      // The store is the customer's and may answer with anything, of any
+      // size: read no more than this batch's own length, one byte past it
+      // being a clash already.
+      let mut stream = store.get(&path).await?.into_stream();
+      let mut there = Vec::with_capacity(bytes.len());
+      while let Some(chunk) = futures::StreamExt::next(&mut stream).await {
+        let chunk = chunk?;
+        if there.len() + chunk.len() > bytes.len() {
+          return Ok(Written::Clashed);
+        }
+        there.extend_from_slice(&chunk);
+      }
+      if there == bytes {
         Ok(Written::Done)
       } else {
         Ok(Written::Clashed)
@@ -664,16 +675,12 @@ impl HttpService for EgressConnector {
         };
         failed(kind)(anyhow!(error))
       })?;
-      let status = response.status();
-      let headers = response.headers().clone();
-      let bytes = response
-        .bytes()
-        .await
-        .map_err(|error| failed(HttpErrorKind::Decode)(anyhow!(error)))?;
-      let mut answer = http::Response::new(HttpResponseBody::from(bytes));
-      *answer.status_mut() = status;
-      *answer.headers_mut() = headers;
-      Ok(answer)
+      // Streamed, not collected: the endpoint is the customer's and may
+      // answer with any size, and the reader decides how much it takes.
+      let response: http::Response<reqwest::Body> = response.into();
+      let (parts, body) = response.into_parts();
+      let body = HttpResponseBody::new(body.map_err(|error| HttpError::new(HttpErrorKind::Decode, error)));
+      Ok(http::Response::from_parts(parts, body))
     })
   }
 }
@@ -923,7 +930,9 @@ pub async fn test(state: &AppState, destination: &Destination, entry: &Value) ->
 }
 
 /// Switches off every destination failing for [`FAILING_HOURS`] or with
-/// more than [`MAX_WAITING`] entries waiting, dropping what waits for it:
+/// more than [`MAX_WAITING`] entries due and waiting (a bucket's entries are
+/// due once their hour is closed, so a busy hour in progress counts for
+/// nothing), dropping what waits for it:
 /// recorded as a gap, audited, and told to the organization's owners.
 /// Answers how many it paused.
 pub async fn pause_stuck(state: &AppState) -> anyhow::Result<usize> {
@@ -934,10 +943,13 @@ pub async fn pause_stuck(state: &AppState) -> anyhow::Result<usize> {
        WHERE d.enabled AND d.deleted_at IS NULL
          AND (d.failing_since < now() - make_interval(hours => $1)
               OR (SELECT count(*) FROM (SELECT 1 FROM audit_deliveries x WHERE x.destination_id = d.id
-                    AND (d.dropped_through IS NULL OR x.entry_id > d.dropped_through) LIMIT $2::bigint + 1) waiting)
+                    AND (d.dropped_through IS NULL OR x.entry_id > d.dropped_through)
+                    AND (d.kind = 'splunk' OR x.hour <= now() - make_interval(hours => 1, mins => $3))
+                    LIMIT $2::bigint + 1) waiting)
                   > $2::bigint)"#,
     FAILING_HOURS,
     MAX_WAITING,
+    GRACE_MINUTES,
   )
   .fetch_all(&state.db)
   .await?;
