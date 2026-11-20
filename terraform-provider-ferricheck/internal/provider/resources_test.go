@@ -2,6 +2,7 @@ package provider
 
 import (
 	"fmt"
+	"os"
 	"regexp"
 	"testing"
 
@@ -13,6 +14,24 @@ func testCase(t *testing.T, steps ...acc.TestStep) {
 	t.Helper()
 	acc.Test(t, acc.TestCase{
 		PreCheck:                 func() { preCheck(t) },
+		ProtoV6ProviderFactories: protoV6ProviderFactories,
+		Steps:                    steps,
+	})
+}
+
+// enterpriseCase runs `steps`, which configure the provider with
+// enterpriseProvider, against the organization on the Enterprise plan.
+func enterpriseCase(t *testing.T, steps ...acc.TestStep) {
+	t.Helper()
+	acc.Test(t, acc.TestCase{
+		PreCheck: func() {
+			preCheck(t)
+			for _, name := range []string{"FERRICHECK_ACC_ENTERPRISE_ORG", "FERRICHECK_ACC_ENTERPRISE_KEY"} {
+				if os.Getenv(name) == "" {
+					t.Fatalf("%s is not set: it names an organization on the Enterprise plan", name)
+				}
+			}
+		},
 		ProtoV6ProviderFactories: protoV6ProviderFactories,
 		Steps:                    steps,
 	})

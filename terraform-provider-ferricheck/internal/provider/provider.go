@@ -123,6 +123,9 @@ func (p *ferricheckProvider) Resources(_ context.Context) []func() resource.Reso
 		newVariableResource,
 		newLocationResource,
 		newLocationKeyResource,
+		newRoleResource,
+		newNetworkAllowlistResource,
+		newAuditDestinationResource,
 	}
 }
 

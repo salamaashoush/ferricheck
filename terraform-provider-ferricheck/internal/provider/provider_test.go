@@ -3,6 +3,8 @@ package provider
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -54,6 +56,10 @@ func startControlPlane() (func(), error) {
 	address := listener.Addr().String()
 	_ = listener.Close()
 	base := "http://" + address
+	operatorKey, err := enterpriseKey()
+	if err != nil {
+		return nil, err
+	}
 	server := exec.Command(binary, "serve")
 	server.Env = append(os.Environ(),
 		"DATABASE_URL="+database,
@@ -62,6 +68,10 @@ func startControlPlane() (func(), error) {
 		"FERRICHECK_SECRET_KEY=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
 		"FERRICHECK_EMAIL=off",
 		"FERRICHECK_AUTH_ATTEMPTS=100000",
+		// The operator's organization is on the Enterprise plan: the
+		// resources only it carries are tested there.
+		"FERRICHECK_OPERATOR_ORG="+enterpriseOrg,
+		"FERRICHECK_OPERATOR_API_KEY="+operatorKey,
 	)
 	var output bytes.Buffer
 	server.Stdout = &output
@@ -102,7 +112,34 @@ func startControlPlane() (func(), error) {
 	_ = os.Setenv("FERRICHECK_URL", base)
 	_ = os.Setenv("FERRICHECK_ORG", org)
 	_ = os.Setenv("FERRICHECK_API_KEY", key)
+	_ = os.Setenv("FERRICHECK_ACC_ENTERPRISE_ORG", enterpriseOrg)
+	_ = os.Setenv("FERRICHECK_ACC_ENTERPRISE_KEY", operatorKey)
 	return stop, nil
+}
+
+// enterpriseOrg is the organization, of the control plane the tests start,
+// on the Enterprise plan: its operator's.
+const enterpriseOrg = "enterprise-acc"
+
+// enterpriseKey is an API key in the shape the server accepts as the
+// operator's declared key.
+func enterpriseKey() (string, error) {
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
+	return "fck_" + hex.EncodeToString(raw), nil
+}
+
+// enterpriseProvider configures the provider for the Enterprise
+// organization, for the resources only that plan carries.
+func enterpriseProvider() string {
+	return fmt.Sprintf(`
+provider "ferricheck" {
+  org     = %q
+  api_key = %q
+}
+`, os.Getenv("FERRICHECK_ACC_ENTERPRISE_ORG"), os.Getenv("FERRICHECK_ACC_ENTERPRISE_KEY"))
 }
 
 // bootstrap signs someone up, makes their organization with a project
