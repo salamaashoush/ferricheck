@@ -694,3 +694,56 @@ async fn a_failed_answer_spends_the_challenge_and_starting_a_sign_in_is_rate_lim
     .unwrap();
   assert!(waiting <= 20, "{waiting} sign-ins wait");
 }
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn many_addresses_starting_sign_ins_block_no_one_and_the_oldest_give_way(pool: PgPool) {
+  let app = TestApp::with(pool, |config| config.trust_proxy = true);
+  let start = |address: String| {
+    let app = &app;
+    async move {
+      app
+        .request_with(
+          Method::POST,
+          "/api/v1/auth/passkey/options",
+          None,
+          None,
+          &[("x-forwarded-for", address.as_str())],
+        )
+        .await
+        .status
+    }
+  };
+  // Fifty addresses each start all the sign-ins they may, well past what
+  // a server-wide limit would allow; one more address still starts one.
+  for at in 1..=50 {
+    for _ in 0..20 {
+      assert_eq!(start(format!("198.51.100.{at}")).await, StatusCode::OK);
+    }
+  }
+  assert_eq!(start("198.51.100.51".to_owned()).await, StatusCode::OK);
+
+  // With the cap reached, a new sign-in drops the oldest waiting.
+  sqlx::query(
+    "INSERT INTO passkey_ceremonies (kind, token_hash, state, expires_at)
+     SELECT 'sign_in', decode(md5('filler' || i), 'hex'), decode('00', 'hex'), now() + interval '5 minutes'
+     FROM generate_series(1, $1) i",
+  )
+  .bind(i32::try_from(ferricheck_server::api::passkeys::OPEN_SIGN_INS).unwrap())
+  .execute(&app.state.db)
+  .await
+  .unwrap();
+  let oldest: uuid::Uuid =
+    sqlx::query_scalar("SELECT id FROM passkey_ceremonies WHERE kind = 'sign_in' ORDER BY id LIMIT 1")
+      .fetch_one(&app.state.db)
+      .await
+      .unwrap();
+  assert_eq!(start("198.51.100.52".to_owned()).await, StatusCode::OK);
+  let (waiting, still): (i64, bool) =
+    sqlx::query_as("SELECT count(*), bool_or(id = $1) FROM passkey_ceremonies WHERE kind = 'sign_in'")
+      .bind(oldest)
+      .fetch_one(&app.state.db)
+      .await
+      .unwrap();
+  assert_eq!(waiting, ferricheck_server::api::passkeys::OPEN_SIGN_INS);
+  assert!(!still, "the oldest waiting sign-in gave way");
+}

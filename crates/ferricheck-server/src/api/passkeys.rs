@@ -12,8 +12,10 @@
 //! sign-in: a state the client held could be replayed. A ceremony is spent
 //! in a statement of its own, committed before its answer is checked, so a
 //! failed answer cannot be tried again on the same challenge. Starting a
-//! sign-in needs no account, so it is rate-limited per address and in all,
-//! which bounds the rows it leaves. The user handle is the account's id.
+//! sign-in needs no account, so it is rate-limited per address, and the
+//! sign-ins waiting are capped: the oldest give way to new ones, so a flood
+//! from many addresses delays nobody's sign-in by more than a retry. The
+//! user handle is the account's id.
 
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -65,9 +67,8 @@ const CEREMONY_SECONDS: i32 = 300;
 
 /// Sign-ins one address may start a minute.
 const SIGN_INS_PER_ADDRESS: limiter::Quota = limiter::Quota::per_minute("passkey-sign-in", 20);
-/// Sign-ins the whole server starts a minute: with five-minute ceremonies,
-/// at most five times this many wait at once.
-const SIGN_INS: limiter::Quota = limiter::Quota::per_minute("passkey-sign-ins", 600);
+/// Sign-ins waiting at once; starting one past it drops the oldest.
+pub const OPEN_SIGN_INS: i64 = 10_000;
 
 /// A stored key, as the library reads it back.
 type Key = CompressedPubKey<[u8; 32], [u8; 32], [u8; 48], Vec<u8>>;
@@ -561,13 +562,10 @@ async fn sign_in_options(
 ) -> ApiResult<(CookieJar, Json<PasskeyCeremony>)> {
   let decision = limiter::take(
     &state.db,
-    &[
-      (
-        format!("passkey-sign-in:{}", limiter::address(ip.0)),
-        SIGN_INS_PER_ADDRESS,
-      ),
-      ("passkey-sign-ins".to_owned(), SIGN_INS),
-    ],
+    &[(
+      format!("passkey-sign-in:{}", limiter::address(ip.0)),
+      SIGN_INS_PER_ADDRESS,
+    )],
   )
   .await?;
   if !decision.allowed {
@@ -580,6 +578,13 @@ async fn sign_in_options(
   let token = new_token("fcp");
   let mut conn = state.db.acquire().await?;
   park(&mut conn, "sign_in", None, &token, server.encode().map_err(internal)?).await?;
+  sqlx::query!(
+    "DELETE FROM passkey_ceremonies WHERE id IN (
+       SELECT id FROM passkey_ceremonies WHERE kind = 'sign_in' ORDER BY id DESC OFFSET $1)",
+    OPEN_SIGN_INS,
+  )
+  .execute(&mut *conn)
+  .await?;
   let cookie = Cookie::build((SIGN_IN_COOKIE, token))
     .http_only(true)
     .secure(state.config.cookie_secure())
