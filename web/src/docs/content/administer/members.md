@@ -10,7 +10,7 @@ Owners and admins invite people under **Settings**, then **Members**: an address
 
 ## Roles
 
-Owners manage owners, billing and deleting the organization; admins everything else. Change a member's role in place on **Members**. An organization that requires two-factor authentication refuses members without it, except in sessions from its own identity provider.
+Owners manage owners, billing and deleting the organization; admins everything else. Change a member's role in place on **Members**. Where the built-in roles do not fit, give a [custom role](/docs/administer/custom-roles) instead: one your organization defines from the same actions. An organization that requires two-factor authentication refuses members without it, except in sessions from its own identity provider.
 
 ## Leaving and removing
 

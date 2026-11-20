@@ -272,9 +272,52 @@ archived". It resolves:
   membership's, so a guest key admin of one project does an admin's work
   there and nowhere else. The MCP server uses
   the same table to leave tools out of `tools/list`.
+- **Custom roles** (`org_roles`, `api/roles.rs`) are an organization's own
+  roles, made of the same `OrgAction` and `ProjectAction` values the
+  built-in roles are: a base (`viewer` or `guest`) and the actions the role
+  adds to it. A row that assigns one (a membership, a group's role, an
+  invitation, an API key, a project membership) keeps the base in its
+  `role` column and names the role in `custom_role_id`, so code that knows
+  nothing of custom roles sees a viewer or a guest and never more. The
+  extractor reads the role with the membership or key in the same query
+  (`access::Custom`): its organization actions pass `require`, its project
+  actions pass `allow` in every project the holder reaches, and a project
+  membership holding one adds its project actions in that project alone.
+  A holder's scopes are those each held action needs, so a key with a
+  custom role is held to the same table. Roles are unioned with every
+  other role the principal holds, a group's included, and none is read
+  from a cache, so an edit applies to every holder on their next request
+  on every replica, and `access.updated` makes the event stream resolve
+  its reach again. Owners' actions (`owners.manage`, deleting the
+  organization) cannot be put in one. Nobody grants, makes or edits a role
+  holding an organization action they cannot take or a project action
+  they cannot take everywhere (`may_grant`), and a role in use is deleted
+  only with a replacement its holders move to in the same transaction.
+- **Network allowlist** (`org_networks`, `network.rs`): an organization
+  that lists IPv4 or IPv6 ranges admits a person, key, agent or SCIM
+  client only from one of them. `org_network_admits(org, ip)` is evaluated
+  in the extractor's own query, against the address the rate limiter
+  keys on (the peer, or the right-most `X-Forwarded-For` address under
+  `FERRICHECK_TRUST_PROXY`), and the same check guards the SCIM routes,
+  the event stream on each reconnect and a browser session's live
+  connection. A refusal is 403 and an audit entry, at most one per address
+  in ten minutes and thirty per organization an hour, so a scan cannot
+  fill the log. Runners, tunnel agents, status pages, share links, pings,
+  calendar feeds and inbound webhooks authenticate as nobody's session and
+  are not held to it; staff without a membership are not either. Saving a
+  list that leaves out the saver's own address answers 409 until it is
+  confirmed. The list's way back in is a recovery code an owner holds
+  (`network_recovery_codes`, its hash, single use): redeemed by a signed-in
+  owner from any address (five tries an hour, the organization's MFA
+  policy applying), it gives that session alone a fifteen-minute pass to
+  the allowlist's own routes and nothing else, and every owner is emailed.
+  A stolen code is worth nothing without an owner's session, and an
+  owner's stolen session gains only the allowlist, for fifteen minutes,
+  in plain view of every owner.
 - **MFA policy**: an organization with `require_mfa` refuses a session in
   which no second factor was presented (`sessions.second_factor`: a TOTP
-  or recovery code at sign-in, or the code that turned TOTP on), unless the
+  or recovery code at sign-in, a passkey, or the code that turned TOTP
+  on), unless the
   organization's own identity provider signed it in. Another
   organization's provider vouches for nothing here, and having TOTP
   enrolled is not presenting it. An agent is held to the same rule by the
@@ -330,6 +373,21 @@ row locked while a code is checked, so a code cannot be used twice in its
 window, even by two replicas at once. A challenge takes five wrong codes,
 and an account ten in an hour through any challenge or session, which a
 new challenge does not reset.
+
+Passkeys (`api/passkeys.rs`, through `webauthn_rp`) require user
+verification, so one is both factors at once: signing in with one, or
+answering a password sign-in's challenge with one, presents a second
+factor. Sign-in takes discoverable credentials, so no address is typed;
+its ceremony state stays on the server (`passkey_ceremonies`, five
+minutes, single use) under the hash of a token in an HTTP-only cookie,
+and an organization requiring single sign-on refuses a passkey for its
+domains as it refuses a password. The user handle is the account's id.
+Registering one needs the password (or, without one, a sign-in in the last
+fifteen minutes). Each use stores the signature counter and flags back, so
+a cloned authenticator's stale counter is refused. Removing the last
+second factor, TOTP or passkey, is refused while an organization the
+person belongs to requires two-factor, and otherwise marks every session
+as having presented none.
 
 Single sign-on is per organization, OpenID Connect through the
 `openidconnect` crate (`oidc.rs`): discovery, authorization code with PKCE
@@ -2403,6 +2461,27 @@ UUIDv7 ids, exported as JSON Lines, and kept for the organization's
 retention. An entry about something in a project carries its
 `project_id`, and the project's admins read those at
 `/projects/{project}/audit`.
+
+Audit destinations (`audit_destinations`, `audit_stream.rs`) deliver the
+log to an S3-compatible bucket or a Splunk HTTP Event Collector. The
+statement writing an entry also queues it in `audit_deliveries` for each
+destination, so an entry is queued exactly when it is written. A
+destination's lease (`leased_until`, claimed `FOR NO KEY UPDATE SKIP
+LOCKED`, so the key-share locks the queue takes never wait on it) lets one
+replica deliver for it at a time; a replica that dies lets the lease run
+out. Queued entries are sealed into a batch (`audit_batches`) before
+anything is sent: for a bucket, an hour's entries two minutes after it ends,
+written as one gzipped JSON Lines object at
+`{prefix}{yyyy}/{mm}/{dd}/{HH}/{destination}-{part}.jsonl.gz` with
+create-only semantics, so a resend after a crash finds the object there
+and compares it; for Splunk, up to 500 entries on a channel of the batch's
+own, marked sent before they go and confirmed through indexer
+acknowledgement, so a batch whose answer was lost is asked about rather
+than sent again, and is resent only after ten minutes unindexed. A batch
+leaves the queue in the transaction that records its delivery. Failures
+back off from 30 seconds to an hour and show on the destination with its
+last error. Credentials are sealed with the organization's data key, and
+the endpoint goes through the egress client.
 
 ## Rate limits
 

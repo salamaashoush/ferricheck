@@ -49,6 +49,15 @@ resource "ferricheck_check" "health" {
   kept in state, and is sent again whenever `value_wo_version` changes.
 - `ferricheck_location` and `ferricheck_location_key`, whose `token` a
   runner joins with.
+- `ferricheck_role`: a [custom role](/docs/administer/custom-roles).
+  Destroying one its holders still hold needs `replacement_on_delete`.
+- `ferricheck_network_allowlist`: the organization's
+  [allowlist](/docs/administer/network-allowlist), one per organization.
+  A list that leaves out the address Terraform runs from needs
+  `confirm = true`.
+- `ferricheck_audit_destination`: an S3-compatible bucket or a Splunk HTTP
+  Event Collector the [audit log](/docs/administer/audit-destinations) is
+  delivered to.
 
 Data sources read the organization (`ferricheck_organization`), a project
 by slug (`ferricheck_project`) and a location by slug
@@ -56,9 +65,10 @@ by slug (`ferricheck_project`) and a location by slug
 
 Every resource imports: an organization's object by its id, a project's
 as `project/id`, a status page component as `status_page_id/id`, and a
-location key as `location_id/id`. The API never shows a channel's
-credentials or a key's token back, so an imported channel takes its
-`config` from the configuration at the next apply, and an imported key
+location key as `location_id/id`, and the allowlist by the organization's
+slug. The API never shows a channel's credentials, an audit destination's
+`secret` or a key's token back, so an imported channel or destination
+takes them from the configuration at the next apply, and an imported key
 has no token.
 
 Each resource's reference, with every attribute, is generated from the

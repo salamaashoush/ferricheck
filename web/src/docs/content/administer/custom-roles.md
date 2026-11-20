@@ -1,0 +1,70 @@
+---
+summary: Roles your organization defines from the actions the built-in roles are made of, given wherever a built-in role is.
+---
+
+The built-in roles are fixed sets of actions: an admin manages settings and
+every project, a member works in projects, a viewer reads. A custom role
+names its own set, for the people and keys whose work falls between them:
+a responder who runs checks and answers incidents without editing them, an
+auditor who reads the audit log without administering anything, a billing
+contact who manages the plan and nothing else.
+
+Make one under Settings, Roles (`POST /api/v1/orgs/{org}/roles`). A role
+has a name, a description, what it reads as, and its actions:
+
+- **Reads as** `viewer` or `guest`. A viewer-based role reads every project
+  open to the organization and what belongs to the organization (status
+  pages, locations, alert channels). A guest-based role reads only the
+  projects it is given, through project memberships.
+- **Organization actions** are taken across the organization: creating
+  projects, settings, members and roles, API keys, single sign-on, the
+  network allowlist, billing, locations, organization variables, alerting,
+  status pages and reports, the audit log and its destinations. Deleting
+  the organization and managing its owners stay with owners.
+- **Project actions** are taken in every project the holder reaches:
+  editing and running checks, responding to incidents, suites, browser
+  sessions, screenshot review, share links, project variables, tunnels,
+  project alerting, project settings and access, archiving and deleting,
+  and the project's audit log.
+
+The actions are the ones the API's `can` lists name (`members.manage`,
+`checks.run`, ...), so a role allows exactly what its list says, on every
+route and MCP tool, and the web app offers exactly that.
+
+## Giving a role
+
+A custom role goes wherever a built-in one does:
+
+- a member's organization role (Settings, Members), and an invitation's;
+- an API key's role (`customRoleId`), which then holds the scopes its
+  actions need, and no more than its creator holds;
+- an identity-provider group (Settings, Single sign-on, Group roles): its
+  actions apply to whoever the provider last said is in the group, on
+  every request, alongside their own role;
+- a membership in one project (the project's Access card, or the
+  `projects` of an invitation or key), where it reaches the project as a
+  viewer and adds its project actions there.
+
+Someone holding several roles (their own, their groups', a membership in a
+project) may take every action any of them allows.
+
+## Who changes roles
+
+Defining roles takes `members.manage`. Nobody makes, edits or gives a role
+allowing an action they cannot take themselves, and nobody gives a
+built-in role above their own: an admin hands out any custom role, a
+custom role holding `members.manage` hands out roles within its own
+actions. In a project, `access.edit` gives roles up to what its holder has
+there.
+
+An edit applies to every holder from their next request, on every server:
+nothing is cached past a request. A role nobody holds is deleted at once.
+One in use is deleted only by naming the role its holders move to
+(`DELETE /api/v1/orgs/{org}/roles/{id}?replacement=member`, or another
+custom role's id), and every member, group, invitation, key and project
+membership moves in the same change. Creating, editing and deleting roles,
+and every change of who holds one, is in the audit log.
+
+## Plans
+
+Custom roles come with the Enterprise plan, up to 50 an organization.
