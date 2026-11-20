@@ -113,7 +113,11 @@ async fn list(remote: &Remote, out: Output) -> anyhow::Result<Value> {
       vec![
         text(&destination["name"]),
         target(&destination["config"]),
-        text(&destination["state"]),
+        match destination["pausedReason"].as_str() {
+          Some("failing") => "paused: failed for days".to_owned(),
+          Some("over_cap") => "paused: too much waiting".to_owned(),
+          _ => text(&destination["state"]),
+        },
         destination["pending"].as_i64().unwrap_or(0).to_string(),
         destination["lastError"].as_str().unwrap_or("-").to_owned(),
       ]

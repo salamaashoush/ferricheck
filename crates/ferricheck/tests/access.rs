@@ -192,7 +192,7 @@ async fn roles_the_allowlist_and_audit_destinations_are_managed_from_the_cli(
   let key = http
     .post(format!("{base}/api/v1/orgs/{org}/api-keys"))
     .header("origin", ORIGIN)
-    .header("cookie", cookie)
+    .header("cookie", &cookie)
     .json(&json!({ "name": "ops", "role": "admin" }))
     .send()
     .await
@@ -252,6 +252,18 @@ async fn roles_the_allowlist_and_audit_destinations_are_managed_from_the_cli(
     "{}",
     outside.stderr
   );
+  // A key cannot put a list in force before an owner holds a recovery code.
+  let early = cli.run(&["network", "set", "127.0.0.1/32"]).await;
+  assert_ne!(early.code, 0, "a list is saved with no recovery code held");
+  assert!(early.stderr.contains("recovery code"), "{}", early.stderr);
+  let issued = http
+    .post(format!("{base}/api/v1/orgs/{}/network/recovery-code", cli.org))
+    .header("origin", ORIGIN)
+    .header("cookie", &cookie)
+    .send()
+    .await
+    .unwrap();
+  assert_eq!(issued.status().as_u16(), 201, "{}", issued.text().await.unwrap());
   let set = cli
     .json(&["network", "set", "127.0.0.1/32=This machine", "203.0.113.0/24"])
     .await;
