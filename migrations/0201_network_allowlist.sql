@@ -39,10 +39,22 @@ CREATE TABLE network_recovery_passes (
   PRIMARY KEY (session_id, org_id)
 );
 
--- Owners are told by email when the recovery code is used.
+-- Refusals past the organization's hourly budget are not written one by
+-- one: each hour's are counted here, and maintenance writes one entry for
+-- them once the hour is over, so a flood still shows in the log.
+CREATE TABLE network_refusals_suppressed (
+  org_id   uuid NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
+  hour     timestamptz NOT NULL,
+  refusals integer NOT NULL,
+  PRIMARY KEY (org_id, hour)
+);
+
+-- Owners are told by email when the recovery code is used. Checks on
+-- tables that hold rows already are added NOT VALID and validated in 0204.
 ALTER TABLE mail_outbox DROP CONSTRAINT mail_outbox_kind_check;
 ALTER TABLE mail_outbox
-  ADD CONSTRAINT mail_outbox_kind_check CHECK (kind IN ('verify', 'invitation', 'reset', 'digest', 'billing', 'security'));
+  ADD CONSTRAINT mail_outbox_kind_check CHECK (kind IN ('verify', 'invitation', 'reset', 'digest', 'billing', 'security'))
+  NOT VALID;
 
 -- An owner the allowlist shuts out redeems the recovery code at
 -- /network-recovery, so no organization may be called that. One already
@@ -57,4 +69,4 @@ ALTER TABLE organizations
     slug NOT IN ('account', 'api', 'assets', 'authorize', 'device', 'docs', 'forgot-password', 'install',
                  'invite', 'login', 'mcp', 'network-recovery', 'onboarding', 'ping', 'pricing', 'product',
                  'reset-password', 'respond', 'self-hosting', 'shared', 'signup', 'site', 'sockets', 'status',
-                 'trace', 'verify-email'));
+                 'trace', 'verify-email')) NOT VALID;

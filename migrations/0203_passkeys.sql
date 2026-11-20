@@ -21,11 +21,12 @@ CREATE INDEX passkeys_user ON passkeys (user_id);
 
 -- A registration or sign-in in flight: the library's state, which must stay
 -- on the server, single use, five minutes. A sign-in's is named by the
--- hash of a value only its cookie holds; a registration's belongs to the
--- account starting it.
+-- hash of a value only its cookie holds; a registration's, and a
+-- verification proving the person before a factor is removed, belong to
+-- the account starting it.
 CREATE TABLE passkey_ceremonies (
   id         uuid PRIMARY KEY DEFAULT uuidv7(),
-  kind       text NOT NULL CHECK (kind IN ('register', 'sign_in', 'second_factor')),
+  kind       text NOT NULL CHECK (kind IN ('register', 'sign_in', 'second_factor', 'verify')),
   user_id    uuid REFERENCES users (id) ON DELETE CASCADE,
   token_hash bytea UNIQUE,
   state      bytea NOT NULL,
@@ -33,10 +34,13 @@ CREATE TABLE passkey_ceremonies (
 );
 CREATE INDEX passkey_ceremonies_expiry ON passkey_ceremonies (expires_at);
 
+-- Checks on tables that hold rows already are added NOT VALID and
+-- validated in 0204.
 ALTER TABLE sessions DROP CONSTRAINT sessions_method_check;
-ALTER TABLE sessions ADD CONSTRAINT sessions_method_check CHECK (method IN ('password', 'oauth', 'sso', 'passkey'));
+ALTER TABLE sessions ADD CONSTRAINT sessions_method_check CHECK (method IN ('password', 'oauth', 'sso', 'passkey'))
+  NOT VALID;
 
 ALTER TABLE audit_log DROP CONSTRAINT audit_log_auth_method_check;
 ALTER TABLE audit_log ADD CONSTRAINT audit_log_auth_method_check CHECK (auth_method IN (
   'session', 'api_key', 'mcp', 'password', 'github', 'google', 'sso', 'scim', 'system', 'oidc', 'link', 'inbound',
-  'share_link', 'phone', 'agent', 'passkey'));
+  'share_link', 'phone', 'agent', 'passkey')) NOT VALID;
