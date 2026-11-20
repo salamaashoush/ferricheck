@@ -80,6 +80,40 @@ treat them as a floor rather than a ceiling.
   either way: the browsers on the same machine, not the replicas, slowed
   it. A replica carries about 800 MiB/s of session traffic a core.
 
+- **Scheduled runs at 10,000, 25,000 and 50,000 a minute**
+  (`dispatch --per-minute N`). That many HTTP checks every minute, spread
+  over it, from ten organizations on one public location, the first
+  holding 60% of the checks; 16 stand-in runners with 32 slots each speak
+  the runner protocol through the balancer and hold each job 150 ms, so
+  what is measured is the control plane and its database. Postgres 18.7
+  ran alone in a Lima VM (4 vCPU, 8 GiB, `shared_buffers` 2 GB, `fsync` and
+  `synchronous_commit` on) reached at its own address; each replica held
+  20 API and 10 background connections. Start lag runs from when a run
+  fell due to when a runner acknowledged it, over the runs due in the
+  middle three minutes. The replicas and runners ran on the Mac above
+  while it ran other benchmarks.
+  - At 10,000 a minute every run started, at 62 ms p99 for the large
+    organization and 59 ms for the others; the database used 0.42 of its
+    4 cores and a claim's statement took 0.6 ms on average.
+  - At 25,000 a minute every run started, at 160 ms p99 (148 ms for the
+    others), with 0.9 cores and claims of 2.1 ms.
+  - At 50,000 a minute (833 a second) every run started, at 665 ms p99 for
+    the large organization and 638 ms for the others, with 1.94 cores on
+    average (2.7 at the peak) and claims of 3.7 ms. The release before
+    held the same rate with 5.9 s p99 for the large organization, 11.4 ms
+    claims and seven reports at a time waiting on one another's NOTIFY.
+  - With the runners gone for 90 seconds at 50,000 a minute, runs that
+    could no longer start in time were recorded as not run 2,000 a
+    transaction: never more than 6,700 waited past their deadline, against
+    62,000 and climbing before, and once the runners were back they ran
+    the queued work at 400 to 900 a second, against 150.
+
+  With 100,000 jobs queued at one location, ranking them for a claim took
+  1 ms for one or ten organizations and 4.5 ms for a hundred on that
+  Postgres, idle. Postgres in Docker behind published ports was slower
+  than the database it fronted: the port forwarding took two of the VM's
+  cores, so give the database a network address of its own when measuring.
+
 The scenarios take their sizes as flags (`--tests`, `--sessions`,
 `--monitors`, `--tunnel-minutes`, ...); `ferricheck-load --help` lists
 them.

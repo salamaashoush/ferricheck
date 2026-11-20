@@ -70,9 +70,12 @@ for the platform it is deployed on; the control plane never calls it.
   work past its deadline costs a claim nothing. Nothing further back can
   rank inside a window, so a claim's
   cost follows the organizations waiting, not their backlog. With 100,000
-  jobs waiting at one location a claim takes 5 ms when they are one
-  organization's and 22 ms when they are 51 organizations', against 355
-  ms and 490 ms when ranking sorted the whole backlog. Locking walks only
+  jobs waiting at one location, ranking them takes 1 ms when they are one
+  organization's or ten's and 4.5 ms when they are a hundred's, on a
+  4-vCPU Postgres (self-hosting/capacity.md). The statement is planned on
+  every claim rather than kept per connection: a plan kept while the jobs
+  table was small read it with a sequential scan per organization once it
+  had grown. Locking walks only
   the window of the ranking by primary key and skips rows another claim
   holds, so concurrent claims share the head of the queue rather than
   collide on it. A location's cap (`max_running`) limits a claim to what
@@ -80,10 +83,10 @@ for the platform it is deployed on; the control plane never calls it.
   (`location_room`), read without locking the location, so concurrent
   claims may pass it by one claim's batch rather than queue behind each
   other. On a public location an organization's plan caps the jobs it
-  holds at once across every public location, browser jobs apart
-  (`max_concurrent_jobs`, `max_concurrent_browser_jobs`; sessions have
-  `max_sessions`), counted through `jobs_held_by_org` and read the same
-  way, so one tenant's suite cannot take every browser of a shared pool. A runner with nothing to do long-polls, parked in its location's
+  holds there at once, browser jobs apart (`max_concurrent_jobs`,
+  `max_concurrent_browser_jobs`; sessions have `max_sessions`), counted
+  with the held jobs fairness already counts and read the same way, so one
+  tenant's suite cannot take every browser of a shared pool. A runner with nothing to do long-polls, parked in its location's
   lane in the order it arrived, so idle runners cost no queries. The
   scheduler's `NOTIFY` wakes the first runner in the lane; once it has
   looked, it passes the wakeup to the next while due work is left at the
@@ -105,7 +108,16 @@ for the platform it is deployed on; the control plane never calls it.
   rollup (the judged runs', or the rest's, and Web Vitals), update the
   check's state, mark the runs either side of a change of status, open or
   resolve an incident, enqueue notifications. No read-modify-write outside
-  it.
+  it. Its `run.completed` event is queued in the same transaction
+  (`event_outbox`) and notified with others a moment after: a transaction
+  that notifies holds a lock every notifying transaction waits for until
+  its commit is flushed, so one NOTIFY a run let only one run be recorded at
+  a time.
+- **Sweeps.** Every background sweep over jobs, notifications and rollups
+  (the reaper's requeues, cancels, call-offs and unrunnable work, the offer
+  sweep, the suite reaper, maintenance's deletes) takes a batch per
+  statement, 1,000 rows or fewer, and goes on until none is left, so no
+  statement holds a backlog's rows locked or in its snapshot at once.
 - **Dashboards.** Read `check_state` (one row per check and location) and
   `check_stats_hourly` (fixed-bucket latency histograms, so percentiles over
   any window come from summing buckets), never the raw runs.
@@ -705,7 +717,11 @@ runner is a worker in the pool its location stands for.
   queued. One that cannot is never offered, a late acknowledgement is
   refused with `410`, and the reaper records it as not run: a platform
   error, so unjudged, and not retried, since a retry would start later
-  still. It does not hold up the next scheduled run.
+  still. It does not hold up the next scheduled run. Late runs are recorded
+  in bulk (`record_late`), 2,000 a transaction taken `FOR UPDATE SKIP
+  LOCKED` so replicas split them, with their runs, unjudged rollups, spans
+  and events written by set, until none is left; a job whose check is
+  locked is left for the next pass rather than waited for.
 - **Offer, acknowledge, lease.** A claim marks jobs `offered` with a 15
   second expiry and returns each with a job token. The runner reserves the
   slots, then acknowledges with `POST /runner/v1/jobs/{job}/ack`, which turns
