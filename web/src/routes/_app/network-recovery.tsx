@@ -22,8 +22,8 @@ export const Route = createFileRoute("/_app/network-recovery")({
 });
 
 /**
- * Where an owner the network allowlist shuts out redeems the
- * organization's recovery code: the code opens the allowlist, and nothing
+ * Where an owner the network allowlist shuts out redeems their recovery
+ * code: the code opens the allowlist, and nothing
  * else, to this session for 15 minutes, and the list is edited right here.
  */
 function NetworkRecovery() {
@@ -96,7 +96,7 @@ function NetworkRecovery() {
       >
         <AuthHeader
           title="Reopen the network allowlist"
-          description="For an owner the organization's network allowlist shuts out. The recovery code opens the allowlist alone, for 15 minutes, and every owner is told."
+          description="For an owner the organization's network allowlist shuts out. Your recovery code opens the allowlist alone, for 15 minutes, and every owner is told."
         />
         {redeem.error && !onCode && (
           <InlineAlert tone="bad" title="Not reopened">

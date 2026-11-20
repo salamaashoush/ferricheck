@@ -23,8 +23,8 @@ enum NetworkCommand {
   /// Replace the list. Each entry is an address or a CIDR range, with an
   /// optional note after `=`. A list leaving out this command's own
   /// address needs `--confirm`, and a list naming any network is saved
-  /// only while an owner holds the organization's recovery code (an owner
-  /// takes it, signed in, under Settings, Network).
+  /// only while an owner holds a recovery code (each owner takes their own,
+  /// signed in, under Settings, Network).
   #[command(after_help = "Examples:
   ferricheck network set 203.0.113.0/24=Office 2001:db8::/32=VPN")]
   Set(SetArgs),

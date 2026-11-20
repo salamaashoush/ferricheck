@@ -3,12 +3,12 @@
 page_title: "ferricheck_network_allowlist Resource - ferricheck"
 subcategory: ""
 description: |-
-  The organization's network allowlist: the IPv4 and IPv6 addresses and ranges its members, API keys, agents and SCIM reach it from. One per organization; destroying it admits every address again. Runners, tunnels, status pages and webhooks are not held to it. A list naming any network is refused until an owner of the organization holds its network recovery code: an owner takes one, signed in, under Settings, Network, or saving a list there gives them one.
+  The organization's network allowlist: the IPv4 and IPv6 addresses and ranges its members, API keys, agents and SCIM reach it from. One per organization; destroying it admits every address again. Runners, tunnels, status pages and webhooks are not held to it. A list naming any network is refused until an owner of the organization holds a network recovery code: each owner takes their own, signed in, under Settings, Network, or saving a list there gives them one.
 ---
 
 # ferricheck_network_allowlist (Resource)
 
-The organization's network allowlist: the IPv4 and IPv6 addresses and ranges its members, API keys, agents and SCIM reach it from. One per organization; destroying it admits every address again. Runners, tunnels, status pages and webhooks are not held to it. A list naming any network is refused until an owner of the organization holds its network recovery code: an owner takes one, signed in, under Settings, Network, or saving a list there gives them one.
+The organization's network allowlist: the IPv4 and IPv6 addresses and ranges its members, API keys, agents and SCIM reach it from. One per organization; destroying it admits every address again. Runners, tunnels, status pages and webhooks are not held to it. A list naming any network is refused until an owner of the organization holds a network recovery code: each owner takes their own, signed in, under Settings, Network, or saving a list there gives them one.
 
 ## Example Usage
 
