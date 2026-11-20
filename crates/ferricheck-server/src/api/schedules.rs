@@ -919,39 +919,27 @@ pub struct MyShift {
   pub ends_at: DateTime<Utc>,
 }
 
-/// Where a person asks for their shifts from: an address each
-/// organization's allowlist judges, or their calendar feed, which no
-/// allowlist holds.
-#[derive(Debug, Clone, Copy)]
-enum Asker {
-  From(Option<std::net::IpAddr>),
-  Feed,
-}
-
-/// The person's own shifts, in every organization that admits `asker`,
-/// from `from` up to 62 days on.
+/// The person's own shifts, in every organization whose network allowlist
+/// admits `asked_from` (the address asking, or the one a calendar feed was
+/// made from), from `from` up to 62 days on.
 async fn shifts_of(
   state: &AppState,
   user: Uuid,
-  asker: Asker,
+  asked_from: Option<std::net::IpAddr>,
   from: DateTime<Utc>,
   to: DateTime<Utc>,
 ) -> ApiResult<Vec<MyShift>> {
-  let (judged, address) = match asker {
-    Asker::From(ip) => (true, ip.map(|ip| ip.to_canonical().to_string())),
-    Asker::Feed => (false, None),
-  };
+  let address = asked_from.map(|ip| ip.to_canonical().to_string());
   let mut conn = state.db.acquire().await?;
   let schedules = sqlx::query!(
     r#"SELECT DISTINCT s.id, s.name, o.slug FROM on_call_schedules s
        JOIN organizations o ON o.id = s.org_id
        JOIN memberships m ON m.org_id = s.org_id AND m.user_id = $1 AND m.suspended_at IS NULL
-       WHERE s.deleted_at IS NULL AND (NOT $2 OR org_network_admits(o.id, $3::text::inet))
+       WHERE s.deleted_at IS NULL AND org_network_admits(o.id, $2::text::inet)
          AND (EXISTS (SELECT 1 FROM on_call_layers l JOIN on_call_layer_members lm ON lm.layer_id = l.id
                       WHERE l.schedule_id = s.id AND lm.user_id = $1)
               OR EXISTS (SELECT 1 FROM on_call_overrides ov WHERE ov.schedule_id = s.id AND ov.user_id = $1))"#,
     user,
-    judged,
     address,
   )
   .fetch_all(&mut *conn)
@@ -985,7 +973,7 @@ async fn my_shifts(State(state): State<AppState>, auth: Auth, ip: ClientIp) -> A
   let user = auth.user()?;
   let now = Utc::now();
   Ok(Json(Page::all(
-    shifts_of(&state, user, Asker::From(ip.0), now, now + Duration::days(30)).await?,
+    shifts_of(&state, user, ip.0, now, now + Duration::days(30)).await?,
   )))
 }
 
@@ -1000,16 +988,19 @@ pub struct CalendarFeed {
 /// Make a calendar feed of your shifts.
 ///
 /// Makes the caller a new calendar feed URL of their shifts, replacing any
-/// before it.
+/// before it. The feed carries an organization with a network allowlist
+/// only if the list admits the address the URL is made from.
 #[utoipa::path(post, path = "/api/v1/me/calendar-token", tag = "auth", responses((status = 200, body = CalendarFeed)))]
-async fn calendar_token(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<CalendarFeed>> {
+async fn calendar_token(State(state): State<AppState>, auth: Auth, ip: ClientIp) -> ApiResult<Json<CalendarFeed>> {
   let user = auth.user()?;
   let token = crate::crypto::new_token("fcc");
   sqlx::query!(
-    "INSERT INTO calendar_tokens (user_id, token_hash) VALUES ($1, $2)
-     ON CONFLICT (user_id) DO UPDATE SET token_hash = EXCLUDED.token_hash, created_at = now()",
+    "INSERT INTO calendar_tokens (user_id, token_hash, minted_from) VALUES ($1, $2, $3::text::inet)
+     ON CONFLICT (user_id) DO UPDATE SET token_hash = EXCLUDED.token_hash, minted_from = EXCLUDED.minted_from,
+                                         created_at = now()",
     user,
     crate::crypto::hash_token(&token),
+    ip.0.map(|ip| ip.to_canonical().to_string()),
   )
   .execute(&state.db)
   .await?;
@@ -1022,16 +1013,18 @@ fn ics_time(at: DateTime<Utc>) -> String {
   at.format("%Y%m%dT%H%M%SZ").to_string()
 }
 
-/// The feed: the person's shifts from a week ago to 60 days on, as iCalendar.
+/// The feed: the person's shifts from a week ago to 60 days on, as
+/// iCalendar. Calendar servers read it from anywhere, so it is judged by the
+/// address it was made from, not the one reading it.
 async fn calendar(State(state): State<AppState>, Path(token): Path<String>) -> Response {
-  let user = match sqlx::query_scalar!(
-    "SELECT user_id FROM calendar_tokens WHERE token_hash = $1",
+  let (user, minted_from) = match sqlx::query!(
+    r#"SELECT user_id, host(minted_from) AS minted_from FROM calendar_tokens WHERE token_hash = $1"#,
     crate::crypto::hash_token(&token)
   )
   .fetch_optional(&state.db)
   .await
   {
-    Ok(Some(user)) => user,
+    Ok(Some(row)) => (row.user_id, row.minted_from.and_then(|ip| ip.parse().ok())),
     Ok(None) => return StatusCode::NOT_FOUND.into_response(),
     Err(error) => return ApiError::from(error).into_response(),
   };
@@ -1039,7 +1032,7 @@ async fn calendar(State(state): State<AppState>, Path(token): Path<String>) -> R
   let shifts = match shifts_of(
     &state,
     user,
-    Asker::Feed,
+    minted_from,
     now - Duration::days(7),
     now + Duration::days(55),
   )

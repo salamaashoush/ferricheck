@@ -673,3 +673,212 @@ async fn refusals_past_the_budget_are_counted_and_written_once_an_hour(pool: PgP
     .unwrap();
   assert_eq!(again, 1, "written once");
 }
+
+async fn add_owner(app: &TestApp, org: &str, email: &str) -> (String, uuid::Uuid) {
+  let (cookie, _) = app.signup(email, &format!("{email} own")).await;
+  let user: uuid::Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
+    .bind(email)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  sqlx::query(
+    "INSERT INTO memberships (org_id, user_id, role) SELECT id, $2, 'owner' FROM organizations WHERE slug = $1",
+  )
+  .bind(org)
+  .bind(user)
+  .execute(&app.state.db)
+  .await
+  .unwrap();
+  (cookie, user)
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn the_owner_holding_the_only_code_stays_an_owner_while_the_list_is_in_force(pool: PgPool) {
+  let app = behind_proxy(pool);
+  let (first, org) = app.signup("salama@example.com", "Acme").await;
+  enterprise(&app, &org).await;
+  let first_id: uuid::Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'salama@example.com'")
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  let (second, _) = add_owner(&app, &org, "second@example.com").await;
+  // The first owner saves the list and is given the code.
+  restrict(&app, &first, &org).await;
+  let base = format!("/api/v1/orgs/{org}");
+  let shown = from(&app, Method::GET, &format!("{base}/network"), &second, INSIDE, None).await;
+  assert_eq!(shown.body["recoveryCodeIssued"], true);
+  assert_eq!(shown.body["youHoldRecoveryCode"], false, "{}", shown.body);
+
+  // Demoting, removing or the holder leaving would leave the list with no
+  // owner holding a code.
+  for (method, path, by, body) in [
+    (
+      Method::PATCH,
+      format!("{base}/members/{first_id}"),
+      &second,
+      Some(json!({ "role": "admin" })),
+    ),
+    (Method::DELETE, format!("{base}/members/{first_id}"), &second, None),
+    (Method::POST, format!("{base}/leave"), &first, None),
+  ] {
+    let refused = from(&app, method.clone(), &path, by, INSIDE, body).await;
+    assert_eq!(
+      refused.status,
+      StatusCode::CONFLICT,
+      "{method} {path}: {}",
+      refused.body
+    );
+    assert!(refused.body.to_string().contains("recovery code"), "{}", refused.body);
+  }
+  // Nor can the identity provider deactivate or delete them.
+  sqlx::query(
+    "INSERT INTO org_domains (org_id, domain, token, verified_at)
+     SELECT id, 'example.com', 't', now() FROM organizations WHERE slug = $1",
+  )
+  .bind(&org)
+  .execute(&app.state.db)
+  .await
+  .unwrap();
+  let scim = from(
+    &app,
+    Method::POST,
+    &format!("{base}/scim-tokens"),
+    &second,
+    INSIDE,
+    Some(json!({ "name": "Okta" })),
+  )
+  .await
+  .body["secret"]
+    .as_str()
+    .unwrap()
+    .to_owned();
+  let bearer = format!("Bearer {scim}");
+  let user = format!("/scim/v2/Users/{first_id}");
+  for (method, body) in [
+    (
+      Method::PATCH,
+      Some(json!({ "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+                   "Operations": [{ "op": "replace", "path": "active", "value": false }] })),
+    ),
+    (Method::DELETE, None),
+  ] {
+    let refused = app
+      .request_with(
+        method.clone(),
+        &user,
+        None,
+        body,
+        &[("authorization", bearer.as_str()), ("x-forwarded-for", INSIDE)],
+      )
+      .await;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "SCIM {method}: {}", refused.body);
+  }
+  let role: String = sqlx::query_scalar("SELECT role FROM memberships WHERE user_id = $1")
+    .bind(first_id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  assert_eq!(role, "owner");
+
+  // Once the other owner holds a code of their own, the first may go, and
+  // their code goes with them.
+  let issued = from(
+    &app,
+    Method::POST,
+    &format!("{base}/network/recovery-code"),
+    &second,
+    INSIDE,
+    None,
+  )
+  .await;
+  assert_eq!(issued.status, StatusCode::CREATED, "{}", issued.body);
+  let shown = from(&app, Method::GET, &format!("{base}/network"), &first, INSIDE, None).await;
+  assert_eq!(shown.body["youHoldRecoveryCode"], true, "each owner keeps their own");
+  let left = from(&app, Method::POST, &format!("{base}/leave"), &first, INSIDE, None).await;
+  assert_eq!(left.status, StatusCode::NO_CONTENT, "{}", left.body);
+  let codes: Vec<uuid::Uuid> = sqlx::query_scalar(
+    "SELECT c.issued_to FROM network_recovery_codes c JOIN organizations o ON o.id = c.org_id WHERE o.slug = $1",
+  )
+  .bind(&org)
+  .fetch_all(&app.state.db)
+  .await
+  .unwrap();
+  assert_eq!(codes.len(), 1, "only the remaining owner's code is left");
+  assert_ne!(codes[0], first_id);
+
+  // With no list in force, ownership comes and goes as before.
+  from(
+    &app,
+    Method::PUT,
+    &format!("{base}/network"),
+    &second,
+    INSIDE,
+    Some(json!({ "entries": [] })),
+  )
+  .await;
+  let (_, third) = add_owner(&app, &org, "third@example.com").await;
+  let removed = from(
+    &app,
+    Method::DELETE,
+    &format!("{base}/members/{third}"),
+    &second,
+    INSIDE,
+    None,
+  )
+  .await;
+  assert_eq!(removed.status, StatusCode::NO_CONTENT, "{}", removed.body);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_calendar_feed_carries_an_allowlisted_organization_only_if_made_inside_its_list(pool: PgPool) {
+  let app = behind_proxy(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  enterprise(&app, &org).await;
+  let me: uuid::Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'salama@example.com'")
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  let starts = (chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339();
+  let schedule = from(
+    &app,
+    Method::POST,
+    &format!("/api/v1/orgs/{org}/schedules"),
+    &owner,
+    INSIDE,
+    Some(
+      json!({ "name": "Allowlisted rota", "layers": [{ "name": "Week", "startsAt": starts, "shiftMinutes": 1440,
+                                                          "members": [me] }] }),
+    ),
+  )
+  .await;
+  assert_eq!(schedule.status, StatusCode::CREATED, "{}", schedule.body);
+  restrict(&app, &owner, &org).await;
+  let feed = |url: String| {
+    let app = &app;
+    async move {
+      let path = url
+        .split_once("/api/v1/")
+        .map(|(_, rest)| format!("/api/v1/{rest}"))
+        .unwrap();
+      // Calendar servers read it from anywhere: its own address decides nothing.
+      let (status, _, body) = app.raw(&path, "", None).await;
+      assert_eq!(status, StatusCode::OK);
+      String::from_utf8(body.to_vec()).unwrap()
+    }
+  };
+  let minted = |address: &'static str| {
+    let (app, owner) = (&app, owner.clone());
+    async move {
+      let made = from(app, Method::POST, "/api/v1/me/calendar-token", &owner, address, None).await;
+      assert_eq!(made.status, StatusCode::OK, "{}", made.body);
+      made.body["url"].as_str().unwrap().to_owned()
+    }
+  };
+  let outside = feed(minted(OUTSIDE).await).await;
+  assert!(
+    !outside.contains("Allowlisted rota"),
+    "a feed made outside the list carries its shifts"
+  );
+  let inside = feed(minted(INSIDE).await).await;
+  assert!(inside.contains("Allowlisted rota"), "{inside}");
+}

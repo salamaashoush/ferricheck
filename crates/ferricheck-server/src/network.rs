@@ -5,8 +5,10 @@
 //! other forwarded header is never read. Sessions, API keys (exchanged CI
 //! tokens included), OAuth tokens, everything MCP forwards, SCIM, respond
 //! links and a session's connect URLs are member access and refused from
-//! outside the list with 403. Runners, tunnels, public status pages, share
-//! links, calendar feeds and inbound webhooks are not, and never read it.
+//! outside the list with 403. A calendar feed carries an organization with a
+//! list only if its URL was made from inside it, since calendar servers read
+//! it from anywhere. Runners, tunnels, public status pages, share links and
+//! inbound webhooks are not member access, and never read it.
 //!
 //! A refusal is audited, at most once every ten minutes per address and
 //! 30 times an hour per organization, so a scanner cannot flood the log;
