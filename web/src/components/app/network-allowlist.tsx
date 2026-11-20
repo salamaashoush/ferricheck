@@ -47,7 +47,13 @@ export function NetworkAllowlist({ org, settings, owner }: { org: string; settin
   );
   const issue = useAction(
     () => unwrap(api.POST("/api/v1/orgs/{org}/network/recovery-code", { params: { path: { org } } })),
-    { invalidates: [[...keys.org(org), "network"]], onSuccess: (issued) => setCode(issued.code) },
+    {
+      invalidates: [
+        [...keys.org(org), "network"],
+        [...keys.org(org), "detail"],
+      ],
+      onSuccess: (issued) => setCode(issued.code),
+    },
   );
   const submit = async (confirm: boolean) => {
     try {
@@ -134,8 +140,16 @@ export function NetworkAllowlist({ org, settings, owner }: { org: string; settin
             </Button>
           </div>
           {owner && !settings.recoveryCodeIssued && settings.entries.length > 0 && (
-            <InlineAlert tone="warn" title="No recovery code is held.">
-              Get one, and keep it outside the networks listed, so an owner can reopen this page if the list shuts
+            <InlineAlert
+              tone="warn"
+              title="No owner holds a recovery code."
+              action={
+                <Button size="sm" variant="outline" onClick={() => issue.mutate(undefined)} disabled={issue.isPending}>
+                  Get a recovery code
+                </Button>
+              }
+            >
+              Take one, and keep it outside the networks listed, so an owner can reopen this page if the list shuts
               everyone out.
             </InlineAlert>
           )}

@@ -1,5 +1,5 @@
 import { operatorUrl } from "./stack";
-import { expect, open, signUp, test } from "./support";
+import { expect, invite, join, open, origin, signUp, test, unique } from "./support";
 
 test("an allowlist that shuts its owner out is reopened with the recovery code, and only the allowlist", async ({
   page,
@@ -80,4 +80,46 @@ test("an allowlist that shuts its owner out is reopened with the recovery code, 
   await expect(log.getByText("Reopened the network allowlist with the recovery code")).toBeVisible();
   await expect(log.getByText("Refused a network recovery code")).toBeVisible();
   await expect(log.getByText("Refused a request from outside the allowlist").first()).toBeVisible();
+});
+
+test("an owner who removes the only code holder is shown, until one is taken, how to take a code", async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const org = await signUp(page, "Codes");
+  const plan = await page.request.post(`${operatorUrl}/plan`, { data: { org, plan: "enterprise" } });
+  expect(plan.status(), await plan.text()).toBe(204);
+  const email = `owner-${unique()}@example.com`;
+  const second = await join(browser, baseURL, await invite(page, org, email, "admin"), email, "Second Owner");
+  const them = (await (await second.page.request.get("/api/v1/me")).json()) as { user: { id: string } };
+  const promoted = await page.request.patch(`/api/v1/orgs/${org}/members/${them.user.id}`, {
+    headers: origin(page),
+    data: { role: "owner" },
+  });
+  expect(promoted.status(), await promoted.text()).toBe(204);
+
+  await open(page, `/${org}/settings/network`);
+  await page.getByRole("button", { name: "Add where you are" }).click();
+  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("dialog", { name: "Your recovery code" }).getByRole("button", { name: "Done" }).click();
+  const me = (await (await page.request.get("/api/v1/me")).json()) as { user: { id: string } };
+
+  // Removing the only code holder goes through; the remaining owner is told.
+  const removed = await second.page.request.delete(`/api/v1/orgs/${org}/members/${me.user.id}`, {
+    headers: origin(second.page),
+  });
+  expect(removed.status(), await removed.text()).toBe(204);
+  await open(second.page, `/${org}/settings`);
+  const notice = second.page.getByRole("status").filter({ hasText: "No owner holds a network recovery code." });
+  await expect(notice).toBeVisible();
+  await notice.getByRole("link", { name: "Get a recovery code" }).click();
+  const there = second.page.getByRole("status").filter({ hasText: "No owner holds a recovery code." });
+  await there.getByRole("button", { name: "Get a recovery code" }).click();
+  await second.page.getByRole("dialog", { name: "Your recovery code" }).getByRole("button", { name: "Done" }).click();
+  await expect(there).toHaveCount(0);
+  await open(second.page, `/${org}/settings`);
+  await expect(second.page.getByRole("heading", { name: "General" })).toBeVisible();
+  await expect(notice).toHaveCount(0);
+  await second.context.close();
 });

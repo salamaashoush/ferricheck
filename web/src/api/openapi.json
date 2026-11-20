@@ -72061,6 +72061,7 @@
           "can",
           "requireMfa",
           "membersCreateProjects",
+          "networkNeedsRecoveryCode",
           "createdAt"
         ],
         "properties": {
@@ -72095,6 +72096,10 @@
           "membersCreateProjects": {
             "type": "boolean",
             "description": "Members may create projects; admins always may."
+          },
+          "networkNeedsRecoveryCode": {
+            "type": "boolean",
+            "description": "For an owner: the network allowlist is in force and no owner holds a\nrecovery code, so one should take a code now."
           },
           "createdAt": {
             "type": "string",

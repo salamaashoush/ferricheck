@@ -12116,6 +12116,11 @@ export interface components {
             requireMfa: boolean;
             /** @description Members may create projects; admins always may. */
             membersCreateProjects: boolean;
+            /**
+             * @description For an owner: the network allowlist is in force and no owner holds a
+             *     recovery code, so one should take a code now.
+             */
+            networkNeedsRecoveryCode: boolean;
             /** Format: date-time */
             createdAt: string;
         };

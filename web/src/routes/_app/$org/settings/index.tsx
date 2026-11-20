@@ -1,10 +1,11 @@
-import { createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
+import { Link, createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { billingQuery, keys, meQuery, orgQuery } from "#/api/queries";
 import { ConfirmDialog } from "#/components/app/dialog";
+import { InlineAlert } from "#/components/app/inline-alert";
 import { PageHeader } from "#/components/app/page";
 import { SettingsCard, useDraft } from "#/components/app/settings";
 import { PageSkeleton } from "#/components/app/skeletons";
@@ -247,6 +248,21 @@ function General() {
         title="General"
         description="Your organization's name, address, sign-in rules and who starts projects."
       />
+      {organization.networkNeedsRecoveryCode && (
+        <InlineAlert
+          tone="warn"
+          title="No owner holds a network recovery code."
+          action={
+            <Button size="sm" variant="outline" asChild>
+              <Link to="/$org/settings/network" params={{ org }}>
+                Get a recovery code
+              </Link>
+            </Button>
+          }
+        >
+          The network allowlist is in force, and nobody it shuts out can reopen it until an owner takes one.
+        </InlineAlert>
+      )}
       <OrganizationName org={org} organization={organization} admin={admin} />
       <OrganizationUrl org={org} organization={organization} admin={admin} />
       <Security org={org} organization={organization} admin={admin} />
