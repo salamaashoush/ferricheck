@@ -152,6 +152,7 @@ pub async fn run(args: &Args, stack: &mut Stack) -> anyhow::Result<Value> {
     "databaseCores": cores_summary(&samples),
     "claimStatement": statements.matching(&pool, "%claim_candidates%").await,
     "statements": statements.top(&pool).await,
+    "replicas": replica_timings(stack).await,
     "samples": samples,
   });
   pool.close().await;
@@ -587,6 +588,96 @@ async fn database(pool: &PgPool) -> anyhow::Result<Value> {
   Ok(json!({ "version": version }))
 }
 
+/// How long the replicas took to answer the runner protocol's routes, and
+/// how long a request waited for a database connection, read from their
+/// Prometheus histograms over the whole run: requests by route, the mean and
+/// the bucket bounds p50, p95 and p99 fall under.
+async fn replica_timings(stack: &Stack) -> Value {
+  let http = reqwest::Client::new();
+  let mut histograms: std::collections::BTreeMap<String, Histogram> = std::collections::BTreeMap::new();
+  for replica in &stack.replicas {
+    let Ok(response) = http.get(replica.metrics_url()).send().await else {
+      continue;
+    };
+    let Ok(text) = response.text().await else {
+      continue;
+    };
+    for line in text.lines().filter(|line| !line.starts_with('#')) {
+      let Some((series, value)) = line.rsplit_once(' ') else {
+        continue;
+      };
+      let Ok(value) = value.parse::<f64>() else {
+        continue;
+      };
+      let Some((name, labels)) = series.split_once('{') else {
+        continue;
+      };
+      let label = |key: &str| {
+        labels
+          .split(',')
+          .find_map(|pair| pair.strip_prefix(&format!("{key}=\"")))
+          .map(|rest| rest.trim_end_matches('}').trim_end_matches('"').to_owned())
+      };
+      let key = match name
+        .trim_end_matches("_bucket")
+        .trim_end_matches("_sum")
+        .trim_end_matches("_count")
+      {
+        "ferricheck_http_request_duration_seconds" => match label("route") {
+          Some(route) if route.starts_with("/runner/") => route,
+          _ => continue,
+        },
+        "ferricheck_database_pool_wait_seconds" => format!("pool wait: {}", label("pool").unwrap_or_default()),
+        "ferricheck_claim_wait_seconds" => format!("claim wait: {}", label("outcome").unwrap_or_default()),
+        _ => continue,
+      };
+      let histogram = histograms.entry(key).or_default();
+      if name.ends_with("_bucket") {
+        if let Some(bound) = label("le").and_then(|le| le.parse::<f64>().ok()) {
+          *histogram.buckets.entry(bound.to_bits()).or_default() += value;
+        }
+      } else if name.ends_with("_sum") {
+        histogram.sum += value;
+      } else if name.ends_with("_count") {
+        histogram.count += value;
+      }
+    }
+  }
+  histograms
+    .into_iter()
+    .map(|(key, histogram)| (key, histogram.summary()))
+    .collect::<serde_json::Map<_, _>>()
+    .into()
+}
+
+#[derive(Default)]
+struct Histogram {
+  /// Cumulative counts by upper bound, keyed by the bound's bits so they
+  /// sort as the bounds do (every bound is positive).
+  buckets: std::collections::BTreeMap<u64, f64>,
+  sum: f64,
+  count: f64,
+}
+
+impl Histogram {
+  fn summary(&self) -> Value {
+    let under = |quantile: f64| {
+      self
+        .buckets
+        .iter()
+        .find(|(_, cumulative)| **cumulative >= quantile * self.count)
+        .map(|(bound, _)| f64::from_bits(*bound) * 1000.0)
+    };
+    json!({
+      "requests": self.count,
+      "meanMs": if self.count > 0.0 { (self.sum / self.count * 100_000.0).round() / 100.0 } else { 0.0 },
+      "p50UnderMs": under(0.5),
+      "p95UnderMs": under(0.95),
+      "p99UnderMs": under(0.99),
+    })
+  }
+}
+
 /// CPU the database's processes have used, from their control group, when
 /// the database lets this role read it (a superuser, as a load database's
 /// owner is).
@@ -674,7 +765,7 @@ impl Statements {
       "SELECT left(regexp_replace(s.query, '\\s+', ' ', 'g'), 160), s.calls, s.mean_exec_time, s.total_exec_time
        FROM pg_stat_statements s JOIN pg_database d ON d.oid = s.dbid
        WHERE d.datname = current_database()
-       ORDER BY s.total_exec_time DESC LIMIT 15",
+       ORDER BY s.total_exec_time DESC LIMIT 30",
     )
     .fetch_all(pool)
     .await

@@ -34,6 +34,11 @@ impl Replica {
     url_of(&format!("http://127.0.0.1:{}/", self.port))
   }
 
+  /// Where the replica serves `/metrics`: its port plus 1,000.
+  pub fn metrics_url(&self) -> String {
+    format!("http://127.0.0.1:{}/metrics", self.port.saturating_add(1000))
+  }
+
   pub fn pid(&self) -> Option<u32> {
     self.child.as_ref().and_then(Child::id)
   }
@@ -173,6 +178,10 @@ impl Stack {
       .env("DATABASE_URL", &self.database_url)
       .env("FERRICHECK_BIND", format!("127.0.0.1:{port}"))
       .env("FERRICHECK_INTERNAL_URL", format!("http://127.0.0.1:{port}"))
+      .env(
+        "FERRICHECK_METRICS_BIND",
+        format!("127.0.0.1:{}", port.saturating_add(1000)),
+      )
       .env("FERRICHECK_SECRET_KEY", SECRET_KEY)
       .env("FERRICHECK_PUBLIC_URL", PUBLIC_URL)
       .env(
