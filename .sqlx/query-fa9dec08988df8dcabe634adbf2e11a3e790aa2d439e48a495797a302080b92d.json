@@ -1,0 +1,39 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH held AS (\n         SELECT org_id, count(*) AS n FROM jobs\n         WHERE location_id = $1 AND status IN ('offered', 'leased')\n         GROUP BY org_id\n       ),\n       candidates AS (\n         SELECT c.* FROM claim_candidates($1, $2, $4, $9, $10, $11, $12, $6, $5, $13, $14) c\n         -- A paused location or runner, or a draining one, is offered nothing;\n         -- the runner stays parked on the location's wakeups until resumed.\n         WHERE NOT EXISTS (SELECT 1 FROM locations l WHERE l.id = $1\n                           AND (l.paused_at IS NOT NULL OR l.deleted_at IS NOT NULL))\n           AND NOT EXISTS (SELECT 1 FROM runners r WHERE r.id = $3 AND coalesce(r.paused_at, r.drain_at) IS NOT NULL)\n       ),\n       due AS (\n         SELECT c.id, c.org_id, c.kind, c.resource, c.tier, c.due_by,\n                coalesce(h.n, 0) + row_number() OVER (PARTITION BY c.org_id, c.tier ORDER BY c.due_by, c.id) AS turn\n         FROM (SELECT *,\n                      -- 30 is a scheduled run's priority (job_priority), the highest work has.\n                      CASE WHEN scheduled_at <= now() - make_interval(secs => $14)\n                           THEN greatest(priority, 30) ELSE priority END AS tier\n               FROM candidates) c\n         LEFT JOIN held h ON h.org_id = c.org_id\n       ),\n       -- On a shared pool each organization holds at most its plan's jobs.\n       room AS (\n         SELECT w.org_id, s.cpu, s.browser\n         FROM (SELECT DISTINCT org_id FROM due) w CROSS JOIN LATERAL shared_room(w.org_id, $15, $16, $17) s\n         WHERE EXISTS (SELECT 1 FROM locations l WHERE l.id = $1 AND l.org_id IS NULL)\n       ),\n       allowed AS (\n         SELECT d.* FROM (\n           SELECT due.*, row_number() OVER (PARTITION BY org_id, resource, kind = 'session'\n                                            ORDER BY tier DESC, turn, due_by, id) AS taken\n           FROM due\n         ) d\n         LEFT JOIN room m ON m.org_id = d.org_id\n         WHERE d.kind = 'session' OR m.org_id IS NULL\n            OR d.taken <= CASE d.resource WHEN 'browser' THEN m.browser ELSE m.cpu END\n       ),\n       ranked AS (\n         SELECT id, resource,\n                row_number() OVER (ORDER BY tier DESC, turn, due_by, id) AS place,\n                row_number() OVER (PARTITION BY resource ORDER BY tier DESC, turn, due_by, id) AS nth\n         FROM allowed\n       ),\n       browser_jobs AS (\n         SELECT j.id, r.place FROM ranked r JOIN jobs j ON j.id = r.id\n         WHERE r.resource = 'browser' AND r.nth <= $13 AND j.status = 'queued'\n         ORDER BY r.place LIMIT least($6, location_room($1, $5))\n         FOR UPDATE OF j SKIP LOCKED\n       ),\n       cpu_jobs AS (\n         SELECT j.id, r.place FROM ranked r JOIN jobs j ON j.id = r.id\n         WHERE r.resource = 'cpu' AND r.nth <= $13 AND j.status = 'queued'\n         ORDER BY r.place LIMIT location_room($1, $5)\n         FOR UPDATE OF j SKIP LOCKED\n       ),\n       picked AS (\n         SELECT id, row_number() OVER (ORDER BY place) AS n\n         FROM (SELECT * FROM browser_jobs UNION ALL SELECT * FROM cpu_jobs) c\n         ORDER BY place LIMIT location_room($1, $5)\n       ),\n       taken AS (\n         UPDATE jobs j SET status = 'offered', runner_id = $3, lease_until = now() + make_interval(secs => $7),\n                           leased_at = NULL, token_hash = t.hash, tunnel_id = NULL\n         FROM picked p JOIN unnest($8::bytea[]) WITH ORDINALITY AS t(hash, n) ON t.n = p.n\n         WHERE j.id = p.id\n         RETURNING j.id, j.kind, j.resource, j.browser, j.browsers, j.labels, j.isolation, t.n AS token,\n                   extract(epoch FROM now() - j.scheduled_at)::float8 AS waited\n       )\n       SELECT coalesce(jsonb_agg(taken), '[]') AS \"taken!\" FROM taken",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "taken!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "TextArray",
+        "Int8",
+        "Int8",
+        "Float8",
+        "ByteaArray",
+        "TextArray",
+        "TextArray",
+        "Text",
+        "Bool",
+        "Int8",
+        "Float8",
+        "TextArray",
+        "Int8Array",
+        "Int8Array"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "fa9dec08988df8dcabe634adbf2e11a3e790aa2d439e48a495797a302080b92d"
+}

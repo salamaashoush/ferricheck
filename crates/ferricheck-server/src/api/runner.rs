@@ -543,15 +543,11 @@ where
 async fn due_work_left(state: &AppState, runner: RunnerAuth) -> ApiResult<bool> {
   Ok(
     sqlx::query_scalar!(
-      r#"SELECT EXISTS (SELECT 1 FROM jobs
-                        WHERE location_id = $1 AND queue_open_at(status, deadline, scheduled_at) <= now()
-                          AND ($2::uuid IS NULL OR org_id = $2))
-                OR EXISTS (SELECT 1 FROM jobs
-                           WHERE location_id = $1 AND queue_deadline(status, deadline) > now()
-                             AND scheduled_at <= now() AND ($2::uuid IS NULL OR org_id = $2)) AS "left!""#,
+      r#"SELECT coalesce((SELECT w.queued FROM queue_waiting($1, $2, 1) w), 0) > 0 AS "left!""#,
       runner.location,
       runner.org,
     )
+    .persistent(false)
     .fetch_one(&state.db)
     .await?,
   )
@@ -561,23 +557,27 @@ async fn due_work_left(state: &AppState, runner: RunnerAuth) -> ApiResult<bool> 
 /// location, up to [`QUEUED_SHOWN`], which the runner exposes for
 /// autoscaling.
 async fn respond(state: &AppState, runner: RunnerAuth, offers: Vec<Offer>) -> ApiResult<Json<ClaimResponse>> {
-  let answer = sqlx::query!(
-    r#"SELECT (SELECT w.queued FROM queue_waiting($1, $2, $4) w) AS "queued!",
-              r.paused_at IS NOT NULL AS "paused!", r.drain_at IS NOT NULL AS "drain!"
-       FROM runners r WHERE r.id = $3"#,
+  let queued = sqlx::query_scalar!(
+    r#"SELECT coalesce((SELECT w.queued FROM queue_waiting($1, $2, $3) w), 0) AS "queued!""#,
     runner.location,
     runner.org,
-    runner.runner,
     QUEUED_SHOWN,
+  )
+  .persistent(false)
+  .fetch_one(&state.db)
+  .await?;
+  let control = sqlx::query!(
+    r#"SELECT paused_at IS NOT NULL AS "paused!", drain_at IS NOT NULL AS "drain!" FROM runners WHERE id = $1"#,
+    runner.runner,
   )
   .fetch_one(&state.db)
   .await?;
   Ok(Json(ClaimResponse {
-    queued: u32::try_from(answer.queued).unwrap_or(u32::MAX),
+    queued: u32::try_from(queued).unwrap_or(u32::MAX),
     offers,
     protocol: PROTOCOL_VERSION,
-    paused: answer.paused,
-    drain: answer.drain,
+    paused: control.paused,
+    drain: control.drain,
   }))
 }
 
@@ -588,6 +588,7 @@ struct Taken {
 }
 
 /// A job a claim took, as the claim's update returns it.
+#[derive(serde::Deserialize)]
 struct TakenRow {
   id: Uuid,
   kind: String,
@@ -596,7 +597,8 @@ struct TakenRow {
   browsers: Vec<String>,
   labels: Vec<String>,
   isolation: String,
-  hash: Vec<u8>,
+  /// Which of the claim's tokens it was given, counting from 1.
+  token: usize,
   /// Seconds from when it fell due until this claim took it.
   waited: f64,
 }
@@ -640,18 +642,19 @@ impl TakenRow {
 ///
 /// Ranking reads only the candidates `claim_candidates` picks through the
 /// queue's indexes, so a claim costs the same with a hundred jobs waiting
-/// or a hundred thousand. Locking then walks a window of the ranking and
+/// or a hundred thousand. The statement is planned for each claim, as the
+/// queue's counts are (`queue_waiting`): a plan kept from when the jobs
+/// table was small reads it whole once it is not. sqlx keeps a plan only
+/// for the statements it caches, and only a scalar query may opt out, so
+/// the claim answers with its jobs as JSON. Locking then walks a window of the ranking and
 /// skips rows another claim holds, so concurrent claims share the head of
 /// the queue instead of colliding on it.
 async fn take(state: &AppState, runner: RunnerAuth, capabilities: &Capabilities, room: Room) -> ApiResult<Vec<Taken>> {
-  let tokens: Vec<String> = (0..room.cpu).map(|_| new_token(JOB_TOKEN_PREFIX)).collect();
-  let hashes: Vec<Vec<u8>> = tokens.iter().map(|token| hash_token(token)).collect();
-  let kinds: Vec<&str> = capabilities.kinds.iter().map(|kind| kind.as_str()).collect();
-  let browsers: Vec<&str> = capabilities.browsers.iter().map(|build| build.name.as_str()).collect();
+  let (tokens, hashes) = job_tokens(room.cpu);
+  let (kinds, browsers) = offered_to(capabilities);
   let window = i64::from(room.cpu) * 4 + 64;
   let caps = SharedCaps::of_every_plan();
-  let rows = sqlx::query_as!(
-    TakenRow,
+  let rows = sqlx::query_scalar!(
     r#"WITH held AS (
          SELECT org_id, count(*) AS n FROM jobs
          WHERE location_id = $1 AND status IN ('offered', 'leased')
@@ -713,13 +716,16 @@ async fn take(state: &AppState, runner: RunnerAuth, capabilities: &Capabilities,
          SELECT id, row_number() OVER (ORDER BY place) AS n
          FROM (SELECT * FROM browser_jobs UNION ALL SELECT * FROM cpu_jobs) c
          ORDER BY place LIMIT location_room($1, $5)
+       ),
+       taken AS (
+         UPDATE jobs j SET status = 'offered', runner_id = $3, lease_until = now() + make_interval(secs => $7),
+                           leased_at = NULL, token_hash = t.hash, tunnel_id = NULL
+         FROM picked p JOIN unnest($8::bytea[]) WITH ORDINALITY AS t(hash, n) ON t.n = p.n
+         WHERE j.id = p.id
+         RETURNING j.id, j.kind, j.resource, j.browser, j.browsers, j.labels, j.isolation, t.n AS token,
+                   extract(epoch FROM now() - j.scheduled_at)::float8 AS waited
        )
-       UPDATE jobs j SET status = 'offered', runner_id = $3, lease_until = now() + make_interval(secs => $7),
-                         leased_at = NULL, token_hash = t.hash, tunnel_id = NULL
-       FROM picked p JOIN unnest($8::bytea[]) WITH ORDINALITY AS t(hash, n) ON t.n = p.n
-       WHERE j.id = p.id
-       RETURNING j.id, j.kind, j.resource, j.browser, j.browsers, j.labels, j.isolation, t.hash AS "hash!",
-                 extract(epoch FROM now() - j.scheduled_at)::float8 AS "waited!""#,
+       SELECT coalesce(jsonb_agg(taken), '[]') AS "taken!" FROM taken"#,
     runner.location,
     runner.org,
     runner.runner,
@@ -738,16 +744,32 @@ async fn take(state: &AppState, runner: RunnerAuth, capabilities: &Capabilities,
     &caps.cpu,
     &caps.browser,
   )
-  .fetch_all(&state.db)
+  .persistent(false)
+  .fetch_one(&state.db)
   .await?;
-  handed_out(rows, &tokens, &hashes)
+  handed_out(serde_json::from_value(rows).map_err(anyhow::Error::from)?, &tokens)
+}
+
+/// A token for each job a claim may take, and the hash it is kept as.
+fn job_tokens(count: u32) -> (Vec<String>, Vec<Vec<u8>>) {
+  let tokens: Vec<String> = (0..count).map(|_| new_token(JOB_TOKEN_PREFIX)).collect();
+  let hashes = tokens.iter().map(|token| hash_token(token)).collect();
+  (tokens, hashes)
+}
+
+/// The kinds of job and the browsers a runner says it runs.
+fn offered_to(capabilities: &Capabilities) -> (Vec<&str>, Vec<&str>) {
+  (
+    capabilities.kinds.iter().map(|kind| kind.as_str()).collect(),
+    capabilities.browsers.iter().map(|build| build.name.as_str()).collect(),
+  )
 }
 
 /// The jobs a claim took, each with the token its hash was made from.
-fn handed_out(rows: Vec<TakenRow>, tokens: &[String], hashes: &[Vec<u8>]) -> ApiResult<Vec<Taken>> {
+fn handed_out(rows: Vec<TakenRow>, tokens: &[String]) -> ApiResult<Vec<Taken>> {
   let mut taken = Vec::with_capacity(rows.len());
   for row in rows {
-    let Some(at) = hashes.iter().position(|hash| *hash == row.hash) else {
+    let Some(at) = row.token.checked_sub(1).filter(|at| *at < tokens.len()) else {
       continue;
     };
     let id = row.id;
