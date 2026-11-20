@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE jobs SET status = 'cancelled', lease_until = NULL, result = $2, payload = payload - $3::text,\n                       platform_error = true\n       WHERE id IN (\n         SELECT id FROM jobs WHERE status = 'leased' AND lease_until < now()\n           AND (delivery >= $1 OR kind = 'session') AND kind NOT IN ('run', 'suite')\n         FOR UPDATE SKIP LOCKED\n       )\n       RETURNING id, org_id, browser_session_id, project_id",
+  "query": "UPDATE jobs SET status = 'cancelled', lease_until = NULL, result = $2, payload = payload - $3::text,\n                       platform_error = true\n       WHERE id IN (\n         SELECT id FROM jobs WHERE status = 'leased' AND lease_until < now()\n           AND (delivery >= $1 OR kind = 'session') AND kind NOT IN ('run', 'suite')\n         LIMIT $4\n         FOR UPDATE SKIP LOCKED\n       )\n       RETURNING id, org_id, browser_session_id, project_id",
   "describe": {
     "columns": [
       {
@@ -52,7 +52,8 @@
       "Left": [
         "Int2",
         "Jsonb",
-        "Text"
+        "Text",
+        "Int8"
       ]
     },
     "nullable": [
@@ -62,5 +63,5 @@
       false
     ]
   },
-  "hash": "e402f746a8ee65031c2d80d6bd7609722166d5ce1c2232a2dfe922d1a1defd90"
+  "hash": "17eba12e9c6dbba79e07535122f9dd88dab1df8cd659de82a686b6a780a71025"
 }

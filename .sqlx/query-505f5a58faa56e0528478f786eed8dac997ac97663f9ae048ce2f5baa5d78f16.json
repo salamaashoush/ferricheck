@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE jobs SET status = 'queued', runner_id = NULL, lease_until = NULL, leased_at = NULL,\n                       scheduled_at = now()\n       WHERE id IN (\n         -- A session's browser and everything done in it went with its\n         -- runner, so it ends rather than starting over elsewhere. A suite\n         -- unit's finished tests stay finished: only the rest go out again,\n         -- as a new unit.\n         SELECT id FROM jobs WHERE status = 'leased' AND lease_until < now() AND delivery < $1\n           AND kind NOT IN ('session', 'suite')\n         LIMIT $2\n         FOR UPDATE SKIP LOCKED\n       )\n       RETURNING location_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "location_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "location_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int2",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "505f5a58faa56e0528478f786eed8dac997ac97663f9ae048ce2f5baa5d78f16"
+}

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE jobs SET status = 'cancelled'\n       WHERE id IN (\n         SELECT id FROM jobs WHERE kind = 'suite' AND status = 'queued'\n           AND scheduled_at < now() - make_interval(secs => $1)\n         FOR UPDATE SKIP LOCKED\n       )\n       RETURNING suite_unit_id AS \"unit!\", (SELECT suite_run_id FROM suite_units u WHERE u.id = suite_unit_id) AS \"run!\"",
+  "query": "UPDATE jobs SET status = 'cancelled'\n       WHERE id IN (\n         SELECT id FROM jobs WHERE kind = 'suite' AND status = 'queued'\n           AND scheduled_at < now() - make_interval(secs => $1)\n         LIMIT $2\n         FOR UPDATE SKIP LOCKED\n       )\n       RETURNING suite_unit_id AS \"unit!\", (SELECT suite_run_id FROM suite_units u WHERE u.id = suite_unit_id) AS \"run!\"",
   "describe": {
     "columns": [
       {
@@ -23,7 +23,8 @@
     ],
     "parameters": {
       "Left": [
-        "Float8"
+        "Float8",
+        "Int8"
       ]
     },
     "nullable": [
@@ -31,5 +32,5 @@
       null
     ]
   },
-  "hash": "5f39259af3b9cc39a88d812a4a018a0a3f1d76a030a77c3869d7d14b2bbccb28"
+  "hash": "20edf6ad3b498f3e80df1b34d2da451fca78d432f75b44c933e51e8538bd4c15"
 }

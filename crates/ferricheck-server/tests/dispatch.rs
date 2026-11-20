@@ -566,3 +566,84 @@ async fn runners_joining_at_once_with_one_key_all_register(pool: PgPool) {
     .unwrap();
   assert_eq!(registered, 16);
 }
+
+/// Counts the rows each statement changes in `table`, into `statement_rows`.
+async fn count_rows_per_statement(db: &PgPool, table: &str) {
+  sqlx::query("CREATE TABLE IF NOT EXISTS statement_rows (tbl text, rows bigint)")
+    .execute(db)
+    .await
+    .unwrap();
+  sqlx::query(
+    "CREATE OR REPLACE FUNCTION note_statement_rows() RETURNS trigger LANGUAGE plpgsql AS $$
+     BEGIN
+       INSERT INTO statement_rows SELECT TG_TABLE_NAME, count(*) FROM changed;
+       RETURN NULL;
+     END $$",
+  )
+  .execute(db)
+  .await
+  .unwrap();
+  for (event, transition) in [("UPDATE", "NEW TABLE"), ("DELETE", "OLD TABLE")] {
+    // Names from this test's own list, never from input.
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+      "CREATE TRIGGER note_{table}_{event} AFTER {event} ON {table} REFERENCING {transition} AS changed
+       FOR EACH STATEMENT EXECUTE FUNCTION note_statement_rows()"
+    )))
+    .execute(db)
+    .await
+    .unwrap();
+  }
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_sweep_of_a_hundred_thousand_stuck_jobs_holds_a_batch_at_a_time(pool: PgPool) {
+  let _heavy = HEAVY.lock().await;
+  let app = TestApp::new(pool);
+  let db = &app.state.db;
+  let location = public_location(db).await;
+  let tenants = tenants(db, 4).await;
+  // Runs asked for an hour ago with no deadline, at a location no runner
+  // has taken them from.
+  queue_api_runs(db, location, &tenants, 12_500).await;
+  sqlx::query("UPDATE jobs SET scheduled_at = now() - interval '1 hour'")
+    .execute(db)
+    .await
+    .unwrap();
+  // Tests nothing at the location can run: they need a label no runner has.
+  sqlx::query(
+    "INSERT INTO jobs (org_id, project_id, location_id, kind, trigger, payload, labels, scheduled_at)
+     SELECT t.org, t.project, $3, 'trial', 'manual', '{\"config\": {\"kind\": \"http\", \"config\": {\"url\": \"https://example.com/health\"}}}', '{gpu}', now() - interval '1 minute'
+     FROM unnest($1::uuid[], $2::uuid[]) AS t(org, project), generate_series(1, 12500)",
+  )
+  .bind(tenants.iter().map(|t| t.org).collect::<Vec<_>>())
+  .bind(tenants.iter().map(|t| t.project).collect::<Vec<_>>())
+  .bind(location)
+  .execute(db)
+  .await
+  .unwrap();
+  sqlx::query(
+    "INSERT INTO runners (location_id, name, token_hash, capabilities, capabilities_changed_at)
+     VALUES ($1, 'shared-1', $3, $2, now() - interval '1 hour')",
+  )
+  .bind(location)
+  .bind(common::every_job(4))
+  .bind(ferricheck_server::crypto::hash_token(&ferricheck_server::crypto::new_token("fcr")))
+  .execute(db)
+  .await
+  .unwrap();
+  count_rows_per_statement(db, "jobs").await;
+
+  reap(&app.state).await.unwrap();
+
+  assert_eq!(
+    scalar(db, "SELECT count(*) FROM jobs WHERE status = 'queued'").await,
+    0,
+    "one pass of the reaper settles every stuck job"
+  );
+  assert_eq!(
+    scalar(db, "SELECT count(*) FROM jobs WHERE status = 'cancelled'").await,
+    100_000
+  );
+  let most: i64 = scalar(db, "SELECT max(rows) FROM statement_rows").await;
+  assert!(most <= 1000, "one statement changed {most} jobs");
+}

@@ -233,9 +233,17 @@ async fn sweep_history(state: &AppState, failed: &mut Vec<&'static str>) {
   step(
     failed,
     "notifications",
-    sqlx::query!("DELETE FROM notifications WHERE status <> 'pending' AND created_at < now() - interval '30 days'")
+    in_batches(|| async {
+      sqlx::query!(
+        "DELETE FROM notifications WHERE id IN (
+           SELECT id FROM notifications WHERE status <> 'pending' AND created_at < now() - interval '30 days'
+           LIMIT $1 FOR UPDATE SKIP LOCKED)",
+        BATCH,
+      )
       .execute(&state.db)
-      .await,
+      .await
+    })
+    .await,
   );
   // A channel deleted 30 days ago is past restoring, and so are its
   // deliveries. Nothing references it: deleting it was refused while
@@ -260,27 +268,67 @@ async fn sweep_history(state: &AppState, failed: &mut Vec<&'static str>) {
   step(
     failed,
     "sent spans and heartbeats",
-    sqlx::query!(
-      "DELETE FROM notifications WHERE event IN ('otlp.span', 'operator.heartbeat') AND status <> 'pending'
-         AND created_at < now() - interval '1 day'"
-    )
-    .execute(&state.db)
+    in_batches(|| async {
+      sqlx::query!(
+        "DELETE FROM notifications WHERE id IN (
+           SELECT id FROM notifications WHERE event IN ('otlp.span', 'operator.heartbeat') AND status <> 'pending'
+             AND created_at < now() - interval '1 day'
+           LIMIT $1 FOR UPDATE SKIP LOCKED)",
+        BATCH,
+      )
+      .execute(&state.db)
+      .await
+    })
     .await,
   );
   step(
     failed,
     "hourly stats",
-    sqlx::query!("DELETE FROM check_stats_hourly WHERE hour < now() - interval '400 days'")
+    in_batches(|| async {
+      sqlx::query!(
+        "DELETE FROM check_stats_hourly WHERE (check_id, hour, location_id) IN (
+           SELECT check_id, hour, location_id FROM check_stats_hourly WHERE hour < now() - interval '400 days'
+           LIMIT $1 FOR UPDATE SKIP LOCKED)",
+        BATCH,
+      )
       .execute(&state.db)
-      .await,
+      .await
+    })
+    .await,
   );
   step(
     failed,
     "hourly metrics",
-    sqlx::query!("DELETE FROM check_metrics_hourly WHERE hour < now() - interval '400 days'")
+    in_batches(|| async {
+      sqlx::query!(
+        "DELETE FROM check_metrics_hourly WHERE (check_id, name, hour, location_id) IN (
+           SELECT check_id, name, hour, location_id FROM check_metrics_hourly WHERE hour < now() - interval '400 days'
+           LIMIT $1 FOR UPDATE SKIP LOCKED)",
+        BATCH,
+      )
       .execute(&state.db)
-      .await,
+      .await
+    })
+    .await,
   );
+}
+
+/// Runs `delete`, which takes at most [`BATCH`] rows, until it takes fewer:
+/// one run per run or per check and hour adds up to millions of rows, which
+/// one statement would hold locked and in its snapshot together.
+async fn in_batches<F, Fut>(mut delete: F) -> sqlx::Result<u64>
+where
+  F: FnMut() -> Fut,
+  Fut: Future<Output = sqlx::Result<sqlx::postgres::PgQueryResult>>,
+{
+  let mut deleted = 0;
+  loop {
+    let rows = delete().await?.rows_affected();
+    deleted += rows;
+    if i64::try_from(rows).unwrap_or(i64::MAX) < BATCH {
+      return Ok(deleted);
+    }
+  }
 }
 
 /// Finished jobs two days on, a batch at a time. A test's evidence belongs

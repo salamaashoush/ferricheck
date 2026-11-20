@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM notifications WHERE id IN (\n           SELECT id FROM notifications WHERE status <> 'pending' AND created_at < now() - interval '30 days'\n           LIMIT $1 FOR UPDATE SKIP LOCKED)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "13a810641715934e19b2ac8bc0763b6d6a51530a479445a286d2f092dc03272f"
+}

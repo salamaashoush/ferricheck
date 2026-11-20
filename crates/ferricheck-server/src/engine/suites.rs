@@ -1067,16 +1067,28 @@ async fn tell(conn: &mut PgConnection, run: Uuid, status: &str) -> sqlx::Result<
 
 /// Suite jobs whose worker stopped renewing the lease, and units no worker
 /// started in time. A lost unit's unfinished tests go out again; a unit
-/// nobody takes is given up on, which leaves its run not judged.
+/// nobody takes is given up on, which leaves its run not judged. A batch of
+/// each at a time, until none is left.
 pub async fn reap(state: &AppState) -> anyhow::Result<()> {
+  while reap_batch(state).await? >= REAP_BATCH {}
+  Ok(())
+}
+
+/// Jobs one transaction of the suite reaper takes, of each kind.
+const REAP_BATCH: i64 = 200;
+
+/// Returns the most jobs it took of one kind.
+async fn reap_batch(state: &AppState) -> anyhow::Result<i64> {
   let mut tx = state.db.begin().await?;
   let lost = sqlx::query!(
     r#"UPDATE jobs SET status = 'done', lease_until = NULL, platform_error = true
        WHERE id IN (
          SELECT id FROM jobs WHERE kind = 'suite' AND status = 'leased' AND lease_until < now()
+         LIMIT $1
          FOR UPDATE SKIP LOCKED
        )
        RETURNING suite_unit_id AS "unit!", (SELECT suite_run_id FROM suite_units u WHERE u.id = suite_unit_id) AS "run!""#,
+    REAP_BATCH,
   )
   .fetch_all(&mut *tx)
   .await?;
@@ -1095,10 +1107,12 @@ pub async fn reap(state: &AppState) -> anyhow::Result<()> {
        WHERE id IN (
          SELECT id FROM jobs WHERE kind = 'suite' AND status = 'queued'
            AND scheduled_at < now() - make_interval(secs => $1)
+         LIMIT $2
          FOR UPDATE SKIP LOCKED
        )
        RETURNING suite_unit_id AS "unit!", (SELECT suite_run_id FROM suite_units u WHERE u.id = suite_unit_id) AS "run!""#,
     QUEUE_LIMIT.as_secs_f64(),
+    REAP_BATCH,
   )
   .fetch_all(&mut *tx)
   .await?;
@@ -1111,7 +1125,7 @@ pub async fn reap(state: &AppState) -> anyhow::Result<()> {
   if !lost.is_empty() {
     metrics::counter!("ferricheck_suite_units_lost_total").increment(lost.len() as u64);
   }
-  Ok(())
+  Ok(i64::try_from(lost.len().max(waited.len())).unwrap_or(i64::MAX))
 }
 
 /// Units whose jobs could not be run at all (no worker can, or the job

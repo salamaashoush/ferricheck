@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use crate::engine::record::{CONTROL_PLANE_LOCATION, JobHolder, RunInput, RunJob, record_in};
 use crate::events::EventKind;
-use crate::events::{publish, wake_location};
+use crate::events::{publish_all, wake_location};
 use crate::state::AppState;
 
 const BATCH: i64 = 1000;
@@ -229,8 +229,9 @@ async fn miss_heartbeat(state: &AppState, check: Uuid) -> anyhow::Result<bool> {
 }
 
 /// Someone is waiting on a test, so one no runner can take
-/// ends quickly with the reason rather than spinning forever.
-async fn call_off_trials(state: &AppState) -> anyhow::Result<()> {
+/// ends quickly with the reason rather than spinning forever. Takes up to
+/// [`BATCH`] jobs of each kind; returns the most it took of one.
+async fn call_off_trials(state: &AppState) -> anyhow::Result<usize> {
   let mut tx = state.db.begin().await?;
   let lost = sqlx::query!(
     r#"UPDATE jobs SET status = 'cancelled', lease_until = NULL, result = $2, payload = payload - $3::text,
@@ -238,12 +239,14 @@ async fn call_off_trials(state: &AppState) -> anyhow::Result<()> {
        WHERE id IN (
          SELECT id FROM jobs WHERE status = 'leased' AND lease_until < now()
            AND (delivery >= $1 OR kind = 'session') AND kind NOT IN ('run', 'suite')
+         LIMIT $4
          FOR UPDATE SKIP LOCKED
        )
        RETURNING id, org_id, browser_session_id, project_id"#,
     MAX_DELIVERIES,
     crate::api::jobs::not_run(LOST_RUNNER),
     crate::api::checks::TRIAL_ENV,
+    BATCH,
   )
   .fetch_all(&mut *tx)
   .await?;
@@ -252,12 +255,14 @@ async fn call_off_trials(state: &AppState) -> anyhow::Result<()> {
        WHERE id IN (
          SELECT id FROM jobs WHERE status = 'queued' AND kind NOT IN ('run', 'suite')
            AND scheduled_at < now() - make_interval(secs => $1)
+         LIMIT $4
          FOR UPDATE SKIP LOCKED
        )
        RETURNING id, org_id, browser_session_id, project_id"#,
     TRIAL_WAIT.as_secs_f64(),
     crate::api::jobs::not_run(NO_RUNNER),
     crate::api::checks::TRIAL_ENV,
+    BATCH,
   )
   .fetch_all(&mut *tx)
   .await?;
@@ -267,10 +272,12 @@ async fn call_off_trials(state: &AppState) -> anyhow::Result<()> {
     r#"UPDATE jobs SET status = 'cancelled', lease_until = NULL, result = $1
        WHERE id IN (
          SELECT id FROM jobs WHERE status IN ('queued', 'offered') AND kind = 'session' AND deadline <= now()
+         LIMIT $2
          FOR UPDATE SKIP LOCKED
        )
        RETURNING id, org_id, browser_session_id, project_id"#,
     crate::api::jobs::not_run(UNSTARTED_SESSION),
+    BATCH,
   )
   .fetch_all(&mut *tx)
   .await?;
@@ -288,22 +295,24 @@ async fn call_off_trials(state: &AppState) -> anyhow::Result<()> {
         .filter_map(|job| Some((job.browser_session_id?, SessionEnd::NoRunner, UNSTARTED_SESSION))),
     )
     .collect();
-  let ended: Vec<_> = lost
+  let took = lost.len().max(unclaimed.len()).max(unstarted.len());
+  let ended = lost
     .into_iter()
     .map(|job| (job.id, job.org_id, job.project_id))
     .chain(unclaimed.into_iter().map(|job| (job.id, job.org_id, job.project_id)))
-    .chain(unstarted.into_iter().map(|job| (job.id, job.org_id, job.project_id)))
-    .collect();
-  for (id, org, project) in &ended {
-    publish(
-      &mut *tx,
-      *org,
-      Some(*project),
-      EventKind::JobCompleted,
-      serde_json::json!({ "jobId": id, "status": "cancelled" }),
-    )
-    .await?;
-  }
+    .chain(unstarted.into_iter().map(|job| (job.id, job.org_id, job.project_id)));
+  publish_all(
+    &mut *tx,
+    ended.map(|(id, org, project)| {
+      (
+        org,
+        Some(project),
+        EventKind::JobCompleted,
+        serde_json::json!({ "jobId": id, "status": "cancelled" }),
+      )
+    }),
+  )
+  .await?;
   tx.commit().await?;
 
   // The runner enforces a session's limits; this is for one that did not.
@@ -316,7 +325,7 @@ async fn call_off_trials(state: &AppState) -> anyhow::Result<()> {
   .await?;
   sessions.extend(overdue.into_iter().map(|id| (id, SessionEnd::Error, OVERDUE_SESSION)));
   crate::api::sessions::end_all(state, &sessions).await?;
-  Ok(())
+  Ok(took)
 }
 
 /// How long a test waits for a runner before it is called off.
@@ -338,23 +347,33 @@ pub async fn run_offers(state: AppState) {
   let mut tick = tokio::time::interval(Duration::from_secs(2));
   loop {
     tick.tick().await;
-    if let Err(error) = expire_offers(&state).await {
-      tracing::error!(%error, "offer sweep failed");
+    loop {
+      match expire_offers(&state).await {
+        Ok(expired) if i64::try_from(expired).unwrap_or(i64::MAX) >= BATCH => {},
+        Ok(_) => break,
+        Err(error) => {
+          tracing::error!(%error, "offer sweep failed");
+          break;
+        },
+      }
     }
   }
 }
 
 /// Offers the runner did not acknowledge in time go back to the queue for
-/// any runner to take. Nothing started, so no delivery is counted.
+/// any runner to take, up to [`BATCH`] at a time. Nothing started, so no
+/// delivery is counted.
 pub async fn expire_offers(state: &AppState) -> sqlx::Result<usize> {
   let mut tx = state.db.begin().await?;
   let mut locations = sqlx::query_scalar!(
     r#"UPDATE jobs SET status = 'queued', runner_id = NULL, lease_until = NULL
        WHERE id IN (
          SELECT id FROM jobs WHERE status = 'offered' AND lease_until < now()
+         LIMIT $1
          FOR UPDATE SKIP LOCKED
        )
        RETURNING location_id"#,
+    BATCH,
   )
   .fetch_all(&mut *tx)
   .await?;
@@ -385,42 +404,14 @@ pub async fn run_reaper(state: AppState) {
 /// its runner too often, records scheduled runs that missed their deadline
 /// as not run, settles work no runner at its location can run, and drops
 /// queued work no runner took in time. A lost lease hands the same attempt
-/// out again: it counts a delivery, never one of the check's retries.
+/// out again: it counts a delivery, never one of the check's retries. Each
+/// sweep takes a batch at a time and goes on until none is left, so no
+/// statement holds more than a batch however much there is.
 pub async fn reap(state: &AppState) -> anyhow::Result<()> {
-  let mut tx = state.db.begin().await?;
-  let requeued = sqlx::query!(
-    r#"UPDATE jobs SET status = 'queued', runner_id = NULL, lease_until = NULL, leased_at = NULL,
-                       scheduled_at = now()
-       WHERE id IN (
-         -- A session's browser and everything done in it went with its
-         -- runner, so it ends rather than starting over elsewhere. A suite
-         -- unit's finished tests stay finished: only the rest go out again,
-         -- as a new unit.
-         SELECT id FROM jobs WHERE status = 'leased' AND lease_until < now() AND delivery < $1
-           AND kind NOT IN ('session', 'suite')
-         FOR UPDATE SKIP LOCKED
-       )
-       RETURNING location_id"#,
-    MAX_DELIVERIES,
-  )
-  .fetch_all(&mut *tx)
-  .await?;
-  for row in &requeued {
-    wake_location(&mut *tx, row.location_id).await?;
-  }
-  // Queued past twice the check's interval (at least five minutes) with no
-  // deadline of its own: the location has no live runner.
-  sqlx::query!(
-    r#"UPDATE jobs j SET status = 'cancelled'
-       FROM checks c
-       WHERE j.check_id = c.id AND j.status = 'queued' AND j.kind = 'run' AND j.deadline IS NULL
-         AND j.scheduled_at < now() - greatest(make_interval(secs => c.interval_seconds * 2), interval '5 minutes')"#,
-  )
-  .execute(&mut *tx)
-  .await?;
-  tx.commit().await?;
-  call_off_trials(state).await?;
-  settle_unrunnable(state).await?;
+  while requeue_lost(state).await? >= BATCH {}
+  while cancel_stale(state).await? >= BATCH {}
+  while i64::try_from(call_off_trials(state).await?).unwrap_or(i64::MAX) >= BATCH {}
+  while i64::try_from(settle_unrunnable(state).await?).unwrap_or(i64::MAX) >= BATCH {}
   crate::engine::suites::reap(state).await?;
 
   record_late_runs(state).await;
@@ -437,6 +428,60 @@ pub async fn reap(state: &AppState) -> anyhow::Result<()> {
     settle_run(state, job, Sweep::Abandoned, report).await;
   }
   Ok(())
+}
+
+/// Jobs whose runner stopped renewing their lease go back to the queue, a
+/// batch at a time; returns how many.
+async fn requeue_lost(state: &AppState) -> sqlx::Result<i64> {
+  let mut tx = state.db.begin().await?;
+  let mut locations = sqlx::query_scalar!(
+    r#"UPDATE jobs SET status = 'queued', runner_id = NULL, lease_until = NULL, leased_at = NULL,
+                       scheduled_at = now()
+       WHERE id IN (
+         -- A session's browser and everything done in it went with its
+         -- runner, so it ends rather than starting over elsewhere. A suite
+         -- unit's finished tests stay finished: only the rest go out again,
+         -- as a new unit.
+         SELECT id FROM jobs WHERE status = 'leased' AND lease_until < now() AND delivery < $1
+           AND kind NOT IN ('session', 'suite')
+         LIMIT $2
+         FOR UPDATE SKIP LOCKED
+       )
+       RETURNING location_id"#,
+    MAX_DELIVERIES,
+    BATCH,
+  )
+  .fetch_all(&mut *tx)
+  .await?;
+  let requeued = i64::try_from(locations.len()).unwrap_or(i64::MAX);
+  locations.sort_unstable();
+  locations.dedup();
+  for location in locations {
+    wake_location(&mut *tx, location).await?;
+  }
+  tx.commit().await?;
+  Ok(requeued)
+}
+
+/// Runs queued past twice the check's interval (at least five minutes) with
+/// no deadline of its own are dropped, a batch at a time: the location has
+/// no live runner. Returns how many.
+async fn cancel_stale(state: &AppState) -> sqlx::Result<i64> {
+  let cancelled = sqlx::query!(
+    r#"UPDATE jobs SET status = 'cancelled'
+       WHERE id IN (
+         SELECT j.id FROM jobs j JOIN checks c ON c.id = j.check_id
+         WHERE j.status = 'queued' AND j.kind = 'run' AND j.deadline IS NULL
+           AND j.scheduled_at < now() - greatest(make_interval(secs => c.interval_seconds * 2), interval '5 minutes')
+         LIMIT $1
+         FOR UPDATE OF j SKIP LOCKED
+       )"#,
+    BATCH,
+  )
+  .execute(&state.db)
+  .await?
+  .rows_affected();
+  Ok(i64::try_from(cancelled).unwrap_or(i64::MAX))
 }
 
 /// Scheduled runs nothing started before their deadline are recorded as not
@@ -634,8 +679,9 @@ struct Stuck {
 /// and the grace also runs from the last time any runner there changed what
 /// it says it can do: one starting again, or whose browser failed to
 /// launch once, is not taken at its first word. A run stays queued here and
-/// is settled with its record, so it is never done without one.
-async fn settle_unrunnable(state: &AppState) -> anyhow::Result<()> {
+/// is settled with its record, so it is never done without one. Takes up to
+/// [`BATCH`] jobs; returns how many.
+async fn settle_unrunnable(state: &AppState) -> anyhow::Result<usize> {
   let mut tx = state.db.begin().await?;
   let stuck = sqlx::query_as!(
     Stuck,
@@ -654,6 +700,7 @@ async fn settle_unrunnable(state: &AppState) -> anyhow::Result<()> {
                     AND NOT EXISTS (SELECT 1 FROM runners r WHERE r.location_id = j.location_id
                                       AND r.revoked_at IS NULL
                                       AND r.capabilities_changed_at > now() - make_interval(secs => $1))))
+         LIMIT $3
          FOR UPDATE OF j SKIP LOCKED
        ),
        called_off AS (
@@ -668,36 +715,42 @@ async fn settle_unrunnable(state: &AppState) -> anyhow::Result<()> {
        FROM jobs j JOIN stuck ON stuck.id = j.id"#,
     UNRUNNABLE_GRACE.as_secs_f64(),
     crate::api::checks::TRIAL_ENV,
+    BATCH,
   )
   .fetch_all(&mut *tx)
   .await?;
   let mut ended = Vec::new();
   let mut units = Vec::new();
-  for job in &stuck {
-    if job.kind == "run" {
-      continue;
-    }
+  let mut called_off = Vec::new();
+  let mut results = Vec::new();
+  for job in stuck.iter().filter(|job| job.kind != "run") {
     let reason = unrunnable_reason(job);
     if let Some(unit) = job.suite_unit_id {
       units.push((unit, reason.clone()));
     }
-    sqlx::query!(
-      "UPDATE jobs SET result = $2 WHERE id = $1",
-      job.id,
-      crate::api::jobs::not_run(&reason)
-    )
-    .execute(&mut *tx)
-    .await?;
-    publish(
-      &mut *tx,
-      job.org_id,
-      Some(job.project_id),
-      EventKind::JobCompleted,
-      serde_json::json!({ "jobId": job.id, "status": "cancelled" }),
-    )
-    .await?;
+    called_off.push(job.id);
+    results.push(crate::api::jobs::not_run(&reason));
     ended.push((job.browser_session_id, reason));
   }
+  sqlx::query!(
+    "UPDATE jobs j SET result = r.result FROM unnest($1::uuid[], $2::jsonb[]) AS r(id, result) WHERE j.id = r.id",
+    &called_off,
+    &results,
+  )
+  .execute(&mut *tx)
+  .await?;
+  publish_all(
+    &mut *tx,
+    stuck.iter().filter(|job| job.kind != "run").map(|job| {
+      (
+        job.org_id,
+        Some(job.project_id),
+        EventKind::JobCompleted,
+        serde_json::json!({ "jobId": job.id, "status": "cancelled" }),
+      )
+    }),
+  )
+  .await?;
   tx.commit().await?;
   if !stuck.is_empty() {
     metrics::counter!("ferricheck_jobs_unrunnable_total").increment(stuck.len() as u64);
@@ -715,7 +768,7 @@ async fn settle_unrunnable(state: &AppState) -> anyhow::Result<()> {
   for job in stuck.iter().filter(|job| job.kind == "run") {
     settle_run(state, job.id, Sweep::Unrunnable, platform_error(unrunnable_reason(job))).await;
   }
-  Ok(())
+  Ok(stuck.len())
 }
 
 #[cfg(test)]

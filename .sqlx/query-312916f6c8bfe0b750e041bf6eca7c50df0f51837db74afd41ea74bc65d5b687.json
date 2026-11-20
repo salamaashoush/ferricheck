@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE jobs j SET result = r.result FROM unnest($1::uuid[], $2::jsonb[]) AS r(id, result) WHERE j.id = r.id",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "JsonbArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "312916f6c8bfe0b750e041bf6eca7c50df0f51837db74afd41ea74bc65d5b687"
+}

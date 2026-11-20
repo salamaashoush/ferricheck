@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "WITH stuck AS (\n         SELECT j.id FROM jobs j\n         WHERE j.status = 'queued' AND j.scheduled_at < now() - make_interval(secs => $1)\n           AND (NOT location_grants(j.location_id, j.project_id)\n                OR (EXISTS (SELECT 1 FROM runners r\n                            WHERE r.location_id = j.location_id AND r.revoked_at IS NULL AND r.capabilities IS NOT NULL)\n                    AND NOT EXISTS (\n                      SELECT 1 FROM runners r\n                      WHERE r.location_id = j.location_id AND r.revoked_at IS NULL\n                        AND r.capabilities IS NOT NULL\n                        AND job_fits(r.capabilities, j.kind, j.resource, j.browser, j.browsers, j.labels,\n                                     j.isolation, true))\n                    AND NOT EXISTS (SELECT 1 FROM runners r WHERE r.location_id = j.location_id\n                                      AND r.revoked_at IS NULL\n                                      AND r.capabilities_changed_at > now() - make_interval(secs => $1))))\n         FOR UPDATE OF j SKIP LOCKED\n       ),\n       called_off AS (\n         UPDATE jobs SET status = 'cancelled', payload = payload - $2::text\n         FROM stuck WHERE jobs.id = stuck.id AND jobs.kind <> 'run'\n       )\n       SELECT j.id, j.org_id, j.project_id, j.kind, j.browser_session_id, j.suite_unit_id, j.browser,\n              j.browsers, j.labels, j.isolation,\n              location_grants(j.location_id, j.project_id) AS \"granted!\",\n              (SELECT l.name FROM locations l WHERE l.id = j.location_id) AS \"location_name!\",\n              (SELECT p.name FROM projects p WHERE p.id = j.project_id) AS \"project_name!\"\n       FROM jobs j JOIN stuck ON stuck.id = j.id",
+  "query": "WITH stuck AS (\n         SELECT j.id FROM jobs j\n         WHERE j.status = 'queued' AND j.scheduled_at < now() - make_interval(secs => $1)\n           AND (NOT location_grants(j.location_id, j.project_id)\n                OR (EXISTS (SELECT 1 FROM runners r\n                            WHERE r.location_id = j.location_id AND r.revoked_at IS NULL AND r.capabilities IS NOT NULL)\n                    AND NOT EXISTS (\n                      SELECT 1 FROM runners r\n                      WHERE r.location_id = j.location_id AND r.revoked_at IS NULL\n                        AND r.capabilities IS NOT NULL\n                        AND job_fits(r.capabilities, j.kind, j.resource, j.browser, j.browsers, j.labels,\n                                     j.isolation, true))\n                    AND NOT EXISTS (SELECT 1 FROM runners r WHERE r.location_id = j.location_id\n                                      AND r.revoked_at IS NULL\n                                      AND r.capabilities_changed_at > now() - make_interval(secs => $1))))\n         LIMIT $3\n         FOR UPDATE OF j SKIP LOCKED\n       ),\n       called_off AS (\n         UPDATE jobs SET status = 'cancelled', payload = payload - $2::text\n         FROM stuck WHERE jobs.id = stuck.id AND jobs.kind <> 'run'\n       )\n       SELECT j.id, j.org_id, j.project_id, j.kind, j.browser_session_id, j.suite_unit_id, j.browser,\n              j.browsers, j.labels, j.isolation,\n              location_grants(j.location_id, j.project_id) AS \"granted!\",\n              (SELECT l.name FROM locations l WHERE l.id = j.location_id) AS \"location_name!\",\n              (SELECT p.name FROM projects p WHERE p.id = j.project_id) AS \"project_name!\"\n       FROM jobs j JOIN stuck ON stuck.id = j.id",
   "describe": {
     "columns": [
       {
@@ -135,7 +135,8 @@
     "parameters": {
       "Left": [
         "Float8",
-        "Text"
+        "Text",
+        "Int8"
       ]
     },
     "nullable": [
@@ -154,5 +155,5 @@
       null
     ]
   },
-  "hash": "e91a813fef0af1570c144a924864d0824c04e612253579531b8432ca509bb6ae"
+  "hash": "b6193b6f1c861a522bd3461c41b678e1cd5ce807bc599297b9d1566acdc4512f"
 }

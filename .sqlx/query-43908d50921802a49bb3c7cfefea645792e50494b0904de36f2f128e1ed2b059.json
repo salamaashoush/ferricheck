@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM check_metrics_hourly WHERE (check_id, name, hour, location_id) IN (\n           SELECT check_id, name, hour, location_id FROM check_metrics_hourly WHERE hour < now() - interval '400 days'\n           LIMIT $1 FOR UPDATE SKIP LOCKED)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "43908d50921802a49bb3c7cfefea645792e50494b0904de36f2f128e1ed2b059"
+}
