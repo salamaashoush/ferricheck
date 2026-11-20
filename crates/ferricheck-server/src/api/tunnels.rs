@@ -701,6 +701,19 @@ fn over_quota(max: i64) -> ApiError {
 }
 
 /// The tunnel, for a caller about to change it: a project admin.
+/// Refuses minting or revoking a tunnel's key below the project's admin,
+/// whatever custom role allows editing tunnels: an agent holding a key sees
+/// every request the project's checks send through it, secrets included.
+fn keys_need_admin(access: &ProjectAccess) -> ApiResult<()> {
+  if access.role.at_least(ferricheck_core::ProjectRole::Admin) {
+    Ok(())
+  } else {
+    Err(ApiError::Forbidden(
+      "a tunnel's agents see every request the project's checks send through it, so only an admin manages its keys",
+    ))
+  }
+}
+
 async fn manageable(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<Tunnel> {
   access.allow(ProjectAction::TunnelsEdit)?;
   let tunnel = load(state, access, id).await?;
@@ -1289,6 +1302,7 @@ async fn create_key(
 ) -> ApiResult<(StatusCode, Json<TunnelKeyCreated>)> {
   let (_, _, id) = path;
   let tunnel = manageable(&state, &access, id).await?;
+  keys_need_admin(&access)?;
   if tunnel.ephemeral {
     return Err(ApiError::Conflict(
       "a run's tunnel keeps the one key it was opened with".to_owned(),
@@ -1342,6 +1356,7 @@ async fn revoke_key(
 ) -> ApiResult<StatusCode> {
   let (_, _, id, key) = path;
   let tunnel = manageable(&state, &access, id).await?;
+  keys_need_admin(&access)?;
   let mut tx = state.db.begin().await?;
   let name = sqlx::query_scalar!(
     "UPDATE tunnel_keys SET revoked_at = now() WHERE id = $1 AND tunnel_id = $2 AND revoked_at IS NULL

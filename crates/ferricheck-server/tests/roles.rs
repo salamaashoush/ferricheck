@@ -994,3 +994,103 @@ async fn single_sign_on_stays_with_the_built_in_roles(pool: PgPool) {
   let revoked = app.request(Method::DELETE, &path, Some(&owner), None).await;
   assert_eq!(revoked.status, StatusCode::NO_CONTENT, "{}", revoked.body);
 }
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_role_stored_with_single_sign_on_grants_none_of_it(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  enterprise(&app, &org).await;
+  let id: Uuid = sqlx::query_scalar(
+    "INSERT INTO org_roles (org_id, name, base, org_actions, project_actions)
+     SELECT id, 'Identity', 'viewer', '{sso.manage,audit.read}', '{}' FROM organizations WHERE slug = $1 RETURNING id",
+  )
+  .bind(&org)
+  .fetch_one(&app.state.db)
+  .await
+  .unwrap();
+  let (holder, me) = join(&app, &org, "identity@example.com").await;
+  sqlx::query("UPDATE memberships SET custom_role_id = $2 WHERE user_id = $1 AND org_id = (SELECT org_id FROM org_roles WHERE id = $2)")
+    .bind(me)
+    .bind(id)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  let shown = app.get(&format!("/api/v1/orgs/{org}"), &holder).await;
+  let can: Vec<&str> = shown.body["can"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .filter_map(Value::as_str)
+    .collect();
+  assert!(can.contains(&"audit.read"), "{can:?}");
+  assert!(!can.contains(&"sso.manage"), "{can:?}");
+  assert_eq!(
+    app.get(&format!("/api/v1/orgs/{org}/sso"), &holder).await.status,
+    StatusCode::FORBIDDEN
+  );
+  let role = app.get(&format!("/api/v1/orgs/{org}/roles/{id}"), &owner).await;
+  assert_eq!(role.body["orgActions"], json!(["audit.read"]), "{}", role.body);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn managing_locations_or_tunnels_by_custom_role_mints_no_keys(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  enterprise(&app, &org).await;
+  let keeper = role(
+    &app,
+    &owner,
+    &org,
+    json!({ "name": "Keeper", "base": "viewer", "orgActions": ["locations.manage"], "projectActions": ["tunnels.edit"] }),
+  )
+  .await;
+  let (holder, me) = join(&app, &org, "keeper@example.com").await;
+  assert_eq!(assign(&app, &owner, &org, me, &keeper).await, StatusCode::NO_CONTENT);
+
+  // A location's runners are handed every secret of the checks run there.
+  let location = app.new_location(&owner, &org).await;
+  let keys = format!("/api/v1/orgs/{org}/locations/{location}/keys");
+  let made = app.post(&keys, &owner, json!({ "name": "runners" })).await;
+  assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+  let owners_key = made.body["key"]["id"].as_str().unwrap().to_owned();
+  let renamed = app
+    .request(
+      Method::PATCH,
+      &format!("/api/v1/orgs/{org}/locations/{location}"),
+      Some(&holder),
+      Some(json!({ "name": "Lab" })),
+    )
+    .await;
+  assert!(
+    renamed.status.is_success(),
+    "managing the location is theirs: {}",
+    renamed.body
+  );
+  let refused = app.post(&keys, &holder, json!({ "name": "mine" })).await;
+  assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+  let refused = app
+    .request(Method::DELETE, &format!("{keys}/{owners_key}"), Some(&holder), None)
+    .await;
+  assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+
+  // A tunnel's agents see every request the project's checks send through it.
+  let tunnels = format!("/api/v1/orgs/{org}/projects/web/tunnels");
+  let tunnel = app
+    .post(
+      &tunnels,
+      &owner,
+      json!({ "name": "lab", "allowlist": ["localhost:3000"] }),
+    )
+    .await;
+  assert_eq!(tunnel.status, StatusCode::CREATED, "{}", tunnel.body);
+  let tunnel_keys = format!("{tunnels}/{}/keys", tunnel.body["tunnel"]["id"].as_str().unwrap());
+  let first = tunnel.body["key"]["key"]["id"].as_str().unwrap().to_owned();
+  let refused = app.post(&tunnel_keys, &holder, json!({ "name": "mine" })).await;
+  assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+  let refused = app
+    .request(Method::DELETE, &format!("{tunnel_keys}/{first}"), Some(&holder), None)
+    .await;
+  assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+  let made = app.post(&tunnel_keys, &owner, json!({ "name": "second" })).await;
+  assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+}

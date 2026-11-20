@@ -871,7 +871,7 @@ impl OrgAction {
 }
 
 macro_rules! action_set {
-  ($(#[$meta:meta])* $name:ident, $action:ident) => {
+  ($(#[$meta:meta])* $name:ident, $action:ident, $customizable:expr) => {
     $(#[$meta])*
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
     pub struct $name(u32);
@@ -888,24 +888,24 @@ macro_rules! action_set {
         Self(actions.iter().fold(0, |bits, action| bits | Self::bit(*action)))
       }
 
-      /// Names as stored; a name no longer known is left out.
+      /// A custom role's names as stored. A name no longer known is left
+      /// out, and so is one no custom role may hold, whatever a row says.
       #[must_use]
       pub fn parse(names: &[String]) -> Self {
-        Self(
-          names
-            .iter()
-            .filter_map(|name| $action::ALL.iter().copied().find(|action| action.as_str() == name))
-            .fold(0, |bits, action| bits | Self::bit(action)),
-        )
+        Self::named(names.iter().map(String::as_str))
       }
 
       /// Names joined by commas, as the reach queries return them.
       #[must_use]
       pub fn parse_joined(joined: &str) -> Self {
+        Self::named(joined.split(','))
+      }
+
+      fn named<'a>(names: impl Iterator<Item = &'a str>) -> Self {
         Self(
-          joined
-            .split(',')
+          names
             .filter_map(|name| $action::ALL.iter().copied().find(|action| action.as_str() == name))
+            .filter(|action| ($customizable)(*action))
             .fold(0, |bits, action| bits | Self::bit(action)),
         )
       }
@@ -948,13 +948,15 @@ macro_rules! action_set {
 action_set!(
   /// A set of [`ProjectAction`]s: what a role allows in a project.
   ProjectActions,
-  ProjectAction
+  ProjectAction,
+  |_: ProjectAction| true
 );
 
 action_set!(
   /// A set of [`OrgAction`]s: what a role allows across the organization.
   OrgActions,
-  OrgAction
+  OrgAction,
+  OrgAction::customizable
 );
 
 impl ProjectActions {

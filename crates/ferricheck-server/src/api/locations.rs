@@ -1162,6 +1162,20 @@ async fn valid_tls(state: &AppState, org: Uuid, mut tls: TlsOptions) -> ApiResul
 }
 
 /// Whether the caller may manage the location; true when it is private.
+/// Refuses minting or revoking a location's key below admin, whatever
+/// custom role allows managing locations: a runner holding a key is handed
+/// the secrets of every check run there, in every project, which only an
+/// admin reaches.
+fn keys_need_admin(access: &OrgAccess) -> ApiResult<()> {
+  if access.role.at_least(ferricheck_core::Role::Admin) {
+    Ok(())
+  } else {
+    Err(ApiError::Forbidden(
+      "a location's runners are handed the secrets of every check run there, so only an admin manages its keys",
+    ))
+  }
+}
+
 async fn owned_location(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<bool> {
   let row = sqlx::query!(
     "SELECT org_id FROM locations WHERE id = $1 AND id <> $2 AND deleted_at IS NULL",
@@ -2061,7 +2075,9 @@ async fn create_key(
   let location = location_id(&state.db, access.org_id, &location).await?;
   access.require(OrgAction::LocationsManage)?;
   // A public pool's keys are staff's: the platform's runners join with them.
-  owned_location(&state, &access, location).await?;
+  if owned_location(&state, &access, location).await? {
+    keys_need_admin(&access)?;
+  }
   let name = required("name", &input.name, 60)?;
   let mut labels: Vec<String> = input.labels.iter().map(|label| label.trim().to_owned()).collect();
   labels.retain(|label| !label.is_empty());
@@ -2149,7 +2165,9 @@ async fn revoke_key(
   let (_, location, key) = path;
   let location = location_id(&state.db, access.org_id, &location).await?;
   access.require(OrgAction::LocationsManage)?;
-  owned_location(&state, &access, location).await?;
+  if owned_location(&state, &access, location).await? {
+    keys_need_admin(&access)?;
+  }
   let mut tx = state.db.begin().await?;
   let name = sqlx::query_scalar!(
     "UPDATE location_keys SET revoked_at = now() WHERE id = $1 AND location_id = $2 AND revoked_at IS NULL
