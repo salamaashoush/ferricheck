@@ -7,6 +7,7 @@
 
 mod agent;
 mod alerting;
+mod audit_destinations;
 mod ci;
 mod credentials;
 mod deploy;
@@ -17,11 +18,13 @@ mod incidents;
 mod init;
 mod locations;
 mod login;
+mod network;
 mod oidc;
 mod output;
 mod projects;
 mod reference;
 mod remote;
+mod roles;
 mod run;
 mod runners;
 mod session;
@@ -220,6 +223,27 @@ enum Command {
   ferricheck status-pages get acme-status"
   )]
   StatusPages(status_pages::StatusPagesArgs),
+  /// The organization's custom roles: define one from the built-in
+  /// actions, change it for every holder at once, delete it.
+  #[command(after_help = "Examples:
+  ferricheck roles list
+  ferricheck roles create Responder --project-action checks.run --project-action incidents.respond")]
+  Roles(roles::RolesArgs),
+  /// The organization's network allowlist: the addresses members, keys and
+  /// agents reach it from.
+  #[command(after_help = "Examples:
+  ferricheck network show
+  ferricheck network set 203.0.113.0/24=Office")]
+  Network(network::NetworkArgs),
+  /// Where the audit log is delivered besides webhooks: S3-compatible
+  /// buckets and Splunk, with each one's state and a test entry.
+  #[command(
+    name = "audit-destinations",
+    after_help = "Examples:
+  ferricheck audit-destinations list
+  ferricheck audit-destinations test Archive"
+  )]
+  AuditDestinations(audit_destinations::AuditDestinationsArgs),
   /// List locations, choose which projects a private one runs, and manage
   /// the keys runners join one with.
   #[command(after_help = "Examples:
@@ -305,6 +329,9 @@ async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
     Command::Maintenance(args) => alerting::maintenance(args, out).await,
     Command::Incidents(args) => incidents::run(args, out).await,
     Command::StatusPages(args) => status_pages::run(args, out).await,
+    Command::Roles(args) => roles::run(args, out).await,
+    Command::Network(args) => network::run(args, out).await,
+    Command::AuditDestinations(args) => audit_destinations::run(args, out).await,
     Command::Channels(args) => alerting::channels(args, out).await,
     Command::Policies(args) => alerting::policies(args, out).await,
     Command::OnCall(args) => alerting::oncall(args, out).await,
