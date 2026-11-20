@@ -229,7 +229,10 @@ async fn sweep_credentials(state: &AppState, failed: &mut Vec<&'static str>) {
   step(
     failed,
     "spent passkey sign-ins",
-    sqlx::query!("DELETE FROM passkey_sign_ins_spent WHERE expires_at < now()")
+    // A replica judges a sign-in's expiry by its own clock and this by the
+    // database's, so a spent challenge stays ten minutes past its expiry: a
+    // replica running slow cannot take a replay for a first use.
+    sqlx::query!("DELETE FROM passkey_sign_ins_spent WHERE expires_at < now() - interval '10 minutes'")
       .execute(&state.db)
       .await,
   );

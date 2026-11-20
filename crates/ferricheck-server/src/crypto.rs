@@ -125,9 +125,24 @@ fn decrypt(cipher: &Aes256Gcm, nonce: &[u8], ciphertext: &[u8], aad: &[u8]) -> a
 struct OperatorKey {
   id: [u8; 8],
   cipher: Aes256Gcm,
+  /// A key derived from it for what anyone, signed in or not, can have
+  /// sealed on demand (a passkey sign-in's state): a random nonce is safe
+  /// for a bounded number of values per key, and the operator key's are
+  /// kept for secrets.
+  anonymous: Aes256Gcm,
 }
 
+/// What the key for [`OperatorKey::anonymous`] is derived with.
+const ANONYMOUS_LABEL: &[u8] = b"ferricheck passkey sign-in state";
+
 impl OperatorKey {
+  fn cipher_for(&self, purpose: Purpose) -> &Aes256Gcm {
+    match purpose {
+      Purpose::PasskeySignIn => &self.anonymous,
+      _ => &self.cipher,
+    }
+  }
+
   fn from_base64(key: &str) -> anyhow::Result<Self> {
     let bytes = STANDARD
       .decode(key.trim())
@@ -137,7 +152,12 @@ impl OperatorKey {
     let digest = Sha256::digest(&bytes);
     let mut id = [0_u8; 8];
     id.copy_from_slice(&digest[..8]);
-    Ok(Self { id, cipher })
+    let mut derived = [0_u8; 32];
+    hkdf::Hkdf::<Sha256>::new(None, &bytes)
+      .expand(ANONYMOUS_LABEL, &mut derived)
+      .map_err(|_| anyhow!("deriving the sign-in key"))?;
+    let anonymous = Aes256Gcm::new_from_slice(&derived).map_err(|_| anyhow!("deriving the sign-in key"))?;
+    Ok(Self { id, cipher, anonymous })
   }
 }
 
@@ -199,7 +219,7 @@ impl Crypto {
 
   /// Seals what belongs to no organization.
   pub fn seal(&self, purpose: Purpose, plaintext: &[u8]) -> anyhow::Result<Vec<u8>> {
-    let (nonce, ciphertext) = encrypt(&self.active.cipher, plaintext, purpose.as_str().as_bytes())?;
+    let (nonce, ciphertext) = encrypt(self.active.cipher_for(purpose), plaintext, purpose.as_str().as_bytes())?;
     let mut sealed = Vec::with_capacity(1 + 8 + NONCE_LEN + ciphertext.len());
     sealed.push(UNDER_OPERATOR_KEY);
     sealed.extend_from_slice(&self.active.id);
@@ -218,7 +238,12 @@ impl Crypto {
     let (nonce, ciphertext) = rest
       .split_at_checked(NONCE_LEN)
       .ok_or_else(|| anyhow!("sealed value too short"))?;
-    decrypt(&self.key(id)?.cipher, nonce, ciphertext, purpose.as_str().as_bytes())
+    decrypt(
+      self.key(id)?.cipher_for(purpose),
+      nonce,
+      ciphertext,
+      purpose.as_str().as_bytes(),
+    )
   }
 
   pub fn seal_json<T: serde::Serialize>(&self, purpose: Purpose, value: &T) -> anyhow::Result<Vec<u8>> {
@@ -490,6 +515,22 @@ mod tests {
 
   fn key(byte: u8) -> String {
     STANDARD.encode([byte; 32])
+  }
+
+  #[test]
+  fn a_sign_in_state_is_sealed_under_a_key_of_its_own() {
+    let crypto = Crypto::from_base64(&key(7)).unwrap();
+    let sealed = crypto.seal(Purpose::PasskeySignIn, b"state").unwrap();
+    assert_eq!(crypto.open(Purpose::PasskeySignIn, &sealed).unwrap(), b"state");
+    let (nonce, ciphertext) = sealed[9..].split_at(NONCE_LEN);
+    assert!(
+      decrypt(&crypto.active.cipher, nonce, ciphertext, b"passkey_sign_in").is_err(),
+      "the operator key itself opens a sign-in's state"
+    );
+    // Neither purpose opens the other's values.
+    assert!(crypto.open(Purpose::OauthState, &sealed).is_err());
+    let secret = crypto.seal(Purpose::OauthState, b"secret").unwrap();
+    assert!(crypto.open(Purpose::PasskeySignIn, &secret).is_err());
   }
 
   #[test]

@@ -16,6 +16,7 @@ ferricheck-cli-common.workspace = true
 ferricheck-runner.workspace = true
 mimalloc.workspace = true
 aes-gcm.workspace = true
+hkdf.workspace = true
 anyhow.workspace = true
 argon2.workspace = true
 async-stream.workspace = true

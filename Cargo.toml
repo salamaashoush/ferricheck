@@ -62,6 +62,7 @@ http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1", "http2"] }
 hyper-util = { version = "0.1", features = ["tokio", "client-proxy"] }
 jsonschema = { version = "0.61", default-features = false }
+hkdf = "0.13"
 hmac = "0.13"
 lettre = { version = "0.11", default-features = false, features = ["builder", "hostname", "smtp-transport", "tokio1-rustls", "rustls-native-certs", "ring", "pool"] }
 metrics = "0.24"

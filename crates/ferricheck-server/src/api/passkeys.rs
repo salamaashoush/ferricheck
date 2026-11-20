@@ -12,9 +12,10 @@
 //! sign-in needs no account, so it keeps nothing: the state goes back in an
 //! HTTP-only cookie sealed under the operator key, naming the relying party
 //! and its expiry, so it cannot be altered, moved to another site, or kept.
-//! Finishing records its challenge as spent (`passkey_sign_ins_spent`, until
-//! the expiry) before the answer is checked, so neither a replay nor a
-//! second try at a failed answer passes. Nothing anyone starts can then
+//! Finishing with a passkey this site holds records its challenge as spent
+//! (`passkey_sign_ins_spent`, until ten minutes past the expiry) before the
+//! answer is checked, so neither a replay nor a second try at a failed
+//! answer passes. Nothing anyone starts can then
 //! touch another sign-in or write a row. The user handle is the account's
 //! id.
 
@@ -648,6 +649,18 @@ async fn sign_in(
     .ok()
     .and_then(|saved| DiscoverableAuthenticationServerState::decode(&saved).ok())
     .ok_or_else(expired)?;
+  // A passkey this site never registered spends nothing: whoever presents
+  // one cannot use up a sign-in someone else started.
+  let raw_id = response.raw_id();
+  let known = sqlx::query_scalar!(
+    r#"SELECT EXISTS (SELECT 1 FROM passkeys WHERE credential_id = $1) AS "known!""#,
+    raw_id.as_ref(),
+  )
+  .fetch_one(&state.db)
+  .await?;
+  if !known {
+    return Err(refused("this site holds no such passkey"));
+  }
   let challenge = server.sent_challenge().0.to_be_bytes();
   let spent = sqlx::query!(
     "INSERT INTO passkey_sign_ins_spent (challenge, expires_at) VALUES ($1, $2) ON CONFLICT DO NOTHING",

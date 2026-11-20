@@ -806,3 +806,52 @@ async fn a_sealed_sign_in_is_used_once_unaltered_in_time_and_where_it_was_made(p
   let (status, body) = finish(&other, &ceremony, authenticator.get(&options)).await;
   expired(status, &body);
 }
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_spent_sign_in_is_kept_ten_minutes_past_its_expiry(pool: PgPool) {
+  let app = TestApp::new(pool);
+  sqlx::query(
+    "INSERT INTO passkey_sign_ins_spent (challenge, expires_at)
+     VALUES (decode('01', 'hex'), now() - interval '1 minute'), (decode('02', 'hex'), now() - interval '11 minutes')",
+  )
+  .execute(&app.state.db)
+  .await
+  .unwrap();
+  ferricheck_server::engine::maintenance::maintain(&app.state)
+    .await
+    .unwrap();
+  let kept: Vec<Vec<u8>> = sqlx::query_scalar("SELECT challenge FROM passkey_sign_ins_spent")
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+  assert_eq!(kept, [vec![1_u8]], "a just-expired challenge stays, an old one goes");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_passkey_this_site_never_saw_spends_no_sign_in(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (session, _) = app.signup("salama@example.com", "Acme").await;
+  let mut authenticator = Authenticator::new();
+  register(&app, &session, &mut authenticator, "Laptop").await;
+  // A passkey made here once and removed since: this site no longer holds it.
+  let (elsewhere, _) = app.signup("stranger@example.com", "Elsewhere").await;
+  let mut stranger = Authenticator::new();
+  register(&app, &elsewhere, &mut stranger, "Stranger").await;
+  sqlx::query("DELETE FROM passkeys WHERE user_id = (SELECT id FROM users WHERE email = 'stranger@example.com')")
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  let (ceremony, options) = started(&app).await;
+  let (status, body) = finish(&app, &ceremony, stranger.get(&options)).await;
+  assert!(status.is_client_error(), "{status} {body}");
+  let spent: i64 = sqlx::query_scalar("SELECT count(*) FROM passkey_sign_ins_spent")
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  assert_eq!(spent, 0, "an unknown passkey wrote a row");
+  // The sign-in is still its starter's, and once used it is spent.
+  let (status, body) = finish(&app, &ceremony, authenticator.get(&options)).await;
+  assert_eq!(status, StatusCode::OK, "{body}");
+  let (status, body) = finish(&app, &ceremony, authenticator.get(&options)).await;
+  expired(status, &body);
+}
