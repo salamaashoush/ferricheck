@@ -25,7 +25,11 @@ test("an allowlist that shuts its owner out is reopened with the recovery code, 
   await page.getByRole("button", { name: "Save" }).click();
   const confirm = page.getByRole("alertdialog", { name: "Save a list that leaves you out?" });
   await expect(confirm).toContainText("127.0.0.1");
+  const saved = page.waitForResponse(
+    (response) => response.url().endsWith(`/orgs/${org}/network`) && response.request().method() === "PUT",
+  );
   await confirm.getByRole("button", { name: "Save and lose access" }).click();
+  expect((await saved).status()).toBe(200);
   await open(page, `/${org}/web/checks`);
   await expect(page.getByText("Outside this organization's networks")).toBeVisible();
 
