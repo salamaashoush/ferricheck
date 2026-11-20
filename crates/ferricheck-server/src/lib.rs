@@ -66,8 +66,28 @@ pub static MIGRATOR: std::sync::LazyLock<sqlx::migrate::Migrator> = std::sync::L
 /// Applies this release's pending migrations, saying so when the database
 /// already has some of a later release.
 pub async fn migrate(pool: &sqlx::PgPool) -> anyhow::Result<()> {
-  drop_failed_builds(pool).await.context("clearing failed index builds")?;
-  MIGRATOR.run(pool).await.context("running migrations")?;
+  // One replica at a time clears failed builds and migrates: another's
+  // build in progress is INVALID too, and must not be taken for a leftover.
+  // The migrator's own lock covers only its run, so this one, held on a
+  // connection closed afterwards, covers both; closing releases it however
+  // either step ends. It is tried rather than waited on: a session waiting
+  // inside `pg_advisory_lock` holds a transaction the other replica's
+  // concurrent index build waits out, and Postgres ends the two as a
+  // deadlock.
+  let mut conn = pool.acquire().await?;
+  conn.close_on_drop();
+  while !sqlx::query_scalar!(r#"SELECT pg_try_advisory_lock(hashtextextended('migrate', 0)) AS "locked!""#)
+    .fetch_one(&mut *conn)
+    .await
+    .context("waiting for another replica's migration")?
+  {
+    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+  }
+  drop_failed_builds(&mut conn)
+    .await
+    .context("clearing failed index builds")?;
+  MIGRATOR.run(&mut *conn).await.context("running migrations")?;
+  drop(conn);
   let ours = MIGRATOR.iter().map(|m| m.version).max().unwrap_or_default();
   let newest = sqlx::query_scalar!(r#"SELECT max(version) AS "version!" FROM _sqlx_migrations"#)
     .fetch_one(pool)
@@ -88,10 +108,10 @@ pub async fn migrate(pool: &sqlx::PgPool) -> anyhow::Result<()> {
 /// statements as one implicit transaction, where `CONCURRENTLY` is refused,
 /// so the migration cannot drop the leftover itself; without this its rerun
 /// fails with "already exists".
-pub async fn drop_failed_builds(pool: &sqlx::PgPool) -> anyhow::Result<()> {
+async fn drop_failed_builds(conn: &mut sqlx::PgConnection) -> anyhow::Result<()> {
   // A database never migrated has no table to read yet, and no leftovers.
   let applied: Vec<i64> = sqlx::query_scalar("SELECT version FROM _sqlx_migrations WHERE success")
-    .fetch_all(pool)
+    .fetch_all(&mut *conn)
     .await
     .unwrap_or_default();
   for migration in MIGRATOR.iter().filter(|m| m.no_tx && !applied.contains(&m.version)) {
@@ -102,7 +122,7 @@ pub async fn drop_failed_builds(pool: &sqlx::PgPool) -> anyhow::Result<()> {
                           WHERE c.relname = $1 AND n.nspname = current_schema() AND NOT i.indisvalid) AS "e!""#,
         name
       )
-      .fetch_one(pool)
+      .fetch_one(&mut *conn)
       .await?;
       if invalid {
         tracing::warn!(
@@ -113,7 +133,7 @@ pub async fn drop_failed_builds(pool: &sqlx::PgPool) -> anyhow::Result<()> {
         // a plain identifier (checked in `concurrent_index_names`), never
         // input.
         sqlx::query(sqlx::AssertSqlSafe(format!("DROP INDEX CONCURRENTLY IF EXISTS {name}")))
-          .execute(pool)
+          .execute(&mut *conn)
           .await?;
       }
     }

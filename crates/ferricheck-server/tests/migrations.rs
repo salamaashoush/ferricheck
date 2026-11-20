@@ -199,3 +199,79 @@ fn every_constraint_added_not_valid_is_validated() {
   }
   assert!(pending.is_empty(), "never validated: {pending:?}");
 }
+
+/// Two replicas migrating at once while one's concurrent build is still in
+/// progress: the other must not take the build for a failed one.
+#[sqlx::test(migrations = false)]
+async fn two_migrations_at_once_keep_a_build_in_progress(pool: sqlx::PgPool) {
+  ferricheck_server::MIGRATOR.run_to(204, &pool).await.unwrap();
+  // An open write on the table holds the first replica's concurrent build
+  // in progress, its index INVALID until the write ends.
+  let mut writing = pool.begin().await.unwrap();
+  sqlx::query("UPDATE memberships SET role = role WHERE false")
+    .execute(&mut *writing)
+    .await
+    .unwrap();
+  sqlx::query("LOCK TABLE memberships IN ROW EXCLUSIVE MODE")
+    .execute(&mut *writing)
+    .await
+    .unwrap();
+  let building = || async {
+    loop {
+      let seen: bool = sqlx::query_scalar("SELECT to_regclass('memberships_custom_role') IS NOT NULL")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+      if seen {
+        break;
+      }
+      tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+  };
+  let first = ferricheck_server::migrate(&pool);
+  let second = async {
+    building().await;
+    ferricheck_server::migrate(&pool).await
+  };
+  let release = async {
+    building().await;
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    writing.rollback().await.unwrap();
+  };
+  let (first, second, ()) = tokio::time::timeout(std::time::Duration::from_secs(60), async {
+    tokio::join!(first, second, release)
+  })
+  .await
+  .expect("the migrations never finished");
+  first.unwrap();
+  second.unwrap();
+  let valid: Option<bool> =
+    sqlx::query_scalar("SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass('memberships_custom_role')")
+      .fetch_optional(&pool)
+      .await
+      .unwrap();
+  assert_eq!(valid, Some(true), "the index built is still there, and valid");
+}
+
+/// Roles stored before single sign-on stayed with the built-in roles lose it.
+#[sqlx::test(migrations = false)]
+async fn stored_roles_lose_single_sign_on(pool: sqlx::PgPool) {
+  ferricheck_server::MIGRATOR.run_to(213, &pool).await.unwrap();
+  sqlx::query("INSERT INTO organizations (name, slug) VALUES ('Acme', 'acme')")
+    .execute(&pool)
+    .await
+    .unwrap();
+  sqlx::query(
+    "INSERT INTO org_roles (org_id, name, base, org_actions) SELECT id, 'Identity', 'viewer', '{sso.manage,audit.read}'
+     FROM organizations",
+  )
+  .execute(&pool)
+  .await
+  .unwrap();
+  ferricheck_server::MIGRATOR.run_to(214, &pool).await.unwrap();
+  let actions: Vec<String> = sqlx::query_scalar("SELECT unnest(org_actions) FROM org_roles")
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+  assert_eq!(actions, ["audit.read"]);
+}
