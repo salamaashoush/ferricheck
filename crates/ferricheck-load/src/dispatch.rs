@@ -83,12 +83,19 @@ pub async fn run(args: &Args, stack: &mut Stack) -> anyhow::Result<Value> {
   let counters = Arc::new(Counters::default());
   let claiming = Arc::new(AtomicBool::new(true));
   let stop = Arc::new(AtomicBool::new(false));
-  let mut runners = Vec::new();
+  // One after another, so the runs measure dispatch rather than many
+  // runners registering with one key at the same moment.
+  let http = reqwest::Client::builder().timeout(Duration::from_secs(60)).build()?;
+  let mut sessions = Vec::new();
   for n in 0..args.dispatch_runners {
+    sessions.push(register(&http, &stack.url(), n, args.dispatch_slots, &counters).await?);
+  }
+  let mut runners = Vec::new();
+  for session in sessions {
     let (counters, claiming, stop) = (counters.clone(), claiming.clone(), stop.clone());
     let (base, slots, exec) = (stack.url(), args.dispatch_slots, Duration::from_millis(args.exec_ms));
     runners.push(tokio::spawn(async move {
-      runner(n, base, slots, exec, &counters, &claiming, &stop).await
+      runner(session, base, slots, exec, &counters, &claiming, &stop).await
     }));
   }
 
@@ -266,11 +273,11 @@ fn capabilities(slots: u32, free: u32) -> Capabilities {
   }
 }
 
-/// A runner joining the public location: it claims while it has a free slot,
+/// A runner of the public location: it claims while it has a free slot,
 /// acknowledges each job it is offered, holds it for `exec` and reports it
 /// passed, and heartbeats the jobs it holds, as a runner does.
 async fn runner(
-  n: u32,
+  session: String,
   base: url::Url,
   slots: u32,
   exec: Duration,
@@ -282,7 +289,6 @@ async fn runner(
     .pool_max_idle_per_host(usize::try_from(slots)? + 4)
     .timeout(Duration::from_secs(60))
     .build()?;
-  let session = register(&http, &base, n, slots, counters).await?;
   let free = Arc::new(AtomicU32::new(slots));
   let running = Arc::new(Mutex::new(Vec::<Uuid>::new()));
   let heartbeats = {
