@@ -790,7 +790,7 @@ async fn new_run(
     .map_or(DEFAULT_UNIT_MS, |seconds| u64::from(seconds.clamp(1, 3600)) * 1000);
   let tunnel = match request.tunnel.take() {
     Some(given) => {
-      Some(crate::api::tunnels::resolve(state, project, &given, crate::api::tunnels::Opener::of(access)).await?)
+      Some(crate::api::tunnels::resolve(state, project, &given, crate::auth::Opener::of(&access.actor)).await?)
     },
     None => None,
   };

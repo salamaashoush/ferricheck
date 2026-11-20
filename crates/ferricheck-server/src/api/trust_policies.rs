@@ -813,8 +813,9 @@ async fn mint(
   let name: String = format!("CI {}: {label}", policy.name).chars().take(80).collect();
   let mut tx = state.db.begin().await?;
   let key = sqlx::query!(
-    "INSERT INTO api_keys (org_id, name, prefix, token_hash, role, expires_at, scopes, trust_policy_id, oidc_claims)
-     VALUES ($1, $2, $3, $4, 'guest', now() + make_interval(mins => $5), $6, $7, $8)
+    "INSERT INTO api_keys (org_id, name, prefix, token_hash, role, expires_at, scopes, trust_policy_id, oidc_claims,
+                           ci_job)
+     VALUES ($1, $2, $3, $4, 'guest', now() + make_interval(mins => $5), $6, $7, $8, $9)
      RETURNING id, expires_at AS \"expires_at!\"",
     org,
     name,
@@ -824,6 +825,7 @@ async fn mint(
     &policy.scopes,
     policy.id,
     Value::Object(claims.clone()),
+    crate::federation::ci_job(policy.id, provider, &claims),
   )
   .fetch_one(&mut *tx)
   .await?;

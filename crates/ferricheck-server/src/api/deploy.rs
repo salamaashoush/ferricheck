@@ -462,7 +462,7 @@ async fn prepare(
     let current = existing.get(&check.key).copied();
     let tunnel_id = match &check.tunnel {
       Some(name) => Some(
-        crate::api::tunnels::resolve(state, project, name, crate::api::tunnels::Opener::NOBODY)
+        crate::api::tunnels::resolve(state, project, name, crate::auth::Opener::NOBODY)
           .await
           .map_err(|error| ApiError::Unprocessable(format!("{}: {error}", check.key)))?,
       ),

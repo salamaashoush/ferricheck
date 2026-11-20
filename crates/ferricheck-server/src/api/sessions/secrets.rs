@@ -149,9 +149,7 @@ async fn editable(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResu
     return Err(ApiError::NotFound("recording"));
   }
   access.allow(ProjectAction::ChecksEdit)?;
-  if !super::started_by_caller(access, session.started_by.user_id, session.started_by.api_key_id)
-    && access.role != ProjectRole::Admin
-  {
+  if !super::started_by_caller(access, &session) && access.role != ProjectRole::Admin {
     return Err(ApiError::Forbidden(
       "only whoever recorded it, or a project admin, can change what a recording wrote",
     ));

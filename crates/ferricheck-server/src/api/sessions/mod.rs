@@ -105,6 +105,10 @@ pub struct StartedBy {
   pub user_name: Option<String>,
   pub api_key_id: Option<Uuid>,
   pub api_key_name: Option<String>,
+  /// For a key a CI job exchanged, the job, which a later token of the
+  /// same job is the starter as.
+  #[serde(skip)]
+  pub api_key_job: Option<Uuid>,
   /// `session` (the web app), `api_key`, `mcp` or `agent`.
   pub via: String,
   /// The MCP client's name, or the client's user agent.
@@ -394,6 +398,7 @@ struct Row {
   user_name: Option<String>,
   api_key_id: Option<Uuid>,
   api_key_name: Option<String>,
+  api_key_job: Option<Uuid>,
   started_via: String,
   client: Option<String>,
   created_at: DateTime<Utc>,
@@ -508,6 +513,7 @@ impl Row {
         user_name: self.user_name,
         api_key_id: self.api_key_id,
         api_key_name: self.api_key_name,
+        api_key_job: self.api_key_job,
         via: self.started_via,
         client: self.client,
       },
@@ -580,7 +586,7 @@ fn proxy_of_row(proxy: Option<serde_json::Value>) -> Option<ProxyInput> {
 /// What `access` may do with `session`.
 fn can(access: &ProjectAccess, session: &BrowserSession) -> Vec<SessionAction> {
   let allowed = access.allow(action(session.recorder)).is_ok();
-  let own = started_by_caller(access, session.started_by.user_id, session.started_by.api_key_id);
+  let own = started_by_caller(access, session);
   let admin = access.role == ProjectRole::Admin;
   let drive = allowed && may_drive(access, session) && session.status.open();
   let edit_recording = allowed
@@ -624,6 +630,7 @@ pub(crate) async fn load(state: &AppState, access: &ProjectAccess, id: Uuid) -> 
               s.device, s.viewport, s.status, s.ended_reason, s.error, s.stopped_by, s.max_seconds, s.idle_seconds,
               s.stop_requested_at, s.created_by, (SELECT u.name FROM users u WHERE u.id = s.created_by) AS user_name,
               s.api_key_id, (SELECT k.name FROM api_keys k WHERE k.id = s.api_key_id) AS api_key_name,
+              (SELECT k.ci_job FROM api_keys k WHERE k.id = s.api_key_id) AS api_key_job,
               s.started_via, s.client, s.created_at, s.started_at, s.ended_at, s.touched_at, s.idle_at, s.labels,
               s.record, s.browser_file_name, s.profile_name, s.profile_write, s.proxy, s.driver_id,
               (SELECT u.name FROM users u WHERE u.id = s.driver_id) AS driver_name, s.driver_since, s.clients,
@@ -836,6 +843,7 @@ async fn sessions(
               s.device, s.viewport, s.status, s.ended_reason, s.error, s.stopped_by, s.max_seconds, s.idle_seconds,
               s.stop_requested_at, s.created_by, (SELECT u.name FROM users u WHERE u.id = s.created_by) AS user_name,
               s.api_key_id, (SELECT k.name FROM api_keys k WHERE k.id = s.api_key_id) AS api_key_name,
+              (SELECT k.ci_job FROM api_keys k WHERE k.id = s.api_key_id) AS api_key_job,
               s.started_via, s.client, s.created_at, s.started_at, s.ended_at, s.touched_at, s.idle_at, s.labels,
               s.record, s.browser_file_name, s.profile_name, s.profile_write, s.proxy, s.driver_id,
               (SELECT u.name FROM users u WHERE u.id = s.driver_id) AS driver_name, s.driver_since, s.clients,
@@ -1165,16 +1173,8 @@ async fn plan_limits(state: &AppState, org: Uuid, project: Uuid, location: Uuid)
 /// Refuses a tunnel that is not one of `project`'s, whose run ended, or
 /// that is another's run's: a run's tunnel is its opener's alone.
 async fn tunnel_of(state: &AppState, access: &ProjectAccess, tunnel: Uuid) -> ApiResult<()> {
-  let usable = sqlx::query_scalar!(
-    r#"SELECT EXISTS (SELECT 1 FROM tunnels WHERE id = $1 AND project_id = $2 AND closed_at IS NULL
-                        AND (NOT ephemeral OR created_by = $3 OR api_key_id = $4)) AS "e!""#,
-    tunnel,
-    access.project_id,
-    access.actor.user_id(),
-    access.actor.key_id(),
-  )
-  .fetch_one(&state.db)
-  .await?;
+  let usable =
+    crate::api::tunnels::usable(state, access.project_id, tunnel, crate::auth::Opener::of(&access.actor)).await?;
   if usable {
     Ok(())
   } else {
@@ -1717,10 +1717,11 @@ async fn create(
 // ── who may do what ──
 
 /// Who started `session`.
-pub(crate) const fn starter_of(session: &BrowserSession) -> crate::auth::Starter {
-  crate::auth::Starter {
+pub(crate) const fn starter_of(session: &BrowserSession) -> crate::auth::Opener {
+  crate::auth::Opener {
     user: session.started_by.user_id,
     key: session.started_by.api_key_id,
+    job: session.started_by.api_key_job,
   }
 }
 
@@ -1735,10 +1736,8 @@ pub(crate) fn may_drive(access: &ProjectAccess, session: &BrowserSession) -> boo
   )
 }
 
-fn started_by_caller(access: &ProjectAccess, user: Option<Uuid>, key: Option<Uuid>) -> bool {
-  let same_person = access.actor.user_id().is_some_and(|id| user == Some(id));
-  let same_key = access.actor.key_id().is_some_and(|id| key == Some(id));
-  same_person || same_key
+fn started_by_caller(access: &ProjectAccess, session: &BrowserSession) -> bool {
+  crate::auth::Opener::of(&access.actor).opened(starter_of(session))
 }
 
 /// What opening or driving a session takes: a recording is how a check is
@@ -1913,8 +1912,9 @@ pub struct EndedSessions {
 /// End your labelled sessions.
 ///
 /// Ends every open session of the caller's own (started by the same
-/// person, an agent of theirs, or the same API key) that carries all of
-/// `labels`: the clean-up after a pipeline that was killed.
+/// person, an agent of theirs, the same API key, or another token the same
+/// CI job exchanged) that carries all of `labels`: the clean-up after a
+/// pipeline that was killed.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/sessions/end", tag = "sessions",
   params(("org" = String, Path), ("project" = String, Path)), request_body = EndLabelled,
   responses((status = 200, body = EndedSessions)))]
@@ -1934,20 +1934,17 @@ async fn end_labelled(
   let ids = sqlx::query_scalar!(
     "SELECT id FROM browser_sessions
      WHERE project_id = $1 AND status = ANY($2) AND labels @> $3
-       AND (($4::uuid IS NOT NULL AND created_by = $4) OR ($5::uuid IS NOT NULL AND api_key_id = $5))
      ORDER BY id",
     access.project_id,
     &OPEN.map(str::to_owned),
     labels,
-    access.actor.user_id(),
-    access.actor.key_id(),
   )
   .fetch_all(&state.db)
   .await?;
   let mut ended = Vec::with_capacity(ids.len());
   for id in ids {
     let session = load(&state, &access, id).await?;
-    if !session.may(SessionAction::End) {
+    if !started_by_caller(&access, &session) || !session.may(SessionAction::End) {
       continue;
     }
     match stop(&state, &access, &session).await {

@@ -2083,7 +2083,12 @@ fn an_access_change_naming_someone_else_concerns_no_other_socket() {
   let holder = |user: Option<uuid::Uuid>, key: Option<uuid::Uuid>| ferricheck_server::auth::Holder {
     org: uuid::Uuid::nil(),
     project: uuid::Uuid::nil(),
-    minter: ferricheck_server::auth::Minter { user, key, grant: None },
+    minter: ferricheck_server::auth::Minter {
+      user,
+      key,
+      grant: None,
+      job: None,
+    },
     session: None,
     ip: None,
     network_exempt: false,

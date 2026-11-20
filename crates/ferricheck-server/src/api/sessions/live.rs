@@ -1236,7 +1236,8 @@ impl FromRequestParts<AppState> for EndpointCaller {
     );
     let row = sqlx::query!(
       r#"SELECT t.session_id, t.endpoint, o.slug, o.id AS org_id, p.slug AS project_slug, p.id AS project_id,
-                t.created_by, t.api_key_id, t.agent_grant_id
+                t.created_by, t.api_key_id, t.agent_grant_id,
+                (SELECT k.ci_job FROM api_keys k WHERE k.id = t.api_key_id) AS api_key_job
          FROM browser_session_tokens t
          JOIN browser_sessions s ON s.id = t.session_id
          JOIN organizations o ON o.id = s.org_id AND o.deletion_requested_at IS NULL
@@ -1279,6 +1280,7 @@ impl FromRequestParts<AppState> for EndpointCaller {
         user: row.created_by,
         key: row.api_key_id,
         grant: row.agent_grant_id,
+        job: row.api_key_job,
       },
       ip: client.ip,
     })
@@ -1308,6 +1310,7 @@ async fn authorize(
       }
       let session = sqlx::query!(
         r#"SELECT s.status = ANY($2) AS "open!", s.recorder, s.created_by, s.api_key_id, p.slug,
+                  (SELECT k.ci_job FROM api_keys k WHERE k.id = s.api_key_id) AS api_key_job,
                   p.archived_at IS NOT NULL AS "archived!"
            FROM browser_sessions s JOIN projects p ON p.id = s.project_id WHERE s.id = $1"#,
         id,
@@ -1320,9 +1323,10 @@ async fn authorize(
       // while they could still drive it themselves, by the rule `drivable`
       // and every recheck apply.
       let action = action(session.recorder);
-      let starter = crate::auth::Starter {
+      let starter = crate::auth::Opener {
         user: session.created_by,
         key: session.api_key_id,
+        job: session.api_key_job,
       };
       let may = crate::auth::standing_now(state, org, project, minter)
         .await?

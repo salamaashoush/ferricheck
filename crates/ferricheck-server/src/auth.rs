@@ -546,20 +546,68 @@ pub struct Minter {
   pub user: Option<Uuid>,
   pub key: Option<Uuid>,
   pub grant: Option<Uuid>,
+  /// For a key a CI job exchanged, that job ([`crate::federation::ci_job`]).
+  pub job: Option<Uuid>,
 }
 
-/// Who started a browser session: the person, or the key.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Starter {
+/// Who opened something a run holds (a browser session, a run's tunnel):
+/// the person, or the key, and for a key a CI job exchanged, the job,
+/// which every token it exchanges shares.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Opener {
   pub user: Option<Uuid>,
   pub key: Option<Uuid>,
+  pub job: Option<Uuid>,
+}
+
+impl Opener {
+  /// No one: what a deploy names things as, which opens nothing.
+  pub const NOBODY: Self = Self {
+    user: None,
+    key: None,
+    job: None,
+  };
+
+  /// The credential `actor` presents.
+  #[must_use]
+  pub fn of(actor: &Actor) -> Self {
+    match actor {
+      Actor::User { user_id, .. } | Actor::Agent { user_id, .. } => Self {
+        user: Some(*user_id),
+        ..Self::NOBODY
+      },
+      Actor::ApiKey { key_id, federation, .. } => Self {
+        key: Some(*key_id),
+        job: federation
+          .as_ref()
+          .map(|federation| crate::federation::ci_job(federation.policy, federation.provider, &federation.claims)),
+        ..Self::NOBODY
+      },
+      Actor::Share { .. } => Self::NOBODY,
+    }
+  }
+
+  /// Whether this credential is who opened `opened`: the same person, the
+  /// same key, or the same CI job through another token it exchanged,
+  /// since a job exchanges again whenever its token runs out. Every check
+  /// of what is the caller's own run, tunnel or session decides by this.
+  #[must_use]
+  pub fn opened(self, opened: Self) -> bool {
+    let same = |mine: Option<Uuid>, theirs: Option<Uuid>| mine.is_some() && mine == theirs;
+    same(self.user, opened.user) || same(self.key, opened.key) || same(self.job, opened.job)
+  }
 }
 
 impl Minter {
-  /// Whether this credential's person or key started the session.
+  /// Whether this credential's person, key or CI job started the session.
   #[must_use]
-  pub fn started(&self, starter: Starter) -> bool {
-    (self.user.is_some() && self.user == starter.user) || (self.key.is_some() && self.key == starter.key)
+  pub fn started(&self, starter: Opener) -> bool {
+    Opener {
+      user: self.user,
+      key: self.key,
+      job: self.job,
+    }
+    .opened(starter)
   }
 }
 
@@ -580,7 +628,7 @@ pub fn may_drive(
   standing: (ProjectRole, ProjectActions, Scopes),
   action: ProjectAction,
   minter: Minter,
-  starter: Starter,
+  starter: Opener,
 ) -> bool {
   may_take(standing, action) && (minter.started(starter) || standing.0 == ProjectRole::Admin)
 }
@@ -601,7 +649,7 @@ pub struct Holder {
   pub network_exempt: bool,
   /// For a connection that drives a browser session: who started it, so
   /// the recheck applies [`may_drive`] as opening did.
-  pub drives: Option<Starter>,
+  pub drives: Option<Opener>,
 }
 
 impl Holder {
@@ -616,6 +664,7 @@ impl Holder {
           user: Some(*user_id),
           key: None,
           grant: None,
+          job: None,
         },
         Some(*session_id),
         false,
@@ -625,6 +674,7 @@ impl Holder {
           user: None,
           key: Some(*key_id),
           grant: None,
+          job: Opener::of(&access.actor).job,
         },
         None,
         agent_run.is_some(),
@@ -634,6 +684,7 @@ impl Holder {
           user: Some(*user_id),
           key: None,
           grant: Some(*grant_id),
+          job: None,
         },
         None,
         false,
@@ -643,6 +694,7 @@ impl Holder {
           user: None,
           key: None,
           grant: None,
+          job: None,
         },
         None,
         false,
@@ -661,7 +713,7 @@ impl Holder {
 
   /// The same holder, driving a session `starter` started.
   #[must_use]
-  pub const fn driving(mut self, starter: Starter) -> Self {
+  pub const fn driving(mut self, starter: Opener) -> Self {
     self.drives = Some(starter);
     self
   }

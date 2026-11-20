@@ -42,7 +42,7 @@ use crate::api::audit;
 use crate::api::locations::{Patch, VersionStatus};
 use crate::api::runner::JobToken;
 use crate::api::types::{Cursor, Page, ProjectFacet, required};
-use crate::auth::{OrgAccess, ProjectAccess, Within};
+use crate::auth::{Opener, OrgAccess, ProjectAccess, Within};
 use crate::crypto::{hash_token, new_token};
 use crate::engine::locations::CONTROL_PLANE_VERSION;
 use crate::error::{ApiError, ApiResult};
@@ -910,15 +910,10 @@ async fn refuse_in_use(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, id: Uuid)
 }
 
 async fn close(state: &AppState, access: &ProjectAccess, tunnel: &Tunnel) -> ApiResult<StatusCode> {
-  let opener = sqlx::query!("SELECT created_by, api_key_id FROM tunnels WHERE id = $1", tunnel.id)
-    .fetch_one(&state.db)
-    .await?;
-  let same_person = access
-    .actor
-    .user_id()
-    .is_some_and(|user| opener.created_by == Some(user) && opener.api_key_id.is_none());
-  let same_key = access.actor.key_id().is_some_and(|key| opener.api_key_id == Some(key));
-  if !(same_person || same_key) {
+  let own = opener_of(state, tunnel.id)
+    .await?
+    .is_some_and(|(_, opener)| Opener::of(&access.actor).opened(opener));
+  if !own {
     access.allow(ProjectAction::TunnelsEdit)?;
   }
   let mut tx = state.db.begin().await?;
@@ -1616,46 +1611,70 @@ pub async fn traffic(state: &AppState, tunnel: Option<Uuid>, query: &TrafficQuer
   })
 }
 
-/// Who opened a run's tunnel: the person or key the run belongs to.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Opener {
-  user: Option<Uuid>,
-  key: Option<Uuid>,
+/// Who opened tunnel `id`: the person, the key, and for a key a CI job
+/// exchanged, that job.
+async fn opener_of(state: &AppState, id: Uuid) -> sqlx::Result<Option<(bool, Opener)>> {
+  let row = sqlx::query!(
+    "SELECT t.ephemeral, t.created_by, t.api_key_id, k.ci_job FROM tunnels t
+     LEFT JOIN api_keys k ON k.id = t.api_key_id WHERE t.id = $1",
+    id
+  )
+  .fetch_optional(&state.db)
+  .await?;
+  Ok(row.map(|row| {
+    (
+      row.ephemeral,
+      Opener {
+        user: row.created_by,
+        key: row.api_key_id,
+        job: row.ci_job,
+      },
+    )
+  }))
 }
 
-impl Opener {
-  /// No one: what a deploy names, which never runs through a run's tunnel.
-  pub(crate) const NOBODY: Self = Self { user: None, key: None };
-
-  pub(crate) fn of(access: &ProjectAccess) -> Self {
-    Self {
-      user: access.actor.user_id(),
-      key: access.actor.key_id(),
-    }
-  }
+/// Whether `caller` may send work through tunnel `id` of `project`: one of
+/// the project's, open, and if it is a run's, opened by `caller`.
+pub(crate) async fn usable(state: &AppState, project: Uuid, id: Uuid, caller: Opener) -> ApiResult<bool> {
+  let open = sqlx::query_scalar!(
+    r#"SELECT EXISTS (SELECT 1 FROM tunnels WHERE id = $1 AND project_id = $2 AND closed_at IS NULL) AS "e!""#,
+    id,
+    project
+  )
+  .fetch_one(&state.db)
+  .await?;
+  Ok(
+    open
+      && opener_of(state, id)
+        .await?
+        .is_some_and(|(ephemeral, opener)| !ephemeral || caller.opened(opener)),
+  )
 }
 
 /// The tunnel a job names, by id or by name in `project`, checked to be
 /// one it may use: not closed, in the same project. A name means a tunnel
 /// an admin made and keyed; a run's own tunnel is reached only by its id,
-/// by whoever opened it, so no one can stand theirs in for a name others
-/// trust.
-pub(crate) async fn resolve(state: &AppState, project: Uuid, given: &str, opener: Opener) -> ApiResult<Uuid> {
+/// by whoever opened it ([`Opener::opened`]: a later token of the same CI
+/// job too), so no one can stand theirs in for a name others trust.
+pub(crate) async fn resolve(state: &AppState, project: Uuid, given: &str, caller: Opener) -> ApiResult<Uuid> {
   let given = given.trim();
   let id = given.parse::<Uuid>().ok();
-  sqlx::query_scalar!(
+  let found = sqlx::query_scalar!(
     "SELECT id FROM tunnels WHERE project_id = $1 AND closed_at IS NULL
-       AND ((NOT ephemeral AND (id = $2 OR ($2::uuid IS NULL AND name = $3)))
-            OR (ephemeral AND id = $2 AND (created_by = $4 OR api_key_id = $5)))",
+       AND ((NOT ephemeral AND (id = $2 OR ($2::uuid IS NULL AND name = $3))) OR (ephemeral AND id = $2))",
     project,
     id,
     given.to_ascii_lowercase(),
-    opener.user,
-    opener.key,
   )
   .fetch_optional(&state.db)
-  .await?
-  .ok_or_else(|| ApiError::invalid("tunnel", format!("the project has no tunnel {given}")))
+  .await?;
+  match found {
+    Some(found) if usable(state, project, found, caller).await? => Ok(found),
+    _ => Err(ApiError::invalid(
+      "tunnel",
+      format!("the project has no tunnel {given}"),
+    )),
+  }
 }
 
 /// A tunnel as something else names it: a check, a run, a suite run or a

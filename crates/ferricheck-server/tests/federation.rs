@@ -827,3 +827,121 @@ async fn a_policy_granting_more_than_the_caller_holds_is_not_theirs_to_change(po
   let deleted = app.request(Method::DELETE, &policy, Some(&place.cookie), None).await;
   assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
 }
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_ci_job_keeps_its_run_s_tunnel_across_exchanges_and_no_other_job_gets_it(pool: PgPool) {
+  let place = place(pool).await;
+  let app = &place.app;
+  let made = place
+    .policy(json!({ "name": "runs", "scopes": ["suites:run", "sessions:run"],
+                    "conditions": [{ "claim": "repository", "match": "exact", "value": "acme/web" }] }))
+    .await;
+  assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+  // GitHub's claims, from the stand-in issuer.
+  sqlx::query("UPDATE trust_policies SET provider = 'github'")
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  let job =
+    |check_run: &str| json!({ "repository_id": "1", "run_id": "100", "run_attempt": "1", "check_run_id": check_run });
+  let token = |claims: Value| {
+    let place = &place;
+    async move {
+      let exchanged = place.exchange(&place.issuer.token(&first_key(), "one", &claims)).await;
+      assert_eq!(exchanged.status, StatusCode::OK, "{}", exchanged.body);
+      exchanged.body["token"].as_str().unwrap().to_owned()
+    }
+  };
+  let first = token(job("7")).await;
+  let tunnels = format!("/api/v1/orgs/{}/projects/web/tunnels", place.slug);
+  let opened = app
+    .post(
+      &format!("{tunnels}/ephemeral"),
+      &first,
+      json!({ "allowlist": ["intranet.example.com:443"] }),
+    )
+    .await;
+  assert_eq!(opened.status, StatusCode::CREATED, "{}", opened.body);
+  let run = opened.body["tunnel"]["id"].as_str().unwrap().to_owned();
+
+  // The job's token ran out; the same job exchanges again for a new key.
+  let second = token(job("7")).await;
+  let other_job = token(job("8")).await;
+  let suite_runs = format!("/api/v1/orgs/{}/projects/web/suite-runs", place.slug);
+  let refused = |answer: &common::Response, field: &str| {
+    answer.status == StatusCode::UNPROCESSABLE_ENTITY && answer.body["error"]["field"] == field
+  };
+  let resolved = app.post(&suite_runs, &second, json!({ "tunnel": run })).await;
+  assert!(!refused(&resolved, "tunnel"), "the job's own tunnel: {}", resolved.body);
+  let stranger = app.post(&suite_runs, &other_job, json!({ "tunnel": run })).await;
+  assert!(refused(&stranger, "tunnel"), "{} {}", stranger.status, stranger.body);
+
+  let (location, _) = app.location(&place.cookie, &place.slug).await;
+  let sessions = format!("/api/v1/orgs/{}/projects/web/sessions", place.slug);
+  let used = app
+    .post(
+      &sessions,
+      &second,
+      json!({ "locationId": location, "kind": "cdp", "tunnelId": run }),
+    )
+    .await;
+  assert_eq!(
+    used.status,
+    StatusCode::CREATED,
+    "the job's session through its tunnel: {}",
+    used.body
+  );
+  let stranger = app
+    .post(
+      &sessions,
+      &other_job,
+      json!({ "locationId": location, "kind": "cdp", "tunnelId": run }),
+    )
+    .await;
+  assert!(refused(&stranger, "tunnelId"), "{} {}", stranger.status, stranger.body);
+
+  let close = format!("{tunnels}/ephemeral/{run}");
+  let stranger = app.request(Method::DELETE, &close, Some(&other_job), None).await;
+  assert!(
+    stranger.status.is_client_error(),
+    "{} {}",
+    stranger.status,
+    stranger.body
+  );
+  let closed = app.request(Method::DELETE, &close, Some(&second), None).await;
+  assert_eq!(closed.status, StatusCode::NO_CONTENT, "{}", closed.body);
+
+  // A plain key is its own opener, as before.
+  let key = |name: &'static str| {
+    let place = &place;
+    async move {
+      let made = place
+        .app
+        .post(
+          &format!("/api/v1/orgs/{}/api-keys", place.slug),
+          &place.cookie,
+          json!({ "name": name, "scopes": ["suites:run"] }),
+        )
+        .await;
+      assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+      made.body["token"].as_str().unwrap().to_owned()
+    }
+  };
+  let (one, two) = (key("one").await, key("two").await);
+  let opened = app
+    .post(
+      &format!("{tunnels}/ephemeral"),
+      &one,
+      json!({ "allowlist": ["intranet.example.com:443"] }),
+    )
+    .await;
+  let run = opened.body["tunnel"]["id"].as_str().unwrap().to_owned();
+  assert!(!refused(
+    &app.post(&suite_runs, &one, json!({ "tunnel": run })).await,
+    "tunnel"
+  ));
+  assert!(refused(
+    &app.post(&suite_runs, &two, json!({ "tunnel": run })).await,
+    "tunnel"
+  ));
+}

@@ -21,6 +21,8 @@ use openidconnect::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
 
 use crate::oidc::{ALLOWED_ALGORITHMS, ExtraClaims, Http, error_chain};
 
@@ -155,6 +157,34 @@ impl CiProvider {
     }
   }
 
+  /// The one job run a token was issued to, in this provider's claims:
+  /// every token that job exchanges names the same run, and no other job's
+  /// does. `None` when the provider names no run (a custom issuer) or the
+  /// token leaves out a claim the provider documents as always present.
+  ///
+  /// GitHub Actions has no job id claim: a job is its workflow run, that
+  /// run's attempt and its check run (`check_run_id`, the job's own), in
+  /// its repository. GitLab names the job (`job_id`) in its project, and
+  /// Buildkite the job (`job_id`, a UUID) in its build.
+  #[must_use]
+  pub fn run(self, claims: &Map<String, Value>) -> Option<String> {
+    let get = |name: &str| claim_text(claims, name);
+    match self {
+      Self::Github => Some(format!(
+        "github:{}:{}:{}:{}",
+        get("repository_id")?,
+        get("run_id")?,
+        get("run_attempt")?,
+        // Older GitHub Enterprise Server tokens leave it out: the opener is
+        // then the workflow run's attempt, every job of it alike.
+        get("check_run_id").unwrap_or_default()
+      )),
+      Self::Gitlab => Some(format!("gitlab:{}:{}", get("project_id")?, get("job_id")?)),
+      Self::Buildkite => Some(format!("buildkite:{}:{}", get("build_id")?, get("job_id")?)),
+      Self::Custom => None,
+    }
+  }
+
   /// The repository, ref, environment and workflow a token's claims name,
   /// whichever claims this provider spells them with.
   #[must_use]
@@ -242,6 +272,22 @@ pub fn unmet<'a>(conditions: &'a [Condition], claims: &Map<String, Value>) -> Op
 /// A claim as text, when it is a string, a number or a boolean. GitLab
 /// sends booleans as strings and Buildkite numbers as numbers, so both
 /// compare as their text.
+/// What a token exchanged under `policy` is opened things as: its job run
+/// ([`CiProvider::run`]), so a later exchange by the same job reaches what
+/// an earlier one opened and another job under the same policy does not.
+/// Where the provider names no run, every token the policy issued to the
+/// same subject is one opener.
+#[must_use]
+pub fn ci_job(policy: Uuid, provider: CiProvider, claims: &Map<String, Value>) -> Uuid {
+  let run = provider
+    .run(claims)
+    .unwrap_or_else(|| format!("subject:{}", claim_text(claims, "sub").unwrap_or_default()));
+  let digest = Sha256::digest(format!("{policy}\n{run}").as_bytes());
+  let mut bytes = [0_u8; 16];
+  bytes.copy_from_slice(&digest[..16]);
+  Uuid::from_bytes(bytes)
+}
+
 #[must_use]
 pub fn claim_text(claims: &Map<String, Value>, name: &str) -> Option<String> {
   match claims.get(name)? {
@@ -484,6 +530,60 @@ fn check(
 #[cfg(test)]
 mod tests {
   use std::future::ready;
+
+  #[test]
+  fn a_job_is_one_run_in_each_provider_s_own_claims() {
+    let claims = |value: serde_json::Value| value.as_object().unwrap().clone();
+    let policy = Uuid::now_v7();
+    let job = |provider: CiProvider, value: serde_json::Value| ci_job(policy, provider, &claims(value));
+    let github = json!({ "repository_id": "1", "run_id": "100", "run_attempt": "1", "check_run_id": "7",
+                         "jti": "a", "sub": "repo:acme/web:ref:refs/heads/main" });
+    let mut again = github.clone();
+    again["jti"] = json!("b");
+    assert_eq!(job(CiProvider::Github, github.clone()), job(CiProvider::Github, again));
+    for (claim, other) in [
+      ("check_run_id", "8"),
+      ("run_attempt", "2"),
+      ("run_id", "101"),
+      ("repository_id", "2"),
+    ] {
+      let mut elsewhere = github.clone();
+      elsewhere[claim] = json!(other);
+      assert_ne!(
+        job(CiProvider::Github, github.clone()),
+        job(CiProvider::Github, elsewhere),
+        "{claim}"
+      );
+    }
+    assert_ne!(
+      ci_job(Uuid::now_v7(), CiProvider::Github, &claims(github.clone())),
+      job(CiProvider::Github, github),
+      "another policy's job"
+    );
+    let gitlab = json!({ "project_id": "5", "job_id": "900", "pipeline_id": "40", "sub": "project_path:acme/web" });
+    let mut sibling = gitlab.clone();
+    sibling["job_id"] = json!("901");
+    assert_ne!(
+      job(CiProvider::Gitlab, gitlab.clone()),
+      job(CiProvider::Gitlab, sibling)
+    );
+    let buildkite = json!({ "build_id": "b1", "job_id": "j1", "sub": "organization:acme:pipeline:web" });
+    let mut sibling = buildkite.clone();
+    sibling["job_id"] = json!("j2");
+    assert_ne!(
+      job(CiProvider::Buildkite, buildkite.clone()),
+      job(CiProvider::Buildkite, sibling)
+    );
+    // A custom issuer names no run: one opener per subject.
+    let custom = json!({ "sub": "deploy", "jti": "a" });
+    let mut later = custom.clone();
+    later["jti"] = json!("b");
+    assert_eq!(job(CiProvider::Custom, custom.clone()), job(CiProvider::Custom, later));
+    assert_ne!(
+      job(CiProvider::Custom, custom),
+      job(CiProvider::Custom, json!({ "sub": "release" }))
+    );
+  }
 
   use axum::Json;
   use axum::routing::get;
