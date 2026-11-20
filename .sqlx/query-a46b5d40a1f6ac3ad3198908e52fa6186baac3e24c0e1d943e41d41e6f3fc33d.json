@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH made AS (\n       INSERT INTO checks (org_id, project_id, name, kind, config, enabled, interval_seconds, timeout_ms, retries,\n                           degraded_ms, failure_threshold, recovery_threshold, tags, retry_delay_seconds,\n                           retry_backoff, location_quorum, run_strategy, severity, retry_elsewhere, environment_id,\n                           variables, tunnel_id, runner_labels, reads)\n       SELECT c.org_id, c.project_id, c.name || ' ' || n, c.kind, c.config, c.enabled, c.interval_seconds,\n              c.timeout_ms, c.retries, c.degraded_ms, c.failure_threshold, c.recovery_threshold, c.tags,\n              c.retry_delay_seconds, c.retry_backoff, c.location_quorum, c.run_strategy, c.severity,\n              c.retry_elsewhere, c.environment_id, c.variables, c.tunnel_id, c.runner_labels, c.reads\n       FROM checks c, generate_series(1, $2) n WHERE c.id = $1\n       RETURNING id\n     ),\n     placed AS (\n       INSERT INTO check_locations (check_id, location_id)\n       SELECT m.id, cl.location_id FROM made m, check_locations cl WHERE cl.check_id = $1\n       RETURNING check_id, location_id\n     )\n     INSERT INTO schedules (check_id, location_id, next_run_at)\n     SELECT check_id, location_id, now() + interval '1 day' FROM placed",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a46b5d40a1f6ac3ad3198908e52fa6186baac3e24c0e1d943e41d41e6f3fc33d"
+}

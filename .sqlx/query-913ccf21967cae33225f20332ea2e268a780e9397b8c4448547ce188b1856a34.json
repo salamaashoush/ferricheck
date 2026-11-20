@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT pg_read_file('/sys/fs/cgroup/cpu.stat') AS \"stat!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "stat!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "913ccf21967cae33225f20332ea2e268a780e9397b8c4448547ce188b1856a34"
+}

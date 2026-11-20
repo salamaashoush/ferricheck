@@ -1,0 +1,33 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT extract(epoch FROM j.leased_at - (j.deadline - make_interval(secs => c.interval_seconds)))::float8\n                  AS \"lag?\",\n                j.leased_at IS NULL AS \"not_started!\"\n         FROM jobs j JOIN checks c ON c.id = j.check_id JOIN organizations o ON o.id = j.org_id\n         WHERE o.slug = $1 AND j.trigger = 'schedule' AND j.kind = 'run'\n           AND j.deadline - make_interval(secs => c.interval_seconds) >= $2::timestamptz + make_interval(secs => $3)\n           AND j.deadline - make_interval(secs => c.interval_seconds) < $2::timestamptz + make_interval(secs => $4)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "lag?",
+        "type_info": "Float8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "not_started!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Timestamptz",
+        "Float8",
+        "Float8"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "1d1b9370cd721034031f93e63bf1bb3e9d5a55dd5ed8b3aefeb24913df22eb47"
+}

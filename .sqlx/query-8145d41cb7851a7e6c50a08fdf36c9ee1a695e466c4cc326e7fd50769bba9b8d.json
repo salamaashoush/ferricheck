@@ -1,0 +1,56 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (SELECT count(*) FROM jobs WHERE status = 'queued') AS \"queued!\",\n              (SELECT count(*) FROM jobs WHERE status = 'queued' AND deadline <= now()) AS \"late!\",\n              (SELECT count(*) FROM jobs WHERE status IN ('offered', 'leased')) AS \"held!\",\n              (SELECT count(*) FROM schedules WHERE next_run_at <= now()) AS \"due!\",\n              (SELECT extract(epoch FROM now() - min(next_run_at))::float8 FROM schedules WHERE next_run_at <= now())\n                AS \"scheduler_behind?\",\n              (SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()) AS \"connections!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "queued!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "late!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "held!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "due!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "scheduler_behind?",
+        "type_info": "Float8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "connections!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "8145d41cb7851a7e6c50a08fdf36c9ee1a695e466c4cc326e7fd50769bba9b8d"
+}

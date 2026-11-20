@@ -18,6 +18,10 @@ use crate::Args;
 /// A key for this throwaway stack only.
 const SECRET_KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
 pub const PUBLIC_URL: &str = "http://localhost:3015";
+/// A public location the replicas declare, as the operator's own pools are,
+/// and the key its runners join with; for this throwaway stack only.
+pub const PUBLIC_LOCATION: &str = "load-public";
+pub const PUBLIC_LOCATION_KEY: &str = "fcl_caG2cv4Vk3irVbco4iRrEmgL4XyVUQzFVhfe7zNEKrc";
 
 pub struct Replica {
   pub port: u16,
@@ -71,6 +75,9 @@ pub struct Stack {
   server: PathBuf,
   pub ferridriver: PathBuf,
   database_url: String,
+  /// Each replica's API and background pools, when not the server's own
+  /// defaults.
+  pools: (Option<u32>, Option<u32>),
   pub replicas: Vec<Replica>,
   balancer: SocketAddr,
   processes: Vec<Process>,
@@ -101,6 +108,7 @@ impl Stack {
       server,
       ferridriver,
       database_url: args.database_url.clone(),
+      pools: (args.replica_pool, args.replica_background_pool),
       replicas: args
         .ports
         .iter()
@@ -174,9 +182,19 @@ impl Stack {
       .env("FERRICHECK_ALLOW_PRIVATE_EGRESS", "true")
       .env("FERRICHECK_AUTH_ATTEMPTS", "1000000")
       .env("FERRICHECK_EMAIL", "off")
+      .env(
+        "FERRICHECK_PUBLIC_LOCATIONS",
+        format!("{PUBLIC_LOCATION}={PUBLIC_LOCATION_KEY}"),
+      )
       .env("RUST_LOG", "warn");
     if let Some(gateway) = self.gateway_port() {
       command.env("FERRICHECK_SESSION_URL", format!("http://127.0.0.1:{gateway}"));
+    }
+    if let Some(pool) = self.pools.0 {
+      command.env("FERRICHECK_DATABASE_POOL", pool.to_string());
+    }
+    if let Some(pool) = self.pools.1 {
+      command.env("FERRICHECK_DATABASE_BACKGROUND_POOL", pool.to_string());
     }
   }
 

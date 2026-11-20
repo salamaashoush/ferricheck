@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE schedules s SET next_run_at = now() + interval '20 seconds' + random() * make_interval(secs => $2)\n     FROM checks c WHERE c.id = s.check_id AND c.org_id = ANY($1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0c84a51751f74d78618baf73920a79f71e221e9eb51e9ed2882bf71c723a2028"
+}

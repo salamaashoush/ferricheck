@@ -9,6 +9,7 @@ publish.workspace = true
 ferricheck-core = { workspace = true, features = ["websocket"] }
 ferricheck-runner.workspace = true
 anyhow.workspace = true
+chrono.workspace = true
 base64.workspace = true
 clap.workspace = true
 futures.workspace = true

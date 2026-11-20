@@ -6,6 +6,7 @@
 //! records the numbers and how to reproduce them.
 
 mod api;
+mod dispatch;
 mod failover;
 mod monitors;
 mod sessions;
@@ -38,6 +39,10 @@ enum Scenario {
   /// Busy browser sessions against an unrelated route's latency and the
   /// replicas' CPU and memory.
   Traffic,
+  /// Scheduled HTTP runs at a fixed rate through one public location, from
+  /// many organizations: start lag per organization, runs not started,
+  /// claim latency and the database's CPU.
+  Dispatch,
   All,
 }
 
@@ -99,6 +104,36 @@ pub struct Args {
   /// session URLs at it.
   #[arg(long)]
   gateway: Option<u16>,
+  /// Each replica's API and background database pools, when not the
+  /// server's defaults.
+  #[arg(long)]
+  replica_pool: Option<u32>,
+  #[arg(long)]
+  replica_background_pool: Option<u32>,
+  /// Scheduled runs a minute in the dispatch scenario: as many HTTP checks
+  /// every 60 seconds, spread over the minute.
+  #[arg(long, default_value_t = 10_000)]
+  per_minute: u32,
+  /// Organizations sharing them; the first holds `big_share` percent of the
+  /// checks and the others split the rest.
+  #[arg(long, default_value_t = 10)]
+  tenants: u32,
+  #[arg(long, default_value_t = 60)]
+  big_share: u32,
+  /// Stand-in runners speaking the runner protocol, the CPU slots each, and
+  /// how long each holds a job as if running it.
+  #[arg(long, default_value_t = 16)]
+  dispatch_runners: u32,
+  #[arg(long, default_value_t = 32)]
+  dispatch_slots: u32,
+  #[arg(long, default_value_t = 150)]
+  exec_ms: u64,
+  /// How long the runs keep falling due, then how long the runners stop
+  /// claiming (a location gone) before they come back for a minute.
+  #[arg(long, default_value_t = 240)]
+  dispatch_seconds: u64,
+  #[arg(long, default_value_t = 0)]
+  outage_seconds: u64,
   #[arg(value_enum, required = true)]
   scenarios: Vec<Scenario>,
 }
@@ -162,6 +197,7 @@ async fn run_all(
       Scenario::Failover => failover::run(args, stack).await,
       Scenario::Monitors => monitors::run(args, stack).await,
       Scenario::Traffic => traffic::run(args, stack).await,
+      Scenario::Dispatch => dispatch::run(args, stack).await,
       Scenario::All => continue,
     };
     let mut measured = result.with_context(|| format!("scenario {name}"))?;
