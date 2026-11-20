@@ -591,7 +591,7 @@ async fn a_guest_based_holder_lifts_nobody_to_a_viewer(pool: PgPool) {
     &app,
     &owner,
     &org,
-    json!({ "name": "Delegate", "base": "guest", "orgActions": ["members.manage", "keys.manage", "sso.manage"] }),
+    json!({ "name": "Delegate", "base": "guest", "orgActions": ["members.manage", "keys.manage"] }),
   )
   .await;
   let reader = role(&app, &owner, &org, json!({ "name": "Reader", "base": "viewer" })).await;
@@ -641,6 +641,7 @@ async fn a_guest_based_holder_lifts_nobody_to_a_viewer(pool: PgPool) {
     )
     .await;
   assert_eq!(key.status, StatusCode::FORBIDDEN, "{}", key.body);
+  // Group mappings take sso.manage, which no custom role holds.
   let group = app
     .post(
       &format!("/api/v1/orgs/{org}/group-roles"),
@@ -877,4 +878,119 @@ async fn making_a_role_tells_every_replica(pool: PgPool) {
   .await
   .expect("an event names the new role");
   assert!(heard.contains("access.updated"), "{heard}");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn revoking_a_key_or_an_invitation_takes_what_the_caller_could_give(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  enterprise(&app, &org).await;
+  let delegate = role(
+    &app,
+    &owner,
+    &org,
+    json!({ "name": "Delegate", "base": "guest", "orgActions": ["members.manage", "keys.manage"] }),
+  )
+  .await;
+  let (holder, me) = join(&app, &org, "delegate@example.com").await;
+  hold_as_guest(&app, &org, me, &delegate).await;
+  let key = app
+    .post(
+      &format!("/api/v1/orgs/{org}/api-keys"),
+      &owner,
+      json!({ "name": "deploy", "role": "admin" }),
+    )
+    .await;
+  let key = key.body["key"]["id"].as_str().unwrap().to_owned();
+  let project_key = app
+    .post(
+      &format!("/api/v1/orgs/{org}/api-keys"),
+      &owner,
+      json!({ "name": "web admin", "role": "guest", "projects": [{ "projectId": app.project(&owner, &org).await, "role": "admin" }] }),
+    )
+    .await;
+  let project_key = project_key.body["key"]["id"].as_str().unwrap().to_owned();
+  let invited = app
+    .post(
+      &format!("/api/v1/orgs/{org}/invitations"),
+      &owner,
+      json!({ "email": "boss@example.com", "role": "admin" }),
+    )
+    .await;
+  assert_eq!(invited.status, StatusCode::CREATED, "{}", invited.body);
+  let invitation = invited.body["id"].as_str().unwrap().to_owned();
+  let guest_key = app
+    .post(
+      &format!("/api/v1/orgs/{org}/api-keys"),
+      &holder,
+      json!({ "name": "mine", "role": "guest" }),
+    )
+    .await;
+  assert_eq!(guest_key.status, StatusCode::CREATED, "{}", guest_key.body);
+
+  for path in [
+    format!("/api/v1/orgs/{org}/api-keys/{key}"),
+    format!("/api/v1/orgs/{org}/api-keys/{project_key}"),
+    format!("/api/v1/orgs/{org}/invitations/{invitation}"),
+  ] {
+    let refused = app.request(Method::DELETE, &path, Some(&holder), None).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{path}: {}", refused.body);
+  }
+  let live: i64 =
+    sqlx::query_scalar("SELECT count(*) FROM api_keys WHERE revoked_at IS NULL AND name IN ('deploy', 'web admin')")
+      .fetch_one(&app.state.db)
+      .await
+      .unwrap();
+  assert_eq!(live, 2);
+  // What they could give is theirs to take back.
+  let revoked = app
+    .request(
+      Method::DELETE,
+      &format!(
+        "/api/v1/orgs/{org}/api-keys/{}",
+        guest_key.body["key"]["id"].as_str().unwrap()
+      ),
+      Some(&holder),
+      None,
+    )
+    .await;
+  assert_eq!(revoked.status, StatusCode::NO_CONTENT, "{}", revoked.body);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn single_sign_on_stays_with_the_built_in_roles(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  enterprise(&app, &org).await;
+  let made = app
+    .post(
+      &format!("/api/v1/orgs/{org}/roles"),
+      &owner,
+      json!({ "name": "Identity", "base": "viewer", "orgActions": ["sso.manage"] }),
+    )
+    .await;
+  assert_eq!(made.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", made.body);
+  // An owner's SCIM token can change owners; only an owner revokes it.
+  let token = app
+    .post(
+      &format!("/api/v1/orgs/{org}/scim-tokens"),
+      &owner,
+      json!({ "name": "idp" }),
+    )
+    .await;
+  assert_eq!(token.status, StatusCode::CREATED, "{}", token.body);
+  let (admin, admin_id) = join(&app, &org, "admin@example.com").await;
+  sqlx::query("UPDATE memberships SET role = 'admin' WHERE user_id = $1")
+    .bind(admin_id)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  let path = format!(
+    "/api/v1/orgs/{org}/scim-tokens/{}",
+    token.body["token"]["id"].as_str().unwrap()
+  );
+  let refused = app.request(Method::DELETE, &path, Some(&admin), None).await;
+  assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+  let revoked = app.request(Method::DELETE, &path, Some(&owner), None).await;
+  assert_eq!(revoked.status, StatusCode::NO_CONTENT, "{}", revoked.body);
 }

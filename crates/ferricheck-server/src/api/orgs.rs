@@ -698,6 +698,9 @@ pub(crate) async fn cut_off(tx: &mut Transaction<'_, Postgres>, org: Uuid, user:
   .await
 }
 
+/// Refuses `leaving` ceasing to be an owner when they are the only one, or
+/// when they hold the only recovery code an owner has while the network
+/// allowlist names any network ([`crate::api::network::release_owner`]).
 pub(crate) async fn ensure_another_owner(
   tx: &mut Transaction<'_, Postgres>,
   org: Uuid,
@@ -715,7 +718,8 @@ pub(crate) async fn ensure_another_owner(
       "an organization needs at least one owner".to_owned(),
     ));
   }
-  Ok(())
+  // The owner leaving may hold the only recovery code an owner has.
+  crate::api::network::release_owner(tx, org, leaving).await
 }
 
 /// Remove a member.
@@ -791,6 +795,7 @@ async fn leave_org(State(state): State<AppState>, access: OrgAccess) -> ApiResul
         "you are the organization's only owner; make someone else an owner before you leave".to_owned(),
       ));
     }
+    crate::api::network::release_owner(&mut tx, access.org_id, user).await?;
   }
   leave(&mut tx, access.org_id, user).await?;
   audit::record(&mut *tx, &access, "member.left", user, json!({ "role": role })).await?;
@@ -1042,14 +1047,39 @@ async fn revoke_invitation(
   let (_, id) = path;
   access.require(OrgAction::MembersManage)?;
   let mut tx = state.db.begin().await?;
-  let revoked = sqlx::query_scalar!(
-    r#"DELETE FROM invitations WHERE id = $1 AND org_id = $2 RETURNING email::text AS "email!""#,
+  let invitation = sqlx::query!(
+    "SELECT role, custom_role_id FROM invitations WHERE id = $1 AND org_id = $2 FOR UPDATE",
     id,
     access.org_id
   )
   .fetch_optional(&mut *tx)
+  .await?
+  .ok_or(ApiError::NotFound("invitation"))?;
+  // An invitation for more than the caller could give is not theirs to
+  // take back.
+  let projects: Vec<(Uuid, String, Option<Uuid>)> = sqlx::query!(
+    "SELECT project_id, role, custom_role_id FROM invitation_projects WHERE invitation_id = $1",
+    id
+  )
+  .fetch_all(&mut *tx)
+  .await?
+  .into_iter()
+  .map(|row| (row.project_id, row.role, row.custom_role_id))
+  .collect();
+  crate::api::roles::may_replace_all(
+    &mut tx,
+    &access,
+    invitation.role.parse()?,
+    invitation.custom_role_id,
+    &projects,
+  )
   .await?;
-  let email = revoked.ok_or(ApiError::NotFound("invitation"))?;
+  let email = sqlx::query_scalar!(
+    r#"DELETE FROM invitations WHERE id = $1 RETURNING email::text AS "email!""#,
+    id
+  )
+  .fetch_one(&mut *tx)
+  .await?;
   audit::record(
     &mut *tx,
     &access,

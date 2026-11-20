@@ -312,17 +312,39 @@ async fn revoke(
   let (_, id) = path;
   access.require(OrgAction::KeysManage)?;
   let mut tx = state.db.begin().await?;
-  let revoked = sqlx::query!(
-    "UPDATE api_keys SET revoked_at = now() WHERE id = $1 AND org_id = $2 AND revoked_at IS NULL",
+  let key = sqlx::query!(
+    "SELECT role, custom_role_id FROM api_keys WHERE id = $1 AND org_id = $2 AND revoked_at IS NULL FOR UPDATE",
     id,
     access.org_id
   )
-  .execute(&mut *tx)
-  .await?;
-  if revoked.rows_affected() == 0 {
-    return Err(ApiError::NotFound("API key"));
-  }
+  .fetch_optional(&mut *tx)
+  .await?
+  .ok_or(ApiError::NotFound("API key"))?;
+  // A key holding more than the caller could give is not theirs to take
+  // away.
+  let memberships: Vec<(Uuid, String, Option<Uuid>)> = sqlx::query!(
+    "SELECT project_id, role, custom_role_id FROM project_members WHERE org_id = $1 AND key_id = $2",
+    access.org_id,
+    id
+  )
+  .fetch_all(&mut *tx)
+  .await?
+  .into_iter()
+  .map(|row| (row.project_id, row.role, row.custom_role_id))
+  .collect();
+  crate::api::roles::may_replace_all(&mut tx, &access, key.role.parse()?, key.custom_role_id, &memberships).await?;
+  sqlx::query!("UPDATE api_keys SET revoked_at = now() WHERE id = $1", id)
+    .execute(&mut *tx)
+    .await?;
   audit::record(&mut *tx, &access, "api_key.revoked", id, json!({})).await?;
+  crate::events::publish(
+    &mut *tx,
+    access.org_id,
+    None,
+    crate::events::EventKind::AccessUpdated,
+    json!({ "keyId": id }),
+  )
+  .await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
 }

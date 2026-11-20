@@ -61,10 +61,13 @@ pub struct NetworkSettings {
   /// The most entries the plan allows; none, and the organization has no
   /// allowlist.
   pub max_entries: i64,
-  /// Whether an owner holds an unused recovery code. Until one does, only
-  /// an owner signed in may save a list that names any network, and is
+  /// Whether a current owner holds an unused recovery code. Until one does,
+  /// only an owner signed in may save a list that names any network, and is
   /// given a code with it.
   pub recovery_code_issued: bool,
+  /// Whether the caller, an owner, holds a recovery code of their own. Each
+  /// owner may; one replaces only the caller's own.
+  pub you_hold_recovery_code: bool,
   /// Set once, when saving issued an owner a recovery code: keep it
   /// somewhere outside the networks the list names.
   pub recovery_code: Option<String>,
@@ -80,6 +83,18 @@ async fn settings(state: &AppState, access: &OrgAccess, code: Option<String>) ->
   .await?;
   let mut conn = state.db.acquire().await?;
   let issued = held_by_owner(&mut conn, access.org_id).await?;
+  let yours = match access.actor.user_id() {
+    Some(user) => {
+      sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM network_recovery_codes WHERE org_id = $1 AND issued_to = $2) AS "e!""#,
+        access.org_id,
+        user
+      )
+      .fetch_one(&mut *conn)
+      .await?
+    },
+    None => false,
+  };
   let ip = access.client.ip.map(|ip| ip.to_canonical());
   let inside = entries.is_empty() || ip.is_some_and(|ip| entries.iter().any(|entry| contains(&entry.cidr, ip)));
   Ok(NetworkSettings {
@@ -89,6 +104,7 @@ async fn settings(state: &AppState, access: &OrgAccess, code: Option<String>) ->
       .await?
       .max_allowed_networks,
     recovery_code_issued: issued,
+    you_hold_recovery_code: yours,
     recovery_code: code,
     entries,
   })
@@ -226,16 +242,60 @@ async fn held_by_owner(conn: &mut sqlx::PgConnection, org: uuid::Uuid) -> sqlx::
   .await
 }
 
-/// Replaces the organization's recovery code with a new one, answering it.
+/// Ends `user` being an owner of `org` as far as the allowlist goes: refused
+/// while the organization's list names any network and no other current
+/// owner holds a recovery code, since the list would then be in force with
+/// no way back in; otherwise the code `user` held is forgotten. Every path
+/// that ends someone's ownership calls it, as it calls
+/// `ensure_another_owner`. The organization's row is locked, as saving the
+/// list locks it, so two owners leaving at once cannot each count on the
+/// other's code.
+pub(crate) async fn release_owner(tx: &mut sqlx::PgConnection, org: uuid::Uuid, user: uuid::Uuid) -> ApiResult<()> {
+  sqlx::query!("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", org)
+    .fetch_one(&mut *tx)
+    .await?;
+  let stranded = sqlx::query_scalar!(
+    r#"SELECT EXISTS (SELECT 1 FROM org_networks WHERE org_id = $1)
+              AND NOT EXISTS (SELECT 1 FROM network_recovery_codes c
+                              JOIN memberships m ON m.org_id = c.org_id AND m.user_id = c.issued_to
+                              WHERE c.org_id = $1 AND c.issued_to <> $2 AND m.role = 'owner'
+                                AND m.suspended_at IS NULL) AS "stranded!""#,
+    org,
+    user
+  )
+  .fetch_one(&mut *tx)
+  .await?;
+  if stranded {
+    return Err(ApiError::ConflictOn {
+      field: "recoveryCode".to_owned(),
+      message: "no other owner holds a network recovery code, so the allowlist would be left with no way back in; \
+                another owner takes one under Settings, Network first"
+        .to_owned(),
+    });
+  }
+  sqlx::query!(
+    "DELETE FROM network_recovery_codes WHERE org_id = $1 AND issued_to = $2",
+    org,
+    user
+  )
+  .execute(&mut *tx)
+  .await?;
+  Ok(())
+}
+
+/// Replaces the caller's own recovery code with a new one, answering it.
 async fn issue(tx: &mut sqlx::PgConnection, access: &OrgAccess) -> ApiResult<String> {
+  let user = access
+    .actor
+    .user_id()
+    .ok_or(ApiError::Forbidden("only an owner, signed in, holds a recovery code"))?;
   let code = new_token("fcn");
   sqlx::query!(
     "INSERT INTO network_recovery_codes (org_id, code_hash, issued_to) VALUES ($1, $2, $3)
-     ON CONFLICT (org_id) DO UPDATE SET code_hash = EXCLUDED.code_hash, issued_to = EXCLUDED.issued_to,
-                                        created_at = now()",
+     ON CONFLICT (org_id, issued_to) DO UPDATE SET code_hash = EXCLUDED.code_hash, created_at = now()",
     access.org_id,
     hash_token(&code),
-    access.actor.user_id(),
+    user,
   )
   .execute(&mut *tx)
   .await?;
@@ -261,8 +321,8 @@ pub struct RecoveryCode {
 ///
 /// An owner's way back in if the allowlist ever shuts them out: redeemed
 /// with their own signed-in session from any address, it opens the
-/// allowlist and nothing else for 15 minutes. Issuing one replaces the one
-/// before.
+/// allowlist and nothing else for 15 minutes. Each owner holds their own;
+/// issuing one replaces only the caller's.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/network/recovery-code", tag = "organizations",
   params(("org" = String, Path)), responses((status = 201, body = RecoveryCode)))]
 async fn issue_recovery_code(
@@ -412,7 +472,8 @@ async fn replace_redeemed(
 ) -> ApiResult<String> {
   let code = new_token("fcn");
   sqlx::query!(
-    "INSERT INTO network_recovery_codes (org_id, code_hash, issued_to) VALUES ($1, $2, $3)",
+    "INSERT INTO network_recovery_codes (org_id, code_hash, issued_to) VALUES ($1, $2, $3)
+     ON CONFLICT (org_id, issued_to) DO UPDATE SET code_hash = EXCLUDED.code_hash, created_at = now()",
     org,
     hash_token(&code),
     user,

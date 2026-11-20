@@ -2320,3 +2320,53 @@ async fn mcp_judges_a_call_by_the_address_the_proxy_appended(pool: PgPool) {
       .unwrap();
   assert_eq!(refused, vec!["198.51.100.7".to_owned()]);
 }
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn an_owner_s_agent_is_disconnected_only_by_someone_who_could_give_their_role(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  sqlx::query("UPDATE organizations SET assigned_plan = 'enterprise' WHERE slug = $1")
+    .bind(&org)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  connect(&app, &owner, &org, &["checks:read"]).await;
+  let made = app
+    .post(
+      &format!("/api/v1/orgs/{org}/roles"),
+      &owner,
+      json!({ "name": "Agent keeper", "base": "viewer", "orgActions": ["agents.manage"] }),
+    )
+    .await;
+  assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+  let (keeper, _) = app.signup("keeper@example.com", "Keeper own").await;
+  sqlx::query(
+    "INSERT INTO memberships (org_id, user_id, role, custom_role_id)
+     SELECT o.id, u.id, 'viewer', $2::uuid FROM organizations o, users u WHERE o.slug = $1 AND u.email = 'keeper@example.com'",
+  )
+  .bind(&org)
+  .bind(made.body["id"].as_str().unwrap())
+  .execute(&app.state.db)
+  .await
+  .unwrap();
+  let agents = app.get(&format!("/api/v1/orgs/{org}/agents"), &owner).await;
+  let id = agents.body["items"][0]["id"].as_str().unwrap().to_owned();
+  let refused = app
+    .request(
+      Method::DELETE,
+      &format!("/api/v1/orgs/{org}/agents/{id}"),
+      Some(&keeper),
+      None,
+    )
+    .await;
+  assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+  let own = app
+    .request(
+      Method::DELETE,
+      &format!("/api/v1/orgs/{org}/agents/{id}"),
+      Some(&owner),
+      None,
+    )
+    .await;
+  assert_eq!(own.status, StatusCode::NO_CONTENT, "{}", own.body);
+}

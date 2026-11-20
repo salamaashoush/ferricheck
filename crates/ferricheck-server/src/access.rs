@@ -516,6 +516,21 @@ fn held(roles: &[String], groups: &[String], extra: &[String]) -> sqlx::Result<V
     .collect()
 }
 
+/// What `role`, holding `everywhere` from custom roles across the
+/// organization, holds in one project: from its default access and the
+/// memberships naming the principal there, as the reach queries read them.
+pub fn standing_in(
+  role: Role,
+  everywhere: ProjectActions,
+  default: &str,
+  roles: &[String],
+  groups: &[String],
+  extra: &[String],
+) -> sqlx::Result<Option<(ProjectRole, ProjectActions)>> {
+  let held = held(roles, groups, extra)?;
+  Ok(standing_with(role, everywhere, parse(default)?, &held).map(|standing| (standing.role, standing.extra)))
+}
+
 pub(crate) fn parse<T: std::str::FromStr<Err = ferricheck_core::model::UnknownVariant>>(text: &str) -> sqlx::Result<T> {
   text.parse().map_err(|error| sqlx::Error::Decode(Box::new(error)))
 }
@@ -785,11 +800,13 @@ impl OrgAction {
     }
   }
 
-  /// Whether a custom role may hold the action. Owning the organization
-  /// (deleting it, making and removing owners) stays with its owners.
+  /// Whether a custom role may hold it. Not the owners' own actions, nor
+  /// single sign-on: whoever sets up the identity provider (and its SCIM
+  /// tokens) can sign in as, and provision, any address in the
+  /// organization's domains, which no narrower role could bound.
   #[must_use]
   pub const fn customizable(self) -> bool {
-    !matches!(self, Self::OrganizationDelete | Self::OwnersManage)
+    !matches!(self, Self::OrganizationDelete | Self::OwnersManage | Self::SsoManage)
   }
 }
 

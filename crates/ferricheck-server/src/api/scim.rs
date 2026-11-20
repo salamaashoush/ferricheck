@@ -156,16 +156,23 @@ async fn revoke_token(
   let (_, id) = path;
   access.require(OrgAction::SsoManage)?;
   let mut tx = state.db.begin().await?;
-  let revoked = sqlx::query!(
-    "UPDATE scim_tokens SET revoked_at = now() WHERE id = $1 AND org_id = $2 AND revoked_at IS NULL",
+  let by_owner = sqlx::query_scalar!(
+    r#"SELECT EXISTS (SELECT 1 FROM memberships m WHERE m.org_id = t.org_id AND m.user_id = t.created_by
+                      AND m.role = 'owner' AND m.suspended_at IS NULL) AS "by_owner!"
+       FROM scim_tokens t WHERE t.id = $1 AND t.org_id = $2 AND t.revoked_at IS NULL FOR UPDATE OF t"#,
     id,
     access.org_id
   )
-  .execute(&mut *tx)
-  .await?;
-  if revoked.rows_affected() == 0 {
-    return Err(ApiError::NotFound("SCIM token"));
+  .fetch_optional(&mut *tx)
+  .await?
+  .ok_or(ApiError::NotFound("SCIM token"))?;
+  // An owner's token can change owners; taking it away is an owner's to do.
+  if by_owner {
+    access.require(OrgAction::OwnersManage)?;
   }
+  sqlx::query!("UPDATE scim_tokens SET revoked_at = now() WHERE id = $1", id)
+    .execute(&mut *tx)
+    .await?;
   audit::record(&mut *tx, &access, "scim_token.revoked", id, json!({})).await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
@@ -223,6 +230,7 @@ impl From<ApiError> for ScimError {
   fn from(error: ApiError) -> Self {
     match error {
       ApiError::Conflict(detail) => Self::new(StatusCode::CONFLICT, Some("uniqueness"), detail),
+      ApiError::ConflictOn { message, .. } => Self::new(StatusCode::CONFLICT, None, message),
       ApiError::NotFound(what) => Self::not_found(what),
       ApiError::BadRequest(detail) | ApiError::Unprocessable(detail) | ApiError::Invalid { message: detail, .. } => {
         Self::invalid(detail)

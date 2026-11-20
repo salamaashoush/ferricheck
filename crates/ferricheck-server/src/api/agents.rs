@@ -969,6 +969,22 @@ async fn revoke(
   if found.is_none() {
     return Err(ApiError::NotFound("connected agent"));
   }
+  // An agent acts as its person: one whose person holds more than the
+  // caller could give is not theirs to disconnect, unless it is their own.
+  let person = sqlx::query!(
+    "SELECT g.user_id, m.role, m.custom_role_id FROM oauth_grants g
+     JOIN memberships m ON m.user_id = g.user_id AND m.org_id = $2
+     WHERE g.id = $1",
+    id,
+    access.org_id
+  )
+  .fetch_optional(&mut *tx)
+  .await?;
+  if let Some(person) = person
+    && access.actor.user_id() != Some(person.user_id)
+  {
+    crate::api::roles::may_replace(&mut tx, &access, person.role.parse()?, person.custom_role_id).await?;
+  }
   leave_org(&mut tx, id, access.org_id, audit::Actor::from(&access), "revoked").await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)

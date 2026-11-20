@@ -262,6 +262,11 @@ pub async fn revoke(pool: &PgPool, slug: &str, email: &str, change: Change) -> a
     .fetch_optional(&mut *tx)
     .await?;
     if let Some(held) = held {
+      if held == "owner" {
+        crate::api::network::release_owner(&mut tx, org, user.id)
+          .await
+          .map_err(|error| anyhow::anyhow!("{error}"))?;
+      }
       crate::api::orgs::leave(&mut tx, org, user.id).await?;
       record(
         &mut tx,

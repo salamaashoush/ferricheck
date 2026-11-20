@@ -168,7 +168,7 @@ fn shape(base: Role, org: &[OrgAction], project: &[ProjectAction]) -> ApiResult<
   if let Some(action) = org.iter().find(|action| !action.customizable()) {
     return Err(ApiError::invalid(
       "orgActions",
-      format!("{} stays with the organization's owners", action.as_str()),
+      format!("{} stays with the built-in roles that hold it", action.as_str()),
     ));
   }
   Ok((OrgActions::of(org), ProjectActions::of(project)))
@@ -645,6 +645,31 @@ pub(crate) async fn may_replace(
     None if role == Role::Owner => access.require(OrgAction::OwnersManage),
     None => access.may_grant(role, None),
   }
+}
+
+/// Refuses ending what `role` and `custom_role_id` give across the
+/// organization, together with the project memberships `memberships` names
+/// (as `(project, role, custom role)`), when the caller could not have given
+/// all of it: revoking a key, an invitation or an agent's access.
+pub(crate) async fn may_replace_all(
+  conn: &mut PgConnection,
+  access: &OrgAccess,
+  role: Role,
+  custom_role_id: Option<Uuid>,
+  memberships: &[(Uuid, String, Option<Uuid>)],
+) -> ApiResult<()> {
+  may_replace(&mut *conn, access, role, custom_role_id).await?;
+  for (project, held, custom) in memberships {
+    // The caller named the key or invitation, not the project, so a project
+    // they cannot see is a refusal here rather than a missing route.
+    match may_replace_in(&mut *conn, access, *project, held.parse()?, *custom).await {
+      Err(ApiError::NotFound("project")) => {
+        return Err(ApiError::Forbidden("it holds access in a project beyond yours"));
+      },
+      other => other?,
+    }
+  }
+  Ok(())
 }
 
 /// Refuses changing or ending a membership of `project` the caller could
