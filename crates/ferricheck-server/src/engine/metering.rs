@@ -124,6 +124,10 @@ where
          SELECT s.org_id, s.hour, s.location_id, l.org_id IS NULL, s.kind, s.browser, s.jobs::int,
                 round(s.worker_ms)::bigint, s.platform_jobs::int
          FROM summed s JOIN locations l ON l.id = s.location_id
+         -- Rows in key order, so two meters whose batches share hours take
+         -- them in one order: in any other, each could hold a row the other
+         -- waits for.
+         ORDER BY s.org_id, s.hour, s.location_id, s.kind, s.browser
          ON CONFLICT (org_id, hour, location_id, kind, browser) DO UPDATE SET
            jobs = usage_hourly.jobs + EXCLUDED.jobs,
            worker_ms = usage_hourly.worker_ms + EXCLUDED.worker_ms,
@@ -266,4 +270,102 @@ async fn write_hour(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, hour: DateTi
   .execute(&mut **tx)
   .await?;
   Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+  use std::time::Duration;
+
+  use uuid::Uuid;
+
+  use super::accrue;
+
+  /// Two meters whose batches share an organization's hour at forty
+  /// locations, as two replicas' do: the first holds one location's row,
+  /// the second's batch needs every row, and then the first needs the rest.
+  /// Taken in one order the second waits at the row the first holds before
+  /// it holds any; taken in another it holds rows the first then waits for.
+  #[sqlx::test(migrator = "crate::MIGRATOR")]
+  async fn two_meters_counting_the_same_hour_never_deadlock(pool: sqlx::PgPool) {
+    // Fixed ids, so the order the rows would be written in without one is
+    // the same on every run.
+    let org = Uuid::from_u128(0x0002_0000_0000_0000_0000_0000_0001);
+    sqlx::query("INSERT INTO organizations (id, slug, name) VALUES ($1, 'acme', 'Acme')")
+      .bind(org)
+      .execute(&pool)
+      .await
+      .unwrap();
+    let project: Uuid =
+      sqlx::query_scalar("INSERT INTO projects (org_id, slug, name) VALUES ($1, 'web', 'Web') RETURNING id")
+        .bind(org)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let locations: Vec<Uuid> = (1..=40u128).map(|n| Uuid::from_u128((1 << 64) | n)).collect();
+    sqlx::query(
+      "INSERT INTO locations (id, org_id, slug, name) SELECT l, $2, 'l' || n, 'L' || n FROM unnest($1::uuid[]) WITH ORDINALITY AS t(l, n)",
+    )
+    .bind(&locations)
+    .bind(org)
+    .execute(&pool)
+    .await
+    .unwrap();
+    // One job at the first location, then one at each, then one at each
+    // but the first, finished in that order within one hour.
+    let at: Vec<Uuid> = std::iter::once(locations[0])
+      .chain(locations.iter().copied())
+      .chain(locations[1..].iter().copied())
+      .collect();
+    sqlx::query(
+      "INSERT INTO jobs (org_id, project_id, location_id, kind, trigger, payload, status, leased_at, finished_at)
+       SELECT $2, $3, l, 'trial', 'manual', '{}', 'done',
+              date_trunc('hour', now()) - interval '2 hours' + make_interval(secs => n::float8),
+              date_trunc('hour', now()) - interval '2 hours' + make_interval(secs => n::float8 + 0.5)
+       FROM unnest($1::uuid[]) WITH ORDINALITY AS t(l, n)",
+    )
+    .bind(&at)
+    .bind(org)
+    .bind(project)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let mut first = pool.begin().await.unwrap();
+    assert_eq!(accrue(&mut *first, 1, Some(org)).await.unwrap().0, 1);
+    let second = tokio::spawn({
+      let pool = pool.clone();
+      async move {
+        let mut tx = pool.begin().await?;
+        let (claimed, _) = accrue(&mut *tx, 40, Some(org)).await?;
+        tx.commit().await?;
+        Ok::<_, sqlx::Error>(claimed)
+      }
+    });
+    loop {
+      let waiting: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                        WHERE datname = current_database() AND wait_event_type = 'Lock')",
+      )
+      .fetch_one(&pool)
+      .await
+      .unwrap();
+      if waiting {
+        break;
+      }
+      tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let rest = accrue(&mut *first, 100, Some(org)).await;
+    first.commit().await.unwrap();
+    assert_eq!(rest.unwrap().0, 39, "the first meter counts the rest");
+    assert_eq!(
+      second.await.unwrap().unwrap(),
+      40,
+      "the second counts its batch once the first commits"
+    );
+    let jobs: i64 = sqlx::query_scalar("SELECT sum(jobs) FROM usage_hourly")
+      .fetch_one(&pool)
+      .await
+      .unwrap();
+    assert_eq!(jobs, 80);
+  }
 }

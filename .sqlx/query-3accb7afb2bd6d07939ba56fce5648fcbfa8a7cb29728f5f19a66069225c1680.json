@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH claimed AS (\n         SELECT id FROM jobs\n         WHERE finished_at IS NOT NULL AND metered_at IS NULL AND ($2::uuid IS NULL OR org_id = $2)\n         ORDER BY finished_at\n         LIMIT $1\n         FOR UPDATE SKIP LOCKED\n       ),\n       marked AS (\n         UPDATE jobs j SET metered_at = now() FROM claimed c WHERE j.id = c.id\n         RETURNING j.org_id, j.location_id, j.kind, coalesce(j.browser, '') AS browser, j.leased_at, j.finished_at,\n                   j.platform_error\n       ),\n       counted AS (\n         SELECT org_id, location_id, kind, browser, date_trunc('hour', finished_at) AS hour,\n                count(*) FILTER (WHERE NOT platform_error) AS jobs, 0::numeric AS worker_ms,\n                count(*) FILTER (WHERE platform_error) AS platform_jobs\n         FROM marked WHERE leased_at IS NOT NULL\n         GROUP BY 1, 2, 3, 4, 5\n         UNION ALL\n         SELECT m.org_id, m.location_id, m.kind, m.browser, h.hour, 0, sum(\n                  extract(epoch FROM least(m.finished_at, h.hour + interval '1 hour') - greatest(m.leased_at, h.hour))\n                  * 1000),\n                0\n         FROM marked m\n         CROSS JOIN LATERAL generate_series(date_trunc('hour', m.leased_at), date_trunc('hour', m.finished_at),\n                                            interval '1 hour') AS h(hour)\n         WHERE m.leased_at IS NOT NULL AND NOT m.platform_error AND m.finished_at > m.leased_at\n         GROUP BY 1, 2, 3, 4, 5\n       ),\n       summed AS (\n         SELECT org_id, location_id, kind, browser, hour, sum(jobs) AS jobs, sum(worker_ms) AS worker_ms,\n                sum(platform_jobs) AS platform_jobs\n         FROM counted GROUP BY 1, 2, 3, 4, 5\n       ),\n       added AS (\n         INSERT INTO usage_hourly (org_id, hour, location_id, public, kind, browser, jobs, worker_ms, platform_jobs)\n         SELECT s.org_id, s.hour, s.location_id, l.org_id IS NULL, s.kind, s.browser, s.jobs::int,\n                round(s.worker_ms)::bigint, s.platform_jobs::int\n         FROM summed s JOIN locations l ON l.id = s.location_id\n         -- Rows in key order, so two meters whose batches share hours take\n         -- them in one order: in any other, each could hold a row the other\n         -- waits for.\n         ORDER BY s.org_id, s.hour, s.location_id, s.kind, s.browser\n         ON CONFLICT (org_id, hour, location_id, kind, browser) DO UPDATE SET\n           jobs = usage_hourly.jobs + EXCLUDED.jobs,\n           worker_ms = usage_hourly.worker_ms + EXCLUDED.worker_ms,\n           platform_jobs = usage_hourly.platform_jobs + EXCLUDED.platform_jobs\n         RETURNING 1\n       )\n       SELECT (SELECT count(*) FROM marked) AS \"claimed!\",\n              (SELECT array_agg(DISTINCT m.org_id) FROM marked m JOIN locations l ON l.id = m.location_id\n               WHERE m.browser <> '' AND l.org_id IS NULL AND NOT m.platform_error) AS metered",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "claimed!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "metered",
+        "type_info": "UuidArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "3accb7afb2bd6d07939ba56fce5648fcbfa8a7cb29728f5f19a66069225c1680"
+}
