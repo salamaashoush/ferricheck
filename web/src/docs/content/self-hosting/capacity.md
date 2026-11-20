@@ -88,7 +88,7 @@ treat them as a floor rather than a ceiling.
   what is measured is the control plane and its database. Postgres 18.7
   ran alone in a Lima VM (4 vCPU, 8 GiB, `shared_buffers` 2 GB, `fsync` and
   `synchronous_commit` on) reached at its own address; each replica held
-  20 API and 10 background connections. Start lag runs from when a run
+  20 API, 10 background and 4 claim connections. Start lag runs from when a run
   fell due to when a runner acknowledged it, over the runs due in the
   middle three minutes. The replicas and runners ran on the Mac above
   while it ran other benchmarks.
@@ -97,11 +97,16 @@ treat them as a floor rather than a ceiling.
     4 cores and a claim's statement took 0.6 ms on average.
   - At 25,000 a minute every run started, at 160 ms p99 (148 ms for the
     others), with 0.9 cores and claims of 2.1 ms.
-  - At 50,000 a minute (833 a second) every run started, at 665 ms p99 for
-    the large organization and 638 ms for the others, with 1.94 cores on
-    average (2.7 at the peak) and claims of 3.7 ms. The release before
-    held the same rate with 5.9 s p99 for the large organization, 11.4 ms
-    claims and seven reports at a time waiting on one another's NOTIFY.
+  - At 50,000 a minute (833 a second) every run started, at 178 and 248 ms
+    p99 for the large organization over two runs and 98 and 211 ms for the
+    others, with 1.7 to 1.9 cores on average (2.3 at the peak) and claims
+    of 5 to 6 ms. The release before held the same rate with 5.9 s p99 for
+    the large organization, 11.4 ms claims and seven reports at a time
+    waiting on one another's NOTIFY.
+  - On a Postgres held to 900 MB with 128 MB of `shared_buffers`, 25,000 a
+    minute ran twice with no backend killed for memory: each replica's
+    four claim connections hold what claims work in, and the rest of the
+    backends stay near 10 MB each.
   - With the runners gone for 90 seconds at 50,000 a minute, runs that
     could no longer start in time were recorded as not run 2,000 a
     transaction: never more than 6,700 waited past their deadline, against
