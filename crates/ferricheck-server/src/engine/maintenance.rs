@@ -13,6 +13,7 @@ use crate::events::publish;
 use crate::plans::{self, DataControls};
 use crate::state::AppState;
 use crate::storage::Storage;
+use crate::sweep::{Pass, drain};
 
 /// Rows a delete takes at a time.
 const BATCH: i64 = 1000;
@@ -316,19 +317,16 @@ async fn sweep_history(state: &AppState, failed: &mut Vec<&'static str>) {
 /// Runs `delete`, which takes at most [`BATCH`] rows, until it takes fewer:
 /// one run per run or per check and hour adds up to millions of rows, which
 /// one statement would hold locked and in its snapshot together.
-async fn in_batches<F, Fut>(mut delete: F) -> sqlx::Result<u64>
+async fn in_batches<F, Fut>(mut delete: F) -> sqlx::Result<()>
 where
   F: FnMut() -> Fut,
   Fut: Future<Output = sqlx::Result<sqlx::postgres::PgQueryResult>>,
 {
-  let mut deleted = 0;
-  loop {
-    let rows = delete().await?.rows_affected();
-    deleted += rows;
-    if i64::try_from(rows).unwrap_or(i64::MAX) < BATCH {
-      return Ok(deleted);
-    }
-  }
+  drain(BATCH, || {
+    let deleted = delete();
+    async move { deleted.await.map(|done| Pass::moved(done.rows_affected())) }
+  })
+  .await
 }
 
 /// Finished jobs two days on, a batch at a time. A test's evidence belongs

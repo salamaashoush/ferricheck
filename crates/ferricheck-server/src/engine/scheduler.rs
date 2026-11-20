@@ -8,13 +8,14 @@ use chrono::Utc;
 use ferricheck_core::detail::HeartbeatMiss;
 use ferricheck_core::protocol::{RunDetail, RunReport};
 use ferricheck_core::session::SessionEnd;
-use ferricheck_core::{ErrorCause, HeartbeatConfig, RunStatus, Trigger};
+use ferricheck_core::{HeartbeatConfig, RunStatus, Trigger};
 use uuid::Uuid;
 
-use crate::engine::record::{CONTROL_PLANE_LOCATION, JobHolder, RunInput, RunJob, record_in};
+use crate::engine::record::{CONTROL_PLANE_LOCATION, RunInput, record_in, record_not_run};
 use crate::events::EventKind;
 use crate::events::{publish_all, wake_location};
 use crate::state::AppState;
+use crate::sweep::{Pass, drain};
 
 const BATCH: i64 = 1000;
 /// Work is handed to a runner that starts it at most this many times; a
@@ -31,16 +32,9 @@ pub async fn run_scheduler(state: AppState) {
   tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
   loop {
     tick.tick().await;
-    // Drain: a full batch means more are due right now.
-    loop {
-      match schedule_due(&state).await {
-        Ok(count) if count >= BATCH => {},
-        Ok(_) => break,
-        Err(error) => {
-          tracing::error!(%error, "scheduling failed");
-          break;
-        },
-      }
+    // A full batch means more are due right now.
+    if let Err(error) = drain(BATCH, || async { schedule_due(&state).await.map(Pass::moved) }).await {
+      tracing::error!(%error, "scheduling failed");
     }
   }
 }
@@ -231,7 +225,7 @@ async fn miss_heartbeat(state: &AppState, check: Uuid) -> anyhow::Result<bool> {
 /// Someone is waiting on a test, so one no runner can take
 /// ends quickly with the reason rather than spinning forever. Takes up to
 /// [`BATCH`] jobs of each kind; returns the most it took of one.
-async fn call_off_trials(state: &AppState) -> anyhow::Result<usize> {
+async fn call_off_trials(state: &AppState) -> anyhow::Result<Pass> {
   let mut tx = state.db.begin().await?;
   let lost = sqlx::query!(
     r#"UPDATE jobs SET status = 'cancelled', lease_until = NULL, result = $2, payload = payload - $3::text,
@@ -325,7 +319,7 @@ async fn call_off_trials(state: &AppState) -> anyhow::Result<usize> {
   .await?;
   sessions.extend(overdue.into_iter().map(|id| (id, SessionEnd::Error, OVERDUE_SESSION)));
   crate::api::sessions::end_all(state, &sessions).await?;
-  Ok(took)
+  Ok(Pass::moved(took))
 }
 
 /// How long a test waits for a runner before it is called off.
@@ -347,15 +341,8 @@ pub async fn run_offers(state: AppState) {
   let mut tick = tokio::time::interval(Duration::from_secs(2));
   loop {
     tick.tick().await;
-    loop {
-      match expire_offers(&state).await {
-        Ok(expired) if i64::try_from(expired).unwrap_or(i64::MAX) >= BATCH => {},
-        Ok(_) => break,
-        Err(error) => {
-          tracing::error!(%error, "offer sweep failed");
-          break;
-        },
-      }
+    if let Err(error) = drain(BATCH, || async { expire_offers(&state).await.map(Pass::moved) }).await {
+      tracing::error!(%error, "offer sweep failed");
     }
   }
 }
@@ -405,34 +392,41 @@ pub async fn run_reaper(state: AppState) {
 /// as not run, settles work no runner at its location can run, and drops
 /// queued work no runner took in time. A lost lease hands the same attempt
 /// out again: it counts a delivery, never one of the check's retries. Each
-/// sweep takes a batch at a time and goes on until none is left, so no
-/// statement holds more than a batch however much there is.
+/// sweep takes a batch at a time and goes on while a full batch moved
+/// something, so no statement holds more than a batch however much there
+/// is, and a batch that can move nothing (its checks locked, say) ends its
+/// sweep rather than being taken again. Runs that cannot be recorded are
+/// logged and left for the next pass. A sweep that fails leaves the ones
+/// after it to run; the first error is returned once all have.
 pub async fn reap(state: &AppState) -> anyhow::Result<()> {
-  while requeue_lost(state).await? >= BATCH {}
-  while cancel_stale(state).await? >= BATCH {}
-  while i64::try_from(call_off_trials(state).await?).unwrap_or(i64::MAX) >= BATCH {}
-  while i64::try_from(settle_unrunnable(state).await?).unwrap_or(i64::MAX) >= BATCH {}
-  crate::engine::suites::reap(state).await?;
-
-  record_late_runs(state).await;
-  let abandoned = sqlx::query_scalar!(
-    "SELECT id FROM jobs WHERE status = 'leased' AND lease_until < now() AND delivery >= $1 AND kind = 'run'
-     ORDER BY lease_until LIMIT $2",
-    MAX_DELIVERIES,
-    BATCH,
-  )
-  .fetch_all(&state.db)
-  .await?;
-  for job in abandoned {
-    let report = platform_error("The runner stopped responding while running this check".to_owned());
-    settle_run(state, job, Sweep::Abandoned, report).await;
+  let mut failed = None;
+  let sweeps: [(&str, Result<(), anyhow::Error>); 7] = [
+    (
+      "requeue lost",
+      drain(BATCH, || requeue_lost(state)).await.map_err(Into::into),
+    ),
+    (
+      "cancel stale",
+      drain(BATCH, || cancel_stale(state)).await.map_err(Into::into),
+    ),
+    ("call off trials", drain(BATCH, || call_off_trials(state)).await),
+    ("settle unrunnable", drain(BATCH, || settle_unrunnable(state)).await),
+    ("suites", crate::engine::suites::reap(state).await),
+    ("late runs", drain(LATE_BATCH, || record_late_runs(state)).await),
+    ("abandoned runs", drain(BATCH, || settle_abandoned(state)).await),
+  ];
+  for (sweep, outcome) in sweeps {
+    if let Err(error) = outcome {
+      tracing::error!(sweep, error = %format!("{error:#}"), "a reaper sweep failed");
+      failed.get_or_insert(error);
+    }
   }
-  Ok(())
+  failed.map_or(Ok(()), Err)
 }
 
 /// Jobs whose runner stopped renewing their lease go back to the queue, a
-/// batch at a time; returns how many.
-async fn requeue_lost(state: &AppState) -> sqlx::Result<i64> {
+/// batch at a time.
+async fn requeue_lost(state: &AppState) -> sqlx::Result<Pass> {
   let mut tx = state.db.begin().await?;
   let mut locations = sqlx::query_scalar!(
     r#"UPDATE jobs SET status = 'queued', runner_id = NULL, lease_until = NULL, leased_at = NULL,
@@ -460,13 +454,13 @@ async fn requeue_lost(state: &AppState) -> sqlx::Result<i64> {
     wake_location(&mut *tx, location).await?;
   }
   tx.commit().await?;
-  Ok(requeued)
+  Ok(Pass::moved(requeued))
 }
 
 /// Runs queued past twice the check's interval (at least five minutes) with
 /// no deadline of its own are dropped, a batch at a time: the location has
-/// no live runner. Returns how many.
-async fn cancel_stale(state: &AppState) -> sqlx::Result<i64> {
+/// no live runner.
+async fn cancel_stale(state: &AppState) -> sqlx::Result<Pass> {
   let cancelled = sqlx::query!(
     r#"UPDATE jobs SET status = 'cancelled'
        WHERE id IN (
@@ -481,126 +475,81 @@ async fn cancel_stale(state: &AppState) -> sqlx::Result<i64> {
   .execute(&state.db)
   .await?
   .rows_affected();
-  Ok(i64::try_from(cancelled).unwrap_or(i64::MAX))
+  Ok(Pass::moved(cancelled))
 }
 
 /// Scheduled runs nothing started before their deadline are recorded as not
-/// run, a batch per transaction until none is left. A batch that fails
-/// leaves its jobs queued for the next pass.
-async fn record_late_runs(state: &AppState) {
-  loop {
-    match crate::engine::record::record_late(state, LATE_BATCH, NOT_STARTED_IN_TIME).await {
-      Ok(late) if i64::try_from(late.taken).unwrap_or(i64::MAX) >= LATE_BATCH => {},
-      Ok(_) => return,
-      Err(error) => {
-        tracing::error!(error = %format!("{error:#}"), "recording late runs failed");
-        return;
-      },
-    }
+/// run, a batch per transaction. A batch that fails leaves its jobs queued
+/// for the next pass.
+async fn record_late_runs(state: &AppState) -> anyhow::Result<Pass> {
+  match crate::engine::record::record_late(state, LATE_BATCH, NOT_STARTED_IN_TIME).await {
+    Ok(late) => Ok(Pass {
+      taken: i64::try_from(late.taken).unwrap_or(i64::MAX),
+      moved: i64::try_from(late.recorded).unwrap_or(i64::MAX),
+    }),
+    Err(error) => {
+      tracing::error!(error = %format!("{error:#}"), "recording late runs failed");
+      Ok(Pass { taken: 0, moved: 0 })
+    },
   }
 }
 
 /// Late runs recorded in one transaction.
 const LATE_BATCH: i64 = 2000;
 
-/// Why the platform settles a run job no runner will report.
-#[derive(Debug, Clone, Copy)]
-enum Sweep {
-  /// Its lease ran out with no delivery left.
-  Abandoned,
-  /// Queued where nothing may or can run it.
-  Unrunnable,
-}
-
-impl Sweep {
-  fn as_str(self) -> &'static str {
-    match self {
-      Self::Abandoned => "abandoned",
-      Self::Unrunnable => "unrunnable",
-    }
-  }
-}
-
-/// Records `report` for a run job a sweep found, in the transaction that
-/// settles the job: a failure leaves the job as it was for the next sweep,
-/// and a job its runner reported meanwhile, or another replica settled, is
-/// left alone.
-async fn settle_run(state: &AppState, job: Uuid, sweep: Sweep, report: RunReport) {
-  if let Err(error) = try_settle_run(state, job, sweep, report).await {
-    tracing::error!(%job, sweep = sweep.as_str(), error = %format!("{error:#}"), "settling a run failed");
-  }
-}
-
-async fn try_settle_run(state: &AppState, job: Uuid, sweep: Sweep, report: RunReport) -> anyhow::Result<()> {
+/// Run jobs whose lease ran out with no delivery left are recorded as a
+/// platform error, retried at another location, a batch per transaction.
+async fn settle_abandoned(state: &AppState) -> anyhow::Result<Pass> {
   let mut tx = state.db.begin().await?;
-  // The check before the job, in the order recording and deleting a check
-  // take them.
-  sqlx::query!(
-    "SELECT c.id FROM checks c JOIN jobs j ON j.check_id = c.id WHERE j.id = $1 FOR SHARE OF c",
-    job
-  )
-  .fetch_optional(&mut *tx)
-  .await?;
-  let Some(row) = sqlx::query!(
-    r#"SELECT id, org_id, check_id AS "check_id!", location_id, runner_id, trigger, attempt, delivery, retry_of,
-              judged_location_id
-       FROM jobs
-       WHERE id = $1 AND kind = 'run' AND check_id IS NOT NULL AND CASE $2
-         WHEN 'abandoned' THEN status = 'leased' AND lease_until < now() AND delivery >= $3
-         ELSE status = 'queued' END
-       FOR UPDATE SKIP LOCKED"#,
-    job,
-    sweep.as_str(),
+  let jobs = sqlx::query_scalar!(
+    "SELECT id FROM jobs WHERE status = 'leased' AND lease_until < now() AND delivery >= $1 AND kind = 'run'
+     ORDER BY lease_until LIMIT $2
+     FOR UPDATE SKIP LOCKED",
     MAX_DELIVERIES,
+    BATCH,
   )
-  .fetch_optional(&mut *tx)
-  .await?
-  else {
-    return Ok(());
-  };
-  let outcome = record_in(
-    &mut tx,
-    state,
-    RunInput {
-      org_id: row.org_id,
-      check_id: row.check_id,
-      location_id: row.location_id,
-      runner_id: row.runner_id,
-      job: Some(RunJob {
-        id: row.id,
-        holder: JobHolder::Platform,
-      }),
-      trigger: row.trigger.parse().unwrap_or(Trigger::Schedule),
-      attempt: u16::try_from(row.attempt).unwrap_or(0),
-      delivery: u16::try_from(row.delivery).unwrap_or(0),
-      retry_of: row.retry_of,
-      judged_location_id: row.judged_location_id,
-      report,
-    },
-  )
+  .fetch_all(&mut *tx)
   .await?;
+  let errors = vec![ABANDONED.to_owned(); jobs.len()];
+  let recorded = record_or_leave(&mut tx, state, &jobs, &errors).await?;
   tx.commit().await?;
-  outcome.count();
-  Ok(())
+  Ok(Pass {
+    taken: i64::try_from(jobs.len()).unwrap_or(i64::MAX),
+    moved: i64::try_from(recorded).unwrap_or(i64::MAX),
+  })
+}
+
+const ABANDONED: &str = "The runner stopped responding while running this check";
+
+/// Records run jobs the platform settles as not run, retried elsewhere, in
+/// a savepoint of `tx`: a batch that cannot be recorded is logged and left
+/// as it was for the next pass, as a runner's report that fails leaves its
+/// job, and the rest of what `tx` did stands.
+async fn record_or_leave(
+  tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+  state: &AppState,
+  jobs: &[Uuid],
+  errors: &[String],
+) -> sqlx::Result<usize> {
+  if jobs.is_empty() {
+    return Ok(0);
+  }
+  let mut savepoint = sqlx::Acquire::begin(&mut **tx).await?;
+  match record_not_run(&mut savepoint, state, jobs, errors, true).await {
+    Ok(recorded) => {
+      savepoint.commit().await?;
+      Ok(recorded)
+    },
+    Err(error) => {
+      tracing::error!(error = %format!("{error:#}"), "recording runs nothing ran failed");
+      savepoint.rollback().await?;
+      Ok(0)
+    },
+  }
 }
 
 const NOT_STARTED_IN_TIME: &str =
   "Not run: no runner at this location started it before the next run was due, so it was skipped rather than run late.";
-
-fn platform_error(error: String) -> RunReport {
-  RunReport {
-    status: RunStatus::Error,
-    started_at: Utc::now(),
-    duration_ms: 0,
-    error: Some(error),
-    cause: Some(ErrorCause::Platform),
-    detail: RunDetail::default(),
-    artifacts: Vec::new(),
-    trace: None,
-    browser: None,
-    results: None,
-  }
-}
 
 /// What a job needs that no runner at its location has, in words. A check
 /// on several browsers needs one runner with all of them.
@@ -678,10 +627,10 @@ struct Stuck {
 /// runner that has ever advertised holds work its project may have there,
 /// and the grace also runs from the last time any runner there changed what
 /// it says it can do: one starting again, or whose browser failed to
-/// launch once, is not taken at its first word. A run stays queued here and
-/// is settled with its record, so it is never done without one. Takes up to
-/// [`BATCH`] jobs; returns how many.
-async fn settle_unrunnable(state: &AppState) -> anyhow::Result<usize> {
+/// launch once, is not taken at its first word. A run is settled with its
+/// record in the same transaction, so it is never done without one. Takes
+/// up to [`BATCH`] jobs.
+async fn settle_unrunnable(state: &AppState) -> anyhow::Result<Pass> {
   let mut tx = state.db.begin().await?;
   let stuck = sqlx::query_as!(
     Stuck,
@@ -751,9 +700,16 @@ async fn settle_unrunnable(state: &AppState) -> anyhow::Result<usize> {
     }),
   )
   .await?;
+  let (runs, reasons): (Vec<Uuid>, Vec<String>) = stuck
+    .iter()
+    .filter(|job| job.kind == "run")
+    .map(|job| (job.id, unrunnable_reason(job)))
+    .unzip();
+  let recorded = record_or_leave(&mut tx, state, &runs, &reasons).await?;
   tx.commit().await?;
-  if !stuck.is_empty() {
-    metrics::counter!("ferricheck_jobs_unrunnable_total").increment(stuck.len() as u64);
+  let moved = called_off.len() + recorded;
+  if moved > 0 {
+    metrics::counter!("ferricheck_jobs_unrunnable_total").increment(moved as u64);
   }
 
   let mut sessions = Vec::new();
@@ -764,11 +720,10 @@ async fn settle_unrunnable(state: &AppState) -> anyhow::Result<usize> {
   }
   crate::api::sessions::end_all(state, &sessions).await?;
   crate::engine::suites::give_up(state, &units).await?;
-
-  for job in stuck.iter().filter(|job| job.kind == "run") {
-    settle_run(state, job.id, Sweep::Unrunnable, platform_error(unrunnable_reason(job))).await;
-  }
-  Ok(stuck.len())
+  Ok(Pass {
+    taken: i64::try_from(stuck.len()).unwrap_or(i64::MAX),
+    moved: i64::try_from(moved).unwrap_or(i64::MAX),
+  })
 }
 
 #[cfg(test)]

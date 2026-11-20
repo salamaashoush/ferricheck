@@ -216,15 +216,12 @@ pub async fn run_outbox(db: PgPool) {
   tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
   loop {
     tick.tick().await;
-    loop {
-      match send_outbox(&db).await {
-        Ok(sent) if sent >= OUTBOX_BATCH => {},
-        Ok(_) => break,
-        Err(error) => {
-          tracing::error!(%error, "sending queued events failed");
-          break;
-        },
-      }
+    if let Err(error) = crate::sweep::drain(OUTBOX_BATCH, || async {
+      send_outbox(&db).await.map(crate::sweep::Pass::moved)
+    })
+    .await
+    {
+      tracing::error!(%error, "sending queued events failed");
     }
   }
 }

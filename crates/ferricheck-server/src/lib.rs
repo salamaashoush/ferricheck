@@ -36,6 +36,7 @@ pub mod scopes;
 pub mod state;
 pub mod storage;
 pub mod stores;
+pub mod sweep;
 pub mod totp;
 pub mod tunnel;
 mod zip_index;

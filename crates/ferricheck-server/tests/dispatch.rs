@@ -650,6 +650,187 @@ async fn a_sweep_of_a_hundred_thousand_stuck_jobs_holds_a_batch_at_a_time(pool: 
   assert!(most <= 1000, "one statement changed {most} jobs");
 }
 
+/// A second location each tenant's check runs from, with a runner online,
+/// for a run the platform could not run to be retried at.
+async fn second_location(db: &PgPool, first: Uuid, tenants: &[Tenant]) -> Uuid {
+  let second: Uuid = sqlx::query_scalar(
+    "INSERT INTO locations (slug, name, isolation) VALUES ('us-east', 'US East', 'sandbox') RETURNING id",
+  )
+  .fetch_one(db)
+  .await
+  .unwrap();
+  sqlx::query("INSERT INTO runners (location_id, name, token_hash, last_seen_at) VALUES ($1, 'east-1', $2, now())")
+    .bind(second)
+    .bind(ferricheck_server::crypto::hash_token(
+      &ferricheck_server::crypto::new_token("fcr"),
+    ))
+    .execute(db)
+    .await
+    .unwrap();
+  sqlx::query(
+    "INSERT INTO check_locations (check_id, location_id) SELECT c, l FROM unnest($1::uuid[]) c, unnest($2::uuid[]) l",
+  )
+  .bind(tenants.iter().map(|t| t.check).collect::<Vec<_>>())
+  .bind([first, second])
+  .execute(db)
+  .await
+  .unwrap();
+  second
+}
+
+/// `per_tenant` scheduled runs of each tenant's check, due a minute ago,
+/// needing a label no runner at `location` has.
+async fn queue_unrunnable_runs(db: &PgPool, location: Uuid, tenants: &[Tenant], per_tenant: i64) {
+  sqlx::query(
+    "INSERT INTO jobs (org_id, project_id, check_id, location_id, kind, trigger, labels, scheduled_at)
+     SELECT t.org, t.project, t.check_id, $4, 'run', 'schedule', '{gpu}', now() - interval '1 minute'
+     FROM unnest($1::uuid[], $2::uuid[], $3::uuid[]) AS t(org, project, check_id), generate_series(1::bigint, $5)",
+  )
+  .bind(tenants.iter().map(|t| t.org).collect::<Vec<_>>())
+  .bind(tenants.iter().map(|t| t.project).collect::<Vec<_>>())
+  .bind(tenants.iter().map(|t| t.check).collect::<Vec<_>>())
+  .bind(location)
+  .bind(per_tenant)
+  .execute(db)
+  .await
+  .unwrap();
+}
+
+/// A runner at `location` that said an hour ago what it runs: everything
+/// but work needing a label.
+async fn settled_runner(db: &PgPool, location: Uuid) {
+  sqlx::query(
+    "INSERT INTO runners (location_id, name, token_hash, capabilities, capabilities_changed_at)
+     VALUES ($1, 'shared-1', $3, $2, now() - interval '1 hour')",
+  )
+  .bind(location)
+  .bind(common::every_job(4))
+  .bind(ferricheck_server::crypto::hash_token(
+    &ferricheck_server::crypto::new_token("fcr"),
+  ))
+  .execute(db)
+  .await
+  .unwrap();
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn fifty_thousand_unrunnable_runs_are_recorded_a_batch_at_a_time(pool: PgPool) {
+  let _heavy = HEAVY.lock().await;
+  let app = TestApp::new(pool);
+  let db = &app.state.db;
+  let location = public_location(db).await;
+  let tenants = tenants(db, 10).await;
+  let elsewhere = second_location(db, location, &tenants).await;
+  queue_unrunnable_runs(db, location, &tenants, 5_000).await;
+  settled_runner(db, location).await;
+  count_rows_per_statement(db, "jobs").await;
+
+  let started = Instant::now();
+  reap(&app.state).await.unwrap();
+  let took = started.elapsed();
+
+  assert_eq!(
+    scalar(
+      db,
+      "SELECT count(*) FROM jobs WHERE status = 'queued' AND trigger = 'schedule'"
+    )
+    .await,
+    0,
+    "one pass of the reaper settles every unrunnable run"
+  );
+  assert!(
+    took < Duration::from_secs(30),
+    "settling 50,000 unrunnable runs took {took:?}"
+  );
+  assert_eq!(
+    scalar(
+      db,
+      "SELECT count(*) FROM runs r JOIN jobs j ON j.run_id = r.id
+       WHERE r.error_cause = 'platform' AND r.error LIKE '%the labels gpu%' AND j.platform_error"
+    )
+    .await,
+    50_000,
+    "each recorded with why, on its job"
+  );
+  assert_eq!(scalar(db, "SELECT sum(runs) FROM check_unjudged_hourly").await, 50_000);
+  let retries: (i64, i64) = sqlx::query_as(
+    "SELECT count(*) FILTER (WHERE location_id = $1 AND judged_location_id = $2
+                               AND retry_of IN (SELECT id FROM runs)),
+            count(*)
+     FROM jobs WHERE trigger = 'retry'",
+  )
+  .bind(elsewhere)
+  .bind(location)
+  .fetch_one(db)
+  .await
+  .unwrap();
+  assert_eq!(retries, (50_000, 50_000), "each retried at the check's other location");
+  let most: i64 = scalar(db, "SELECT max(rows) FROM statement_rows").await;
+  assert!(most <= 1000, "one statement changed {most} jobs");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_sweep_that_can_settle_nothing_ends_and_the_sweeps_after_it_run(pool: PgPool) {
+  let _heavy = HEAVY.lock().await;
+  let app = TestApp::new(pool);
+  let db = &app.state.db;
+  let location = public_location(db).await;
+  let tenants = tenants(db, 2).await;
+  let (locked, other) = (&tenants[0], &tenants[1]);
+  queue_unrunnable_runs(db, location, std::slice::from_ref(locked), 1_500).await;
+  queue_runs(db, location, std::slice::from_ref(locked), 2_500, -60, -1).await;
+  settled_runner(db, location).await;
+  let abandoned: Uuid = sqlx::query_scalar(
+    "INSERT INTO jobs (org_id, project_id, check_id, location_id, kind, trigger, status, delivery, lease_until)
+     VALUES ($1, $2, $3, $4, 'run', 'schedule', 'leased', 3, now() - interval '1 minute') RETURNING id",
+  )
+  .bind(other.org)
+  .bind(other.project)
+  .bind(other.check)
+  .bind(location)
+  .fetch_one(db)
+  .await
+  .unwrap();
+  // Being changed, so every job of it is left for later rather than waited for.
+  let mut change = db.begin().await.unwrap();
+  sqlx::query("SELECT 1 FROM checks WHERE id = $1 FOR UPDATE")
+    .bind(locked.check)
+    .execute(&mut *change)
+    .await
+    .unwrap();
+
+  tokio::time::timeout(Duration::from_secs(30), reap(&app.state))
+    .await
+    .expect("the reaper ends while it can settle nothing")
+    .unwrap();
+  assert_eq!(
+    scalar(db, "SELECT count(*) FROM jobs WHERE status = 'queued'").await,
+    4_000,
+    "nothing of the check being changed is settled"
+  );
+  let settled: (String, bool) = sqlx::query_as(
+    "SELECT j.status, EXISTS (SELECT 1 FROM runs r WHERE r.id = j.run_id AND r.error_cause = 'platform')
+     FROM jobs j WHERE j.id = $1",
+  )
+  .bind(abandoned)
+  .fetch_one(db)
+  .await
+  .unwrap();
+  assert_eq!(settled, ("done".to_owned(), true), "the sweeps after it ran");
+
+  change.rollback().await.unwrap();
+  reap(&app.state).await.unwrap();
+  assert_eq!(
+    scalar(
+      db,
+      "SELECT count(*) FROM jobs WHERE status = 'queued' AND trigger <> 'retry'"
+    )
+    .await,
+    0,
+    "once the change ends, the next pass settles them"
+  );
+}
+
 /// What a public pool's runner with `slots` CPU and browser slots, `free`
 /// of each, says about itself.
 fn pool_runner(slots: u32, free: u32) -> Value {
@@ -886,12 +1067,12 @@ async fn behind_a_runner_that_is_down(pool: PgPool, on_b: i64) -> (TestApp, Uuid
     .bind(label)
     .fetch_one(db)
   };
-  let (on_a_check, on_b_check) = (labelled("a").await.unwrap(), labelled("b").await.unwrap());
-  queue_check_runs(db, &tenant, on_b_check, location, on_b, 10).await;
-  queue_check_runs(db, &tenant, on_a_check, location, 100, 60).await;
+  let (needs_a, needs_b) = (labelled("a").await.unwrap(), labelled("b").await.unwrap());
+  queue_check_runs(db, &tenant, needs_b, location, on_b, 10).await;
+  queue_check_runs(db, &tenant, needs_a, location, 100, 60).await;
   runner_at(db, location, "office-b", &labelled_runner("b", 8)).await;
   let a = runner_at(db, location, "office-a", &labelled_runner("a", 8)).await;
-  (app, location, tenant.org, a, on_a_check)
+  (app, location, tenant.org, a, needs_a)
 }
 
 async fn checks_of(db: &PgPool, jobs: &[Uuid]) -> Vec<Uuid> {
@@ -908,7 +1089,10 @@ async fn a_runner_is_given_its_label_s_work_while_another_label_s_runner_is_down
   let offered = claim_as(&app, &a, 8, labelled_runner("a", 8)).await;
   assert_eq!(offered.len(), 8, "the a runner fills its room");
   assert!(
-    checks_of(&app.state.db, &offered).await.iter().all(|check| *check == on_a),
+    checks_of(&app.state.db, &offered)
+      .await
+      .iter()
+      .all(|check| *check == on_a),
     "only work needing a"
   );
 }
@@ -919,19 +1103,20 @@ async fn work_a_runner_can_run_behind_fifty_thousand_it_cannot_is_found_in_bound
   let (app, location, org, a, on_a) = behind_a_runner_that_is_down(pool, 50_000).await;
   let db = &app.state.db;
   sqlx::query("ANALYZE jobs").execute(db).await.unwrap();
-  let candidates = "SELECT * FROM claim_candidates($1, $2, ARRAY['run', 'trial'], '{}', '{a}', 'process', false, 0, $3, $4, 120)";
+  let candidates =
+    "SELECT * FROM claim_candidates($1, $2, ARRAY['run', 'trial'], '{}', '{a}', 'process', false, 0, $3, $4, 120)";
   let mut connection = without_jit(db).await;
   let plan: Value = sqlx::query_scalar(
     "EXPLAIN (ANALYZE, TIMING OFF, FORMAT JSON)
      SELECT * FROM claim_candidates($1, $2, ARRAY['run', 'trial'], '{}', '{a}', 'process', false, 0, $3, $4, 120)",
   )
-    .bind(location)
-    .bind(org)
-    .bind(ROOM)
-    .bind(DEPTH)
-    .fetch_one(&mut *connection)
-    .await
-    .unwrap();
+  .bind(location)
+  .bind(org)
+  .bind(ROOM)
+  .bind(DEPTH)
+  .fetch_one(&mut *connection)
+  .await
+  .unwrap();
   let mut scans = Vec::new();
   scans_of_jobs(&plan[0]["Plan"], &mut scans);
   assert_reads_head_windows(&scans, 1, "a head of work no runner here can run");
@@ -979,7 +1164,10 @@ async fn a_pool_runner_is_given_its_browser_s_work_behind_another_browser_s(pool
     .bind(browser)
     .fetch_one(db)
   };
-  let (firefox, chromium) = (in_browser("firefox").await.unwrap(), in_browser("chromium").await.unwrap());
+  let (firefox, chromium) = (
+    in_browser("firefox").await.unwrap(),
+    in_browser("chromium").await.unwrap(),
+  );
   queue_check_runs(db, &tenant, firefox, location, 100, 10).await;
   queue_check_runs(db, &tenant, chromium, location, 100, 60).await;
   let runner = runner_at(db, location, "shared-1", &pool_runner(32, 8)).await;

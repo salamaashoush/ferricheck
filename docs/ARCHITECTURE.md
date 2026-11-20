@@ -120,9 +120,16 @@ for the platform it is deployed on; the control plane never calls it.
   a time.
 - **Sweeps.** Every background sweep over jobs, notifications and rollups
   (the reaper's requeues, cancels, call-offs and unrunnable work, the offer
-  sweep, the suite reaper, maintenance's deletes) takes a batch per
-  statement, 1,000 rows or fewer, and goes on until none is left, so no
-  statement holds a backlog's rows locked or in its snapshot at once.
+  sweep, the suite reaper, maintenance's deletes, the event outbox) takes
+  a batch per statement, 1,000 rows or fewer, and goes on while a full
+  batch moved something (`sweep::drain`), so no statement holds a
+  backlog's rows locked or in its snapshot at once, and a batch that can
+  move nothing (its checks locked by a change) ends the sweep rather than
+  being taken again at once. One sweep failing leaves the reaper's others
+  to run. Run jobs the platform settles without a report (late, unrunnable
+  or abandoned by their runner) are recorded together, a batch per
+  transaction (`record_not_run`), with their runs, rollups, spans, events
+  and retries at another location written by set.
 - **Dashboards.** Read `check_state` (one row per check and location) and
   `check_stats_hourly` (fixed-bucket latency histograms, so percentiles over
   any window come from summing buckets), never the raw runs.
@@ -850,7 +857,9 @@ seconds in every replica, claims finished jobs not yet metered with
 `FOR UPDATE SKIP LOCKED` and in one statement adds their counts and worker
 time, from `leased_at` to `finished_at` split across the hours it spans,
 to `usage_hourly` (organization, hour, pool, kind, browser), and marks them
-`metered_at`. A lapsed lease clears `leased_at`, so only the delivery that
+`metered_at`. It writes the rows in key order, so two replicas whose
+batches share hours wait for each other in one order and never
+deadlock. A lapsed lease clears `leased_at`, so only the delivery that
 ran the job is timed; a platform failure counts as a platform job with no
 time. Maintenance keeps unmetered jobs past the usual two days.
 

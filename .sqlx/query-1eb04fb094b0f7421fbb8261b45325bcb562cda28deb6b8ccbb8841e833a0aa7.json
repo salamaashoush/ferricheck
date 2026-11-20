@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id FROM jobs WHERE status = 'leased' AND lease_until < now() AND delivery >= $1 AND kind = 'run'\n     ORDER BY lease_until LIMIT $2",
+  "query": "SELECT id FROM jobs WHERE status = 'leased' AND lease_until < now() AND delivery >= $1 AND kind = 'run'\n     ORDER BY lease_until LIMIT $2\n     FOR UPDATE SKIP LOCKED",
   "describe": {
     "columns": [
       {
@@ -25,5 +25,5 @@
       false
     ]
   },
-  "hash": "aef5d59c4dbb75028aaf20c034e693063c035040064afb0aece9df5d7ccce3df"
+  "hash": "1eb04fb094b0f7421fbb8261b45325bcb562cda28deb6b8ccbb8841e833a0aa7"
 }

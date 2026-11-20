@@ -27,6 +27,7 @@ use crate::events::{publish, wake_location};
 use crate::notify::platform::{PlatformAlert, Subject};
 use crate::state::AppState;
 use crate::storage::Storage;
+use crate::sweep::{Pass, drain};
 
 /// Handed out at most this many times before its tests are given up on.
 pub const MAX_DELIVERIES: i16 = 3;
@@ -1070,8 +1071,7 @@ async fn tell(conn: &mut PgConnection, run: Uuid, status: &str) -> sqlx::Result<
 /// nobody takes is given up on, which leaves its run not judged. A batch of
 /// each at a time, until none is left.
 pub async fn reap(state: &AppState) -> anyhow::Result<()> {
-  while reap_batch(state).await? >= REAP_BATCH {}
-  Ok(())
+  drain(REAP_BATCH, || async { reap_batch(state).await.map(Pass::moved) }).await
 }
 
 /// Jobs one transaction of the suite reaper takes, of each kind.
