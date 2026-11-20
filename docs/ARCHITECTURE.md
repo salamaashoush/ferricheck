@@ -2138,8 +2138,14 @@ closing it: its key revoked, agents dropped, records kept until they age
 out. One whose CLI died is closed after an hour without an agent. A run
 tunnel never alerts. Later runs, deploys and sessions trust a tunnel's
 name to mean one an admin made and keyed, so a run tunnel is never
-reached by name (`tunnels::resolve`), only by its id and only by the
-person or key that opened it, and it cannot be renamed; naming a tunnel
+reached by name (`tunnels::resolve`), only by its id and only by whoever
+opened it (`auth::Opener::opened`, which also decides who started a
+browser session): the same person or key, or for a token a CI job
+exchanged, the same job, since the job exchanges again whenever its token
+runs out. A job is its run in the provider's claims (`federation::ci_job`:
+GitHub's run, attempt and check run, GitLab's and Buildkite's job id), or
+for a custom issuer the policy and the token's subject. It cannot be
+renamed; naming a tunnel
 takes an admin, as keying one does (`keys_need_admin`).
 
 ## Provenance and tracing
