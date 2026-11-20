@@ -582,7 +582,7 @@ fn can(access: &ProjectAccess, session: &BrowserSession) -> Vec<SessionAction> {
   let allowed = access.allow(action(session.recorder)).is_ok();
   let own = started_by_caller(access, session.started_by.user_id, session.started_by.api_key_id);
   let admin = access.role == ProjectRole::Admin;
-  let drive = allowed && (own || admin) && session.status.open();
+  let drive = allowed && may_drive(access, session) && session.status.open();
   let edit_recording = allowed
     && (own || admin)
     && !session.status.open()
@@ -1712,6 +1712,25 @@ async fn create(
 
 // ── who may do what ──
 
+/// Who started `session`.
+pub(crate) const fn starter_of(session: &BrowserSession) -> crate::auth::Starter {
+  crate::auth::Starter {
+    user: session.started_by.user_id,
+    key: session.started_by.api_key_id,
+  }
+}
+
+/// [`crate::auth::may_drive`] for `access`: the rule opening a session's
+/// sockets and every recheck of them apply.
+pub(crate) fn may_drive(access: &ProjectAccess, session: &BrowserSession) -> bool {
+  crate::auth::may_drive(
+    (access.role, access.extra, access.scopes()),
+    action(session.recorder),
+    crate::auth::Holder::of(access, access.project_id).minter,
+    starter_of(session),
+  )
+}
+
 fn started_by_caller(access: &ProjectAccess, user: Option<Uuid>, key: Option<Uuid>) -> bool {
   let same_person = access.actor.user_id().is_some_and(|id| user == Some(id));
   let same_key = access.actor.key_id().is_some_and(|id| key == Some(id));
@@ -1734,8 +1753,7 @@ const fn action(recorder: bool) -> ProjectAction {
 pub(crate) async fn drivable(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<BrowserSession> {
   let session = load(state, access, id).await?;
   access.allow(action(session.recorder))?;
-  let own = started_by_caller(access, session.started_by.user_id, session.started_by.api_key_id);
-  if !(own || access.role == ProjectRole::Admin) {
+  if !may_drive(access, &session) {
     return Err(ApiError::Forbidden(
       "only whoever started this session, or a project admin, can drive or end it",
     ));

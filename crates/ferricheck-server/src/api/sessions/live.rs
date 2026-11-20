@@ -14,10 +14,10 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse as _, Response};
 use bytes::Bytes;
+use ferricheck_core::SessionKind;
 use ferricheck_core::mux::{Chunk, Control, DataKind, HttpRequestHead, Incoming, StreamReceiver};
 use ferricheck_core::recording::{RecorderCommand, RecorderUpdate, RunnerEvent};
 use ferricheck_core::session::{Binary, MAX_STREAM_MESSAGE, MCP_REQUEST_HEADERS, MCP_RESPONSE_HEADERS, decode_binary};
-use ferricheck_core::{ProjectRole, SessionKind};
 use futures::{SinkExt as _, StreamExt as _};
 use serde_json::json;
 use tokio::sync::watch;
@@ -683,12 +683,19 @@ async fn live_view(
   let session = load(&state, &access, id).await?;
   let needed = action(session.recorder);
   access.allow(needed)?;
-  let holder = crate::auth::Holder::of(&access, access.project_id);
   let rights = Rights {
     viewer: access.actor.user_id(),
     drive: session.can.contains(&super::SessionAction::Drive),
     record: session.recorder,
     relayed: false,
+  };
+  // A viewer who may drive holds the socket only while they still may; one
+  // who loses it is cut off and reconnects to watch.
+  let watching = crate::auth::Holder::of(&access, access.project_id);
+  let holder = if rights.drive {
+    watching.driving(super::starter_of(&session))
+  } else {
+    watching
   };
   Ok(upgrade.max_message_size(MAX_COMMAND).on_upgrade(move |socket| {
     crate::auth::guarded(
@@ -1310,17 +1317,16 @@ async fn authorize(
       .await?
       .ok_or(ApiError::Unauthenticated)?;
       // The URL drives the session for whoever minted it, so it holds only
-      // while they could still drive it themselves, as `drivable` decides.
+      // while they could still drive it themselves, by the rule `drivable`
+      // and every recheck apply.
       let action = action(session.recorder);
+      let starter = crate::auth::Starter {
+        user: session.created_by,
+        key: session.api_key_id,
+      };
       let may = crate::auth::standing_now(state, org, project, minter)
         .await?
-        .is_some_and(|(role, extra, scopes)| {
-          let own = minter.user.is_some_and(|user| session.created_by == Some(user))
-            || minter.key.is_some_and(|key| session.api_key_id == Some(key));
-          (role.at_least(action.role()) || extra.contains(action))
-            && scopes.allows(action.scope())
-            && (own || role == ProjectRole::Admin)
-        });
+        .is_some_and(|standing| crate::auth::may_drive(standing, action, minter, starter));
       if !may {
         return Err(ApiError::Unauthenticated);
       }
@@ -1337,6 +1343,7 @@ async fn authorize(
         session: None,
         ip,
         network_exempt: false,
+        drives: Some(starter),
       };
       Ok((holder, action))
     },
@@ -1350,7 +1357,7 @@ async fn authorize(
         return Err(ApiError::Gone("the session has ended".to_owned()));
       }
       Ok((
-        crate::auth::Holder::of(&access, access.project_id),
+        crate::auth::Holder::of(&access, access.project_id).driving(super::starter_of(&session)),
         action(session.recorder),
       ))
     },

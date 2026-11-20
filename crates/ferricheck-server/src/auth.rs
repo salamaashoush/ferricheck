@@ -548,6 +548,43 @@ pub struct Minter {
   pub grant: Option<Uuid>,
 }
 
+/// Who started a browser session: the person, or the key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Starter {
+  pub user: Option<Uuid>,
+  pub key: Option<Uuid>,
+}
+
+impl Minter {
+  /// Whether this credential's person or key started the session.
+  #[must_use]
+  pub fn started(&self, starter: Starter) -> bool {
+    (self.user.is_some() && self.user == starter.user) || (self.key.is_some() && self.key == starter.key)
+  }
+}
+
+/// Whether `standing` in a project (a role, what custom roles add, what the
+/// credential's scopes allow) may take `action` there.
+#[must_use]
+pub fn may_take(standing: (ProjectRole, ProjectActions, Scopes), action: ProjectAction) -> bool {
+  let (role, extra, scopes) = standing;
+  (role.at_least(action.role()) || extra.contains(action)) && scopes.allows(action.scope())
+}
+
+/// Whether `standing` may drive a browser session `starter` started, for
+/// `minter`: the action the session needs, and having started it or being
+/// the project's admin. Opening a session's sockets, the session's `can`,
+/// and every recheck of an open socket apply this one rule.
+#[must_use]
+pub fn may_drive(
+  standing: (ProjectRole, ProjectActions, Scopes),
+  action: ProjectAction,
+  minter: Minter,
+  starter: Starter,
+) -> bool {
+  may_take(standing, action) && (minter.started(starter) || standing.0 == ProjectRole::Admin)
+}
+
 /// Who holds a connection open to something of `project`, as it is checked
 /// again while the connection lasts.
 #[derive(Debug, Clone, Copy)]
@@ -562,6 +599,9 @@ pub struct Holder {
   pub ip: Option<std::net::IpAddr>,
   /// The built-in agent's keys call from inside the server.
   pub network_exempt: bool,
+  /// For a connection that drives a browser session: who started it, so
+  /// the recheck applies [`may_drive`] as opening did.
+  pub drives: Option<Starter>,
 }
 
 impl Holder {
@@ -615,38 +655,127 @@ impl Holder {
       session,
       ip: access.client.ip,
       network_exempt,
+      drives: None,
     }
   }
 
-  /// Whether it may still take `action` in the project, from where it is.
+  /// The same holder, driving a session `starter` started.
+  #[must_use]
+  pub const fn driving(mut self, starter: Starter) -> Self {
+    self.drives = Some(starter);
+    self
+  }
+
+  /// Whether an `access.updated` event with `data` may concern this holder:
+  /// one naming another member or key cannot, anything else may.
+  #[must_use]
+  pub fn concerned(&self, data: &serde_json::Value) -> bool {
+    let named = |field: &str| data.get(field).and_then(|value| value.as_str()).map(str::to_owned);
+    match (named("userId"), named("keyId")) {
+      (Some(user), _) => self.minter.user.is_some_and(|mine| mine.to_string() == user),
+      (None, Some(key)) => self.minter.key.is_some_and(|mine| mine.to_string() == key),
+      (None, None) => true,
+    }
+  }
+
+  /// Whether it may still take `action` in the project (and drive, for a
+  /// connection that drives), from where it is. A person's standing is read
+  /// in one query; a key's or an agent's goes through their credential's own
+  /// resolution, which trust policies and agent policies decide.
   pub async fn holds(&self, state: &AppState, action: ProjectAction) -> Result<bool, ApiError> {
-    if let Some(session) = self.session {
-      let live = sqlx::query_scalar!(
-        r#"SELECT EXISTS (SELECT 1 FROM sessions WHERE id = $1 AND expires_at > now()) AS "e!""#,
-        session
+    let address = self.ip.map(|ip| ip.to_canonical().to_string());
+    let standing = if let (Some(user), None, None) = (self.minter.user, self.minter.key, self.minter.grant) {
+      self.person_standing(state, user, address).await?
+    } else {
+      let gate = sqlx::query!(
+        r#"SELECT ($1::uuid IS NULL OR EXISTS (SELECT 1 FROM sessions WHERE id = $1 AND expires_at > now())) AS "live!",
+                    org_network_admits($2, $3::text::inet) AS "admits!""#,
+        self.session,
+        self.org,
+        address,
       )
       .fetch_one(&state.db)
       .await?;
-      if !live {
+      if !gate.live || !(self.network_exempt || gate.admits) {
         return Ok(false);
       }
+      standing_now(state, self.org, self.project, self.minter).await?
+    };
+    Ok(standing.is_some_and(|standing| match self.drives {
+      Some(starter) => may_drive(standing, action, self.minter, starter),
+      None => may_take(standing, action),
+    }))
+  }
+
+  /// A signed-in person's standing in the project, with their session and
+  /// the allowlist, in one query: the inputs the reach queries read, put
+  /// together by the same rules (`access::standing_in`).
+  async fn person_standing(
+    &self,
+    state: &AppState,
+    user: Uuid,
+    address: Option<String>,
+  ) -> Result<Option<(ProjectRole, ProjectActions, Scopes)>, ApiError> {
+    let row = sqlx::query!(
+      r#"WITH groups AS (
+           SELECT g AS name FROM sso_identities i, unnest(i.groups) g WHERE i.org_id = $1 AND i.user_id = $2
+           UNION
+           SELECT sg.display_name FROM scim_groups sg JOIN scim_group_members gm ON gm.group_id = sg.id
+           WHERE sg.org_id = $1 AND gm.user_id = $2
+         ), held AS (
+           SELECT r.project_actions FROM memberships m JOIN org_roles r ON r.id = m.custom_role_id
+           WHERE m.org_id = $1 AND m.user_id = $2 AND m.suspended_at IS NULL
+           UNION ALL
+           SELECT r.project_actions FROM group_roles gr JOIN org_roles r ON r.id = gr.custom_role_id
+           WHERE gr.org_id = $1 AND gr.group_name IN (SELECT name FROM groups)
+         ), here AS (
+           SELECT pm.role, coalesce(pm.group_name, '') AS group_name,
+                  array_to_string(coalesce(r.project_actions, '{}'), ',') AS extra
+           FROM project_members pm LEFT JOIN org_roles r ON r.id = pm.custom_role_id
+           WHERE pm.project_id = $3 AND (pm.user_id = $2 OR pm.group_name IN (SELECT name FROM groups))
+         )
+         SELECT (SELECT m.role FROM memberships m JOIN organizations o ON o.id = m.org_id
+                 WHERE m.org_id = $1 AND m.user_id = $2 AND m.suspended_at IS NULL
+                   AND o.deletion_requested_at IS NULL) AS "role?",
+                ($4::uuid IS NULL OR EXISTS (SELECT 1 FROM sessions WHERE id = $4 AND expires_at > now())) AS "live!",
+                org_network_admits($1, $5::text::inet) AS "admits!",
+                (SELECT p.default_access FROM projects p WHERE p.id = $3 AND p.org_id = $1 AND p.deleted_at IS NULL)
+                  AS "default_access?",
+                coalesce((SELECT array_agg(DISTINCT a) FROM held, unnest(held.project_actions) a), '{}') AS "custom!",
+                coalesce((SELECT array_agg(role) FROM here), '{}') AS "roles!",
+                coalesce((SELECT array_agg(group_name) FROM here), '{}') AS "groups!",
+                coalesce((SELECT array_agg(extra) FROM here), '{}') AS "extra!""#,
+      self.org,
+      user,
+      self.project,
+      self.session,
+      address,
+    )
+    .fetch_one(&state.db)
+    .await?;
+    if !row.live || !(self.network_exempt || row.admits) {
+      return Ok(None);
     }
-    if !self.network_exempt && !crate::network::admits(state, self.org, self.ip).await? {
-      return Ok(false);
-    }
+    let (Some(role), Some(default)) = (row.role, row.default_access) else {
+      return Ok(None);
+    };
     Ok(
-      standing_now(state, self.org, self.project, self.minter)
-        .await?
-        .is_some_and(|(role, extra, scopes)| {
-          (role.at_least(action.role()) || extra.contains(action)) && scopes.allows(action.scope())
-        }),
+      access::standing_in(
+        role.parse()?,
+        ProjectActions::parse(&row.custom),
+        &default,
+        &row.roles,
+        &row.groups,
+        &row.extra,
+      )?
+      .map(|(role, extra)| (role, extra, Scopes::EVERYTHING)),
     )
   }
 }
 
 /// Serves `serve` while `holder` may take `action`: checked again on every
-/// change to who may do what in the organization, and every minute. A check
-/// that cannot run ends it as a refusal would.
+/// change to who may do what in the organization that may concern it, and
+/// every minute. A check that cannot run ends it as a refusal would.
 pub async fn guarded(state: AppState, holder: Holder, action: ProjectAction, serve: impl Future<Output = ()>) {
   tokio::select! {
     () = serve => {},
@@ -665,7 +794,9 @@ pub async fn until_revoked(state: AppState, holder: Holder, action: ProjectActio
   loop {
     tokio::select! {
       event = events.recv() => match event {
-        Ok(event) if event.org_id == holder.org && event.kind == crate::events::EventKind::AccessUpdated => {},
+        Ok(event) if event.org_id == holder.org
+          && event.kind == crate::events::EventKind::AccessUpdated
+          && holder.concerned(&event.data) => {},
         Ok(_) => continue,
         Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {},
         Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
@@ -1120,6 +1251,12 @@ pub struct OrgAccess {
 }
 
 impl OrgAccess {
+  /// What the credential's scopes allow, everything for a person.
+  #[must_use]
+  pub const fn scopes(&self) -> Scopes {
+    self.scopes
+  }
+
   /// An organization-wide action: the caller's role allows it, or a custom
   /// role they hold names it.
   pub fn require(&self, action: OrgAction) -> Result<(), ApiError> {

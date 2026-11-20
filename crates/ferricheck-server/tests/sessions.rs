@@ -2011,3 +2011,98 @@ async fn an_open_live_view_ends_when_the_allowlist_or_the_viewer_s_access_change
   assert_eq!(saved.status, StatusCode::OK, "{}", saved.body);
   assert!(closes(&mut mine).await, "a live view from outside the list stays open");
 }
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn an_admin_demoted_while_driving_a_colleague_s_session_stops_driving_it(pool: PgPool) {
+  let app = TestApp::new(pool.clone());
+  ferricheck_server::engine::spawn_hub(&app.state);
+  let acme = org(&app, "salama@example.com", "Acme").await;
+  let jordan = join(&app, &acme.slug, "jordan@example.com", "member").await;
+  let lead = join(&app, &acme.slug, "lead@example.com", "admin").await;
+  let lead_id: uuid::Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'lead@example.com'")
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  advertise(&app, &acme.runner, 4).await;
+  let base = format!("/api/v1/orgs/{}/projects/web/sessions", acme.slug);
+  let created = app.post(&base, &jordan, input(&acme, "ferridriver")).await;
+  assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+  let id = created.body["id"].as_str().unwrap().to_owned();
+  let address = serve(&app).await;
+  let (job, token, _) = host(&app, &acme.runner).await;
+  let _runner = socket(format!("http://{address}/runner/v1/sessions/{job}/socket"), |request| {
+    request.bearer_auth(&token)
+  })
+  .await;
+  let live = app.get(&format!("{base}/{id}?waitSeconds=5"), &jordan).await;
+  assert_eq!(live.body["status"], "live", "{}", live.body);
+  let shown = app.get(&format!("{base}/{id}"), &lead).await;
+  assert!(
+    may(&shown.body, "drive"),
+    "an admin drives anyone's session: {}",
+    shown.body
+  );
+  let url = format!(
+    "http://{address}/api/v1/orgs/{}/projects/web/sessions/{id}/socket",
+    acme.slug
+  );
+  let mut theirs = socket(url.clone(), |request| {
+    request
+      .header("cookie", lead.clone())
+      .header("origin", "http://localhost:3000")
+  })
+  .await;
+  next_text(&mut theirs).await;
+  let mut starter = socket(url, |request| {
+    request
+      .header("cookie", jordan.clone())
+      .header("origin", "http://localhost:3000")
+  })
+  .await;
+  next_text(&mut starter).await;
+
+  // Demoted to member, the admin may only watch a colleague's session: the
+  // socket opened to drive it ends.
+  let demoted = app
+    .request(
+      Method::PATCH,
+      &format!("/api/v1/orgs/{}/members/{lead_id}", acme.slug),
+      Some(&acme.cookie),
+      Some(json!({ "role": "member" })),
+    )
+    .await;
+  assert_eq!(demoted.status, StatusCode::NO_CONTENT, "{}", demoted.body);
+  assert!(closes(&mut theirs).await, "the demoted admin still drives");
+  assert!(!closes(&mut starter).await, "the session's own starter keeps it");
+}
+
+#[test]
+fn an_access_change_naming_someone_else_concerns_no_other_socket() {
+  let me = uuid::Uuid::now_v7();
+  let key = uuid::Uuid::now_v7();
+  let holder = |user: Option<uuid::Uuid>, key: Option<uuid::Uuid>| ferricheck_server::auth::Holder {
+    org: uuid::Uuid::nil(),
+    project: uuid::Uuid::nil(),
+    minter: ferricheck_server::auth::Minter { user, key, grant: None },
+    session: None,
+    ip: None,
+    network_exempt: false,
+    drives: None,
+  };
+  let person = holder(Some(me), None);
+  let keyed = holder(None, Some(key));
+  let other = uuid::Uuid::now_v7().to_string();
+  assert!(!person.concerned(&json!({ "userId": other })));
+  assert!(person.concerned(&json!({ "userId": me.to_string() })));
+  assert!(!keyed.concerned(&json!({ "keyId": other })));
+  assert!(keyed.concerned(&json!({ "keyId": key.to_string() })));
+  assert!(
+    !keyed.concerned(&json!({ "userId": me.to_string() })),
+    "a member's change is not a key's"
+  );
+  // Anything naming no one (a role, a project's access, the allowlist) may
+  // concern everyone.
+  for data in [json!({}), json!({ "roleId": other })] {
+    assert!(person.concerned(&data) && keyed.concerned(&data), "{data}");
+  }
+}
