@@ -90,7 +90,7 @@ func TestAccNetworkAllowlist(t *testing.T) {
 resource "ferricheck_network_allowlist" "this" {
   entries = [{ cidr = "127.0.0.1/32" }]
 }`,
-			ExpectError: regexp.MustCompile(`no owner holds a network recovery code`),
+			ExpectError: regexp.MustCompile(`no owner holds a network\s+recovery\s+code`),
 		},
 		acc.TestStep{
 			PreConfig: func() { issueRecoveryCode(t) },
