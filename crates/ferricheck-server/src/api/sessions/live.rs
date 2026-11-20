@@ -681,18 +681,23 @@ async fn live_view(
 ) -> ApiResult<Response> {
   same_origin(&state, &access, headers)?;
   let session = load(&state, &access, id).await?;
-  access.allow(action(session.recorder))?;
+  let needed = action(session.recorder);
+  access.allow(needed)?;
+  let holder = crate::auth::Holder::of(&access, access.project_id);
   let rights = Rights {
     viewer: access.actor.user_id(),
     drive: session.can.contains(&super::SessionAction::Drive),
     record: session.recorder,
     relayed: false,
   };
-  Ok(
-    upgrade
-      .max_message_size(MAX_COMMAND)
-      .on_upgrade(move |socket| serve_client(state, id, rights, view, socket)),
-  )
+  Ok(upgrade.max_message_size(MAX_COMMAND).on_upgrade(move |socket| {
+    crate::auth::guarded(
+      state.clone(),
+      holder,
+      needed,
+      serve_client(state, id, rights, view, socket),
+    )
+  }))
 }
 
 /// A browser sends cookies with a cross-site WebSocket too, and the
@@ -1180,6 +1185,7 @@ pub enum EndpointCaller {
     org: Uuid,
     project: Uuid,
     minter: Minter,
+    ip: Option<std::net::IpAddr>,
   },
   Access(Box<ProjectAccess>),
 }
@@ -1267,18 +1273,20 @@ impl FromRequestParts<AppState> for EndpointCaller {
         key: row.api_key_id,
         grant: row.agent_grant_id,
       },
+      ip: client.ip,
     })
   }
 }
 
-/// Checks that `caller` may use `endpoint` of session `id` now.
+/// Checks that `caller` may use `endpoint` of session `id` now, answering
+/// who holds the connection and what it must stay allowed to do.
 async fn authorize(
   state: &AppState,
   caller: EndpointCaller,
   id: Uuid,
   endpoint: SessionKind,
   headers: &HeaderMap,
-) -> ApiResult<()> {
+) -> ApiResult<(crate::auth::Holder, crate::access::ProjectAction)> {
   match caller {
     EndpointCaller::Token {
       session,
@@ -1286,6 +1294,7 @@ async fn authorize(
       org,
       project,
       minter,
+      ip,
     } => {
       if session != id || granted != endpoint {
         return Err(ApiError::Unauthenticated);
@@ -1321,6 +1330,15 @@ async fn authorize(
       if !session.open {
         return Err(ApiError::Gone("the session has ended".to_owned()));
       }
+      let holder = crate::auth::Holder {
+        org,
+        project,
+        minter,
+        session: None,
+        ip,
+        network_exempt: false,
+      };
+      Ok((holder, action))
     },
     EndpointCaller::Access(access) => {
       same_origin(state, &access, headers)?;
@@ -1331,9 +1349,12 @@ async fn authorize(
       if !session.status.open() {
         return Err(ApiError::Gone("the session has ended".to_owned()));
       }
+      Ok((
+        crate::auth::Holder::of(&access, access.project_id),
+        action(session.recorder),
+      ))
     },
   }
-  Ok(())
 }
 
 /// Connect to a session over CDP.
@@ -1354,12 +1375,12 @@ async fn cdp(
   upgrade: WebSocketUpgrade,
 ) -> ApiResult<Response> {
   let (_, _, id) = path;
-  authorize(&state, caller, id, SessionKind::Cdp, &headers).await?;
+  let (holder, needed) = authorize(&state, caller, id, SessionKind::Cdp, &headers).await?;
   tracing::info!(session = %id, "CDP client connected");
   Ok(
     upgrade
       .max_message_size(MAX_STREAM_MESSAGE)
-      .on_upgrade(move |socket| serve_cdp(state, id, socket)),
+      .on_upgrade(move |socket| crate::auth::guarded(state.clone(), holder, needed, serve_cdp(state, id, socket))),
   )
 }
 
@@ -1578,12 +1599,17 @@ async fn mcp_delete(
 }
 
 async fn mcp(state: AppState, caller: EndpointCaller, id: Uuid, request: Request) -> ApiResult<Response> {
-  authorize(&state, caller, id, SessionKind::Mcp, request.headers()).await?;
-  match find(&state, id, READY_WAIT).await {
-    Found::Here(session) => mcp_local(&session, request).await,
-    Found::There(address) => mcp_remote(&state, &address, id, request).await,
-    Found::Gone(reason) => Err(ApiError::Unavailable(reason.to_owned())),
-  }
+  let (holder, needed) = authorize(&state, caller, id, SessionKind::Mcp, request.headers()).await?;
+  let answer = match find(&state, id, READY_WAIT).await {
+    Found::Here(session) => mcp_local(&session, request).await?,
+    Found::There(address) => mcp_remote(&state, &address, id, request).await?,
+    Found::Gone(reason) => return Err(ApiError::Unavailable(reason.to_owned())),
+  };
+  // An event stream lasts; it ends once its holder loses the session.
+  let (parts, body) = answer.into_parts();
+  let lost = crate::auth::until_revoked(state, holder, needed);
+  let body = axum::body::Body::from_stream(futures::StreamExt::take_until(body.into_data_stream(), lost));
+  Ok(Response::from_parts(parts, body))
 }
 
 fn kept_headers(headers: &HeaderMap, allowed: &[&str]) -> Vec<(String, String)> {

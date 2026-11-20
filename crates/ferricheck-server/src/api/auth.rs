@@ -81,8 +81,9 @@ pub struct WhoAmIOrg {
   /// The projects it reaches and its role in each; `null` when it reaches
   /// every one as an admin.
   pub projects: Option<Vec<crate::api::projects::ProjectGrant>>,
-  /// Why an agent holds nothing there now: the organization's two-factor
-  /// or agent policy.
+  /// Why it holds nothing there now: the organization's two-factor or
+  /// agent policy, or its allowlist refusing the address asking, which
+  /// leaves only the organization's name.
   pub refused: Option<String>,
 }
 
@@ -92,7 +93,7 @@ pub struct WhoAmIOrg {
 /// agent's token find the organizations it acts in and what it may do in
 /// each.
 #[utoipa::path(get, path = "/api/v1/whoami", tag = "auth", responses((status = 200, body = WhoAmI)))]
-async fn whoami(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<WhoAmI>> {
+async fn whoami(State(state): State<AppState>, auth: Auth, ip: ClientIp) -> ApiResult<Json<WhoAmI>> {
   let person = |user_id: Uuid| {
     let db = state.db.clone();
     async move {
@@ -117,58 +118,91 @@ async fn whoami(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Who
       role,
       scopes,
       reach,
+      agent_run,
       ..
     } => {
-      let org = sqlx::query!("SELECT slug, name FROM organizations WHERE id = $1", org_id)
-        .fetch_one(&state.db)
-        .await?;
+      let org = sqlx::query!(
+        r#"SELECT slug, name, org_network_admits(id, $2::text::inet) AS "admits!" FROM organizations WHERE id = $1"#,
+        org_id,
+        ip.0.map(|ip| ip.to_canonical().to_string()),
+      )
+      .fetch_one(&state.db)
+      .await?;
       WhoAmI {
         kind: "api_key",
         user: None,
         client: None,
-        organizations: Some(vec![WhoAmIOrg {
-          slug: org.slug,
-          name: org.name,
-          role: Some(role.as_str().to_owned()),
-          scopes: scopes.list(),
-          projects: grants(reach),
-          refused: None,
+        // The built-in agent's keys call from inside the server.
+        organizations: Some(vec![if org.admits || agent_run.is_some() {
+          WhoAmIOrg {
+            slug: org.slug,
+            name: org.name,
+            role: Some(role.as_str().to_owned()),
+            scopes: scopes.list(),
+            projects: grants(reach),
+            refused: None,
+          }
+        } else {
+          refused(org.slug, org.name)
         }]),
       }
     },
     crate::auth::Actor::Share { .. } => return Err(ApiError::Unauthenticated),
-    crate::auth::Actor::Agent { user_id, client, .. } => {
-      let orgs = crate::auth::agent_standings(&state, &auth.0, None).await?;
-      WhoAmI {
-        kind: "agent",
-        user: Some(person(*user_id).await?),
-        client: Some(client.clone()),
-        organizations: Some(
-          orgs
-            .into_iter()
-            .map(|org| match org.held {
-              Ok(standing) => WhoAmIOrg {
-                slug: org.slug,
-                name: org.name,
-                role: Some(standing.role.as_str().to_owned()),
-                scopes: standing.scopes.list(),
-                projects: grants(&standing.reach),
-                refused: None,
-              },
-              Err(refusal) => WhoAmIOrg {
-                slug: org.slug,
-                name: org.name,
-                role: None,
-                scopes: Vec::new(),
-                projects: Some(Vec::new()),
-                refused: Some(ApiError::from(refusal).to_string()),
-              },
-            })
-            .collect(),
-        ),
-      }
+    crate::auth::Actor::Agent { user_id, client, .. } => WhoAmI {
+      kind: "agent",
+      user: Some(person(*user_id).await?),
+      client: Some(client.clone()),
+      organizations: Some(agent_organizations(&state, &auth.0, ip.0).await?),
     },
   }))
+}
+
+/// An organization whose allowlist refuses the address asking: its name,
+/// and why it holds nothing there.
+fn refused(slug: String, name: String) -> WhoAmIOrg {
+  WhoAmIOrg {
+    slug,
+    name,
+    role: None,
+    scopes: Vec::new(),
+    projects: Some(Vec::new()),
+    refused: Some(crate::network::REFUSAL.to_owned()),
+  }
+}
+
+/// What an agent holds in each organization it acts in, from `ip`.
+async fn agent_organizations(
+  state: &AppState,
+  actor: &crate::auth::Actor,
+  ip: Option<std::net::IpAddr>,
+) -> ApiResult<Vec<WhoAmIOrg>> {
+  let orgs = crate::auth::agent_standings(state, actor, None).await?;
+  let mut listed = Vec::with_capacity(orgs.len());
+  for org in orgs {
+    if !crate::network::admits(state, org.org_id, ip).await? {
+      listed.push(refused(org.slug, org.name));
+      continue;
+    }
+    listed.push(match org.held {
+      Ok(standing) => WhoAmIOrg {
+        slug: org.slug,
+        name: org.name,
+        role: Some(standing.role.as_str().to_owned()),
+        scopes: standing.scopes.list(),
+        projects: grants(&standing.reach),
+        refused: None,
+      },
+      Err(refusal) => WhoAmIOrg {
+        slug: org.slug,
+        name: org.name,
+        role: None,
+        scopes: Vec::new(),
+        projects: Some(Vec::new()),
+        refused: Some(ApiError::from(refusal).to_string()),
+      },
+    });
+  }
+  Ok(listed)
 }
 
 fn grants(reach: &crate::access::Reach) -> Option<Vec<crate::api::projects::ProjectGrant>> {
@@ -243,7 +277,20 @@ impl Theme {
 #[serde(rename_all = "camelCase")]
 pub struct Me {
   pub user: User,
+  /// The organizations whose allowlist admits the address asking.
   pub organizations: Vec<OrgSummary>,
+  /// The person's organizations whose allowlist refuses the address
+  /// asking: their name and nothing else, so the app can say so and offer
+  /// an owner the recovery page.
+  pub refused_organizations: Vec<RefusedOrg>,
+}
+
+/// An organization of the person's that the address asking is outside of.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RefusedOrg {
+  pub slug: String,
+  pub name: String,
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -484,7 +531,7 @@ async fn signup(
     false,
   )
   .await?;
-  let me = load_me(&state, user_id).await?;
+  let me = load_me(&state, user_id, client.ip).await?;
   Ok((StatusCode::CREATED, jar.add(session_cookie(&state, token)), Json(me)))
 }
 
@@ -596,7 +643,7 @@ async fn login(
   Ok(
     (
       jar.add(session_cookie(&state, token)),
-      Json(load_me(&state, user_id).await?),
+      Json(load_me(&state, user_id, client.ip).await?),
     )
       .into_response(),
   )
@@ -632,7 +679,9 @@ async fn logout(State(state): State<AppState>, client: Client, jar: CookieJar) -
   ))
 }
 
-pub async fn load_me(state: &AppState, user_id: Uuid) -> ApiResult<Me> {
+/// The person `user_id` and their organizations, as the address `ip`
+/// sees them: only the name of one whose allowlist refuses it.
+pub async fn load_me(state: &AppState, user_id: Uuid, ip: Option<std::net::IpAddr>) -> ApiResult<Me> {
   let user = sqlx::query!(
     r#"SELECT id, name, email::text AS "email!", email_verified_at IS NOT NULL AS "verified!", is_staff,
               password_hash IS NOT NULL AS "has_password!", weekly_digest, theme,
@@ -643,14 +692,32 @@ pub async fn load_me(state: &AppState, user_id: Uuid) -> ApiResult<Me> {
   .fetch_optional(&state.db)
   .await?
   .ok_or(ApiError::Unauthenticated)?;
-  let organizations = sqlx::query_as!(
-    OrgSummary,
-    r#"SELECT o.id, o.slug, o.name, o.plan, m.role FROM memberships m JOIN organizations o ON o.id = m.org_id
+  let held = sqlx::query!(
+    r#"SELECT o.id, o.slug, o.name, o.plan, m.role, org_network_admits(o.id, $2::text::inet) AS "admits!"
+       FROM memberships m JOIN organizations o ON o.id = m.org_id
        WHERE m.user_id = $1 AND o.deletion_requested_at IS NULL AND m.suspended_at IS NULL ORDER BY o.name"#,
     user_id,
+    ip.map(|ip| ip.to_canonical().to_string()),
   )
   .fetch_all(&state.db)
   .await?;
+  let (mut organizations, mut refused_organizations) = (Vec::new(), Vec::new());
+  for org in held {
+    if org.admits {
+      organizations.push(OrgSummary {
+        id: org.id,
+        slug: org.slug,
+        name: org.name,
+        plan: org.plan,
+        role: org.role,
+      });
+    } else {
+      refused_organizations.push(RefusedOrg {
+        slug: org.slug,
+        name: org.name,
+      });
+    }
+  }
   Ok(Me {
     user: User {
       id: user.id,
@@ -666,13 +733,14 @@ pub async fn load_me(state: &AppState, user_id: Uuid) -> ApiResult<Me> {
       },
     },
     organizations,
+    refused_organizations,
   })
 }
 
 /// Get your account.
 #[utoipa::path(get, path = "/api/v1/me", tag = "auth", responses((status = 200, body = Me)))]
-async fn me(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Me>> {
-  Ok(Json(load_me(&state, auth.user()?).await?))
+async fn me(State(state): State<AppState>, auth: Auth, ip: ClientIp) -> ApiResult<Json<Me>> {
+  Ok(Json(load_me(&state, auth.user()?, ip.0).await?))
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -727,7 +795,7 @@ async fn update_me(
     .await?;
   }
   tx.commit().await?;
-  Ok(Json(load_me(&state, user_id).await?))
+  Ok(Json(load_me(&state, user_id, client.ip).await?))
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]

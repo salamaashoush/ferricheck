@@ -10,7 +10,7 @@
 //! [`OrgAccess`] and every project route a [`ProjectAccess`], so this is
 //! where access is decided.
 
-use axum::extract::{FromRequestParts, MatchedPath, RawPathParams};
+use axum::extract::{FromRequestParts, MatchedPath, RawPathParams, State};
 use axum::http::request::Parts;
 use axum::http::{Method, header};
 use axum_extra::extract::CookieJar;
@@ -548,6 +548,136 @@ pub struct Minter {
   pub grant: Option<Uuid>,
 }
 
+/// Who holds a connection open to something of `project`, as it is checked
+/// again while the connection lasts.
+#[derive(Debug, Clone, Copy)]
+pub struct Holder {
+  pub org: Uuid,
+  pub project: Uuid,
+  pub minter: Minter,
+  /// The person's session, which must stay signed in.
+  pub session: Option<Uuid>,
+  /// The address it connected from, which the allowlist must keep
+  /// admitting.
+  pub ip: Option<std::net::IpAddr>,
+  /// The built-in agent's keys call from inside the server.
+  pub network_exempt: bool,
+}
+
+impl Holder {
+  /// The holder a request's own credential makes.
+  #[must_use]
+  pub fn of(access: &OrgAccess, project: Uuid) -> Self {
+    let (minter, session, network_exempt) = match &access.actor {
+      Actor::User {
+        user_id, session_id, ..
+      } => (
+        Minter {
+          user: Some(*user_id),
+          key: None,
+          grant: None,
+        },
+        Some(*session_id),
+        false,
+      ),
+      Actor::ApiKey { key_id, agent_run, .. } => (
+        Minter {
+          user: None,
+          key: Some(*key_id),
+          grant: None,
+        },
+        None,
+        agent_run.is_some(),
+      ),
+      Actor::Agent { user_id, grant_id, .. } => (
+        Minter {
+          user: Some(*user_id),
+          key: None,
+          grant: Some(*grant_id),
+        },
+        None,
+        false,
+      ),
+      Actor::Share { .. } => (
+        Minter {
+          user: None,
+          key: None,
+          grant: None,
+        },
+        None,
+        false,
+      ),
+    };
+    Self {
+      org: access.org_id,
+      project,
+      minter,
+      session,
+      ip: access.client.ip,
+      network_exempt,
+    }
+  }
+
+  /// Whether it may still take `action` in the project, from where it is.
+  pub async fn holds(&self, state: &AppState, action: ProjectAction) -> Result<bool, ApiError> {
+    if let Some(session) = self.session {
+      let live = sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM sessions WHERE id = $1 AND expires_at > now()) AS "e!""#,
+        session
+      )
+      .fetch_one(&state.db)
+      .await?;
+      if !live {
+        return Ok(false);
+      }
+    }
+    if !self.network_exempt && !crate::network::admits(state, self.org, self.ip).await? {
+      return Ok(false);
+    }
+    Ok(
+      standing_now(state, self.org, self.project, self.minter)
+        .await?
+        .is_some_and(|(role, extra, scopes)| {
+          (role.at_least(action.role()) || extra.contains(action)) && scopes.allows(action.scope())
+        }),
+    )
+  }
+}
+
+/// Serves `serve` while `holder` may take `action`: checked again on every
+/// change to who may do what in the organization, and every minute. A check
+/// that cannot run ends it as a refusal would.
+pub async fn guarded(state: AppState, holder: Holder, action: ProjectAction, serve: impl Future<Output = ()>) {
+  tokio::select! {
+    () = serve => {},
+    () = until_revoked(state, holder, action) => {
+      tracing::info!(org = %holder.org, project = %holder.project, "a connection lost its access and was closed");
+    },
+  }
+}
+
+/// Resolves once `holder` may no longer take `action`, as [`guarded`]
+/// checks it.
+pub async fn until_revoked(state: AppState, holder: Holder, action: ProjectAction) {
+  let mut events = state.hub.subscribe();
+  let mut tick = tokio::time::interval(std::time::Duration::from_mins(1));
+  tick.tick().await;
+  loop {
+    tokio::select! {
+      event = events.recv() => match event {
+        Ok(event) if event.org_id == holder.org && event.kind == crate::events::EventKind::AccessUpdated => {},
+        Ok(_) => continue,
+        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {},
+        Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+      },
+      _ = tick.tick() => {},
+    }
+    if !holder.holds(&state, action).await.unwrap_or(false) {
+      return;
+    }
+  }
+}
+
 /// What `minter` holds in `project` of `org` now: its role there, what
 /// custom roles add to it and what its credential may do. `None` once it holds nothing there: a person no
 /// longer an active member or no longer reaching the project, a key
@@ -1032,6 +1162,11 @@ impl OrgAccess {
       None if self.role.at_least(role) => Ok(()),
       None => Err(ApiError::Forbidden("you cannot give a role above your own")),
       Some(custom) => {
+        // The base decides what the role reads: a guest's own base keeps
+        // them from handing anyone, themselves included, a viewer's reach.
+        if !self.role.at_least(custom.base) {
+          return Err(ApiError::Forbidden("you cannot give a role above your own"));
+        }
         let held = OrgActions::of(&self.can());
         if held.covers(custom.org) && self.project_actions_everywhere().covers(custom.project) {
           Ok(())
@@ -1405,9 +1540,9 @@ async fn person_access(
   if role.is_none() && !is_staff {
     return Err(ApiError::NotFound("organization"));
   }
-  // Staff looking in act for the organization's own support requests,
-  // read only, from the operator's network.
-  if !row.network_ok && role.is_some() {
+  // Staff, granted by the operator and audited, may look in read only;
+  // the organization's allowlist holds them as it holds its members.
+  if !row.network_ok {
     crate::network::outside(state, parts, actor, row.id, ip).await?;
   }
   if row.require_mfa && !actor.meets_mfa(row.id) {
@@ -1874,7 +2009,32 @@ impl FromRequestParts<AppState> for ClientIp {
   }
 }
 
+/// The client address a request arriving from outside resolved to, carried
+/// to the requests the server makes to itself on its behalf (MCP's calls to
+/// the API), which have no peer or proxy of their own to read it from.
+#[derive(Debug, Clone, Copy)]
+pub struct ResolvedClient(pub Option<std::net::IpAddr>);
+
+/// Resolves the client address once, where a request enters, unless the
+/// server made the request itself and carries it already.
+pub async fn resolve_client(
+  State(state): State<AppState>,
+  mut request: axum::extract::Request,
+  next: axum::middleware::Next,
+) -> axum::response::Response {
+  if request.extensions().get::<ResolvedClient>().is_none() {
+    let (parts, body) = request.into_parts();
+    let ip = client_ip(&parts, &state);
+    request = axum::extract::Request::from_parts(parts, body);
+    request.extensions_mut().insert(ResolvedClient(ip));
+  }
+  next.run(request).await
+}
+
 pub(crate) fn client_ip(parts: &Parts, state: &AppState) -> Option<std::net::IpAddr> {
+  if let Some(ResolvedClient(ip)) = parts.extensions.get::<ResolvedClient>() {
+    return *ip;
+  }
   let forwarded = state
     .config
     .trust_proxy

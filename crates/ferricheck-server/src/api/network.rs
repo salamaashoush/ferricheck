@@ -61,7 +61,9 @@ pub struct NetworkSettings {
   /// The most entries the plan allows; none, and the organization has no
   /// allowlist.
   pub max_entries: i64,
-  /// Whether an owner holds an unused recovery code.
+  /// Whether an owner holds an unused recovery code. Until one does, only
+  /// an owner signed in may save a list that names any network, and is
+  /// given a code with it.
   pub recovery_code_issued: bool,
   /// Set once, when saving issued an owner a recovery code: keep it
   /// somewhere outside the networks the list names.
@@ -76,12 +78,8 @@ async fn settings(state: &AppState, access: &OrgAccess, code: Option<String>) ->
   )
   .fetch_all(&state.db)
   .await?;
-  let issued = sqlx::query_scalar!(
-    r#"SELECT EXISTS (SELECT 1 FROM network_recovery_codes WHERE org_id = $1) AS "e!""#,
-    access.org_id
-  )
-  .fetch_one(&state.db)
-  .await?;
+  let mut conn = state.db.acquire().await?;
+  let issued = held_by_owner(&mut conn, access.org_id).await?;
   let ip = access.client.ip.map(|ip| ip.to_canonical());
   let inside = entries.is_empty() || ip.is_some_and(|ip| entries.iter().any(|entry| contains(&entry.cidr, ip)));
   Ok(NetworkSettings {
@@ -118,12 +116,15 @@ pub struct NetworkInput {
 /// Save the network allowlist.
 ///
 /// Replaces the list. A list that leaves out the caller's own address is
-/// refused unless `confirm` is set. An owner saving a list while no
-/// recovery code is issued is given one, once, in the answer.
+/// refused unless `confirm` is set. A list naming any network is in force
+/// only while an owner holds a recovery code: an owner saving it signed in
+/// is given one, once, in the answer, if none is held; anyone else, an API
+/// key included, is refused until an owner has issued one.
 #[utoipa::path(put, path = "/api/v1/orgs/{org}/network", tag = "organizations",
   params(("org" = String, Path)), request_body = NetworkInput,
   responses((status = 200, body = NetworkSettings),
-            (status = 409, description = "The list leaves out the caller's own address and `confirm` is not set")))]
+            (status = 409, description = "The list leaves out the caller's own address and `confirm` is not set, \
+              or no owner holds a recovery code")))]
 async fn put_network(
   State(state): State<AppState>,
   access: OrgAccess,
@@ -187,20 +188,17 @@ async fn put_network(
   .execute(&mut *tx)
   .await?;
   let owner = access.role == Role::Owner && matches!(access.actor, Actor::User { .. });
-  let code = if owner && !entries.is_empty() {
-    let issued = sqlx::query_scalar!(
-      r#"SELECT EXISTS (SELECT 1 FROM network_recovery_codes WHERE org_id = $1) AS "e!""#,
-      access.org_id
-    )
-    .fetch_one(&mut *tx)
-    .await?;
-    if issued {
-      None
-    } else {
-      Some(issue(&mut tx, &access).await?)
-    }
-  } else {
+  let code = if entries.is_empty() || held_by_owner(&mut tx, access.org_id).await? {
     None
+  } else if owner {
+    Some(issue(&mut tx, &access).await?)
+  } else {
+    return Err(ApiError::ConflictOn {
+      field: "recoveryCode".to_owned(),
+      message: "no owner holds a network recovery code, so a list could shut every owner out for good; an owner \
+                issues one under Settings, Network, then the list can be saved"
+        .to_owned(),
+    });
   };
   audit::record(
     &mut *tx,
@@ -213,6 +211,19 @@ async fn put_network(
   publish(&mut *tx, access.org_id, None, EventKind::AccessUpdated, json!({})).await?;
   tx.commit().await?;
   Ok(Json(settings(&state, &access, code).await?))
+}
+
+/// Whether an owner of `org` holds its recovery code: it was issued to
+/// someone who is an owner now.
+async fn held_by_owner(conn: &mut sqlx::PgConnection, org: uuid::Uuid) -> sqlx::Result<bool> {
+  sqlx::query_scalar!(
+    r#"SELECT EXISTS (SELECT 1 FROM network_recovery_codes c
+                      JOIN memberships m ON m.org_id = c.org_id AND m.user_id = c.issued_to
+                      WHERE c.org_id = $1 AND m.role = 'owner' AND m.suspended_at IS NULL) AS "e!""#,
+    org
+  )
+  .fetch_one(conn)
+  .await
 }
 
 /// Replaces the organization's recovery code with a new one, answering it.
@@ -279,6 +290,9 @@ pub struct RecoveryPass {
   /// Until then this session may read and save the allowlist, and nothing
   /// else of the organization, from any address.
   pub expires_at: DateTime<Utc>,
+  /// The code redeemed is spent; this one replaces it, shown once, so an
+  /// owner always holds one while the list is in force.
+  pub recovery_code: String,
 }
 
 /// Redeem a network recovery code.
@@ -287,7 +301,8 @@ pub struct RecoveryPass {
 /// which must meet the organization's two-factor policy, and the code; the
 /// code is spent, every owner is told by email, and for 15 minutes this
 /// session may read and save the allowlist from any address. Nothing else
-/// of the organization opens.
+/// of the organization opens. A new code is issued to the owner in the
+/// answer.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/network/recover", tag = "organizations",
   params(("org" = String, Path)), request_body = RecoverInput,
   responses((status = 201, body = RecoveryPass)))]
@@ -338,12 +353,12 @@ async fn recover(
   )
   .fetch_optional(&mut *tx)
   .await?;
-  let actor = crate::api::auth::person(*user_id, "session", &client);
+  let actor = || crate::api::auth::person(*user_id, "session", &client);
   if spent.is_none() {
     audit::write(
       &mut *tx,
       audit::Scope::Org(org.id),
-      actor,
+      actor(),
       "network.recovery_refused",
       &slug,
       json!({}),
@@ -368,15 +383,52 @@ async fn recover(
   audit::write(
     &mut *tx,
     audit::Scope::Org(org.id),
-    actor,
+    actor(),
     "network.recovery_used",
     &slug,
     json!({ "expiresAt": expires_at }),
   )
   .await?;
+  let recovery_code = replace_redeemed(&mut tx, org.id, *user_id, &slug, actor()).await?;
   tell_owners(&mut tx, &state, org.id, &org.name, &slug, *user_id, client.ip).await?;
   tx.commit().await?;
-  Ok((StatusCode::CREATED, Json(RecoveryPass { expires_at })))
+  Ok((
+    StatusCode::CREATED,
+    Json(RecoveryPass {
+      expires_at,
+      recovery_code,
+    }),
+  ))
+}
+
+/// Issues `user`, an owner who just spent `org`'s recovery code, its
+/// replacement, answering it.
+async fn replace_redeemed(
+  tx: &mut sqlx::PgConnection,
+  org: uuid::Uuid,
+  user: uuid::Uuid,
+  slug: &str,
+  actor: audit::Actor<'_>,
+) -> ApiResult<String> {
+  let code = new_token("fcn");
+  sqlx::query!(
+    "INSERT INTO network_recovery_codes (org_id, code_hash, issued_to) VALUES ($1, $2, $3)",
+    org,
+    hash_token(&code),
+    user,
+  )
+  .execute(&mut *tx)
+  .await?;
+  audit::write(
+    &mut *tx,
+    audit::Scope::Org(org),
+    actor,
+    "network.recovery_code_issued",
+    slug,
+    json!({ "replacing": "redeemed" }),
+  )
+  .await?;
+  Ok(code)
 }
 
 /// Emails every owner of `org` that `user` redeemed its recovery code from

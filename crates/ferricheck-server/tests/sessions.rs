@@ -1925,3 +1925,89 @@ async fn a_saved_state_is_kept_with_its_news_or_not_at_all(pool: PgPool) {
     .unwrap();
   assert_eq!(files, 0, "the file went with the news");
 }
+
+/// Whether `socket` closes within five seconds.
+async fn closes(socket: &mut Socket) -> bool {
+  use futures::StreamExt as _;
+  let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+  loop {
+    match tokio::time::timeout_at(deadline, socket.next()).await {
+      Ok(None | Some(Err(_) | Ok(tokio_tungstenite::tungstenite::Message::Close(_)))) => return true,
+      Ok(Some(Ok(_))) => {},
+      Err(_) => return false,
+    }
+  }
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn an_open_live_view_ends_when_the_allowlist_or_the_viewer_s_access_changes(pool: PgPool) {
+  let app = TestApp::new(pool.clone());
+  ferricheck_server::engine::spawn_hub(&app.state);
+  let acme = org(&app, "salama@example.com", "Acme").await;
+  sqlx::query("UPDATE organizations SET assigned_plan = 'enterprise' WHERE slug = $1")
+    .bind(&acme.slug)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  let jordan = join(&app, &acme.slug, "jordan@example.com", "member").await;
+  advertise(&app, &acme.runner, 4).await;
+  let base = format!("/api/v1/orgs/{}/projects/web/sessions", acme.slug);
+  let created = app.post(&base, &jordan, input(&acme, "ferridriver")).await;
+  assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+  let id = created.body["id"].as_str().unwrap().to_owned();
+  let address = serve(&app).await;
+  let (job, token, _) = host(&app, &acme.runner).await;
+  let _runner = socket(format!("http://{address}/runner/v1/sessions/{job}/socket"), |request| {
+    request.bearer_auth(&token)
+  })
+  .await;
+  let live = app.get(&format!("{base}/{id}?waitSeconds=5"), &jordan).await;
+  assert_eq!(live.body["status"], "live", "{}", live.body);
+  let viewer = |cookie: String| {
+    let url = format!(
+      "http://{address}/api/v1/orgs/{}/projects/web/sessions/{id}/socket",
+      acme.slug
+    );
+    async move {
+      socket(url, |request| {
+        request
+          .header("cookie", cookie)
+          .header("origin", "http://localhost:3000")
+      })
+      .await
+    }
+  };
+
+  // The member is removed while watching: their socket ends.
+  let mut theirs = viewer(jordan.clone()).await;
+  next_text(&mut theirs).await;
+  let user: uuid::Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'jordan@example.com'")
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  let removed = app
+    .request(
+      Method::DELETE,
+      &format!("/api/v1/orgs/{}/members/{user}", acme.slug),
+      Some(&acme.cookie),
+      None,
+    )
+    .await;
+  assert_eq!(removed.status, StatusCode::NO_CONTENT, "{}", removed.body);
+  assert!(closes(&mut theirs).await, "a removed member's live view stays open");
+
+  // The owner's own socket ends once the allowlist leaves out where it
+  // connected from.
+  let mut mine = viewer(acme.cookie.clone()).await;
+  next_text(&mut mine).await;
+  let saved = app
+    .request(
+      Method::PUT,
+      &format!("/api/v1/orgs/{}/network", acme.slug),
+      Some(&acme.cookie),
+      Some(json!({ "entries": [{ "cidr": "203.0.113.0/24" }], "confirm": true })),
+    )
+    .await;
+  assert_eq!(saved.status, StatusCode::OK, "{}", saved.body);
+  assert!(closes(&mut mine).await, "a live view from outside the list stays open");
+}

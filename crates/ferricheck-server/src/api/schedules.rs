@@ -22,7 +22,7 @@ use crate::api::audit;
 use crate::api::channels::UsingPolicy;
 use crate::api::types::Page;
 use crate::api::types::required;
-use crate::auth::{Auth, OrgAccess};
+use crate::auth::{Auth, ClientIp, OrgAccess};
 use crate::error::{ApiError, ApiResult};
 use crate::events::EventKind;
 use crate::events::publish;
@@ -919,19 +919,40 @@ pub struct MyShift {
   pub ends_at: DateTime<Utc>,
 }
 
-/// The person's own shifts, in every organization, from `from` up to 62
-/// days on.
-async fn shifts_of(state: &AppState, user: Uuid, from: DateTime<Utc>, to: DateTime<Utc>) -> ApiResult<Vec<MyShift>> {
+/// Where a person asks for their shifts from: an address each
+/// organization's allowlist judges, or their calendar feed, which no
+/// allowlist holds.
+#[derive(Debug, Clone, Copy)]
+enum Asker {
+  From(Option<std::net::IpAddr>),
+  Feed,
+}
+
+/// The person's own shifts, in every organization that admits `asker`,
+/// from `from` up to 62 days on.
+async fn shifts_of(
+  state: &AppState,
+  user: Uuid,
+  asker: Asker,
+  from: DateTime<Utc>,
+  to: DateTime<Utc>,
+) -> ApiResult<Vec<MyShift>> {
+  let (judged, address) = match asker {
+    Asker::From(ip) => (true, ip.map(|ip| ip.to_canonical().to_string())),
+    Asker::Feed => (false, None),
+  };
   let mut conn = state.db.acquire().await?;
   let schedules = sqlx::query!(
     r#"SELECT DISTINCT s.id, s.name, o.slug FROM on_call_schedules s
        JOIN organizations o ON o.id = s.org_id
        JOIN memberships m ON m.org_id = s.org_id AND m.user_id = $1 AND m.suspended_at IS NULL
-       WHERE s.deleted_at IS NULL
+       WHERE s.deleted_at IS NULL AND (NOT $2 OR org_network_admits(o.id, $3::text::inet))
          AND (EXISTS (SELECT 1 FROM on_call_layers l JOIN on_call_layer_members lm ON lm.layer_id = l.id
                       WHERE l.schedule_id = s.id AND lm.user_id = $1)
               OR EXISTS (SELECT 1 FROM on_call_overrides ov WHERE ov.schedule_id = s.id AND ov.user_id = $1))"#,
-    user
+    user,
+    judged,
+    address,
   )
   .fetch_all(&mut *conn)
   .await?;
@@ -957,13 +978,14 @@ async fn shifts_of(state: &AppState, user: Uuid, from: DateTime<Utc>, to: DateTi
 
 /// List your shifts.
 ///
-/// The caller's own shifts over the next 30 days, in every organization.
+/// The caller's own shifts over the next 30 days, in every organization
+/// whose allowlist admits the address asking.
 #[utoipa::path(get, path = "/api/v1/me/shifts", tag = "auth", responses((status = 200, body = Page<MyShift>)))]
-async fn my_shifts(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Page<MyShift>>> {
+async fn my_shifts(State(state): State<AppState>, auth: Auth, ip: ClientIp) -> ApiResult<Json<Page<MyShift>>> {
   let user = auth.user()?;
   let now = Utc::now();
   Ok(Json(Page::all(
-    shifts_of(&state, user, now, now + Duration::days(30)).await?,
+    shifts_of(&state, user, Asker::From(ip.0), now, now + Duration::days(30)).await?,
   )))
 }
 
@@ -1014,7 +1036,15 @@ async fn calendar(State(state): State<AppState>, Path(token): Path<String>) -> R
     Err(error) => return ApiError::from(error).into_response(),
   };
   let now = Utc::now();
-  let shifts = match shifts_of(&state, user, now - Duration::days(7), now + Duration::days(55)).await {
+  let shifts = match shifts_of(
+    &state,
+    user,
+    Asker::Feed,
+    now - Duration::days(7),
+    now + Duration::days(55),
+  )
+  .await
+  {
     Ok(shifts) => shifts,
     Err(error) => return error.into_response(),
   };

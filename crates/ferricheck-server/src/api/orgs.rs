@@ -14,7 +14,7 @@ use crate::api::audit;
 use crate::api::projects::ProjectGrant;
 use crate::api::types::Page;
 use crate::api::types::{non_empty, slugify};
-use crate::auth::{Actor, Auth, Client, OrgAccess};
+use crate::auth::{Actor, Auth, Client, ClientIp, OrgAccess};
 use crate::crypto::{hash_token, new_token};
 use crate::error::{ApiError, ApiResult};
 use crate::events::EventKind;
@@ -149,9 +149,11 @@ pub async fn create_org(
 
 /// List your organizations.
 #[utoipa::path(get, path = "/api/v1/orgs", tag = "organizations", responses((status = 200, body = Page<OrgSummary>)))]
-async fn list_orgs(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Page<OrgSummary>>> {
+async fn list_orgs(State(state): State<AppState>, auth: Auth, ip: ClientIp) -> ApiResult<Json<Page<OrgSummary>>> {
   Ok(Json(Page::all(
-    crate::api::auth::load_me(&state, auth.user()?).await?.organizations,
+    crate::api::auth::load_me(&state, auth.user()?, ip.0)
+      .await?
+      .organizations,
   )))
 }
 
@@ -578,18 +580,8 @@ async fn update_member(
   .ok_or(ApiError::NotFound("member"))?;
   let current: Role = held.role.parse()?;
   let (role, custom) = crate::api::roles::org_role(&mut tx, &access, body.role, body.custom_role_id).await?;
-  if current == Role::Owner {
-    access.require(OrgAction::OwnersManage)?;
-  }
   // Someone holding more than the caller could give is not theirs to change.
-  if current != Role::Owner && held.custom_role_id.is_none() {
-    access.may_grant(current, None)?;
-  }
-  if let Some(id) = held.custom_role_id
-    && let Some(previous) = crate::access::custom_role(&mut *tx, access.org_id, id).await?
-  {
-    access.may_grant(previous.base, Some(&previous))?;
-  }
+  crate::api::roles::may_replace(&mut tx, &access, current, held.custom_role_id).await?;
   if current == Role::Owner && role != Role::Owner {
     ensure_another_owner(&mut tx, access.org_id, user).await?;
   }
@@ -753,11 +745,9 @@ async fn remove_member(
   .await?
   .ok_or(ApiError::NotFound("member"))?;
   let role: Role = held.role.parse()?;
+  crate::api::roles::may_replace(&mut tx, &access, role, held.custom_role_id).await?;
   if role == Role::Owner {
-    access.require(OrgAction::OwnersManage)?;
     ensure_another_owner(&mut tx, access.org_id, user).await?;
-  } else if held.custom_role_id.is_none() {
-    access.may_grant(role, None)?;
   }
   leave(&mut tx, access.org_id, user).await?;
   audit::record(&mut *tx, &access, "member.removed", user, json!({})).await?;

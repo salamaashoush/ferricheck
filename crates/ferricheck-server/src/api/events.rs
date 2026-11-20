@@ -83,7 +83,9 @@ async fn stream(
 }
 
 /// The session or key behind the stream is still live and, for a person,
-/// still an active member (or staff).
+/// still an active member (or staff), and the allowlist still admits its
+/// address. A check that cannot run answers no: the stream ends and the
+/// client reconnects through the extractor, which decides afresh.
 async fn still_allowed(state: &AppState, access: &OrgAccess) -> bool {
   let result = match &access.actor {
     Actor::User {
@@ -123,14 +125,13 @@ async fn still_allowed(state: &AppState, access: &OrgAccess) -> bool {
         Ok(true) => Ok(
           crate::auth::agent_standings(state, &access.actor, Some(&access.slug))
             .await
-            .map_or(true, |orgs| orgs.first().is_some_and(|org| org.held.is_ok())),
+            .is_ok_and(|orgs| orgs.first().is_some_and(|org| org.held.is_ok())),
         ),
         other => other,
       }
     },
   };
-  // A database hiccup is not a revocation; the next check decides.
-  if !result.unwrap_or(true) {
+  if !result.unwrap_or(false) {
     return false;
   }
   // An allowlist saved since the stream opened ends it from outside.
@@ -141,5 +142,5 @@ async fn still_allowed(state: &AppState, access: &OrgAccess) -> bool {
   exempt
     || crate::network::admits(state, access.org_id, access.client.ip)
       .await
-      .unwrap_or(true)
+      .unwrap_or(false)
 }

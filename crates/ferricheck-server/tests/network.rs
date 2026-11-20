@@ -332,6 +332,8 @@ async fn the_recovery_code_opens_the_list_and_nothing_else(pool: PgPool) {
   )
   .await;
   assert_eq!(redeemed.status, StatusCode::CREATED, "{}", redeemed.body);
+  let replacement = redeemed.body["recoveryCode"].as_str().unwrap().to_owned();
+  assert_ne!(replacement, code, "the spent code is replaced at once");
   let again = from(
     &app,
     Method::POST,
@@ -403,11 +405,13 @@ async fn the_recovery_code_opens_the_list_and_nothing_else(pool: PgPool) {
   .await;
   assert_eq!(fixed.status, StatusCode::OK, "{}", fixed.body);
   assert_eq!(fixed.body["youAreInside"], true);
-  assert!(
-    fixed.body["recoveryCode"].is_string(),
-    "a spent code is replaced: {}",
+  assert_eq!(
+    fixed.body["recoveryCode"],
+    Value::Null,
+    "the owner holds the replacement already: {}",
     fixed.body
   );
+  assert_eq!(fixed.body["recoveryCodeIssued"], true);
   assert_eq!(
     from(
       &app,
@@ -432,8 +436,240 @@ async fn the_recovery_code_opens_the_list_and_nothing_else(pool: PgPool) {
       "network.recovery_code_issued",
       "network.recovery_refused",
       "network.recovery_used",
-      "network.recovery_refused",
       "network.recovery_code_issued",
+      "network.recovery_refused",
     ]
   );
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn no_list_is_in_force_without_a_recovery_code_an_owner_holds(pool: PgPool) {
+  let app = behind_proxy(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  enterprise(&app, &org).await;
+  let (admin, _) = app.signup("admin@example.com", "Elsewhere").await;
+  sqlx::query(
+    "INSERT INTO memberships (org_id, user_id, role)
+     SELECT o.id, u.id, 'admin' FROM organizations o, users u WHERE o.slug = $1 AND u.email = 'admin@example.com'",
+  )
+  .bind(&org)
+  .execute(&app.state.db)
+  .await
+  .unwrap();
+  let key = from(
+    &app,
+    Method::POST,
+    &format!("/api/v1/orgs/{org}/api-keys"),
+    &owner,
+    INSIDE,
+    Some(json!({ "name": "terraform", "role": "admin" })),
+  )
+  .await
+  .body["token"]
+    .as_str()
+    .unwrap()
+    .to_owned();
+  let path = format!("/api/v1/orgs/{org}/network");
+  let list = json!({ "entries": [{ "cidr": "203.0.113.0/24" }] });
+
+  // An admin, or an owner's key, cannot put the first list in force.
+  for (who, caller) in [("admin", &admin), ("key", &key)] {
+    let saved = from(&app, Method::PUT, &path, caller, INSIDE, Some(list.clone())).await;
+    assert_eq!(saved.status, StatusCode::CONFLICT, "{who}: {}", saved.body);
+    assert!(
+      saved.body.to_string().contains("recovery code"),
+      "{who}: {}",
+      saved.body
+    );
+  }
+  let shown = from(&app, Method::GET, &path, &owner, INSIDE, None).await;
+  assert_eq!(shown.body["entries"], json!([]));
+  assert_eq!(shown.body["recoveryCodeIssued"], false);
+  // Emptying it needs none.
+  let cleared = from(&app, Method::PUT, &path, &key, INSIDE, Some(json!({ "entries": [] }))).await;
+  assert_eq!(cleared.status, StatusCode::OK, "{}", cleared.body);
+
+  // Once an owner holds one, they may.
+  let issued = from(
+    &app,
+    Method::POST,
+    &format!("{path}/recovery-code"),
+    &owner,
+    INSIDE,
+    None,
+  )
+  .await;
+  assert_eq!(issued.status, StatusCode::CREATED, "{}", issued.body);
+  for caller in [&admin, &key] {
+    let saved = from(&app, Method::PUT, &path, caller, INSIDE, Some(list.clone())).await;
+    assert_eq!(saved.status, StatusCode::OK, "{}", saved.body);
+    assert_eq!(saved.body["recoveryCode"], Value::Null);
+  }
+
+  // A code held by someone no longer an owner is no one's way back in.
+  let (second, _) = app.signup("second@example.com", "Third").await;
+  sqlx::query(
+    "INSERT INTO memberships (org_id, user_id, role)
+     SELECT o.id, u.id, 'owner' FROM organizations o, users u WHERE o.slug = $1 AND u.email = 'second@example.com'",
+  )
+  .bind(&org)
+  .execute(&app.state.db)
+  .await
+  .unwrap();
+  sqlx::query(
+    "UPDATE memberships m SET role = 'admin' FROM organizations o, users u
+     WHERE o.id = m.org_id AND u.id = m.user_id AND o.slug = $1 AND u.email = 'salama@example.com'",
+  )
+  .bind(&org)
+  .execute(&app.state.db)
+  .await
+  .unwrap();
+  let shown = from(&app, Method::GET, &path, &second, INSIDE, None).await;
+  assert_eq!(shown.body["recoveryCodeIssued"], false, "{}", shown.body);
+  let saved = from(&app, Method::PUT, &path, &key, INSIDE, Some(list.clone())).await;
+  assert_eq!(saved.status, StatusCode::CONFLICT, "{}", saved.body);
+  // The owner saving it signed in is given one with it.
+  let saved = from(&app, Method::PUT, &path, &second, INSIDE, Some(list)).await;
+  assert_eq!(saved.status, StatusCode::OK, "{}", saved.body);
+  assert!(saved.body["recoveryCode"].is_string(), "{}", saved.body);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn from_outside_the_list_a_member_sees_the_name_and_nothing_else(pool: PgPool) {
+  let app = behind_proxy(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  enterprise(&app, &org).await;
+  let me: uuid::Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'salama@example.com'")
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  let base = format!("/api/v1/orgs/{org}");
+  let starts = (chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339();
+  let schedule = from(
+    &app,
+    Method::POST,
+    &format!("{base}/schedules"),
+    &owner,
+    INSIDE,
+    Some(
+      json!({ "name": "Primary", "layers": [{ "name": "Week", "startsAt": starts, "shiftMinutes": 1440,
+                                                   "members": [me] }] }),
+    ),
+  )
+  .await;
+  assert_eq!(schedule.status, StatusCode::CREATED, "{}", schedule.body);
+  let page = from(
+    &app,
+    Method::POST,
+    &format!("{base}/status-pages"),
+    &owner,
+    INSIDE,
+    Some(json!({ "title": "Acme status" })),
+  )
+  .await;
+  assert_eq!(page.status, StatusCode::CREATED, "{}", page.body);
+  let preview = format!(
+    "/api/v1/public/status/{}?preview=true",
+    page.body["slug"].as_str().unwrap()
+  );
+  let key = from(
+    &app,
+    Method::POST,
+    &format!("{base}/api-keys"),
+    &owner,
+    INSIDE,
+    Some(json!({ "name": "ci", "role": "viewer" })),
+  )
+  .await
+  .body["token"]
+    .as_str()
+    .unwrap()
+    .to_owned();
+  let (staff, _) = app.signup("staff@example.com", "Operator").await;
+  app.make_staff(&staff).await;
+  restrict(&app, &owner, &org).await;
+
+  // Inside, everything as before.
+  let inside = from(&app, Method::GET, "/api/v1/me", &owner, INSIDE, None).await;
+  assert_eq!(inside.body["organizations"][0]["slug"], org.as_str(), "{}", inside.body);
+  assert_eq!(inside.body["refusedOrganizations"], json!([]));
+  let shifts = from(&app, Method::GET, "/api/v1/me/shifts", &owner, INSIDE, None).await;
+  assert!(!shifts.body["items"].as_array().unwrap().is_empty(), "{}", shifts.body);
+  assert_eq!(
+    from(&app, Method::GET, &preview, &owner, INSIDE, None).await.status,
+    StatusCode::OK
+  );
+  assert_eq!(
+    from(&app, Method::GET, &base, &staff, INSIDE, None).await.status,
+    StatusCode::OK
+  );
+
+  // Outside, the organization's name and that the list refuses them.
+  let outside = from(&app, Method::GET, "/api/v1/me", &owner, OUTSIDE, None).await;
+  assert_eq!(outside.body["organizations"], json!([]), "{}", outside.body);
+  let name = inside.body["organizations"][0]["name"].clone();
+  assert_eq!(
+    outside.body["refusedOrganizations"],
+    json!([{ "slug": org, "name": name }])
+  );
+  let listed = from(&app, Method::GET, "/api/v1/orgs", &owner, OUTSIDE, None).await;
+  assert_eq!(listed.body["items"], json!([]), "{}", listed.body);
+  let shifts = from(&app, Method::GET, "/api/v1/me/shifts", &owner, OUTSIDE, None).await;
+  assert_eq!(shifts.body["items"], json!([]), "{}", shifts.body);
+  let who = from(&app, Method::GET, "/api/v1/whoami", &key, OUTSIDE, None).await;
+  let refused = &who.body["organizations"][0];
+  assert_eq!(refused["slug"], org.as_str());
+  assert_eq!(refused["role"], Value::Null, "{}", who.body);
+  assert_eq!(refused["scopes"], json!([]));
+  assert!(
+    refused["refused"].as_str().unwrap().contains("allowed networks"),
+    "{}",
+    who.body
+  );
+  let previewed = from(&app, Method::GET, &preview, &owner, OUTSIDE, None).await;
+  assert_eq!(previewed.status, StatusCode::FORBIDDEN, "{}", previewed.body);
+  // Staff look in under the same list.
+  let looked = from(&app, Method::GET, &base, &staff, OUTSIDE, None).await;
+  assert_eq!(looked.status, StatusCode::FORBIDDEN, "{}", looked.body);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn refusals_past_the_budget_are_counted_and_written_once_an_hour(pool: PgPool) {
+  let app = behind_proxy(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  enterprise(&app, &org).await;
+  restrict(&app, &owner, &org).await;
+  let base = format!("/api/v1/orgs/{org}");
+  for at in 1..=35 {
+    let address = format!("198.51.100.{at}");
+    let refused = from(&app, Method::GET, &base, &owner, &address, None).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+  }
+  assert_eq!(refusals(&app, &org).await, 30, "the hour's budget");
+  // Once the hour is over, the rest are one entry.
+  sqlx::query("UPDATE network_refusals_suppressed SET hour = hour - interval '1 hour'")
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  ferricheck_server::network::summarize_suppressed(&app.state)
+    .await
+    .unwrap();
+  let summary: Vec<Value> = sqlx::query_scalar(
+    "SELECT a.data FROM audit_log a JOIN organizations o ON o.id = a.org_id
+     WHERE o.slug = $1 AND a.action = 'network.refusals_suppressed'",
+  )
+  .bind(&org)
+  .fetch_all(&app.state.db)
+  .await
+  .unwrap();
+  assert_eq!(summary.len(), 1, "{summary:?}");
+  assert_eq!(summary[0]["refusals"], 5);
+  ferricheck_server::network::summarize_suppressed(&app.state)
+    .await
+    .unwrap();
+  let again: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_log WHERE action = 'network.refusals_suppressed'")
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  assert_eq!(again, 1, "written once");
 }

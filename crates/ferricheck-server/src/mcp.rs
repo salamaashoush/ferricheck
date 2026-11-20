@@ -2154,17 +2154,13 @@ impl Mcp {
       .unwrap_or(crate::auth::McpClient(None));
     request = request.extension(client);
     request = request.extension(endpoint(parts));
-    for name in [header::USER_AGENT, header::HeaderName::from_static("x-forwarded-for")] {
-      if let Some(value) = parts.headers.get(&name) {
-        request = request.header(name, value.clone());
-      }
+    if let Some(value) = parts.headers.get(header::USER_AGENT) {
+      request = request.header(header::USER_AGENT, value.clone());
     }
-    // The caller's address, for the audit log.
-    if let Some(peer) = parts
-      .extensions
-      .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
-    {
-      request = request.extension(*peer);
+    // The caller's address as the outer request resolved it, never read
+    // again from headers the inner request does not carry the same way.
+    if let Some(resolved) = parts.extensions.get::<crate::auth::ResolvedClient>() {
+      request = request.extension(*resolved);
     }
     let body = match body {
       Some((body, content_type)) => {

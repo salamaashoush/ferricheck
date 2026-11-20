@@ -2275,3 +2275,48 @@ async fn an_agent_outside_the_organization_s_allowlist_is_refused(pool: PgPool) 
       .unwrap();
   assert_eq!(refused, 1);
 }
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn mcp_judges_a_call_by_the_address_the_proxy_appended(pool: PgPool) {
+  let app = TestApp::with(pool, |config| config.trust_proxy = true);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  let agent = connect(&app, &owner, &org, &["checks:read"]).await;
+  sqlx::query("INSERT INTO org_networks (org_id, cidr) SELECT id, '203.0.113.0/24' FROM organizations WHERE slug = $1")
+    .bind(&org)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  // The client names an address inside the list on a line of its own; the
+  // proxy appends the address it saw on another.
+  let token = format!("Bearer {}", agent.access);
+  let headers = [
+    ("host", "ferricheck.example.com"),
+    ("authorization", token.as_str()),
+    ("accept", "application/json, text/event-stream"),
+    ("mcp-protocol-version", "2025-06-18"),
+    ("x-forwarded-for", "203.0.113.9"),
+    ("x-forwarded-for", "198.51.100.7"),
+  ];
+  let message = json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                        "params": { "name": "list_projects", "arguments": { "org": org } } });
+  let reply = send(
+    &app,
+    Method::POST,
+    "/mcp",
+    &headers,
+    Some(("application/json", message.to_string())),
+  )
+  .await;
+  let (failed, content) = answered(&reply);
+  assert!(failed, "{content}");
+  assert!(
+    content.as_str().unwrap_or_default().contains("allowed networks"),
+    "{content}"
+  );
+  let refused: Vec<String> =
+    sqlx::query_scalar("SELECT host(ip) FROM audit_log WHERE action = 'network.refused' AND auth_method = 'mcp'")
+      .fetch_all(&app.state.db)
+      .await
+      .unwrap();
+  assert_eq!(refused, vec!["198.51.100.7".to_owned()]);
+}

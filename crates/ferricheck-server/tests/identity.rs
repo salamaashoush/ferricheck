@@ -5371,3 +5371,57 @@ async fn sign_in_is_limited_per_account_and_by_the_address_the_proxy_saw(pool: P
     passed.body
   );
 }
+
+/// The stream's recheck fails closed: when the check cannot run, the
+/// stream ends and the client reconnects through the extractor.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn an_event_stream_ends_when_its_recheck_cannot_run(pool: PgPool) {
+  let app = TestApp::new(pool.clone());
+  tokio::spawn(app.state.hub.clone().run(pool.clone()));
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  let org_id: uuid::Uuid = sqlx::query_scalar("SELECT id FROM organizations WHERE slug = $1")
+    .bind(&org)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+  let request = Request::builder()
+    .uri(format!("/api/v1/orgs/{org}/events"))
+    .header(header::COOKIE, &owner)
+    .body(Body::empty())
+    .unwrap();
+  let response = app.router.clone().oneshot(request).await.unwrap();
+  assert_eq!(response.status(), StatusCode::OK);
+  let mut body = response.into_body();
+  let mut seen = String::new();
+  assert!(read_until(&mut body, &mut seen, "ready").await, "{seen}");
+  tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+  // The check reads sessions; with the table gone it cannot run.
+  sqlx::query("ALTER TABLE sessions RENAME TO sessions_away")
+    .execute(&pool)
+    .await
+    .unwrap();
+  ferricheck_server::events::publish(
+    &pool,
+    org_id,
+    None,
+    ferricheck_server::events::EventKind::AccessUpdated,
+    json!({}),
+  )
+  .await
+  .unwrap();
+  let ended = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+    use http_body_util::BodyExt as _;
+    loop {
+      match body.frame().await {
+        None | Some(Err(_)) => return true,
+        Some(Ok(_)) => {},
+      }
+    }
+  })
+  .await;
+  sqlx::query("ALTER TABLE sessions_away RENAME TO sessions")
+    .execute(&pool)
+    .await
+    .unwrap();
+  assert_eq!(ended, Ok(true), "the stream went on after a check that could not run");
+}

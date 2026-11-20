@@ -314,6 +314,10 @@ pub fn router(state: AppState, metrics: Option<PrometheusHandle>) -> Router {
     .route_layer(axum::middleware::from_fn_with_state(
       state.clone(),
       authorize::protect_mcp,
+    ))
+    .route_layer(axum::middleware::from_fn_with_state(
+      state.clone(),
+      crate::auth::resolve_client,
     ));
 
   // Artifacts stream in for as long as a large file takes on a slow link,

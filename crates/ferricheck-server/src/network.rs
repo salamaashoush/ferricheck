@@ -9,7 +9,10 @@
 //! links, calendar feeds and inbound webhooks are not, and never read it.
 //!
 //! A refusal is audited, at most once every ten minutes per address and
-//! 30 times an hour per organization, so a scanner cannot flood the log.
+//! 30 times an hour per organization, so a scanner cannot flood the log;
+//! the rest are counted by the hour and written as one entry once the hour
+//! is over, so a scanner cannot hide later refusals by spending the budget
+//! either.
 
 use std::net::IpAddr;
 use std::time::Duration;
@@ -109,8 +112,42 @@ pub async fn refuse(
       json!({ "route": route, "method": method }),
     )
     .await?;
+  } else {
+    sqlx::query!(
+      "INSERT INTO network_refusals_suppressed (org_id, hour, refusals) VALUES ($1, date_trunc('hour', now()), 1)
+       ON CONFLICT (org_id, hour) DO UPDATE SET refusals = network_refusals_suppressed.refusals + 1",
+      org
+    )
+    .execute(&state.db)
+    .await?;
   }
   Ok(ApiError::Forbidden(REFUSAL))
+}
+
+/// Writes one entry for each hour gone by whose refusals past the budget
+/// were only counted.
+pub async fn summarize_suppressed(state: &AppState) -> sqlx::Result<()> {
+  let mut tx = state.db.begin().await?;
+  let hours = sqlx::query!(
+    "DELETE FROM network_refusals_suppressed WHERE (org_id, hour) IN (
+       SELECT org_id, hour FROM network_refusals_suppressed WHERE hour < date_trunc('hour', now())
+       LIMIT 500 FOR UPDATE SKIP LOCKED)
+     RETURNING org_id, hour, refusals"
+  )
+  .fetch_all(&mut *tx)
+  .await?;
+  for hour in hours {
+    audit::write(
+      &mut *tx,
+      audit::Scope::Org(hour.org_id),
+      audit::Actor::SYSTEM,
+      "network.refusals_suppressed",
+      hour.hour.to_rfc3339(),
+      json!({ "hour": hour.hour, "refusals": hour.refusals }),
+    )
+    .await?;
+  }
+  tx.commit().await
 }
 
 /// Whether `session` holds an unexpired recovery pass for `org`.

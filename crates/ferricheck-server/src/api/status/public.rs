@@ -249,11 +249,16 @@ async fn page_for(state: &AppState, key: &str, preview: bool, parts: &mut Parts)
   let Ok(Auth(actor)) = Auth::from_request_parts(parts, state).await else {
     return Err(ApiError::NotFound("status page"));
   };
-  if member_of(state, &actor, page.org_id).await? {
-    Ok(page.id)
-  } else {
-    Err(ApiError::NotFound("status page"))
+  if !member_of(state, &actor, page.org_id).await? {
+    return Err(ApiError::NotFound("status page"));
   }
+  // A preview is member access, held to the organization's allowlist.
+  let ip = crate::auth::client_ip(parts, state);
+  let exempt = matches!(actor, Actor::ApiKey { agent_run: Some(_), .. });
+  if !exempt && !crate::network::admits(state, page.org_id, ip).await? {
+    crate::network::outside(state, parts, &actor, page.org_id, ip).await?;
+  }
+  Ok(page.id)
 }
 
 fn cached<T: Serialize>(body: &T, preview: bool) -> Response {
