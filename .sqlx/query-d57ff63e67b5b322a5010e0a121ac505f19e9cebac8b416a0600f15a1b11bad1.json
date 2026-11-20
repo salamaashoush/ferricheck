@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "DELETE FROM network_recovery_codes WHERE org_id = $1 AND code_hash = $2 RETURNING org_id",
+  "query": "DELETE FROM network_recovery_codes WHERE org_id = $1 AND code_hash = $2 AND issued_to = $3 RETURNING org_id",
   "describe": {
     "columns": [
       {
@@ -18,12 +18,13 @@
     "parameters": {
       "Left": [
         "Uuid",
-        "Bytea"
+        "Bytea",
+        "Uuid"
       ]
     },
     "nullable": [
       false
     ]
   },
-  "hash": "e6b16e03e0bb58a189daa60df15741136ee9f799811290dde845a3f4ab5fa31f"
+  "hash": "d57ff63e67b5b322a5010e0a121ac505f19e9cebac8b416a0600f15a1b11bad1"
 }

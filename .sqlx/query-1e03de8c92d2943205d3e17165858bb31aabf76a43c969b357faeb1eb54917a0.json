@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT user_id FROM memberships WHERE org_id = $1 AND role = 'owner' AND user_id <> $2 AND suspended_at IS NULL\n       FOR UPDATE",
+  "query": "SELECT user_id FROM memberships WHERE org_id = $1 AND role = 'owner' AND user_id <> $2 AND suspended_at IS NULL",
   "describe": {
     "columns": [
       {
@@ -25,5 +25,5 @@
       false
     ]
   },
-  "hash": "d0017a923151471845a253ecb1da6340eb56d19c5821fdaa750b3c0e205a1363"
+  "hash": "1e03de8c92d2943205d3e17165858bb31aabf76a43c969b357faeb1eb54917a0"
 }

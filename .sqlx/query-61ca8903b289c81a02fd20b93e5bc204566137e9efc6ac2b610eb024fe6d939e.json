@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM passkey_sign_ins_spent WHERE expires_at < now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "61ca8903b289c81a02fd20b93e5bc204566137e9efc6ac2b610eb024fe6d939e"
+}
