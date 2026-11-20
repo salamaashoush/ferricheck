@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id FROM tunnels WHERE project_id = $1 AND closed_at IS NULL\n       AND (id = $2 OR ($2::uuid IS NULL AND name = $3))",
+  "query": "SELECT id FROM tunnels WHERE project_id = $1 AND closed_at IS NULL\n       AND ((NOT ephemeral AND (id = $2 OR ($2::uuid IS NULL AND name = $3)))\n            OR (ephemeral AND id = $2 AND (created_by = $4 OR api_key_id = $5)))",
   "describe": {
     "columns": [
       {
@@ -19,12 +19,14 @@
       "Left": [
         "Uuid",
         "Uuid",
-        "Text"
+        "Text",
+        "Uuid",
+        "Uuid"
       ]
     },
     "nullable": [
       false
     ]
   },
-  "hash": "419d2f0c72a14fcd74d171c6621de5cb4281b49378d94ae303ecf15a52cff8ee"
+  "hash": "4db3b60229e821e154e9c9189b128f6549fb9ce1ae772121bf5d5aceff4f333a"
 }
