@@ -52,6 +52,7 @@ pub fn spawn_all(state: &AppState) {
 /// this replica, until shutdown.
 pub fn spawn_hub(state: &AppState) {
   until_shutdown(state, state.hub.clone().run(state.db.clone()));
+  until_shutdown(state, crate::events::run_outbox(state.db.clone()));
   until_shutdown(state, crate::tunnel::run_replica(state.clone()));
   until_shutdown(state, crate::api::status::run_cache_invalidation(state.clone()));
   until_shutdown(state, crate::api::health::probe_pools(state.clone()));

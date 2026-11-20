@@ -177,6 +177,73 @@ where
   Ok(())
 }
 
+/// [`publish`] for an event written as often as runs are recorded: it is
+/// queued in `tx` and notified by [`run_outbox`] a moment after `tx`
+/// commits, with others. Each transaction that notifies takes, through its
+/// commit, a lock every other notifying transaction waits for, so a NOTIFY
+/// in each run's own transaction let only one run be recorded at a time.
+pub async fn publish_soon<'e, E>(
+  executor: E,
+  events: impl IntoIterator<Item = (Uuid, Option<Uuid>, EventKind, serde_json::Value)>,
+) -> sqlx::Result<()>
+where
+  E: sqlx::Executor<'e, Database = Postgres>,
+{
+  let payloads = events
+    .into_iter()
+    .map(|(org, project, kind, data)| event_payload(org, project, kind, data))
+    .collect::<serde_json::Result<Vec<String>>>()
+    .map_err(|error| sqlx::Error::Encode(Box::new(error)))?;
+  if payloads.is_empty() {
+    return Ok(());
+  }
+  sqlx::query!(
+    "INSERT INTO event_outbox (payload) SELECT * FROM unnest($1::text[])",
+    &payloads
+  )
+  .execute(executor)
+  .await?;
+  Ok(())
+}
+
+/// Events [`run_outbox`] notifies in one transaction.
+const OUTBOX_BATCH: i64 = 1000;
+
+/// Notifies what [`publish_soon`] queued, oldest first, a batch per
+/// transaction, every replica taking what the others have not.
+pub async fn run_outbox(db: PgPool) {
+  let mut tick = tokio::time::interval(Duration::from_millis(100));
+  tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+  loop {
+    tick.tick().await;
+    loop {
+      match send_outbox(&db).await {
+        Ok(sent) if sent >= OUTBOX_BATCH => {},
+        Ok(_) => break,
+        Err(error) => {
+          tracing::error!(%error, "sending queued events failed");
+          break;
+        },
+      }
+    }
+  }
+}
+
+pub async fn send_outbox(db: &PgPool) -> sqlx::Result<i64> {
+  sqlx::query_scalar!(
+    r#"WITH sent AS (
+         DELETE FROM event_outbox
+         WHERE id IN (SELECT id FROM event_outbox ORDER BY id LIMIT $2 FOR UPDATE SKIP LOCKED)
+         RETURNING id, payload
+       )
+       SELECT count(pg_notify($1, s.payload)) AS "sent!" FROM (SELECT * FROM sent ORDER BY id) s"#,
+    EVENTS_CHANNEL,
+    OUTBOX_BATCH,
+  )
+  .fetch_one(db)
+  .await
+}
+
 /// [`publish`] for many events in one statement, as a sweep settling
 /// thousands of jobs sends them.
 pub async fn publish_all<'e, E>(

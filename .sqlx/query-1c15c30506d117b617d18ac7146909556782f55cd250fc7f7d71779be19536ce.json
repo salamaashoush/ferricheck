@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH sent AS (\n         DELETE FROM event_outbox\n         WHERE id IN (SELECT id FROM event_outbox ORDER BY id LIMIT $2 FOR UPDATE SKIP LOCKED)\n         RETURNING id, payload\n       )\n       SELECT count(pg_notify($1, s.payload)) AS \"sent!\" FROM (SELECT * FROM sent ORDER BY id) s",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "sent!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "1c15c30506d117b617d18ac7146909556782f55cd250fc7f7d71779be19536ce"
+}

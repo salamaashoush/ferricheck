@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO event_outbox (payload) SELECT * FROM unnest($1::text[])",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "46f33ff817579bcb2e9f802a213e654ba3fd8d32a174edb3f6c0a60f2d4eaf8a"
+}

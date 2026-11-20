@@ -740,20 +740,22 @@ async fn publish_run(
   run_id: Uuid,
   status: RunStatus,
 ) -> sqlx::Result<()> {
-  publish(
+  crate::events::publish_soon(
     &mut **tx,
-    input.org_id,
-    Some(project),
-    EventKind::RunCompleted,
-    run_completed(
-      run_id,
-      input.job_id(),
-      input.check_id,
-      input.location_id,
-      status,
-      input.report.duration_ms,
-      input.attempt,
-    ),
+    [(
+      input.org_id,
+      Some(project),
+      EventKind::RunCompleted,
+      run_completed(
+        run_id,
+        input.job_id(),
+        input.check_id,
+        input.location_id,
+        status,
+        input.report.duration_ms,
+        input.attempt,
+      ),
+    )],
   )
   .await
 }
@@ -863,7 +865,7 @@ pub async fn record_late(state: &AppState, limit: i64, error: &str) -> anyhow::R
     &runs.iter().map(|run| run.id).collect::<Vec<_>>(),
   )
   .await?;
-  crate::events::publish_all(
+  crate::events::publish_soon(
     &mut *tx,
     runs.iter().map(|run| {
       (

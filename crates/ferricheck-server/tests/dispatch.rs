@@ -627,7 +627,9 @@ async fn a_sweep_of_a_hundred_thousand_stuck_jobs_holds_a_batch_at_a_time(pool: 
   )
   .bind(location)
   .bind(common::every_job(4))
-  .bind(ferricheck_server::crypto::hash_token(&ferricheck_server::crypto::new_token("fcr")))
+  .bind(ferricheck_server::crypto::hash_token(
+    &ferricheck_server::crypto::new_token("fcr"),
+  ))
   .execute(db)
   .await
   .unwrap();
@@ -786,4 +788,56 @@ async fn one_organization_s_burst_leaves_a_shared_pool_room_for_the_others(pool:
     started,
     "the other organization's browser check starts while the burst waits"
   );
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn queued_events_go_out_after_their_commit_and_never_after_a_rollback(
+  _: PgPoolOptions,
+  connect: PgConnectOptions,
+) {
+  let app = TestApp::new(listening(connect).await);
+  let db = &app.state.db;
+  ferricheck_server::engine::spawn_hub(&app.state);
+  let tenants = tenants(db, 1).await;
+  let org = tenants[0].org;
+  let mut events = app.state.hub.subscribe();
+  loop {
+    ferricheck_server::events::publish(db, org, None, EventKind::ConfigUpdated, serde_json::json!({}))
+      .await
+      .unwrap();
+    if tokio::time::timeout(Duration::from_millis(200), events.recv())
+      .await
+      .is_ok()
+    {
+      break;
+    }
+  }
+  let event = |n: i32| (org, None, EventKind::RunCompleted, serde_json::json!({ "n": n }));
+
+  let mut tx = db.begin().await.unwrap();
+  ferricheck_server::events::publish_soon(&mut *tx, [event(0)])
+    .await
+    .unwrap();
+  tx.rollback().await.unwrap();
+  let mut tx = db.begin().await.unwrap();
+  ferricheck_server::events::publish_soon(&mut *tx, (1..=3).map(event))
+    .await
+    .unwrap();
+  assert!(
+    tokio::time::timeout(Duration::from_millis(500), events.recv())
+      .await
+      .is_err(),
+    "nothing goes out before the commit"
+  );
+  tx.commit().await.unwrap();
+  let mut seen = Vec::new();
+  while seen.len() < 3 {
+    let next = tokio::time::timeout(Duration::from_secs(5), events.recv())
+      .await
+      .expect("the committed events")
+      .unwrap();
+    seen.push(next.data["n"].as_i64().unwrap());
+  }
+  assert_eq!(seen, [1, 2, 3], "in the order they were written, and none rolled back");
+  assert_eq!(scalar(db, "SELECT count(*) FROM event_outbox").await, 0);
 }
