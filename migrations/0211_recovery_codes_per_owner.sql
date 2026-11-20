@@ -1,3 +1,6 @@
+-- contract: network_recovery_codes came in 0201, which no release has
+-- shipped, so no replica of an earlier release reads it.
+
 -- Recovery codes per owner ---------------------------------------------------
 
 SET LOCAL lock_timeout = '5s';
