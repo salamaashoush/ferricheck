@@ -18,6 +18,7 @@ use crate::audit_stream::{Destination, DestinationConfig};
 use crate::auth::OrgAccess;
 use crate::crypto::Purpose;
 use crate::error::{ApiError, ApiResult};
+use crate::events::{EventKind, publish};
 use crate::extract::{Json, Path};
 use crate::state::AppState;
 
@@ -36,8 +37,32 @@ pub enum DeliveryState {
   Delivering,
   /// The last attempt failed; it is tried again with a growing wait.
   Failing,
-  /// Switched off: entries wait for it to be switched on.
+  /// Switched off, by hand or by the server (`pausedReason`): nothing is
+  /// queued for it until it is switched on again.
   Paused,
+}
+
+/// Why the server switched a destination off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PausedReason {
+  /// It failed for three days on end.
+  Failing,
+  /// More entries waited for it than a destination may hold.
+  OverCap,
+}
+
+/// A stretch of the log a destination did not get.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DeliveryGap {
+  /// `paused` (switched off by hand), `failing` or `over_cap`.
+  pub reason: String,
+  pub starts_at: DateTime<Utc>,
+  /// Absent while it stays off.
+  pub ends_at: Option<DateTime<Utc>>,
+  /// Entries that waited for it and were dropped when it was paused.
+  pub dropped: i64,
 }
 
 /// An object or batch a destination took.
@@ -59,6 +84,8 @@ pub struct AuditDestination {
   pub config: DestinationConfig,
   pub enabled: bool,
   pub state: DeliveryState,
+  /// Set when the server switched it off.
+  pub paused_reason: Option<PausedReason>,
   /// Entries waiting to be delivered.
   pub pending: i64,
   pub last_error: Option<String>,
@@ -67,14 +94,17 @@ pub struct AuditDestination {
   pub last_delivered_at: Option<DateTime<Utc>>,
   /// The last few objects or batches delivered, newest first.
   pub recent: Vec<DeliveredBatch>,
+  /// The last few stretches of the log it did not get, newest first.
+  pub gaps: Vec<DeliveryGap>,
   pub created_at: DateTime<Utc>,
 }
 
 async fn load(state: &AppState, org: Uuid, only: Option<Uuid>) -> ApiResult<Vec<AuditDestination>> {
   let rows = sqlx::query!(
     r#"SELECT d.id, d.name, d.config, d.enabled, d.last_error, d.failing_since, d.next_attempt_at,
-              d.last_delivered_at, d.created_at,
-              (SELECT count(*) FROM audit_deliveries x WHERE x.destination_id = d.id) AS "pending!"
+              d.last_delivered_at, d.created_at, d.paused_reason,
+              (SELECT count(*) FROM audit_deliveries x WHERE x.destination_id = d.id
+                 AND (d.dropped_through IS NULL OR x.entry_id > d.dropped_through)) AS "pending!"
        FROM audit_destinations d WHERE d.org_id = $1 AND d.deleted_at IS NULL AND ($2::uuid IS NULL OR d.id = $2)
        ORDER BY lower(d.name)"#,
     org,
@@ -92,6 +122,14 @@ async fn load(state: &AppState, org: Uuid, only: Option<Uuid>) -> ApiResult<Vec<
     )
     .fetch_all(&state.db)
     .await?;
+    let gaps = sqlx::query_as!(
+      DeliveryGap,
+      "SELECT reason, starts_at, ends_at, dropped FROM audit_destination_gaps
+       WHERE destination_id = $1 ORDER BY starts_at DESC LIMIT 5",
+      row.id
+    )
+    .fetch_all(&state.db)
+    .await?;
     listed.push(AuditDestination {
       id: row.id,
       name: row.name,
@@ -104,12 +142,18 @@ async fn load(state: &AppState, org: Uuid, only: Option<Uuid>) -> ApiResult<Vec<
       } else {
         DeliveryState::Delivering
       },
+      paused_reason: match row.paused_reason.as_deref() {
+        Some("failing") => Some(PausedReason::Failing),
+        Some("over_cap") => Some(PausedReason::OverCap),
+        _ => None,
+      },
       pending: row.pending,
       last_error: row.last_error,
       failing_since: row.failing_since,
       next_attempt_at: row.next_attempt_at,
       last_delivered_at: row.last_delivered_at,
       recent,
+      gaps,
       created_at: row.created_at,
     });
   }
@@ -150,6 +194,7 @@ pub struct DestinationInput {
   pub config: DestinationConfig,
   /// The bucket's secret access key, or the collector's HEC token.
   pub secret: String,
+  /// Off queues nothing for it until it is on.
   #[serde(default = "enabled")]
   pub enabled: bool,
 }
@@ -272,12 +317,23 @@ async fn create_destination(
   )
   .fetch_one(&mut *tx)
   .await?;
+  if !input.enabled {
+    open_gap(&mut tx, id).await?;
+  }
   audit::record(
     &mut *tx,
     &access,
     "audit_destination.created",
     id,
     json!({ "name": name, "config": config, "enabled": input.enabled }),
+  )
+  .await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    None,
+    EventKind::ConfigUpdated,
+    json!({ "auditDestinationId": id }),
   )
   .await?;
   tx.commit().await?;
@@ -288,21 +344,89 @@ async fn create_destination(
   Ok((StatusCode::CREATED, Json(view)))
 }
 
+/// Opens the stretch of the log a destination switched off does not get.
+async fn open_gap(conn: &mut sqlx::PgConnection, destination: Uuid) -> sqlx::Result<()> {
+  sqlx::query!(
+    "INSERT INTO audit_destination_gaps (destination_id, reason, starts_at) VALUES ($1, 'paused', now())
+     ON CONFLICT (destination_id) WHERE ends_at IS NULL DO NOTHING",
+    destination
+  )
+  .execute(conn)
+  .await?;
+  Ok(())
+}
+
+/// Closes the stretch a destination switched on again did not get.
+async fn close_gap(conn: &mut sqlx::PgConnection, destination: Uuid) -> sqlx::Result<()> {
+  sqlx::query!(
+    "UPDATE audit_destination_gaps SET ends_at = now() WHERE destination_id = $1 AND ends_at IS NULL",
+    destination
+  )
+  .execute(conn)
+  .await?;
+  Ok(())
+}
+
+/// The config an edit gives a destination, checked: its kind stays, and
+/// sending it somewhere else needs its secret given again.
+fn edited(
+  state: &AppState,
+  kind: &str,
+  before: &serde_json::Value,
+  config: DestinationConfig,
+  secret_given: bool,
+) -> ApiResult<serde_json::Value> {
+  let config = checked(state, config)?;
+  if config.kind() != kind {
+    return Err(ApiError::invalid(
+      "config.kind",
+      "a destination keeps its kind; add another",
+    ));
+  }
+  let was: DestinationConfig = serde_json::from_value(before.clone()).map_err(anyhow::Error::from)?;
+  if target(&was) != target(&config) && !secret_given {
+    return Err(ApiError::invalid(
+      "secret",
+      "it is sent somewhere else now: give its secret again",
+    ));
+  }
+  Ok(serde_json::to_value(&config).map_err(anyhow::Error::from)?)
+}
+
+/// Where a destination's secret is sent: the host it is sent to, and the
+/// bucket it signs for.
+fn target(config: &DestinationConfig) -> serde_json::Value {
+  match config {
+    DestinationConfig::S3 {
+      endpoint,
+      region,
+      bucket,
+      path_style,
+      ..
+    } => json!({ "endpoint": endpoint, "region": region, "bucket": bucket, "pathStyle": path_style }),
+    DestinationConfig::Splunk { url, .. } => json!({ "url": url }),
+  }
+}
+
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DestinationPatch {
   pub name: Option<String>,
   pub config: Option<DestinationConfig>,
-  /// A new secret; the one it has stays otherwise.
+  /// A new secret; the one it has stays otherwise. Needed whenever the
+  /// config changes where it is sent: a collector's `url`, a bucket's
+  /// `endpoint`, `region`, `bucket` or `pathStyle`.
   pub secret: Option<String>,
-  /// Off holds entries for it until it is on again.
+  /// Off queues nothing for it until it is on again.
   pub enabled: Option<bool>,
 }
 
 /// Update an audit destination.
 ///
 /// Its kind stays; what is waiting is delivered under the new settings.
-/// Switching it on again retries at once.
+/// Sending it somewhere else needs its secret again, so the one it holds
+/// never goes to a host it was not given for. Switching it on again
+/// retries at once.
 #[utoipa::path(patch, path = "/api/v1/orgs/{org}/audit-destinations/{id}", tag = "audit",
   params(("org" = String, Path), ("id" = Uuid, Path)), request_body = DestinationPatch,
   responses((status = 200, body = AuditDestination)))]
@@ -331,16 +455,7 @@ async fn update_destination(
     .transpose()?
     .unwrap_or_else(|| before.name.clone());
   let config = match edit.config {
-    Some(config) => {
-      let config = checked(&state, config)?;
-      if config.kind() != before.kind {
-        return Err(ApiError::invalid(
-          "config.kind",
-          "a destination keeps its kind; add another",
-        ));
-      }
-      serde_json::to_value(&config).map_err(anyhow::Error::from)?
-    },
+    Some(config) => edited(&state, &before.kind, &before.config, config, edit.secret.is_some())?,
     None => before.config.clone(),
   };
   let sealed = match edit.secret.as_deref() {
@@ -360,7 +475,10 @@ async fn update_destination(
   let enabled = edit.enabled.unwrap_or(before.enabled);
   sqlx::query!(
     "UPDATE audit_destinations SET name = $3, config = $4, secret = coalesce($5, secret), enabled = $6,
-            updated_at = now(), next_attempt_at = CASE WHEN $6 AND NOT enabled THEN now() ELSE next_attempt_at END
+            updated_at = now(), next_attempt_at = CASE WHEN $6 AND NOT enabled THEN now() ELSE next_attempt_at END,
+            paused_reason = CASE WHEN $6 THEN NULL ELSE paused_reason END,
+            attempts = CASE WHEN $6 AND NOT enabled THEN 0 ELSE attempts END,
+            failing_since = CASE WHEN $6 AND NOT enabled THEN NULL ELSE failing_since END
      WHERE org_id = $1 AND id = $2 AND deleted_at IS NULL",
     access.org_id,
     id,
@@ -371,6 +489,11 @@ async fn update_destination(
   )
   .execute(&mut *tx)
   .await?;
+  if before.enabled && !enabled {
+    open_gap(&mut tx, id).await?;
+  } else if enabled && !before.enabled {
+    close_gap(&mut tx, id).await?;
+  }
   let changes = audit::diff(
     &json!({ "name": before.name, "config": before.config, "enabled": before.enabled }),
     &json!({ "name": name, "config": config, "enabled": enabled }),
@@ -383,6 +506,14 @@ async fn update_destination(
     json!({ "name": name, "changes": changes, "secretChanged": edit.secret.is_some() }),
   )
   .await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    None,
+    EventKind::ConfigUpdated,
+    json!({ "auditDestinationId": id }),
+  )
+  .await?;
   tx.commit().await?;
   load(&state, access.org_id, Some(id))
     .await?
@@ -393,8 +524,8 @@ async fn update_destination(
 
 /// Delete an audit destination.
 ///
-/// Entries waiting for it are dropped with it; what it delivered stays
-/// where it is.
+/// Entries waiting for it are dropped with it, removed by the server a
+/// batch at a time; what it delivered stays where it is.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/audit-destinations/{id}", tag = "audit",
   params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 204)))]
 async fn delete_destination(
@@ -414,15 +545,20 @@ async fn delete_destination(
   .fetch_optional(&mut *tx)
   .await?
   .ok_or(ApiError::NotFound("audit destination"))?;
-  sqlx::query!("DELETE FROM audit_deliveries WHERE destination_id = $1", id)
-    .execute(&mut *tx)
-    .await?;
   audit::record(
     &mut *tx,
     &access,
     "audit_destination.deleted",
     id,
     json!({ "name": name }),
+  )
+  .await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    None,
+    EventKind::ConfigUpdated,
+    json!({ "auditDestinationId": id }),
   )
   .await?;
   tx.commit().await?;

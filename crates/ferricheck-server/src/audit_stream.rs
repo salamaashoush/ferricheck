@@ -13,13 +13,23 @@
 //! - An object is written with `If-None-Match: *`, so it is written once and
 //!   never rewritten. Sent again after a crash, it finds itself there; the
 //!   object is read back and, holding the same bytes, counts as delivered.
+//!   Holding other bytes, it is someone else's: the batch is written beside
+//!   it, under a key naming the batch, and the clash is audited.
 //! - A Splunk batch goes out on a channel of its own, marked sent in a
 //!   committed update that only one replica can make. The collector's
-//!   acknowledgement decides delivery; a batch whose answer was lost asks
-//!   its channel's first acknowledgement before it is ever sent again, and
-//!   is sent again only when Splunk has not indexed it for ten minutes.
+//!   acknowledgement decides delivery, and is recorded the moment it is
+//!   heard (`confirmed_at`): Splunk answers true for an acknowledgement id
+//!   once and then forgets it, so a replica dying after hearing it must not
+//!   leave the next one asking again. A batch whose answer was lost asks
+//!   its acknowledgement before it is ever sent again, and is sent again
+//!   only when Splunk has not indexed it for ten minutes, its events marked
+//!   as possibly repeated, as Splunk advises.
 //!
 //! Failures back off from 30 seconds to an hour and keep every entry.
+//! [`pause_stuck`] switches off a destination failing for three days or
+//! holding more than [`MAX_WAITING`] entries, drops what waited for it with
+//! a gap on record, and tells the organization's owners; [`purge`] deletes
+//! dropped and removed entries a batch at a time.
 
 use std::time::Duration;
 
@@ -58,6 +68,12 @@ const OBJECT_BATCH: i64 = 100_000;
 const ACK_GIVE_UP_MINUTES: i64 = 10;
 /// Destinations one pass of a replica takes at once.
 const LEASES: i64 = 8;
+/// Entries one destination may have waiting before it is paused.
+pub const MAX_WAITING: i64 = 100_000;
+/// How long a destination may fail before it is paused.
+pub const FAILING_HOURS: i32 = 72;
+/// Rows one purge pass deletes.
+const PURGE_BATCH: i64 = 5_000;
 /// Batches one lease delivers before letting another destination's turn
 /// come.
 const BATCHES_PER_LEASE: usize = 20;
@@ -170,6 +186,7 @@ pub async fn deliver_due(state: &AppState) -> anyhow::Result<usize> {
          SELECT d.id FROM audit_destinations d JOIN organizations o ON o.id = d.org_id
          WHERE d.enabled AND d.deleted_at IS NULL AND d.next_attempt_at <= now() AND (d.leased_until IS NULL OR d.leased_until < now())
            AND EXISTS (SELECT 1 FROM audit_deliveries x WHERE x.destination_id = d.id
+                         AND (d.dropped_through IS NULL OR x.entry_id > d.dropped_through)
                          AND (d.kind = 'splunk' OR x.batch_id IS NOT NULL
                               OR x.hour <= now() - make_interval(hours => 1, mins => $1)
                               OR o.deletion_requested_at IS NOT NULL))
@@ -264,13 +281,15 @@ pub struct Batch {
   pub ack_channel: Option<Uuid>,
   pub sent_at: Option<DateTime<Utc>>,
   pub ack_id: Option<i64>,
+  pub confirmed_at: Option<DateTime<Utc>>,
+  pub resends: i32,
 }
 
 async fn open_batch(state: &AppState, destination: Uuid) -> sqlx::Result<Option<Batch>> {
   sqlx::query_as!(
     Batch,
-    "SELECT id, object_key, ack_channel, sent_at, ack_id FROM audit_batches
-     WHERE destination_id = $1 AND delivered_at IS NULL ORDER BY id LIMIT 1",
+    "SELECT id, object_key, ack_channel, sent_at, ack_id, confirmed_at, resends FROM audit_batches
+     WHERE destination_id = $1 AND delivered_at IS NULL AND dropped_at IS NULL ORDER BY id LIMIT 1",
     destination
   )
   .fetch_optional(&state.db)
@@ -282,19 +301,21 @@ async fn open_batch(state: &AppState, destination: Uuid) -> sqlx::Result<Option<
 /// the oldest entries for Splunk.
 async fn seal(state: &AppState, destination: &Destination) -> anyhow::Result<Option<Batch>> {
   let mut tx = state.db.begin().await?;
-  let deleting = sqlx::query_scalar!(
-    r#"SELECT o.deletion_requested_at IS NOT NULL AS "deleting!" FROM audit_destinations d
-       JOIN organizations o ON o.id = d.org_id WHERE d.id = $1 AND d.deleted_at IS NULL FOR NO KEY UPDATE OF d"#,
+  let row = sqlx::query!(
+    r#"SELECT o.deletion_requested_at IS NOT NULL AS "deleting!", d.dropped_through FROM audit_destinations d
+       JOIN organizations o ON o.id = d.org_id
+       WHERE d.id = $1 AND d.deleted_at IS NULL AND d.enabled FOR NO KEY UPDATE OF d"#,
     destination.id
   )
   .fetch_optional(&mut *tx)
   .await?;
-  let Some(deleting) = deleting else {
+  let Some(row) = row else {
     return Ok(None);
   };
+  let after = row.dropped_through.unwrap_or(Uuid::nil());
   let batch = match &destination.config {
-    DestinationConfig::S3 { prefix, .. } => seal_hour(&mut tx, destination.id, prefix, deleting).await?,
-    DestinationConfig::Splunk { .. } => seal_next(&mut tx, destination.id).await?,
+    DestinationConfig::S3 { prefix, .. } => seal_hour(&mut tx, destination.id, prefix, row.deleting, after).await?,
+    DestinationConfig::Splunk { .. } => seal_next(&mut tx, destination.id, after).await?,
   };
   let Some(batch) = batch else {
     return Ok(None);
@@ -310,20 +331,22 @@ async fn seal(state: &AppState, destination: &Destination) -> anyhow::Result<Opt
 }
 
 /// Seals a bucket's oldest closed hour (any hour, for an organization
-/// being deleted) as that hour's next part.
+/// being deleted) as that hour's next part, of the entries after `after`.
 async fn seal_hour(
   tx: &mut sqlx::PgConnection,
   destination: Uuid,
   prefix: &str,
   deleting: bool,
+  after: Uuid,
 ) -> anyhow::Result<Option<Batch>> {
   let hour = sqlx::query_scalar!(
-    "SELECT hour FROM audit_deliveries WHERE destination_id = $1 AND batch_id IS NULL
+    "SELECT hour FROM audit_deliveries WHERE destination_id = $1 AND batch_id IS NULL AND entry_id > $4
        AND (hour <= now() - make_interval(hours => 1, mins => $2) OR $3)
      ORDER BY hour LIMIT 1",
     destination,
     GRACE_MINUTES,
     deleting,
+    after,
   )
   .fetch_optional(&mut *tx)
   .await?;
@@ -351,11 +374,13 @@ async fn seal_hour(
   sqlx::query!(
     "UPDATE audit_deliveries SET batch_id = $3 WHERE destination_id = $1 AND entry_id IN (
        SELECT entry_id FROM audit_deliveries WHERE destination_id = $1 AND hour = $2 AND batch_id IS NULL
+         AND entry_id > $5
        ORDER BY entry_id LIMIT $4)",
     destination,
     hour,
     id,
     OBJECT_BATCH,
+    after,
   )
   .execute(&mut *tx)
   .await?;
@@ -365,14 +390,18 @@ async fn seal_hour(
     ack_channel: None,
     sent_at: None,
     ack_id: None,
+    confirmed_at: None,
+    resends: 0,
   }))
 }
 
-/// Seals the oldest entries waiting for a collector.
-async fn seal_next(tx: &mut sqlx::PgConnection, destination: Uuid) -> anyhow::Result<Option<Batch>> {
+/// Seals the oldest entries after `after` waiting for a collector.
+async fn seal_next(tx: &mut sqlx::PgConnection, destination: Uuid, after: Uuid) -> anyhow::Result<Option<Batch>> {
   let any = sqlx::query_scalar!(
-    r#"SELECT EXISTS (SELECT 1 FROM audit_deliveries WHERE destination_id = $1 AND batch_id IS NULL) AS "e!""#,
-    destination
+    r#"SELECT EXISTS (SELECT 1 FROM audit_deliveries WHERE destination_id = $1 AND batch_id IS NULL
+                      AND entry_id > $2) AS "e!""#,
+    destination,
+    after
   )
   .fetch_one(&mut *tx)
   .await?;
@@ -387,11 +416,12 @@ async fn seal_next(tx: &mut sqlx::PgConnection, destination: Uuid) -> anyhow::Re
   .await?;
   sqlx::query!(
     "UPDATE audit_deliveries SET batch_id = $2 WHERE destination_id = $1 AND entry_id IN (
-       SELECT entry_id FROM audit_deliveries WHERE destination_id = $1 AND batch_id IS NULL
+       SELECT entry_id FROM audit_deliveries WHERE destination_id = $1 AND batch_id IS NULL AND entry_id > $4
        ORDER BY hour, entry_id LIMIT $3)",
     destination,
     id,
     SPLUNK_BATCH,
+    after,
   )
   .execute(&mut *tx)
   .await?;
@@ -401,6 +431,8 @@ async fn seal_next(tx: &mut sqlx::PgConnection, destination: Uuid) -> anyhow::Re
     ack_channel: None,
     sent_at: None,
     ack_id: None,
+    confirmed_at: None,
+    resends: 0,
   }))
 }
 
@@ -466,16 +498,65 @@ async fn send(state: &AppState, destination: &Destination, batch: &Batch) -> any
     DestinationConfig::S3 { .. } => {
       let key = batch.object_key.as_deref().context("the batch has no object key")?;
       let bytes = object_bytes(&entries(state, batch.id).await?)?;
-      put_once(&store(state, &destination.config, &destination.secret)?, key, bytes).await?;
+      let store = store(state, &destination.config, &destination.secret)?;
+      if let Written::Clashed = put_once(&store, key, bytes.clone()).await? {
+        let beside = beside(key, batch.id);
+        match put_once(&store, &beside, bytes).await? {
+          Written::Clashed => bail!("{key} and {beside} both hold other content, and an object is never rewritten"),
+          Written::Done => clashed(state, destination, batch.id, key, &beside).await?,
+        }
+      }
       Ok(Sent::Delivered)
     },
     DestinationConfig::Splunk { .. } => send_splunk(state, destination, batch).await,
   }
 }
 
+/// Where a batch whose key holds someone else's object is written: beside
+/// it, under a key naming the batch, so it is written once too.
+#[must_use]
+pub fn beside(key: &str, batch: Uuid) -> String {
+  let stem = key.strip_suffix(".jsonl.gz").unwrap_or(key);
+  format!("{stem}.{batch}.jsonl.gz")
+}
+
+/// Records that `batch` went beside `key`, which held other content.
+async fn clashed(
+  state: &AppState,
+  destination: &Destination,
+  batch: Uuid,
+  key: &str,
+  beside: &str,
+) -> anyhow::Result<()> {
+  let mut tx = state.db.begin().await?;
+  sqlx::query!("UPDATE audit_batches SET object_key = $2 WHERE id = $1", batch, beside)
+    .execute(&mut *tx)
+    .await?;
+  crate::api::audit::write(
+    &mut *tx,
+    crate::api::audit::Scope::Org(destination.org),
+    crate::api::audit::Actor::SYSTEM,
+    "audit_destination.object_clashed",
+    destination.id,
+    json!({ "key": key, "writtenAt": beside }),
+  )
+  .await?;
+  tx.commit().await?;
+  Ok(())
+}
+
+/// What writing an object came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Written {
+  /// It is there: written now, or before with the same bytes.
+  Done,
+  /// Something else holds the key.
+  Clashed,
+}
+
 /// Writes `bytes` at `key` unless something is there; something holding
 /// the same bytes is this write, sent before, and counts as delivered.
-pub async fn put_once(store: &dyn ObjectStore, key: &str, bytes: Vec<u8>) -> anyhow::Result<()> {
+pub async fn put_once(store: &dyn ObjectStore, key: &str, bytes: Vec<u8>) -> anyhow::Result<Written> {
   let path = StorePath::from(key);
   let payload = PutPayload::from(Bytes::from(bytes.clone()));
   match store
@@ -489,13 +570,13 @@ pub async fn put_once(store: &dyn ObjectStore, key: &str, bytes: Vec<u8>) -> any
     )
     .await
   {
-    Ok(_) => Ok(()),
+    Ok(_) => Ok(Written::Done),
     Err(object_store::Error::AlreadyExists { .. }) => {
       let there = store.get(&path).await?.bytes().await?;
       if there.as_ref() == bytes.as_slice() {
-        Ok(())
+        Ok(Written::Done)
       } else {
-        bail!("{key} already holds other content, and an object is never rewritten")
+        Ok(Written::Clashed)
       }
     },
     Err(error) => Err(error.into()),
@@ -597,8 +678,9 @@ impl HttpService for EgressConnector {
   }
 }
 
-/// The events a batch is for the collector, one JSON object each.
-fn splunk_body(config: &DestinationConfig, entries: &[Value]) -> anyhow::Result<String> {
+/// The events a batch is for the collector, one JSON object each; those
+/// sent again unacknowledged are marked as possibly repeated.
+fn splunk_body(config: &DestinationConfig, entries: &[Value], resent: bool) -> anyhow::Result<String> {
   let DestinationConfig::Splunk {
     index,
     source,
@@ -628,6 +710,9 @@ fn splunk_body(config: &DestinationConfig, entries: &[Value]) -> anyhow::Result<
     });
     if let Some(index) = index {
       event["index"] = json!(index);
+    }
+    if resent {
+      event["fields"] = json!({ "ferricheck_resent": "true" });
     }
     body.push_str(&serde_json::to_string(&event)?);
     body.push('\n');
@@ -716,11 +801,38 @@ async fn await_ack(state: &AppState, destination: &Destination, channel: Uuid, a
   Ok(false)
 }
 
+/// [`await_ack`] for a batch: a true answer is recorded before anything
+/// else happens, since the collector gives it only once.
+async fn confirm(
+  state: &AppState,
+  destination: &Destination,
+  batch: Uuid,
+  channel: Uuid,
+  ack: i64,
+) -> anyhow::Result<bool> {
+  if !await_ack(state, destination, channel, ack).await? {
+    return Ok(false);
+  }
+  sqlx::query!(
+    "UPDATE audit_batches SET confirmed_at = now() WHERE id = $1 AND ack_channel = $2",
+    batch,
+    channel
+  )
+  .execute(&state.db)
+  .await?;
+  Ok(true)
+}
+
 async fn send_splunk(state: &AppState, destination: &Destination, batch: &Batch) -> anyhow::Result<Sent> {
+  // Its acknowledgement was heard: it is indexed, whatever happened after.
+  if batch.confirmed_at.is_some() {
+    return Ok(Sent::Delivered);
+  }
+  let mut resent = batch.resends > 0;
   // Sent before, by this replica or another: the acknowledgement decides.
   if let (Some(sent_at), Some(channel)) = (batch.sent_at, batch.ack_channel) {
     let ack = batch.ack_id.unwrap_or(0);
-    if await_ack(state, destination, channel, ack).await? {
+    if confirm(state, destination, batch.id, channel, ack).await? {
       return Ok(Sent::Delivered);
     }
     if Utc::now() - sent_at < chrono::Duration::minutes(ACK_GIVE_UP_MINUTES) {
@@ -728,12 +840,14 @@ async fn send_splunk(state: &AppState, destination: &Destination, batch: &Batch)
     }
     // Never indexed: send it again, on a channel of its own.
     sqlx::query!(
-      "UPDATE audit_batches SET sent_at = NULL, ack_channel = NULL, ack_id = NULL WHERE id = $1 AND sent_at = $2",
+      "UPDATE audit_batches SET sent_at = NULL, ack_channel = NULL, ack_id = NULL, resends = resends + 1
+       WHERE id = $1 AND sent_at = $2",
       batch.id,
       sent_at
     )
     .execute(&state.db)
     .await?;
+    resent = true;
   }
   let channel = Uuid::new_v4();
   let claimed = sqlx::query!(
@@ -746,7 +860,7 @@ async fn send_splunk(state: &AppState, destination: &Destination, batch: &Batch)
   if claimed.rows_affected() == 0 {
     return Ok(Sent::Waiting);
   }
-  let body = splunk_body(&destination.config, &entries(state, batch.id).await?)?;
+  let body = splunk_body(&destination.config, &entries(state, batch.id).await?, resent)?;
   let ack = match post_events(state, destination, channel, body).await? {
     Ok(ack) => ack,
     Err(refused) => {
@@ -769,7 +883,7 @@ async fn send_splunk(state: &AppState, destination: &Destination, batch: &Batch)
   )
   .execute(&state.db)
   .await?;
-  if await_ack(state, destination, channel, ack).await? {
+  if confirm(state, destination, batch.id, channel, ack).await? {
     Ok(Sent::Delivered)
   } else {
     Ok(Sent::Waiting)
@@ -782,17 +896,20 @@ pub async fn test(state: &AppState, destination: &Destination, entry: &Value) ->
   match &destination.config {
     DestinationConfig::S3 { prefix, .. } => {
       let key = format!("{prefix}test/{}-{}.jsonl.gz", destination.id, Uuid::now_v7());
-      put_once(
+      match put_once(
         &store(state, &destination.config, &destination.secret)?,
         &key,
         object_bytes(std::slice::from_ref(entry))?,
       )
-      .await?;
-      Ok(format!("wrote {key}"))
+      .await?
+      {
+        Written::Done => Ok(format!("wrote {key}")),
+        Written::Clashed => bail!("{key} already holds other content"),
+      }
     },
     DestinationConfig::Splunk { .. } => {
       let channel = Uuid::new_v4();
-      let body = splunk_body(&destination.config, std::slice::from_ref(entry))?;
+      let body = splunk_body(&destination.config, std::slice::from_ref(entry), false)?;
       let ack = post_events(state, destination, channel, body)
         .await?
         .map_err(|refused| anyhow!(refused))?;
@@ -803,6 +920,204 @@ pub async fn test(state: &AppState, destination: &Destination, entry: &Value) ->
       }
     },
   }
+}
+
+/// Switches off every destination failing for [`FAILING_HOURS`] or with
+/// more than [`MAX_WAITING`] entries waiting, dropping what waits for it:
+/// recorded as a gap, audited, and told to the organization's owners.
+/// Answers how many it paused.
+pub async fn pause_stuck(state: &AppState) -> anyhow::Result<usize> {
+  let stuck = sqlx::query!(
+    r#"SELECT d.id, CASE WHEN d.failing_since < now() - make_interval(hours => $1) THEN 'failing'
+                         ELSE 'over_cap' END AS "reason!"
+       FROM audit_destinations d
+       WHERE d.enabled AND d.deleted_at IS NULL
+         AND (d.failing_since < now() - make_interval(hours => $1)
+              OR (SELECT count(*) FROM (SELECT 1 FROM audit_deliveries x WHERE x.destination_id = d.id
+                    AND (d.dropped_through IS NULL OR x.entry_id > d.dropped_through) LIMIT $2::bigint + 1) waiting)
+                  > $2::bigint)"#,
+    FAILING_HOURS,
+    MAX_WAITING,
+  )
+  .fetch_all(&state.db)
+  .await?;
+  let mut paused = 0;
+  for row in stuck {
+    if pause(state, row.id, &row.reason).await? {
+      paused += 1;
+    }
+  }
+  Ok(paused)
+}
+
+async fn pause(state: &AppState, id: Uuid, reason: &str) -> anyhow::Result<bool> {
+  let mut tx = state.db.begin().await?;
+  let Some(destination) = sqlx::query!(
+    r#"SELECT d.org_id, d.name, d.dropped_through, d.last_error, o.name AS org_name, o.slug
+       FROM audit_destinations d JOIN organizations o ON o.id = d.org_id
+       WHERE d.id = $1 AND d.enabled AND d.deleted_at IS NULL FOR NO KEY UPDATE OF d"#,
+    id
+  )
+  .fetch_optional(&mut *tx)
+  .await?
+  else {
+    return Ok(false);
+  };
+  let after = destination.dropped_through.unwrap_or(Uuid::nil());
+  let waiting = sqlx::query!(
+    r#"SELECT count(*) AS "dropped!", min(hour) AS since,
+              (SELECT entry_id FROM audit_deliveries WHERE destination_id = $1 AND entry_id > $2
+               ORDER BY entry_id DESC LIMIT 1) AS last
+       FROM audit_deliveries WHERE destination_id = $1 AND entry_id > $2"#,
+    id,
+    after
+  )
+  .fetch_one(&mut *tx)
+  .await?;
+  sqlx::query!(
+    "UPDATE audit_destinations SET enabled = false, paused_reason = $2, leased_until = NULL,
+            dropped_through = coalesce($3, dropped_through), updated_at = now()
+     WHERE id = $1",
+    id,
+    reason,
+    waiting.last,
+  )
+  .execute(&mut *tx)
+  .await?;
+  sqlx::query!(
+    "UPDATE audit_batches SET dropped_at = now() WHERE destination_id = $1 AND delivered_at IS NULL AND dropped_at IS NULL",
+    id
+  )
+  .execute(&mut *tx)
+  .await?;
+  sqlx::query!(
+    "INSERT INTO audit_destination_gaps (destination_id, reason, starts_at, dropped)
+     VALUES ($1, $2, coalesce($3, now()), $4)",
+    id,
+    reason,
+    waiting.since,
+    waiting.dropped,
+  )
+  .execute(&mut *tx)
+  .await?;
+  crate::api::audit::write(
+    &mut *tx,
+    crate::api::audit::Scope::Org(destination.org_id),
+    crate::api::audit::Actor::SYSTEM,
+    "audit_destination.paused",
+    id,
+    json!({ "name": destination.name, "reason": reason, "dropped": waiting.dropped, "since": waiting.since,
+            "lastError": destination.last_error }),
+  )
+  .await?;
+  let why = if reason == "failing" {
+    format!(
+      "it failed for {FAILING_HOURS} hours on end (last: {})",
+      destination.last_error.as_deref().unwrap_or("no answer")
+    )
+  } else {
+    format!("more than {MAX_WAITING} entries waited for it")
+  };
+  let paused = Paused {
+    org: destination.org_id,
+    org_name: &destination.org_name,
+    slug: &destination.slug,
+    name: &destination.name,
+    why: &why,
+    dropped: waiting.dropped,
+  };
+  tell_owners(&mut tx, state, &paused).await?;
+  crate::events::publish(
+    &mut *tx,
+    destination.org_id,
+    None,
+    crate::events::EventKind::ConfigUpdated,
+    json!({ "auditDestinationId": id }),
+  )
+  .await?;
+  tx.commit().await?;
+  Ok(true)
+}
+
+/// A destination the server paused, as its organization's owners are told.
+struct Paused<'a> {
+  org: Uuid,
+  org_name: &'a str,
+  slug: &'a str,
+  name: &'a str,
+  why: &'a str,
+  dropped: i64,
+}
+
+async fn tell_owners(tx: &mut sqlx::PgConnection, state: &AppState, paused: &Paused<'_>) -> anyhow::Result<()> {
+  let owners = sqlx::query_scalar!(
+    r#"SELECT u.email::text AS "email!" FROM memberships m JOIN users u ON u.id = m.user_id
+       WHERE m.org_id = $1 AND m.role = 'owner' AND m.suspended_at IS NULL"#,
+    paused.org
+  )
+  .fetch_all(&mut *tx)
+  .await?;
+  for email in owners {
+    crate::mail::queue(
+      &mut *tx,
+      &state.crypto,
+      crate::mail::Kind::Security,
+      &crate::mail::Mail {
+        to: email,
+        subject: format!("{}: audit destination {} was paused", paused.org_name, paused.name),
+        text: format!(
+          "ferricheck stopped delivering {}'s audit log to {}: {}. The {} entries waiting for it were dropped, and \
+           nothing is queued for it until it is switched on again. The audit log itself keeps every entry; export \
+           the dropped range from it if the destination needs them.\n\n{}",
+          paused.org_name,
+          paused.name,
+          paused.why,
+          paused.dropped,
+          state
+            .config
+            .link(&format!("/{}/settings/audit-destinations", paused.slug))
+        ),
+        html: None,
+      },
+    )
+    .await?;
+  }
+  Ok(())
+}
+
+/// One pass deleting what waits for a destination and will never be sent:
+/// entries of a removed destination, or dropped when it was paused.
+pub async fn purge(state: &AppState) -> anyhow::Result<crate::sweep::Pass> {
+  let deleted = sqlx::query!(
+    "DELETE FROM audit_deliveries x USING (
+       SELECT x.destination_id, x.entry_id FROM audit_deliveries x JOIN audit_destinations d ON d.id = x.destination_id
+       WHERE d.deleted_at IS NOT NULL OR x.entry_id <= d.dropped_through
+       LIMIT $1) doomed
+     WHERE x.destination_id = doomed.destination_id AND x.entry_id = doomed.entry_id",
+    PURGE_BATCH
+  )
+  .execute(&state.db)
+  .await?
+  .rows_affected();
+  Ok(crate::sweep::Pass::moved(deleted))
+}
+
+/// Dropped batches emptied by [`purge`], and removed destinations nothing
+/// waits for any more, an hour after they went.
+pub async fn forget_emptied(state: &AppState) -> sqlx::Result<()> {
+  sqlx::query!(
+    "DELETE FROM audit_batches b WHERE b.dropped_at IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM audit_deliveries x WHERE x.batch_id = b.id)"
+  )
+  .execute(&state.db)
+  .await?;
+  sqlx::query!(
+    "DELETE FROM audit_destinations d WHERE d.deleted_at < now() - interval '1 hour'
+       AND NOT EXISTS (SELECT 1 FROM audit_deliveries x WHERE x.destination_id = d.id)"
+  )
+  .execute(&state.db)
+  .await?;
+  Ok(())
 }
 
 #[cfg(test)]
@@ -842,6 +1157,7 @@ mod tests {
     let body = splunk_body(
       &config,
       &[json!({ "id": "a", "createdAt": "2026-11-20T14:00:01.500Z" })],
+      false,
     )
     .unwrap();
     let event: Value = serde_json::from_str(body.trim()).unwrap();

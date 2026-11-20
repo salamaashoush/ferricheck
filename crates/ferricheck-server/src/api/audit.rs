@@ -173,7 +173,7 @@ where
        ), streamed AS (
          INSERT INTO audit_deliveries (destination_id, entry_id, hour, entry)
          SELECT d.id, e.id, date_trunc('hour', e.created_at), e.entry
-         FROM entry e JOIN audit_destinations d ON d.org_id = e.org_id AND d.deleted_at IS NULL
+         FROM entry e JOIN audit_destinations d ON d.org_id = e.org_id AND d.deleted_at IS NULL AND d.enabled
        )
        INSERT INTO notifications (org_id, channel_id, event, payload)
        SELECT e.org_id, ch.id, ev.kind,

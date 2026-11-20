@@ -437,3 +437,64 @@ async fn an_organizations_anthropic_key_is_write_only_unmetered_and_rotates(pool
     ["organization.anthropic_key_set", "organization.anthropic_key_removed"]
   );
 }
+
+/// An audit destination's secret moves to the new key while audit writes
+/// are queuing rows that name it: the move waits on none of them, and is
+/// not skipped for them.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_rotation_moves_a_destination_s_secret_past_audit_writes(pool: PgPool) {
+  let app = TestApp::new(pool.clone());
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  sqlx::query("UPDATE organizations SET assigned_plan = 'enterprise' WHERE slug = $1")
+    .bind(&org)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  let made = app
+    .post(
+      &format!("/api/v1/orgs/{org}/audit-destinations"),
+      &cookie,
+      serde_json::json!({ "name": "SIEM", "secret": "hec-token",
+                          "config": { "kind": "splunk", "url": "https://splunk.example.com" } }),
+    )
+    .await;
+  assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+  let id: Uuid = made.body["id"].as_str().unwrap().parse().unwrap();
+  let before: Vec<u8> = sqlx::query_scalar("SELECT secret FROM audit_destinations WHERE id = $1")
+    .bind(id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+  let rotated = app
+    .request(
+      Method::POST,
+      &format!("/api/v1/orgs/{org}/encryption/rotate"),
+      Some(&cookie),
+      None,
+    )
+    .await;
+  assert_eq!(rotated.status, StatusCode::OK, "{}", rotated.body);
+
+  // A transaction writing an entry holds the destination as its queued
+  // row's key does, for as long as it runs.
+  let mut writing = pool.begin().await.unwrap();
+  sqlx::query("SELECT 1 FROM audit_destinations WHERE id = $1 FOR KEY SHARE")
+    .bind(id)
+    .execute(&mut *writing)
+    .await
+    .unwrap();
+  tokio::time::timeout(
+    std::time::Duration::from_secs(10),
+    ferricheck_server::engine::encryption::rotate(&app.state),
+  )
+  .await
+  .expect("the move waited on an audit write")
+  .unwrap();
+  let after: Vec<u8> = sqlx::query_scalar("SELECT secret FROM audit_destinations WHERE id = $1")
+    .bind(id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+  writing.rollback().await.unwrap();
+  assert_ne!(after[1..17], before[1..17], "the secret moved to the new key");
+}

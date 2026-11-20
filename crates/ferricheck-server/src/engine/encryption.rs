@@ -246,7 +246,13 @@ async fn reseal_push(db: &PgPool, crypto: &Crypto) -> anyhow::Result<()> {
 }
 
 /// Values of `sealed` still under a retired data key, moved to their
-/// organization's current one.
+/// organization's current one. Nothing is locked while a value is
+/// re-sealed, which may call the key service: each row is read unlocked
+/// and replaced only if it still holds what was read, so a row changed
+/// meanwhile is taken again next pass, and no row is skipped for being
+/// busy, so the retired key drains. The update takes only the lock any
+/// update of a non-key column does, which audit writes queuing rows that
+/// name the row (a key-share lock) never wait on.
 async fn move_off_retired(db: &PgPool, keys: &OrgKeys, sealed: &Sealed) -> anyhow::Result<()> {
   // Built from the constant table above, never from input, which is why
   // these two statements are not checked macros.
@@ -254,20 +260,19 @@ async fn move_off_retired(db: &PgPool, keys: &OrgKeys, sealed: &Sealed) -> anyho
     "SELECT t.ctid::text AS at, {org} AS org, t.{column} AS sealed FROM {from}
      JOIN org_keys k ON k.org_id = {org} AND k.retired_at IS NOT NULL
        AND substring(t.{column} FROM 2 FOR 16) = uuid_send(k.id)
-     LIMIT $1 FOR UPDATE OF t SKIP LOCKED",
+     LIMIT $1",
     org = sealed.org,
     column = sealed.column,
     from = sealed.from,
   );
   let update = format!(
-    "UPDATE {table} SET {column} = $2 WHERE ctid = $1::tid",
+    "UPDATE {table} SET {column} = $2 WHERE ctid = $1::tid AND {column} = $3",
     table = sealed.table,
     column = sealed.column
   );
-  let mut tx = db.begin().await?;
   let rows = sqlx::query(sqlx::AssertSqlSafe(select.as_str()))
     .bind(BATCH)
-    .fetch_all(&mut *tx)
+    .fetch_all(db)
     .await?;
   for row in rows {
     let at: String = row.try_get("at")?;
@@ -277,10 +282,10 @@ async fn move_off_retired(db: &PgPool, keys: &OrgKeys, sealed: &Sealed) -> anyho
     sqlx::query(sqlx::AssertSqlSafe(update.as_str()))
       .bind(at)
       .bind(moved)
-      .execute(&mut *tx)
+      .bind(value)
+      .execute(db)
       .await?;
   }
-  tx.commit().await?;
   Ok(())
 }
 

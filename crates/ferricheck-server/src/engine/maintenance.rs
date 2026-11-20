@@ -233,6 +233,14 @@ async fn sweep_credentials(state: &AppState, failed: &mut Vec<&'static str>) {
       .execute(&state.db)
       .await,
   );
+  sweep_audit(state, failed).await;
+}
+
+/// The audit outbox: batches long delivered, destinations stuck for days or
+/// over their cap paused, what they and removed ones will never be sent
+/// deleted a batch at a time, and refusals past the allowlist's budget
+/// written up once their hour is over.
+async fn sweep_audit(state: &AppState, failed: &mut Vec<&'static str>) {
   step(
     failed,
     "delivered audit batches",
@@ -242,10 +250,23 @@ async fn sweep_credentials(state: &AppState, failed: &mut Vec<&'static str>) {
   );
   step(
     failed,
-    "deleted audit destinations",
-    sqlx::query!("DELETE FROM audit_destinations WHERE deleted_at < now() - interval '1 hour'")
-      .execute(&state.db)
-      .await,
+    "stuck audit destinations",
+    crate::audit_stream::pause_stuck(state).await,
+  );
+  step(
+    failed,
+    "dropped audit entries",
+    crate::sweep::drain(5_000, || crate::audit_stream::purge(state)).await,
+  );
+  step(
+    failed,
+    "emptied audit batches and destinations",
+    crate::audit_stream::forget_emptied(state).await,
+  );
+  step(
+    failed,
+    "suppressed network refusals",
+    crate::network::summarize_suppressed(state).await,
   );
 }
 

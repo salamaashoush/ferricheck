@@ -2,9 +2,11 @@
 
 //! Audit destinations against stand-ins for an S3-compatible bucket and a
 //! Splunk HTTP Event Collector: every entry arrives once, in an object an
-//! hour or an acknowledged batch, a delivery killed mid-batch neither loses
-//! nor repeats one, failures back off and show why, and a test entry goes
-//! straight through.
+//! hour or an acknowledged batch, a delivery killed mid-batch or between
+//! hearing the acknowledgement and finishing neither loses nor repeats one,
+//! failures back off and show why, a destination stuck for days or over
+//! its cap is paused with a gap on record, and a test entry goes straight
+//! through.
 
 mod common;
 
@@ -114,6 +116,15 @@ struct Collector {
   /// Answer without an ack id, as a token without indexer
   /// acknowledgement does.
   no_ack: AtomicBool,
+  /// Acknowledgements answered true, which Splunk forgets once it has
+  /// said so: asked again, it answers false.
+  answered: Mutex<BTreeSet<(String, i64)>>,
+  /// Before answering an acknowledgement true, lock this destination's
+  /// row, so whoever heard it is held before it finishes.
+  lock_on_ack: Mutex<Option<(PgPool, uuid::Uuid)>>,
+  held: Mutex<Option<sqlx::Transaction<'static, sqlx::Postgres>>>,
+  /// Authorization headers the collector was sent.
+  tokens: Mutex<Vec<String>>,
 }
 
 async fn collect(State(collector): State<Arc<Collector>>, headers: HeaderMap, body: String) -> Response {
@@ -125,7 +136,12 @@ async fn collect(State(collector): State<Arc<Collector>>, headers: HeaderMap, bo
     )
       .into_response();
   }
-  if headers.get("authorization").and_then(|value| value.to_str().ok()) != Some("Splunk hec-token") {
+  let token = headers
+    .get("authorization")
+    .and_then(|value| value.to_str().ok())
+    .unwrap_or_default();
+  collector.tokens.lock().unwrap().push(token.to_owned());
+  if !token.starts_with("Splunk hec-") {
     return (StatusCode::UNAUTHORIZED, "{\"text\":\"Invalid token\",\"code\":4}").into_response();
   }
   let Some(channel) = headers
@@ -164,15 +180,31 @@ async fn acks(
   Query(query): Query<BTreeMap<String, String>>,
   axum::Json(body): axum::Json<Value>,
 ) -> Response {
-  let channels = collector.channels.lock().unwrap();
-  let posts = query.get("channel").and_then(|channel| channels.get(channel));
+  let channel = query.get("channel").cloned().unwrap_or_default();
   let mut answer = serde_json::Map::new();
-  for ack in body["acks"].as_array().unwrap() {
-    let id = ack.as_i64().unwrap();
-    answer.insert(
-      id.to_string(),
-      json!(posts.is_some_and(|posts| posts.iter().any(|(held, _)| *held == id))),
-    );
+  let mut any = false;
+  {
+    let channels = collector.channels.lock().unwrap();
+    let posts = channels.get(&channel);
+    let mut answered = collector.answered.lock().unwrap();
+    for ack in body["acks"].as_array().unwrap() {
+      let id = ack.as_i64().unwrap();
+      let indexed = posts.is_some_and(|posts| posts.iter().any(|(held, _)| *held == id));
+      // True once; then the collector has forgotten the id.
+      let now = indexed && answered.insert((channel.clone(), id));
+      any |= now;
+      answer.insert(id.to_string(), json!(now));
+    }
+  }
+  let lock = collector.lock_on_ack.lock().unwrap().clone();
+  if any && let Some((pool, destination)) = lock {
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM audit_destinations WHERE id = $1 FOR UPDATE")
+      .bind(destination)
+      .execute(&mut *tx)
+      .await
+      .unwrap();
+    *collector.held.lock().unwrap() = Some(tx);
   }
   axum::Json(json!({ "acks": answer })).into_response()
 }
@@ -642,6 +674,9 @@ async fn a_destination_is_switched_off_changed_and_removed(pool: PgPool) {
   assert_eq!(kind.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", kind.body);
   let removed = app.request(Method::DELETE, &path, Some(&owner), None).await;
   assert_eq!(removed.status, StatusCode::NO_CONTENT, "{}", removed.body);
+  ferricheck_server::sweep::drain(5_000, || ferricheck_server::audit_stream::purge(&app.state))
+    .await
+    .unwrap();
   assert_eq!(pending(&app).await, 0, "what waited for it went with it");
   assert_eq!(app.get(&path, &owner).await.status, StatusCode::NOT_FOUND);
 }
@@ -691,4 +726,382 @@ async fn changes_to_destinations_never_hold_up_the_entries_they_cause(pool: PgPo
   let mut again = splunk(&url);
   again["name"] = json!("One");
   destination(&app, &owner, &org, again).await;
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn sending_a_destination_elsewhere_needs_its_secret_again(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  plan(&app, &org, "enterprise").await;
+  let (first, first_url) = collector().await;
+  let (second, second_url) = collector().await;
+  let id = destination(&app, &owner, &org, splunk(&first_url)).await;
+  let path = format!("/api/v1/orgs/{org}/audit-destinations/{id}");
+  let moved = |url: &str, secret: Option<&str>| {
+    let mut body = json!({ "config": { "kind": "splunk", "url": url, "index": "audit" } });
+    if let Some(secret) = secret {
+      body["secret"] = json!(secret);
+    }
+    body
+  };
+
+  // Elsewhere without the secret: refused, and the old host keeps it.
+  let refused = app
+    .request(Method::PATCH, &path, Some(&owner), Some(moved(&second_url, None)))
+    .await;
+  assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", refused.body);
+  assert!(refused.body.to_string().contains("secret"), "{}", refused.body);
+  let tested = app.post(&format!("{path}/test"), &owner, json!({})).await;
+  assert_eq!(tested.body["delivered"], true, "{}", tested.body);
+  assert!(
+    second.tokens.lock().unwrap().is_empty(),
+    "the token went to the new host"
+  );
+
+  // With it, the new host gets the new secret and never the old one.
+  let changed = app
+    .request(
+      Method::PATCH,
+      &path,
+      Some(&owner),
+      Some(moved(&second_url, Some("hec-second"))),
+    )
+    .await;
+  assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
+  app.post(&format!("{path}/test"), &owner, json!({})).await;
+  assert!(!second.tokens.lock().unwrap().is_empty());
+  assert!(
+    second
+      .tokens
+      .lock()
+      .unwrap()
+      .iter()
+      .all(|token| token == "Splunk hec-second")
+  );
+  assert!(
+    first
+      .tokens
+      .lock()
+      .unwrap()
+      .iter()
+      .all(|token| token == "Splunk hec-token")
+  );
+
+  // What does not change where it goes needs nothing.
+  let renamed = app
+    .request(
+      Method::PATCH,
+      &path,
+      Some(&owner),
+      Some(json!({ "name": "Renamed", "config": { "kind": "splunk", "url": second_url, "index": "other" } })),
+    )
+    .await;
+  assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.body);
+
+  // A bucket's endpoint, region, bucket and addressing all decide where.
+  let (_, bucket_url) = bucket().await;
+  let archive = destination(&app, &owner, &org, s3(&bucket_url)).await;
+  let archive_path = format!("/api/v1/orgs/{org}/audit-destinations/{archive}");
+  for (field, value) in [
+    ("endpoint", json!("https://s3.example.net")),
+    ("region", json!("us-east-1")),
+    ("bucket", json!("elsewhere")),
+    ("pathStyle", json!(false)),
+  ] {
+    let mut config = s3(&bucket_url)["config"].clone();
+    config[field] = value;
+    let answer = app
+      .request(
+        Method::PATCH,
+        &archive_path,
+        Some(&owner),
+        Some(json!({ "config": config })),
+      )
+      .await;
+    assert_eq!(
+      answer.status,
+      StatusCode::UNPROCESSABLE_ENTITY,
+      "{field}: {}",
+      answer.body
+    );
+  }
+  let mut config = s3(&bucket_url)["config"].clone();
+  config["prefix"] = json!("elsewhere/");
+  let answer = app
+    .request(
+      Method::PATCH,
+      &archive_path,
+      Some(&owner),
+      Some(json!({ "config": config })),
+    )
+    .await;
+  assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_switched_off_destination_queues_nothing_and_shows_the_gap(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  plan(&app, &org, "enterprise").await;
+  let (_, url) = collector().await;
+  let id = destination(&app, &owner, &org, splunk(&url)).await;
+  let path = format!("/api/v1/orgs/{org}/audit-destinations/{id}");
+  changes(&app, &owner, &org, 2).await;
+  assert_eq!(pending(&app).await, 3);
+  let off = app
+    .request(Method::PATCH, &path, Some(&owner), Some(json!({ "enabled": false })))
+    .await;
+  assert_eq!(off.status, StatusCode::OK, "{}", off.body);
+  changes(&app, &owner, &org, 5).await;
+  assert_eq!(pending(&app).await, 3, "nothing is queued while it is off");
+  let shown = app.get(&path, &owner).await;
+  assert_eq!(shown.body["gaps"][0]["reason"], "paused", "{}", shown.body);
+  assert_eq!(shown.body["gaps"][0]["endsAt"], Value::Null);
+  let on = app
+    .request(Method::PATCH, &path, Some(&owner), Some(json!({ "enabled": true })))
+    .await;
+  assert_eq!(on.status, StatusCode::OK, "{}", on.body);
+  assert!(on.body["gaps"][0]["endsAt"].is_string(), "{}", on.body);
+  assert_eq!(on.body["pending"], 4, "what waited before, and its being switched on");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_destination_stuck_for_days_or_over_its_cap_is_paused_and_its_queue_dropped(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  plan(&app, &org, "enterprise").await;
+  let (collector, url) = collector().await;
+  let siem = destination(&app, &owner, &org, splunk(&url)).await;
+  changes(&app, &owner, &org, 3).await;
+  collector.behaviour.fail.store(503, Ordering::SeqCst);
+  ferricheck_server::audit_stream::deliver_due(&app.state).await.unwrap();
+  assert_eq!(
+    ferricheck_server::audit_stream::pause_stuck(&app.state).await.unwrap(),
+    0,
+    "failing, not for days"
+  );
+  sqlx::query("UPDATE audit_destinations SET failing_since = now() - interval '73 hours' WHERE id = $1::uuid")
+    .bind(&siem)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  assert_eq!(
+    ferricheck_server::audit_stream::pause_stuck(&app.state).await.unwrap(),
+    1
+  );
+  let shown = app
+    .get(&format!("/api/v1/orgs/{org}/audit-destinations/{siem}"), &owner)
+    .await;
+  assert_eq!(shown.body["state"], "paused", "{}", shown.body);
+  assert_eq!(shown.body["pausedReason"], "failing");
+  assert_eq!(shown.body["pending"], 0);
+  assert_eq!(shown.body["gaps"][0]["reason"], "failing");
+  assert_eq!(shown.body["gaps"][0]["dropped"], 4, "{}", shown.body);
+  let audited: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_log WHERE action = 'audit_destination.paused'")
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  assert_eq!(audited, 1);
+  let told: i64 = sqlx::query_scalar("SELECT count(*) FROM mail_outbox WHERE kind = 'security'")
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  assert_eq!(told, 1, "the owner is told");
+
+  // Over its cap, a bucket is paused too.
+  let (_, bucket_url) = bucket().await;
+  let archive = destination(&app, &owner, &org, s3(&bucket_url)).await;
+  sqlx::query(
+    "INSERT INTO audit_deliveries (destination_id, entry_id, hour, entry)
+     SELECT $1::uuid, uuidv7(), date_trunc('hour', now()), '{}'::jsonb FROM generate_series(1, $2)",
+  )
+  .bind(&archive)
+  .bind(i32::try_from(ferricheck_server::audit_stream::MAX_WAITING).unwrap() + 1)
+  .execute(&app.state.db)
+  .await
+  .unwrap();
+  assert_eq!(
+    ferricheck_server::audit_stream::pause_stuck(&app.state).await.unwrap(),
+    1
+  );
+  let shown = app
+    .get(&format!("/api/v1/orgs/{org}/audit-destinations/{archive}"), &owner)
+    .await;
+  assert_eq!(shown.body["pausedReason"], "over_cap", "{}", shown.body);
+
+  // Maintenance deletes what was dropped a batch at a time; switched back
+  // on, a destination gets what is written from then.
+  ferricheck_server::sweep::drain(5_000, || ferricheck_server::audit_stream::purge(&app.state))
+    .await
+    .unwrap();
+  assert_eq!(pending(&app).await, 0);
+  collector.behaviour.fail.store(0, Ordering::SeqCst);
+  let on = app
+    .request(
+      Method::PATCH,
+      &format!("/api/v1/orgs/{org}/audit-destinations/{siem}"),
+      Some(&owner),
+      Some(json!({ "enabled": true })),
+    )
+    .await;
+  assert_eq!(on.status, StatusCode::OK, "{}", on.body);
+  assert_eq!(on.body["pending"], 1, "{}", on.body);
+  assert_eq!(on.body["pausedReason"], Value::Null);
+  ferricheck_server::audit_stream::deliver_due(&app.state).await.unwrap();
+  assert_eq!(
+    ids_in_collector(&collector).len(),
+    1,
+    "only what was written after it was switched on"
+  );
+
+  // A removed destination's row goes once its queue is empty and an hour
+  // has passed.
+  let removed = app
+    .request(
+      Method::DELETE,
+      &format!("/api/v1/orgs/{org}/audit-destinations/{siem}"),
+      Some(&owner),
+      None,
+    )
+    .await;
+  assert_eq!(removed.status, StatusCode::NO_CONTENT, "{}", removed.body);
+  sqlx::query("UPDATE audit_destinations SET deleted_at = now() - interval '2 hours' WHERE id = $1::uuid")
+    .bind(&siem)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  ferricheck_server::sweep::drain(5_000, || ferricheck_server::audit_stream::purge(&app.state))
+    .await
+    .unwrap();
+  ferricheck_server::audit_stream::forget_emptied(&app.state)
+    .await
+    .unwrap();
+  let left: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_destinations WHERE id = $1::uuid")
+    .bind(&siem)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  assert_eq!(left, 0);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_delivery_killed_between_the_acknowledgement_and_finishing_sends_nothing_again(pool: PgPool) {
+  let one = TestApp::new(pool.clone());
+  let two = TestApp::new(pool.clone());
+  let (owner, org) = one.signup("salama@example.com", "Acme").await;
+  plan(&one, &org, "enterprise").await;
+  let (collector, url) = collector().await;
+  let siem: uuid::Uuid = destination(&one, &owner, &org, splunk(&url)).await.parse().unwrap();
+  changes(&one, &owner, &org, 4).await;
+  let expected = pending(&one).await;
+  assert_eq!(expected, 5);
+
+  // The collector answers the acknowledgement true, once, and the replica
+  // that heard it is held before it finishes, then dies.
+  *collector.lock_on_ack.lock().unwrap() = Some((pool.clone(), siem));
+  let state = one.state.clone();
+  let dying = tokio::spawn(async move { ferricheck_server::audit_stream::deliver_due(&state).await });
+  tokio::time::timeout(Duration::from_secs(10), async {
+    while collector.held.lock().unwrap().is_none() {
+      tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+  })
+  .await
+  .expect("the acknowledgement was asked");
+  tokio::time::sleep(Duration::from_millis(500)).await;
+  dying.abort();
+  assert!(dying.await.unwrap_err().is_cancelled());
+  *collector.lock_on_ack.lock().unwrap() = None;
+  let held = collector.held.lock().unwrap().take().unwrap();
+  held.rollback().await.unwrap();
+  assert_eq!(pending(&one).await, expected, "it died before finishing");
+
+  // Another replica finishes the batch without asking again, which the
+  // collector would now answer false, and without sending it again.
+  sqlx::query("UPDATE audit_destinations SET leased_until = now() - interval '1 second'")
+    .execute(&two.state.db)
+    .await
+    .unwrap();
+  ferricheck_server::audit_stream::deliver_due(&two.state).await.unwrap();
+  assert_eq!(pending(&two).await, 0);
+  let delivered = ids_in_collector(&collector);
+  assert_eq!(delivered.len(), 5);
+  assert_eq!(delivered.iter().collect::<BTreeSet<_>>().len(), 5, "no entry twice");
+  assert_eq!(collector.channels.lock().unwrap().len(), 1, "sent once");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_key_holding_someone_else_s_object_does_not_stall_the_bucket(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  plan(&app, &org, "enterprise").await;
+  let (bucket, url) = bucket().await;
+  let id: uuid::Uuid = destination(&app, &owner, &org, s3(&url)).await.parse().unwrap();
+  changes(&app, &owner, &org, 2).await;
+  close_hours(&app).await;
+  let hour: chrono::DateTime<chrono::Utc> = sqlx::query_scalar("SELECT min(hour) FROM audit_deliveries")
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  let key = ferricheck_server::audit_stream::object_key("acme/", hour, id, 0);
+  bucket
+    .objects
+    .lock()
+    .unwrap()
+    .insert(key.clone(), b"someone else's".to_vec());
+
+  ferricheck_server::audit_stream::deliver_due(&app.state).await.unwrap();
+  let waiting: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_deliveries WHERE hour <= $1")
+    .bind(hour)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  assert_eq!(waiting, 0, "it went beside the clash");
+  let objects = bucket.objects.lock().unwrap().clone();
+  assert_eq!(objects[&key], b"someone else's", "the other object is untouched");
+  let beside: Vec<&String> = objects.keys().filter(|other| **other != key).collect();
+  assert_eq!(beside.len(), 1, "{objects:?}");
+  assert!(beside[0].starts_with(key.trim_end_matches(".jsonl.gz")), "{beside:?}");
+  assert_eq!(unzip(&objects[beside[0]]).len(), 3);
+  let clashed: i64 =
+    sqlx::query_scalar("SELECT count(*) FROM audit_log WHERE action = 'audit_destination.object_clashed'")
+      .fetch_one(&app.state.db)
+      .await
+      .unwrap();
+  assert_eq!(clashed, 1);
+  let shown = app
+    .get(&format!("/api/v1/orgs/{org}/audit-destinations/{id}"), &owner)
+    .await;
+  assert_eq!(shown.body["state"], "delivering", "{}", shown.body);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn destination_changes_reach_every_replica(pool: PgPool) {
+  let app = TestApp::new(pool.clone());
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  plan(&app, &org, "enterprise").await;
+  let mut listener = sqlx::postgres::PgListener::connect_with(&pool).await.unwrap();
+  listener
+    .listen(ferricheck_server::events::EVENTS_CHANNEL)
+    .await
+    .unwrap();
+  let (_, url) = collector().await;
+  let id = destination(&app, &owner, &org, splunk(&url)).await;
+  let path = format!("/api/v1/orgs/{org}/audit-destinations/{id}");
+  app
+    .request(Method::PATCH, &path, Some(&owner), Some(json!({ "name": "Renamed" })))
+    .await;
+  app.request(Method::DELETE, &path, Some(&owner), None).await;
+  let heard = tokio::time::timeout(Duration::from_secs(5), async {
+    let mut heard = 0;
+    while heard < 3 {
+      let note = listener.recv().await.unwrap();
+      if note.payload().contains(&id) && note.payload().contains("config.updated") {
+        heard += 1;
+      }
+    }
+    heard
+  })
+  .await;
+  assert_eq!(heard, Ok(3), "made, changed and removed are each published");
 }
