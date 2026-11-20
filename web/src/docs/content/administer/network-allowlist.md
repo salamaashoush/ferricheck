@@ -73,17 +73,22 @@ Settings, Network (`POST /api/v1/orgs/{org}/network/recovery-code`), which
 replaces only their own. Until an owner holds one, anyone else saving a
 list, an admin or an API key such as Terraform's, is refused with `409`.
 
-While a list is in force, the last owner holding a code cannot stop being
-an owner: demoting, removing or suspending them, their leaving, and SCIM
-deactivating or deleting them are refused with `409` until another owner
-takes a code, as making someone stop being the last owner is refused.
+While a list is in force, the last owner holding a code cannot give up
+being an owner themselves: leaving, or demoting themselves, is refused with
+`409` until another owner takes a code. Taking someone's access away always
+goes through: another owner demoting or removing them, or the identity
+provider deactivating or deleting them over SCIM. When that leaves no
+owner holding a code, it is in the audit log, every remaining owner is
+emailed, and owners see a notice on the organization's General settings
+and on the allowlist until one of them takes a code.
 
 Keep the code somewhere you can reach from outside the networks you list.
 If the list ever shuts every owner out, an owner signs in as usual, from
 anywhere, and redeems the code at `/network-recovery` (`POST
 /api/v1/orgs/{org}/network/recover`):
 
-- the code is spent, and every owner is told by email;
+- the code is spent, and every owner is told by email; it is yours alone,
+  so another owner cannot spend it;
 - for 15 minutes that one session may read and save the allowlist, and
   nothing else of the organization;
 - the session must meet the organization's two-factor policy, and a wrong

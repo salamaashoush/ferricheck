@@ -67,7 +67,18 @@ Single sign-on (`sso.manage`) stays with the built-in roles that hold it,
 as owning the organization does: whoever sets up the identity provider and
 its SCIM tokens can sign in as, and provision, any address in the
 organization's domains, which no narrower role could bound. A SCIM token an
-owner made is revoked only by an owner.
+owner made is revoked only by an owner. A role stored with it before this
+rule holds none of it.
+
+Two keys stay with admins whatever a custom role allows, since what holds
+them receives more than the role reaches: a private location's keys (its
+runners are handed the secrets of every check run there, in every
+project), with `locations.manage`, and a tunnel's keys (its agents see
+every request the project's checks send through it), with `tunnels.edit`.
+A custom role still manages the location or the tunnel itself.
+
+A CI trust policy is changed or deleted only by someone who could hold
+every scope its tokens get, as one is made.
 
 An edit applies to every holder from their next request, on every server:
 nothing is cached past a request. A role nobody holds is deleted at once.

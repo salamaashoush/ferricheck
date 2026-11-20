@@ -115,7 +115,12 @@ for the platform it is deployed on; the control plane never calls it.
   took longer than running it. Work long by nature raises its own limit
   inside its transaction (`allow_long`): an export streams for an hour at
   most, a purge deletes for 30 minutes; migrations run on a connection
-  with none.
+  with none. One replica at a time migrates (`ferricheck_server::migrate`,
+  an advisory lock tried in a loop, since a session waiting inside
+  `pg_advisory_lock` holds a transaction another's concurrent index build
+  waits out), and it first drops an INVALID index a failed concurrent build
+  left, so that migration runs again; a migration altering a table with
+  rows sets a `lock_timeout`.
 - **Recording a result.** One transaction: insert the run, upsert the hourly
   rollup (the judged runs', or the rest's, and Web Vitals), update the
   check's state, mark the runs either side of a change of status, open or
@@ -333,9 +338,14 @@ archived". It resolves:
   (`network_recovery_codes`, its hash, single use), and no list naming a
   network is in force unless a current owner holds one: an owner saving
   the first is issued one in the answer, anyone else is refused until an
-  owner has taken one, and every path that ends someone's ownership
-  refuses to end the last code holder's (`release_owner`, beside
-  `ensure_another_owner`). Redeemed by a signed-in owner from any address (five tries an
+  owner has taken one. Every path that ends someone's ownership goes
+  through `release_owner`, after `ensure_another_owner` and under the
+  organization's row lock, which forgets the leaver's code: the last code
+  holder's own departure is refused, while one by someone else (another
+  owner, SCIM, the operator) goes through, is audited
+  (`network.recovery_code_lost`), emails every remaining owner, and shows
+  owners a notice (`networkNeedsRecoveryCode`) until one takes a code.
+  Redeemed by its own owner, signed in, from any address (five tries an
   hour, the organization's MFA policy applying), it gives that session
   alone a fifteen-minute pass to the allowlist's own routes and nothing
   else, every owner is emailed, and the answer issues the owner its
@@ -405,18 +415,21 @@ new challenge does not reset.
 Passkeys (`api/passkeys.rs`, through `webauthn_rp`) require user
 verification, so one is both factors at once: signing in with one, or
 answering a password sign-in's challenge with one, presents a second
-factor. Sign-in takes discoverable credentials, so no address is typed;
-its ceremony state stays on the server (`passkey_ceremonies`, five
-minutes, single use) under the hash of a token in an HTTP-only cookie,
-and an organization requiring single sign-on refuses a passkey for its
-domains as it refuses a password. The user handle is the account's id.
+factor. Sign-in takes discoverable credentials, so no address is typed, and
+starting one keeps nothing on the server: the library's encoded state goes
+back in an HTTP-only cookie sealed under the operator key
+(`Purpose::PasskeySignIn`) with the relying party and its expiry, so it
+cannot be altered, moved to another site or kept past five minutes. An
+organization requiring single sign-on refuses a passkey for its domains
+as it refuses a password. The user handle is the account's id.
 Registering one needs the password (or, without one, a sign-in in the last
 fifteen minutes). Each use stores the signature counter and flags back, so
 a cloned authenticator's stale counter is refused. A ceremony is spent in
-a statement of its own before its answer is checked, so a wrong answer
-cannot be tried again on the same challenge, and starting a sign-in is
-rate-limited per address, while the sign-ins waiting are capped (the
-oldest give way), so many addresses together delay no one's sign-in.
+a statement of its own before its answer is checked (for a sign-in, its
+challenge recorded in `passkey_sign_ins_spent` until its expiry), so
+neither a replay nor a second try at a wrong answer passes. Since
+starting a sign-in writes nothing, no number of starts touches another
+sign-in.
 Removing a factor, TOTP or passkey, takes a current code, a recovery code
 or a passkey verifying the person (`mfa::prove`), with the user's row
 locked before the factors left are counted, so two removals cannot each

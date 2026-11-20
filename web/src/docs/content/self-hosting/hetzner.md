@@ -337,7 +337,11 @@ ssh -t ferricheck-1 sudo ferricheck-host operator list
 ```
 
 `operator revoke <email> --staff --role` takes both away; staff ends at the
-account's next request. In `ops`, give the platform a route for
+account's next request. Granting or revoking a role reads
+`FERRICHECK_SECRET_KEY` and `FERRICHECK_PUBLIC_URL`, as the control plane
+does, to email owners when a change leaves the network allowlist with no
+recovery code an owner holds; `ferricheck-host` runs it with the control
+plane's environment. In `ops`, give the platform a route for
 infrastructure alerts that is not email (Slack, a webhook or a pager), so
 that an SMTP outage is still heard.
 
