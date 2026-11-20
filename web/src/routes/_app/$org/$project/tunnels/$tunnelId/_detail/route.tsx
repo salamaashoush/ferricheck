@@ -1,3 +1,4 @@
+import { mintsTunnelKeys } from "#/lib/tunnels";
 import { Link, Outlet, createFileRoute } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { Cable } from "lucide-react";
@@ -118,7 +119,14 @@ function TunnelDetail() {
   const empty = tunnel.status === "never_connected";
   return (
     <Page>
-      <TunnelHeader org={org} project={project} projectName={owner?.name} tunnel={tunnel} admin={admin} />
+      <TunnelHeader
+        org={org}
+        project={project}
+        projectName={owner?.name}
+        tunnel={tunnel}
+        admin={admin}
+        keyed={mintsTunnelKeys(owner)}
+      />
       <div className="flex flex-col gap-6">
         <Condition org={org} project={project} tunnel={tunnel} admin={admin} />
         {empty && !tunnel.ephemeral ? (

@@ -1115,3 +1115,120 @@ async fn managing_locations_or_tunnels_by_custom_role_mints_no_keys(pool: PgPool
   assert_eq!(remade.status, StatusCode::FORBIDDEN, "{}", remade.body);
   assert!(remade.body["key"].is_null(), "{}", remade.body);
 }
+
+/// Whether `answer` refused the tunnel it was given, by `field`.
+fn refused_tunnel(answer: &common::Response, field: &str) -> bool {
+  answer.status == StatusCode::UNPROCESSABLE_ENTITY && answer.body["error"]["field"] == field
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_run_s_tunnel_never_stands_in_for_a_name_others_trust(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  enterprise(&app, &org).await;
+  let tunnels = format!("/api/v1/orgs/{org}/projects/web/tunnels");
+  let office = app
+    .post(
+      &tunnels,
+      &owner,
+      json!({ "name": "office", "allowlist": ["intranet.example.com:443"] }),
+    )
+    .await;
+  assert_eq!(office.status, StatusCode::CREATED, "{}", office.body);
+  let office = office.body["tunnel"]["id"].as_str().unwrap().to_owned();
+  let runner = role(
+    &app,
+    &owner,
+    &org,
+    json!({ "name": "Runner", "base": "viewer", "projectActions": ["tunnels.edit", "suites.run", "sessions.run"] }),
+  )
+  .await;
+  let (holder, me) = join(&app, &org, "runner@example.com").await;
+  assert_eq!(assign(&app, &owner, &org, me, &runner).await, StatusCode::NO_CONTENT);
+
+  // 1. A run's tunnel, its key answered: theirs to open.
+  let run = app
+    .post(
+      &format!("{tunnels}/ephemeral"),
+      &holder,
+      json!({ "allowlist": ["intranet.example.com:443"] }),
+    )
+    .await;
+  assert_eq!(run.status, StatusCode::CREATED, "{}", run.body);
+  assert!(run.body["key"]["token"].is_string());
+  let run = run.body["tunnel"]["id"].as_str().unwrap().to_owned();
+
+  // 2. Naming a tunnel is what keying it takes: an admin's.
+  let renamed = app
+    .request(
+      Method::PATCH,
+      &format!("{tunnels}/{office}"),
+      Some(&holder),
+      Some(json!({ "name": "office-old" })),
+    )
+    .await;
+  assert_eq!(renamed.status, StatusCode::FORBIDDEN, "{}", renamed.body);
+  let described = app
+    .request(
+      Method::PATCH,
+      &format!("{tunnels}/{office}"),
+      Some(&holder),
+      Some(json!({ "description": "The office network" })),
+    )
+    .await;
+  assert_eq!(
+    described.status,
+    StatusCode::OK,
+    "the rest of it stays theirs: {}",
+    described.body
+  );
+
+  // 3. A run's tunnel keeps the name it was opened with, whoever asks.
+  for by in [&holder, &owner] {
+    let renamed = app
+      .request(
+        Method::PATCH,
+        &format!("{tunnels}/{run}"),
+        Some(by),
+        Some(json!({ "name": "office" })),
+      )
+      .await;
+    assert!(refused_tunnel(&renamed, "name"), "{} {}", renamed.status, renamed.body);
+  }
+
+  // 4. Even named "office", a run's tunnel is not what "office" means, and
+  // only the run that opened it reaches it by its id.
+  sqlx::query("UPDATE tunnels SET name = CASE WHEN id = $1::uuid THEN 'office-old' ELSE 'office' END WHERE id IN ($1::uuid, $2::uuid)")
+    .bind(&office)
+    .bind(&run)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  let suite_runs = format!("/api/v1/orgs/{org}/projects/web/suite-runs");
+  let by_name = app.post(&suite_runs, &owner, json!({ "tunnel": "office" })).await;
+  assert!(
+    refused_tunnel(&by_name, "tunnel"),
+    "{} {}",
+    by_name.status,
+    by_name.body
+  );
+  let by_id = app.post(&suite_runs, &owner, json!({ "tunnel": run })).await;
+  assert!(refused_tunnel(&by_id, "tunnel"), "{} {}", by_id.status, by_id.body);
+  let own = app.post(&suite_runs, &holder, json!({ "tunnel": run })).await;
+  assert!(!refused_tunnel(&own, "tunnel"), "its opener reaches it: {}", own.body);
+  let (location, _) = app.location(&owner, &org).await;
+  let sessions = format!("/api/v1/orgs/{org}/projects/web/sessions");
+  let session = app
+    .post(
+      &sessions,
+      &owner,
+      json!({ "locationId": location, "kind": "cdp", "tunnelId": run }),
+    )
+    .await;
+  assert!(
+    refused_tunnel(&session, "tunnelId"),
+    "{} {}",
+    session.status,
+    session.body
+  );
+}

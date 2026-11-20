@@ -789,7 +789,9 @@ async fn new_run(
     .unit_seconds
     .map_or(DEFAULT_UNIT_MS, |seconds| u64::from(seconds.clamp(1, 3600)) * 1000);
   let tunnel = match request.tunnel.take() {
-    Some(given) => Some(crate::api::tunnels::resolve(state, project, &given).await?),
+    Some(given) => {
+      Some(crate::api::tunnels::resolve(state, project, &given, crate::api::tunnels::Opener::of(access)).await?)
+    },
     None => None,
   };
   let skip_web_server = request.skip_web_server;

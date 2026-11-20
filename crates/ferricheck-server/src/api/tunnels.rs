@@ -760,6 +760,17 @@ async fn update(
     ));
   }
   let name = changes.name.as_deref().map(tunnel_name).transpose()?;
+  if name.as_ref().is_some_and(|name| *name != tunnel.name) {
+    if tunnel.ephemeral {
+      return Err(ApiError::invalid(
+        "name",
+        "a run's tunnel keeps the name it was opened with",
+      ));
+    }
+    // Later runs and deploys trust a tunnel by its name, so naming one
+    // takes what keying it takes.
+    keys_need_admin(&access)?;
+  }
   let description = changes.description.as_deref().map(description).transpose()?;
   let minutes = alert_minutes(changes.offline_alert_minutes.value())?;
   let entries = changes
@@ -1605,17 +1616,42 @@ pub async fn traffic(state: &AppState, tunnel: Option<Uuid>, query: &TrafficQuer
   })
 }
 
+/// Who opened a run's tunnel: the person or key the run belongs to.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Opener {
+  user: Option<Uuid>,
+  key: Option<Uuid>,
+}
+
+impl Opener {
+  /// No one: what a deploy names, which never runs through a run's tunnel.
+  pub(crate) const NOBODY: Self = Self { user: None, key: None };
+
+  pub(crate) fn of(access: &ProjectAccess) -> Self {
+    Self {
+      user: access.actor.user_id(),
+      key: access.actor.key_id(),
+    }
+  }
+}
+
 /// The tunnel a job names, by id or by name in `project`, checked to be
-/// one it may use: not closed, in the same project.
-pub(crate) async fn resolve(state: &AppState, project: Uuid, given: &str) -> ApiResult<Uuid> {
+/// one it may use: not closed, in the same project. A name means a tunnel
+/// an admin made and keyed; a run's own tunnel is reached only by its id,
+/// by whoever opened it, so no one can stand theirs in for a name others
+/// trust.
+pub(crate) async fn resolve(state: &AppState, project: Uuid, given: &str, opener: Opener) -> ApiResult<Uuid> {
   let given = given.trim();
   let id = given.parse::<Uuid>().ok();
   sqlx::query_scalar!(
     "SELECT id FROM tunnels WHERE project_id = $1 AND closed_at IS NULL
-       AND (id = $2 OR ($2::uuid IS NULL AND name = $3))",
+       AND ((NOT ephemeral AND (id = $2 OR ($2::uuid IS NULL AND name = $3)))
+            OR (ephemeral AND id = $2 AND (created_by = $4 OR api_key_id = $5)))",
     project,
     id,
     given.to_ascii_lowercase(),
+    opener.user,
+    opener.key,
   )
   .fetch_optional(&state.db)
   .await?

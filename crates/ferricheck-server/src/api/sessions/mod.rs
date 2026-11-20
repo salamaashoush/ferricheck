@@ -1162,12 +1162,16 @@ async fn plan_limits(state: &AppState, org: Uuid, project: Uuid, location: Uuid)
   Ok(crate::api::data::effective(&state.db, org).await?)
 }
 
-/// Refuses a tunnel that is not one of `project`'s, or whose run ended.
-async fn tunnel_of(state: &AppState, project: Uuid, tunnel: Uuid) -> ApiResult<()> {
+/// Refuses a tunnel that is not one of `project`'s, whose run ended, or
+/// that is another's run's: a run's tunnel is its opener's alone.
+async fn tunnel_of(state: &AppState, access: &ProjectAccess, tunnel: Uuid) -> ApiResult<()> {
   let usable = sqlx::query_scalar!(
-    r#"SELECT EXISTS (SELECT 1 FROM tunnels WHERE id = $1 AND project_id = $2 AND closed_at IS NULL) AS "e!""#,
+    r#"SELECT EXISTS (SELECT 1 FROM tunnels WHERE id = $1 AND project_id = $2 AND closed_at IS NULL
+                        AND (NOT ephemeral OR created_by = $3 OR api_key_id = $4)) AS "e!""#,
     tunnel,
-    project,
+    access.project_id,
+    access.actor.user_id(),
+    access.actor.key_id(),
   )
   .fetch_one(&state.db)
   .await?;
@@ -1396,7 +1400,7 @@ async fn check(state: &AppState, access: &ProjectAccess, new: &NewSession) -> Ap
     ));
   }
   if let Some(tunnel) = new.tunnel_id {
-    tunnel_of(state, project, tunnel).await?;
+    tunnel_of(state, access, tunnel).await?;
   }
   let browser_file = match new
     .browser_file

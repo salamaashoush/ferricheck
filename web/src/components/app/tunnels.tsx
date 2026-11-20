@@ -137,12 +137,15 @@ export function TunnelHeader({
   projectName,
   tunnel,
   admin,
+  keyed,
 }: {
   org: string;
   project: string;
   projectName?: string;
   tunnel: Tunnel;
   admin: boolean;
+  /** May key and name tunnels: what a later run trusts a name to mean. */
+  keyed: boolean;
 }) {
   return (
     <PageHeader
@@ -162,14 +165,14 @@ export function TunnelHeader({
         admin &&
         !tunnel.closedAt && (
           <>
-            {!tunnel.ephemeral && (
+            {keyed && !tunnel.ephemeral && (
               <Button asChild>
                 <Link to="/$org/$project/tunnels/$tunnelId/agents/new" params={{ org, project, tunnelId: tunnel.id }}>
                   <Plus /> Add an agent
                 </Link>
               </Button>
             )}
-            <TunnelMenu org={org} project={project} tunnel={tunnel} />
+            <TunnelMenu org={org} project={project} tunnel={tunnel} renames={keyed} />
           </>
         )
       }
@@ -185,7 +188,17 @@ const NAMED = 10;
  * A tunnel checks go through explains what blocks deleting it instead of
  * asking to confirm.
  */
-export function TunnelMenu({ org, project, tunnel }: { org: string; project: string; tunnel: Tunnel }) {
+export function TunnelMenu({
+  org,
+  project,
+  tunnel,
+  renames,
+}: {
+  org: string;
+  project: string;
+  tunnel: Tunnel;
+  renames: boolean;
+}) {
   const navigate = useNavigate();
   const [renaming, setRenaming] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -218,7 +231,7 @@ export function TunnelMenu({ org, project, tunnel }: { org: string; project: str
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
-          {!tunnel.ephemeral && (
+          {renames && !tunnel.ephemeral && (
             <>
               <DropdownMenuItem onSelect={() => setRenaming(true)}>
                 <Pencil /> Rename…
