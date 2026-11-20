@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM network_recovery_codes WHERE org_id = $1 AND issued_to = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "49240d990561aa93442e144c9f63f3dd65b52d4ebfb22cc23e99643ae2dae3c9"
+}

@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM memberships m WHERE m.org_id = t.org_id AND m.user_id = t.created_by\n                      AND m.role = 'owner' AND m.suspended_at IS NULL) AS \"by_owner!\"\n       FROM scim_tokens t WHERE t.id = $1 AND t.org_id = $2 AND t.revoked_at IS NULL FOR UPDATE OF t",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "by_owner!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "fca896a3c23e2dfb087ce5680e3821874dba40bbca4746cc0316f087fe028d4b"
+}

@@ -1,12 +1,12 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT EXISTS (SELECT 1 FROM sessions WHERE id = $1 AND expires_at > now()) AS \"e!\"",
+  "query": "DELETE FROM invitations WHERE id = $1 RETURNING email::text AS \"email!\"",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "e!",
-        "type_info": "Bool",
+        "name": "email!",
+        "type_info": "Text",
         "origin": "Expression"
       }
     ],
@@ -19,5 +19,5 @@
       null
     ]
   },
-  "hash": "b418a39d37211e78796d7f331206b3f2a586f03f5bc5367e2b9fc9ee59155b02"
+  "hash": "1cacfcf60f2f3433bce17ef56c7896b4d83ef6bd97b1658267754687f774fd19"
 }

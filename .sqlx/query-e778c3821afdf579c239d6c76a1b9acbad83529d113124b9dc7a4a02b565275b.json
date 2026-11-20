@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM org_networks WHERE org_id = $1)\n              AND NOT EXISTS (SELECT 1 FROM network_recovery_codes c\n                              JOIN memberships m ON m.org_id = c.org_id AND m.user_id = c.issued_to\n                              WHERE c.org_id = $1 AND c.issued_to <> $2 AND m.role = 'owner'\n                                AND m.suspended_at IS NULL) AS \"stranded!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "stranded!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "e778c3821afdf579c239d6c76a1b9acbad83529d113124b9dc7a4a02b565275b"
+}

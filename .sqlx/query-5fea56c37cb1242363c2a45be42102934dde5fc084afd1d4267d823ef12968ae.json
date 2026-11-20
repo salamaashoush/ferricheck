@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO calendar_tokens (user_id, token_hash, minted_from) VALUES ($1, $2, $3::text::inet)\n     ON CONFLICT (user_id) DO UPDATE SET token_hash = EXCLUDED.token_hash, minted_from = EXCLUDED.minted_from,\n                                         created_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5fea56c37cb1242363c2a45be42102934dde5fc084afd1d4267d823ef12968ae"
+}

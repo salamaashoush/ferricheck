@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO network_recovery_codes (org_id, code_hash, issued_to) VALUES ($1, $2, $3)\n     ON CONFLICT (org_id, issued_to) DO UPDATE SET code_hash = EXCLUDED.code_hash, created_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c5715701cbbb0329b117386834d9b61d9835122f7be46759232e9860676ad2c2"
+}

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT DISTINCT s.id, s.name, o.slug FROM on_call_schedules s\n       JOIN organizations o ON o.id = s.org_id\n       JOIN memberships m ON m.org_id = s.org_id AND m.user_id = $1 AND m.suspended_at IS NULL\n       WHERE s.deleted_at IS NULL AND (NOT $2 OR org_network_admits(o.id, $3::text::inet))\n         AND (EXISTS (SELECT 1 FROM on_call_layers l JOIN on_call_layer_members lm ON lm.layer_id = l.id\n                      WHERE l.schedule_id = s.id AND lm.user_id = $1)\n              OR EXISTS (SELECT 1 FROM on_call_overrides ov WHERE ov.schedule_id = s.id AND ov.user_id = $1))",
+  "query": "SELECT DISTINCT s.id, s.name, o.slug FROM on_call_schedules s\n       JOIN organizations o ON o.id = s.org_id\n       JOIN memberships m ON m.org_id = s.org_id AND m.user_id = $1 AND m.suspended_at IS NULL\n       WHERE s.deleted_at IS NULL AND org_network_admits(o.id, $2::text::inet)\n         AND (EXISTS (SELECT 1 FROM on_call_layers l JOIN on_call_layer_members lm ON lm.layer_id = l.id\n                      WHERE l.schedule_id = s.id AND lm.user_id = $1)\n              OR EXISTS (SELECT 1 FROM on_call_overrides ov WHERE ov.schedule_id = s.id AND ov.user_id = $1))",
   "describe": {
     "columns": [
       {
@@ -40,7 +40,6 @@
     "parameters": {
       "Left": [
         "Uuid",
-        "Bool",
         "Text"
       ]
     },
@@ -50,5 +49,5 @@
       false
     ]
   },
-  "hash": "4d3d130e29c9c4218b7cf51489f443c193ea2e536a6c1a7549dabd0d1dbdd12c"
+  "hash": "75cc6aaae6e848ed6b9ee60d6ef2ac5fe40c4a101ff0f0f68514d15906fee53f"
 }

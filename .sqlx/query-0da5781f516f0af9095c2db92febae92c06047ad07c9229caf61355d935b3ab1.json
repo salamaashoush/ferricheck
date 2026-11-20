@@ -1,12 +1,12 @@
 {
   "db_name": "PostgreSQL",
-  "query": "DELETE FROM invitations WHERE id = $1 AND org_id = $2 RETURNING email::text AS \"email!\"",
+  "query": "SELECT EXISTS (SELECT 1 FROM network_recovery_codes WHERE org_id = $1 AND issued_to = $2) AS \"e!\"",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "email!",
-        "type_info": "Text",
+        "name": "e!",
+        "type_info": "Bool",
         "origin": "Expression"
       }
     ],
@@ -20,5 +20,5 @@
       null
     ]
   },
-  "hash": "ef60ecc9ecf5b73829bdfccd791ef265556883e0bf2185d080e23191fad43990"
+  "hash": "0da5781f516f0af9095c2db92febae92c06047ad07c9229caf61355d935b3ab1"
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT user_id FROM calendar_tokens WHERE token_hash = $1",
+  "query": "SELECT user_id, host(minted_from) AS minted_from FROM calendar_tokens WHERE token_hash = $1",
   "describe": {
     "columns": [
       {
@@ -13,6 +13,12 @@
             "name": "user_id"
           }
         }
+      },
+      {
+        "ordinal": 1,
+        "name": "minted_from",
+        "type_info": "Text",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -21,8 +27,9 @@
       ]
     },
     "nullable": [
-      false
+      false,
+      null
     ]
   },
-  "hash": "7a6ac320b876dccac5e9d8030ae4cb4f835bbef82ac9c7b0a08f822166de03dc"
+  "hash": "cfec302cb3f1d6c0d936f58b42a88104e2d1ba7a97ebd95258c633379a30fe2b"
 }
