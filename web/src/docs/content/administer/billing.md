@@ -27,9 +27,9 @@ the catalogue the server enforces, with prices read from Stripe.
 
 ## Running at once
 
-On ferricheck's locations each plan runs this many jobs at once, across
-every location, with browser jobs (browser checks, their tests and suite
-units) counted apart. Work past it waits its turn and starts as the
+At each of ferricheck's locations each plan runs this many jobs at once,
+with browser jobs (browser checks, their tests and suite units) counted
+apart. Work past it waits its turn and starts as the
 organization's own jobs finish, so another organization's checks start on
 time whatever a large suite asks for.
 

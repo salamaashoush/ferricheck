@@ -55,13 +55,13 @@ test("the pricing page is rendered on the server from the plan catalogue", async
   const row = (name: RegExp) => table.getByRole("row", { name });
   await expect(row(/^Browser sessions at once/).getByRole("cell")).toHaveText(["2", "10", "30", "200"]);
   await expect(row(/^Checks 10/).getByRole("cell")).toHaveText(["10", "100", "500", "100,000"]);
-  await expect(row(/^Jobs at once on ferricheck's locations/).getByRole("cell")).toHaveText([
+  await expect(row(/^Jobs at once at each of ferricheck's locations/).getByRole("cell")).toHaveText([
     "10",
     "50",
     "200",
     "2,000",
   ]);
-  await expect(row(/^Browser jobs at once on ferricheck's locations/).getByRole("cell")).toHaveText([
+  await expect(row(/^Browser jobs at once at each of ferricheck's locations/).getByRole("cell")).toHaveText([
     "2",
     "10",
     "50",

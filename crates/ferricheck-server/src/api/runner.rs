@@ -636,9 +636,9 @@ impl TakenRow {
 /// A location's cap on the jobs its runners hold (`location_room`) is read
 /// without locking the location, so concurrent claims may pass it by one
 /// claim's batch rather than queue behind each other. On a public location
-/// an organization's plan caps the jobs it holds at once across every
-/// public location (`max_concurrent_jobs`, `max_concurrent_browser_jobs`),
-/// read the same way.
+/// an organization's plan caps the jobs it holds there at once
+/// (`max_concurrent_jobs`, `max_concurrent_browser_jobs`), counted with the
+/// jobs held that fairness counts and read the same way.
 ///
 /// Ranking reads only the candidates `claim_candidates` picks through the
 /// queue's indexes, so a claim costs the same with a hundred jobs waiting
@@ -655,11 +655,7 @@ async fn take(state: &AppState, runner: RunnerAuth, capabilities: &Capabilities,
   let window = i64::from(room.cpu) * 4 + 64;
   let caps = SharedCaps::of_every_plan();
   let rows = sqlx::query_scalar!(
-    r#"WITH held AS (
-         SELECT org_id, count(*) AS n FROM jobs
-         WHERE location_id = $1 AND status IN ('offered', 'leased')
-         GROUP BY org_id
-       ),
+    r#"WITH held AS (SELECT * FROM held_at($1)),
        candidates AS (
          SELECT c.* FROM claim_candidates($1, $2, $4, $9, $10, $11, $12, $6, $5, $13, $14) c
          -- A paused location or runner, or a draining one, is offered nothing;
@@ -681,7 +677,8 @@ async fn take(state: &AppState, runner: RunnerAuth, capabilities: &Capabilities,
        -- On a shared pool each organization holds at most its plan's jobs.
        room AS (
          SELECT w.org_id, s.cpu, s.browser
-         FROM (SELECT DISTINCT org_id FROM due) w CROSS JOIN LATERAL shared_room(w.org_id, $15, $16, $17) s
+         FROM (SELECT DISTINCT org_id FROM due) w LEFT JOIN held h ON h.org_id = w.org_id
+         CROSS JOIN LATERAL shared_room(w.org_id, coalesce(h.cpu, 0), coalesce(h.browser, 0), $15, $16, $17) s
          WHERE EXISTS (SELECT 1 FROM locations l WHERE l.id = $1 AND l.org_id IS NULL)
        ),
        allowed AS (

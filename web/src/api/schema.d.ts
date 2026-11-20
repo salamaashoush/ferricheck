@@ -10607,14 +10607,14 @@ export interface components {
             /**
              * Format: int64
              * @description Jobs without a browser (HTTP, TCP, DNS, SSL and multistep runs, and
-             *     their tests) running at once on ferricheck's own locations. Private
-             *     locations run as many as their runners hold.
+             *     their tests) running at once at each of ferricheck's own locations.
+             *     Private locations run as many as their runners hold.
              */
             maxConcurrentJobs: number;
             /**
              * Format: int64
              * @description Jobs with a browser (browser checks, their tests and suite units)
-             *     running at once on ferricheck's own locations. Browser sessions are
+             *     running at once at each of ferricheck's own locations. Browser sessions are
              *     held to the sessions open at once instead.
              */
             maxConcurrentBrowserJobs: number;

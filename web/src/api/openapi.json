@@ -66466,12 +66466,12 @@
           "maxConcurrentJobs": {
             "type": "integer",
             "format": "int64",
-            "description": "Jobs without a browser (HTTP, TCP, DNS, SSL and multistep runs, and\ntheir tests) running at once on ferricheck's own locations. Private\nlocations run as many as their runners hold."
+            "description": "Jobs without a browser (HTTP, TCP, DNS, SSL and multistep runs, and\ntheir tests) running at once at each of ferricheck's own locations.\nPrivate locations run as many as their runners hold."
           },
           "maxConcurrentBrowserJobs": {
             "type": "integer",
             "format": "int64",
-            "description": "Jobs with a browser (browser checks, their tests and suite units)\nrunning at once on ferricheck's own locations. Browser sessions are\nheld to the sessions open at once instead."
+            "description": "Jobs with a browser (browser checks, their tests and suite units)\nrunning at once at each of ferricheck's own locations. Browser sessions are\nheld to the sessions open at once instead."
           },
           "maxTunnels": {
             "type": "integer",

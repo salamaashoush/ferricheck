@@ -57,11 +57,11 @@ pub struct Limits {
   /// The longest one session may be kept, in seconds.
   pub max_session_seconds: u32,
   /// Jobs without a browser (HTTP, TCP, DNS, SSL and multistep runs, and
-  /// their tests) running at once on ferricheck's own locations. Private
-  /// locations run as many as their runners hold.
+  /// their tests) running at once at each of ferricheck's own locations.
+  /// Private locations run as many as their runners hold.
   pub max_concurrent_jobs: i64,
   /// Jobs with a browser (browser checks, their tests and suite units)
-  /// running at once on ferricheck's own locations. Browser sessions are
+  /// running at once at each of ferricheck's own locations. Browser sessions are
   /// held to the sessions open at once instead.
   pub max_concurrent_browser_jobs: i64,
   /// Tunnels with an agent connected at once, ephemeral ones included.
