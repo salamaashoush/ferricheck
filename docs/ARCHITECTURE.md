@@ -56,20 +56,25 @@ for the platform it is deployed on; the control plane never calls it.
   queued more than two minutes (`QUEUE_AGING`) ranks at a scheduled run's
   priority, so a stream of monitors delays a CI run or a test by that much
   at most and never starves it. Matching compares plain arrays
-  (`job_matches`). Ranking reads only what `claim_candidates` picks: from
-  the head of each waiting organization's queue, a window through
-  `jobs_queue_open` (work with no deadline) and one through
-  `jobs_queue_live` (work with one, ordered by it, so the scan seeks past
-  every deadline gone), each as wide as the claim's room or its share of
-  four times the room plus 64, whichever is wider; and through
-  `jobs_queue_aging` a window of the location's oldest work below a
-  scheduled run's priority. Each window is read in index order with a
-  LIMIT and matched after, through keys (`queue_open_at`,
-  `queue_deadline`, `queue_aging_at`) only these indexes hold, so no plan
-  reads an organization's whole queue whatever the statistics say, and
-  work past its deadline costs a claim nothing. Nothing further back can
-  rank inside a window, so a claim's
-  cost follows the organizations waiting, not their backlog. With 100,000
+  (`job_matches`). Ranking reads only what `claim_candidates` picks. The
+  claim's indexes group each organization's queue by resource and shape
+  (`job_shape`: kind, browsers, labels and isolation, everything a runner
+  is matched on), and the claim finds the groups with one index probe
+  each and matches each group once. From the head of each group the
+  runner can run it reads a window through `jobs_queue_open` (work with
+  no deadline) and one through `jobs_queue_live` (work with one, ordered
+  by it, so the scan seeks past every deadline gone), each as wide as the
+  claim's room or its share of four times the room plus 64, whichever is
+  wider; and through `jobs_queue_aging` a window of the location's oldest
+  work below a scheduled run's priority, per shape. Work the runner
+  cannot run (another browser, labels of a runner that is down) is never
+  read, so it cannot fill a window while work the runner can run waits
+  behind it. Each window is read in index order with a LIMIT, through
+  keys (`queue_open_at`, `queue_deadline`, `queue_aging_at`) only these
+  indexes hold, so no plan reads an organization's whole queue whatever
+  the statistics say, and work past its deadline costs a claim nothing.
+  Nothing further back can rank inside a window, so a claim's cost
+  follows the groups waiting, not their backlog. With 100,000
   jobs waiting at one location, ranking them takes 1 ms when they are one
   organization's or ten's and 4.5 ms when they are a hundred's, on a
   4-vCPU Postgres (self-hosting/capacity.md). The statement is planned on

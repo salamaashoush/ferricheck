@@ -790,6 +790,205 @@ async fn one_organization_s_burst_leaves_a_shared_pool_room_for_the_others(pool:
   );
 }
 
+/// The jobs a runner is offered when it claims with `free` slots.
+async fn claim_as(app: &TestApp, token: &str, free: u32, capabilities: Value) -> Vec<Uuid> {
+  let answer = app
+    .post(
+      "/runner/v1/claim",
+      token,
+      serde_json::json!({ "capacity": free, "waitMs": 0, "version": "test", "protocol": common::PROTOCOL,
+                          "capabilities": capabilities }),
+    )
+    .await;
+  assert_eq!(answer.status, axum::http::StatusCode::OK, "{}", answer.body);
+  answer.body["offers"]
+    .as_array()
+    .map(|offers| {
+      offers
+        .iter()
+        .map(|offer| offer["id"].as_str().unwrap().parse::<Uuid>().unwrap())
+        .collect()
+    })
+    .unwrap_or_default()
+}
+
+/// A runner at `location` that has said what it runs, and its token.
+async fn runner_at(db: &PgPool, location: Uuid, name: &str, capabilities: &Value) -> String {
+  let token = ferricheck_server::crypto::new_token("fcr");
+  sqlx::query(
+    "INSERT INTO runners (location_id, name, token_hash, capabilities, capabilities_changed_at)
+     VALUES ($1, $2, $3, $4, now() - interval '1 hour')",
+  )
+  .bind(location)
+  .bind(name)
+  .bind(ferricheck_server::crypto::hash_token(&token))
+  .bind(capabilities)
+  .execute(db)
+  .await
+  .unwrap();
+  token
+}
+
+/// What a private location's runner carrying `label` says about itself.
+fn labelled_runner(label: &str, free: u32) -> Value {
+  serde_json::json!({
+    "kinds": ["run", "trial"],
+    "browsers": [],
+    "browsersProbed": true,
+    "os": "linux",
+    "arch": "x86_64",
+    "slots": { "cpu": { "total": free, "free": free }, "browser": { "total": 0, "free": 0 } },
+    "labels": [label],
+    "isolation": "process",
+  })
+}
+
+/// `count` scheduled runs of a check queued at `location`, due now and to
+/// start within `deadline_from` to `deadline_from + 30` seconds.
+async fn queue_check_runs(db: &PgPool, tenant: &Tenant, check: Uuid, location: Uuid, count: i64, deadline_from: i64) {
+  sqlx::query(
+    "INSERT INTO jobs (org_id, project_id, check_id, location_id, kind, trigger, deadline)
+     SELECT $1, $2, $3, $4, 'run', 'schedule', now() + make_interval(secs => ($6 + g % 30)::float8)
+     FROM generate_series(1::bigint, $5) g",
+  )
+  .bind(tenant.org)
+  .bind(tenant.project)
+  .bind(check)
+  .bind(location)
+  .bind(count)
+  .bind(deadline_from)
+  .execute(db)
+  .await
+  .unwrap();
+}
+
+/// A private location whose runners carry `a` or `b`, with the `b` runner
+/// down: `on_b` runs that need it, due first, and a hundred that need `a`
+/// behind them. Returns the app, the location, the organization and the
+/// `a` runner's token and check.
+async fn behind_a_runner_that_is_down(pool: PgPool, on_b: i64) -> (TestApp, Uuid, Uuid, String, Uuid) {
+  let app = TestApp::new(pool);
+  let db = &app.state.db;
+  let tenant = tenants(db, 1).await.remove(0);
+  let location: Uuid =
+    sqlx::query_scalar("INSERT INTO locations (org_id, slug, name) VALUES ($1, 'office', 'Office') RETURNING id")
+      .bind(tenant.org)
+      .fetch_one(db)
+      .await
+      .unwrap();
+  let labelled = |label: &'static str| {
+    sqlx::query_scalar::<_, Uuid>(
+      "INSERT INTO checks (org_id, project_id, name, kind, config, interval_seconds, timeout_ms, runner_labels)
+       VALUES ($1, $2, $3, 'http', '{\"url\": \"https://example.com/health\"}', 60, 10000, ARRAY[$3]) RETURNING id",
+    )
+    .bind(tenant.org)
+    .bind(tenant.project)
+    .bind(label)
+    .fetch_one(db)
+  };
+  let (on_a_check, on_b_check) = (labelled("a").await.unwrap(), labelled("b").await.unwrap());
+  queue_check_runs(db, &tenant, on_b_check, location, on_b, 10).await;
+  queue_check_runs(db, &tenant, on_a_check, location, 100, 60).await;
+  runner_at(db, location, "office-b", &labelled_runner("b", 8)).await;
+  let a = runner_at(db, location, "office-a", &labelled_runner("a", 8)).await;
+  (app, location, tenant.org, a, on_a_check)
+}
+
+async fn checks_of(db: &PgPool, jobs: &[Uuid]) -> Vec<Uuid> {
+  sqlx::query_scalar("SELECT check_id FROM jobs WHERE id = ANY($1)")
+    .bind(jobs)
+    .fetch_all(db)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_runner_is_given_its_label_s_work_while_another_label_s_runner_is_down(pool: PgPool) {
+  let (app, _, _, a, on_a) = behind_a_runner_that_is_down(pool, 100).await;
+  let offered = claim_as(&app, &a, 8, labelled_runner("a", 8)).await;
+  assert_eq!(offered.len(), 8, "the a runner fills its room");
+  assert!(
+    checks_of(&app.state.db, &offered).await.iter().all(|check| *check == on_a),
+    "only work needing a"
+  );
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn work_a_runner_can_run_behind_fifty_thousand_it_cannot_is_found_in_bounded_reads(pool: PgPool) {
+  let _heavy = HEAVY.lock().await;
+  let (app, location, org, a, on_a) = behind_a_runner_that_is_down(pool, 50_000).await;
+  let db = &app.state.db;
+  sqlx::query("ANALYZE jobs").execute(db).await.unwrap();
+  let candidates = "SELECT * FROM claim_candidates($1, $2, ARRAY['run', 'trial'], '{}', '{a}', 'process', false, 0, $3, $4, 120)";
+  let mut connection = without_jit(db).await;
+  let plan: Value = sqlx::query_scalar(
+    "EXPLAIN (ANALYZE, TIMING OFF, FORMAT JSON)
+     SELECT * FROM claim_candidates($1, $2, ARRAY['run', 'trial'], '{}', '{a}', 'process', false, 0, $3, $4, 120)",
+  )
+    .bind(location)
+    .bind(org)
+    .bind(ROOM)
+    .bind(DEPTH)
+    .fetch_one(&mut *connection)
+    .await
+    .unwrap();
+  let mut scans = Vec::new();
+  scans_of_jobs(&plan[0]["Plan"], &mut scans);
+  assert_reads_head_windows(&scans, 1, "a head of work no runner here can run");
+  let mut took = f64::MAX;
+  for _ in 0..3 {
+    let started = Instant::now();
+    sqlx::query(candidates)
+      .bind(location)
+      .bind(org)
+      .bind(ROOM)
+      .bind(DEPTH)
+      .execute(&mut *connection)
+      .await
+      .unwrap();
+    took = took.min(started.elapsed().as_secs_f64() * 1000.0);
+  }
+  assert!(took < 30.0, "ranking took {took} ms");
+  drop(connection);
+
+  let offered = claim_as(&app, &a, 8, labelled_runner("a", 8)).await;
+  assert_eq!(offered.len(), 8, "the a runner fills its room");
+  assert!(checks_of(db, &offered).await.iter().all(|check| *check == on_a));
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_pool_runner_is_given_its_browser_s_work_behind_another_browser_s(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let db = &app.state.db;
+  let location = public_location(db).await;
+  let tenant = tenants(db, 1).await.remove(0);
+  sqlx::query("UPDATE organizations SET assigned_plan = 'team' WHERE id = $1")
+    .bind(tenant.org)
+    .execute(db)
+    .await
+    .unwrap();
+  let in_browser = |browser: &'static str| {
+    sqlx::query_scalar::<_, Uuid>(
+      "INSERT INTO checks (org_id, project_id, name, kind, config, interval_seconds, timeout_ms)
+       VALUES ($1, $2, $3, 'browser', jsonb_build_object('script', 'test(''x'', async () => {})', 'browser', $3),
+               60, 60000)
+       RETURNING id",
+    )
+    .bind(tenant.org)
+    .bind(tenant.project)
+    .bind(browser)
+    .fetch_one(db)
+  };
+  let (firefox, chromium) = (in_browser("firefox").await.unwrap(), in_browser("chromium").await.unwrap());
+  queue_check_runs(db, &tenant, firefox, location, 100, 10).await;
+  queue_check_runs(db, &tenant, chromium, location, 100, 60).await;
+  let runner = runner_at(db, location, "shared-1", &pool_runner(32, 8)).await;
+
+  let offered = claim_as(&app, &runner, 8, pool_runner(32, 8)).await;
+  assert_eq!(offered.len(), 8, "the chromium runner fills its room");
+  assert!(checks_of(db, &offered).await.iter().all(|check| *check == chromium));
+}
+
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn queued_events_go_out_after_their_commit_and_never_after_a_rollback(
   _: PgPoolOptions,
