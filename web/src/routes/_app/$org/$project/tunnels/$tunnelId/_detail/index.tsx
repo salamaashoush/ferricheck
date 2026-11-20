@@ -1,3 +1,4 @@
+import { mintsTunnelKeys } from "#/lib/tunnels";
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Cable } from "lucide-react";
@@ -47,13 +48,15 @@ function AgentsTab() {
   const admin = managesTunnels(projects.find((p) => p.id === tunnel.projectId));
   const removed = search.removed ?? false;
   const agents = useQuery(tunnelAgentsQuery(org, project, tunnelId, removed));
-  const add = admin && !tunnel.ephemeral && !tunnel.closedAt && (
-    <Button asChild size="sm">
-      <Link to="/$org/$project/tunnels/$tunnelId/agents/new" params={{ org, project, tunnelId }}>
-        Add an agent
-      </Link>
-    </Button>
-  );
+  const add = mintsTunnelKeys(projects.find((p) => p.id === tunnel.projectId)) &&
+    !tunnel.ephemeral &&
+    !tunnel.closedAt && (
+      <Button asChild size="sm">
+        <Link to="/$org/$project/tunnels/$tunnelId/agents/new" params={{ org, project, tunnelId }}>
+          Add an agent
+        </Link>
+      </Button>
+    );
   const rows = agents.data ?? [];
   const online = rows.filter((agent) => agent.status === "online").length;
   return (

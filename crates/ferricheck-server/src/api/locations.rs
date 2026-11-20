@@ -1161,7 +1161,6 @@ async fn valid_tls(state: &AppState, org: Uuid, mut tls: TlsOptions) -> ApiResul
   Ok((serde_json::to_value(&tls).map_err(anyhow::Error::from)?, wanted))
 }
 
-/// Whether the caller may manage the location; true when it is private.
 /// Refuses minting or revoking a location's key below admin, whatever
 /// custom role allows managing locations: a runner holding a key is handed
 /// the secrets of every check run there, in every project, which only an
@@ -1176,6 +1175,7 @@ fn keys_need_admin(access: &OrgAccess) -> ApiResult<()> {
   }
 }
 
+/// Whether the caller may manage the location; true when it is private.
 async fn owned_location(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<bool> {
   let row = sqlx::query!(
     "SELECT org_id FROM locations WHERE id = $1 AND id <> $2 AND deleted_at IS NULL",

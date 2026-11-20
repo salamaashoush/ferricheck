@@ -1093,4 +1093,25 @@ async fn managing_locations_or_tunnels_by_custom_role_mints_no_keys(pool: PgPool
   assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
   let made = app.post(&tunnel_keys, &owner, json!({ "name": "second" })).await;
   assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+
+  // Making a tunnel answers its first key: deleting "lab" and making it
+  // again would hand them the traffic of everything naming it.
+  let deleted = app
+    .request(
+      Method::DELETE,
+      &format!("{tunnels}/{}", tunnel.body["tunnel"]["id"].as_str().unwrap()),
+      Some(&holder),
+      None,
+    )
+    .await;
+  assert!(deleted.status.is_success(), "deleting is theirs: {}", deleted.body);
+  let remade = app
+    .post(
+      &tunnels,
+      &holder,
+      json!({ "name": "lab", "allowlist": ["localhost:3000"] }),
+    )
+    .await;
+  assert_eq!(remade.status, StatusCode::FORBIDDEN, "{}", remade.body);
+  assert!(remade.body["key"].is_null(), "{}", remade.body);
 }

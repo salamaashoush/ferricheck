@@ -17,7 +17,8 @@ import { Page, PageHeader, Section } from "#/components/app/page";
 import { NewInProject, ProjectFilter, projectColumn, useProjectNames } from "#/components/app/scope";
 import { Timestamp } from "#/components/app/time";
 import { SearchField, SegmentedControl } from "#/components/app/toolbar";
-import { TunnelStatus, allowlistOf, managesTunnels, rememberKey } from "#/components/app/tunnels";
+import { TunnelStatus, allowlistOf, rememberKey } from "#/components/app/tunnels";
+import { mintsTunnelKeys } from "#/lib/tunnels";
 import { useCreateDialog } from "#/hooks/use-create-dialog";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
@@ -261,7 +262,7 @@ export function TunnelsSection({
   const facet = facetOf(slug, search.project);
   const ended = search.ended ?? false;
   const tunnels = useQuery(tunnelsQuery(org, slug, ended, facet));
-  const admin = slug !== null && managesTunnels(project);
+  const admin = slug !== null && mintsTunnelKeys(project);
   const [creating, setCreating] = useCreateDialog();
   const own = (tunnels.data ?? []).filter((tunnel) => !tunnel.ephemeral);
   const runs = tunnels.data?.filter((tunnel) => tunnel.ephemeral);
@@ -284,7 +285,7 @@ export function TunnelsSection({
     <NewInProject
       org={org}
       project={null}
-      action="tunnels.edit"
+      action="tunnels.keys"
       label="New tunnel"
       icon={<Plus />}
       open={(chosen) =>

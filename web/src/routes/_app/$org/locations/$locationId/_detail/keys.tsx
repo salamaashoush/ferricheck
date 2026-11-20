@@ -26,7 +26,7 @@ import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { day } from "#/lib/format";
-import { managesLocations } from "#/lib/locations";
+import { mintsLocationKeys } from "#/lib/locations";
 
 export const Route = createFileRoute("/_app/$org/locations/$locationId/_detail/keys")({
   loader: async ({ context, params }) => {
@@ -35,7 +35,7 @@ export const Route = createFileRoute("/_app/$org/locations/$locationId/_detail/k
       context.queryClient.ensureQueryData(locationQuery(params.org, params.locationId)),
     ]);
     // Keys belong to private locations, and only owners and admins see them.
-    if (!location.private || !managesLocations(organization)) throw notFound();
+    if (!location.private || !mintsLocationKeys(organization)) throw notFound();
   },
   head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Keys") }] }),
   pendingComponent: () => <PanelSkeleton />,

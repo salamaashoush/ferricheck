@@ -13,7 +13,8 @@ import { keyExpired, plural } from "#/components/app/locations";
 import { SecretReveal } from "#/components/app/secret-reveal";
 import { StatusBadge } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
-import { READ_ONLY, managesTunnels, rememberKey, tunnelKeySuffix } from "#/components/app/tunnels";
+import { READ_ONLY, rememberKey, tunnelKeySuffix } from "#/components/app/tunnels";
+import { mintsTunnelKeys } from "#/lib/tunnels";
 import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
 import { Checkbox } from "#/components/ui/checkbox";
@@ -45,7 +46,7 @@ function KeysTab() {
   const { org, project, tunnelId } = Route.useParams();
   const { data: tunnel } = useSuspenseQuery(tunnelQuery(org, project, tunnelId));
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
-  const admin = managesTunnels(projects.find((p) => p.id === tunnel.projectId));
+  const admin = mintsTunnelKeys(projects.find((p) => p.id === tunnel.projectId));
   const list = useQuery(tunnelKeysQuery(org, project, tunnelId));
   const [creating, setCreating] = useState(false);
   const [revoking, setRevoking] = useState<TunnelKey>();

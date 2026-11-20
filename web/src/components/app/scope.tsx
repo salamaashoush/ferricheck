@@ -9,7 +9,7 @@ import type { Column } from "#/components/app/data-table";
 import { FacetFilter } from "#/components/app/filter-bar";
 import { StatusDot, projectTone } from "#/components/app/status";
 import { useRights } from "#/hooks/use-rights";
-import type { ProjectAction } from "#/hooks/use-rights";
+import type { ProjectRight } from "#/hooks/use-rights";
 import { Button } from "#/components/ui/button";
 import {
   DropdownMenu,
@@ -79,7 +79,7 @@ export function ProjectFilter({
  * The projects in which the caller may take `action`, live ones only, for
  * a "New…" made at organization level, which asks which project.
  */
-export function useProjectsWhere(org: string, action: ProjectAction): Schemas["Project"][] {
+export function useProjectsWhere(org: string, action: ProjectRight): Schemas["Project"][] {
   return useRights(org)
     .projectsWhere(action)
     .filter((p) => !p.archivedAt);
@@ -102,7 +102,7 @@ export function NewInProject({
 }: {
   org: string;
   project: string | null;
-  action: ProjectAction;
+  action: ProjectRight;
   label: string;
   icon: ReactNode;
   /** `sm` in a panel's toolbar, beside its filters. */

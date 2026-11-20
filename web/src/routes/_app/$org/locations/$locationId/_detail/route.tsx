@@ -16,7 +16,7 @@ import { Timestamp } from "#/components/app/time";
 import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
 import { ago } from "#/lib/format";
-import { managesLocations } from "#/lib/locations";
+import { managesLocations, mintsLocationKeys } from "#/lib/locations";
 
 export const Route = createFileRoute("/_app/$org/locations/$locationId/_detail")({
   pendingComponent: () => <PageSkeleton template="detail" />,
@@ -240,7 +240,7 @@ function LocationDetail() {
             to: "/$org/locations/$locationId/keys",
             params,
             count: location.keys,
-            hidden: !location.private || !admin,
+            hidden: !location.private || !mintsLocationKeys(organization),
           },
           {
             label: "Queue",

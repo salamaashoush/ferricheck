@@ -603,6 +603,7 @@ async fn create(
   Json(input): Json<TunnelInput>,
 ) -> ApiResult<(StatusCode, Json<TunnelCreated>)> {
   access.allow(ProjectAction::TunnelsEdit)?;
+  keys_need_admin(&access)?;
   let name = tunnel_name(&input.name)?;
   let list = allowlist(&input.allowlist)?;
   let inserted = insert(&state, &access, &input, &name, &list, false).await?;
@@ -700,10 +701,12 @@ fn over_quota(max: i64) -> ApiError {
   }
 }
 
-/// The tunnel, for a caller about to change it: a project admin.
-/// Refuses minting or revoking a tunnel's key below the project's admin,
-/// whatever custom role allows editing tunnels: an agent holding a key sees
-/// every request the project's checks send through it, secrets included.
+/// Refuses anything that answers or revokes a tunnel's key, making a tunnel
+/// with its first key included, below the project's admin, whatever custom
+/// role allows editing tunnels: an agent holding a key sees every request
+/// the project's checks send through it, secrets included. A run's own
+/// tunnel is the exception: its name is the run's, which nothing else
+/// names, so it carries only the traffic of the run its caller started.
 fn keys_need_admin(access: &ProjectAccess) -> ApiResult<()> {
   if access.role.at_least(ferricheck_core::ProjectRole::Admin) {
     Ok(())
@@ -714,6 +717,7 @@ fn keys_need_admin(access: &ProjectAccess) -> ApiResult<()> {
   }
 }
 
+/// The tunnel, for a caller about to change it: a project admin.
 async fn manageable(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<Tunnel> {
   access.allow(ProjectAction::TunnelsEdit)?;
   let tunnel = load(state, access, id).await?;

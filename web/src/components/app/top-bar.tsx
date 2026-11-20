@@ -67,7 +67,7 @@ import { SidebarTrigger } from "#/components/ui/sidebar";
 import { FindIconButton } from "#/components/app/command-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
 import { useRights } from "#/hooks/use-rights";
-import type { ProjectAction } from "#/hooks/use-rights";
+import type { ProjectRight } from "#/hooks/use-rights";
 import { Trail } from "#/components/app/trail";
 import { switchedPath } from "#/lib/navigation";
 import { trailOf } from "#/lib/trail";
@@ -218,7 +218,7 @@ function CreateMenu({ org, project }: { org: string; project?: string }) {
   const checks = useProjectsWhere(org, "checks.edit");
   const responders = useProjectsWhere(org, "incidents.respond");
   const runners = useProjectsWhere(org, "sessions.run");
-  const tunnels = useProjectsWhere(org, "tunnels.edit");
+  const tunnels = useProjectsWhere(org, "tunnels.keys");
   const alerts = useProjectsWhere(org, "alerts.edit");
   const values = useProjectsWhere(org, "values.edit");
   const statusPages = useQuery({ ...statusPagesQuery(org), enabled: can.org("status_reports.post") }).data ?? [];
@@ -236,7 +236,7 @@ function CreateMenu({ org, project }: { org: string; project?: string }) {
   const inProject = (
     label: string,
     icon: ReactNode,
-    action: ProjectAction,
+    action: ProjectRight,
     where: Schemas["Project"][],
     open: (project: string) => void,
   ) => {
@@ -325,7 +325,7 @@ function CreateMenu({ org, project }: { org: string; project?: string }) {
     inProject("Write a check with AI…", <Sparkles />, "checks.edit", checks, (p) =>
       navigate({ to: "/$org/$project/agent-runs", params: { org, project: p }, search: { create: true } }),
     ),
-    inProject("New tunnel…", <Cable />, "tunnels.edit", tunnels, (p) =>
+    inProject("New tunnel…", <Cable />, "tunnels.keys", tunnels, (p) =>
       navigate({ to: "/$org/$project/tunnels", params: { org, project: p }, search: { create: true } }),
     ),
   ].filter(Boolean);
