@@ -99,7 +99,12 @@ pub async fn connect_background(config: &ServerConfig) -> anyhow::Result<sqlx::P
 
 /// The pool runners' claims take, apart from the API's.
 pub async fn connect_claims(config: &ServerConfig) -> anyhow::Result<sqlx::PgPool> {
-  pool(config, config.database_claim_pool, config.database_statement_timeout_seconds).await
+  pool(
+    config,
+    config.database_claim_pool,
+    config.database_statement_timeout_seconds,
+  )
+  .await
 }
 
 /// A connection for the schema's migrations and the data migrations after
