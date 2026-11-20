@@ -1851,3 +1851,27 @@ export const setupQuery = (org: string, project: string) =>
     queryKey: [...keys.org(org), "setup", project],
     queryFn: () => load(api.GET("/api/v1/orgs/{org}/projects/{project}/setup", { params: { path: { org, project } } })),
   });
+
+export const rolesQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "roles"],
+    queryFn: () => loadItems(api.GET("/api/v1/orgs/{org}/roles", { params: { path: { org } } })),
+  });
+
+export const networkQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "network"],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/network", { params: { path: { org } } })),
+  });
+
+export const auditDestinationsQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "audit-destinations"],
+    queryFn: () => loadItems(api.GET("/api/v1/orgs/{org}/audit-destinations", { params: { path: { org } } })),
+    refetchInterval: 15_000,
+  });
+
+export const passkeysQuery = queryOptions({
+  queryKey: ["me", "passkeys"],
+  queryFn: () => loadItems(api.GET("/api/v1/me/passkeys")),
+});

@@ -208,7 +208,6 @@ pub struct PasskeyCeremony {
   /// `PublicKeyCredentialRequestOptionsJSON`), which
   /// `PublicKeyCredential.parseCreationOptionsFromJSON` and
   /// `parseRequestOptionsFromJSON` read.
-  #[schema(value_type = Object)]
   pub options: Value,
 }
 
@@ -276,7 +275,6 @@ pub struct PasskeyRegistration {
   /// What to call it, such as the device it lives on.
   pub name: String,
   /// The `PublicKeyCredential` `create` answered, as its `toJSON()`.
-  #[schema(value_type = Object)]
   pub credential: Value,
 }
 
@@ -491,7 +489,6 @@ async fn sign_in_options(
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct PasskeyAssertion {
   /// The `PublicKeyCredential` `get` answered, as its `toJSON()`.
-  #[schema(value_type = Object)]
   pub credential: Value,
 }
 

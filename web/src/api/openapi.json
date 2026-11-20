@@ -698,6 +698,200 @@
         "x-ferricheck-internal": true
       }
     },
+    "/api/v1/auth/mfa/passkey": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Answer a sign-in's challenge with a passkey",
+        "description": "Starts the session, holding a second factor.",
+        "operationId": "auth_second_factor",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasskeyAssertion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MfaPassed"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "x-ferricheck-internal": true
+      }
+    },
+    "/api/v1/auth/mfa/passkey/options": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Start answering a sign-in's challenge with a passkey",
+        "description": "For a password sign-in that owes a second factor: answers the options for `navigator.credentials.get` naming the account's passkeys.",
+        "operationId": "auth_second_factor_options",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyCeremony"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "x-ferricheck-internal": true
+      }
+    },
     "/api/v1/auth/oauth/{provider}/callback": {
       "get": {
         "tags": [
@@ -989,6 +1183,200 @@
         "security": [
           {}
         ]
+      }
+    },
+    "/api/v1/auth/passkey": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Sign in with a passkey",
+        "description": "Finishes the sign-in `options` started. The session holds a second factor. An address an organization closes to everything but its identity provider is refused, as with a password.",
+        "operationId": "auth_sign_in",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasskeyAssertion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The address must sign in with SSO",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "x-ferricheck-internal": true
+      }
+    },
+    "/api/v1/auth/passkey/options": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Start signing in with a passkey",
+        "description": "Answers the options for `navigator.credentials.get`, asking for any passkey this site holds, so no address is needed.",
+        "operationId": "auth_sign_in_options",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyCeremony"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "x-ferricheck-internal": true
       }
     },
     "/api/v1/auth/providers": {
@@ -3205,7 +3593,7 @@
           "auth"
         ],
         "summary": "Turn off two-factor authentication",
-        "description": "Turns two-factor authentication off, given a current code or a recovery code. Refused while an organization you belong to requires it.",
+        "description": "Turns the authenticator app off, given a current code or a recovery code. Refused while an organization you belong to requires a second factor and you have no passkey.",
         "operationId": "auth_disable",
         "requestBody": {
           "content": {
@@ -4099,6 +4487,504 @@
           },
           "403": {
             "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "x-ferricheck-internal": true
+      }
+    },
+    "/api/v1/me/passkeys": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "List your passkeys",
+        "operationId": "auth_list_passkeys",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_PasskeyView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "x-ferricheck-internal": true
+      },
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Add a passkey",
+        "description": "Finishes the registration `options` started. The verification it took is a second factor presented in this session.",
+        "operationId": "auth_finish_registration",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasskeyRegistration"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "x-ferricheck-internal": true
+      }
+    },
+    "/api/v1/me/passkeys/options": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Start adding a passkey",
+        "description": "Answers the options for `navigator.credentials.create`. Like setting up an authenticator, it needs the account's password, or a sign-in in the last 15 minutes for an account without one.",
+        "operationId": "auth_start_registration",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyCeremony"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "x-ferricheck-internal": true
+      }
+    },
+    "/api/v1/me/passkeys/{id}": {
+      "delete": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Remove a passkey",
+        "description": "The last second factor of an account in an organization that requires one stays, as an authenticator app's does.",
+        "operationId": "auth_remove_passkey",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It is the last second factor an organization requires",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "x-ferricheck-internal": true
+      },
+      "patch": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Rename a passkey",
+        "operationId": "auth_rename_passkey",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasskeyRename"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7583,6 +8469,732 @@
           },
           "404": {
             "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "admin"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orgs/{org}/audit-destinations": {
+      "get": {
+        "tags": [
+          "audit"
+        ],
+        "summary": "List audit destinations",
+        "operationId": "audit_list_destinations",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_AuditDestination"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "admin"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "audit"
+        ],
+        "summary": "Add an audit destination",
+        "description": "From now on every entry of the organization's audit log is delivered there too: to a bucket as one gzipped JSON Lines object an hour, under `{prefix}{yyyy}/{mm}/{dd}/{HH}/`, or to a Splunk HTTP Event Collector in acknowledged batches.",
+        "operationId": "audit_create_destination",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DestinationInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditDestination"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "admin"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orgs/{org}/audit-destinations/{id}": {
+      "get": {
+        "tags": [
+          "audit"
+        ],
+        "summary": "Get an audit destination",
+        "operationId": "audit_get_destination",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditDestination"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "admin"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "audit"
+        ],
+        "summary": "Delete an audit destination",
+        "description": "Entries waiting for it are dropped with it; what it delivered stays where it is.",
+        "operationId": "audit_delete_destination",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "admin"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "audit"
+        ],
+        "summary": "Update an audit destination",
+        "description": "Its kind stays; what is waiting is delivered under the new settings. Switching it on again retries at once.",
+        "operationId": "audit_update_destination",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DestinationPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditDestination"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "admin"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orgs/{org}/audit-destinations/{id}/test": {
+      "post": {
+        "tags": [
+          "audit"
+        ],
+        "summary": "Send a test entry to an audit destination",
+        "description": "Sends one entry made for the purpose, at once and outside the queue: an object under `{prefix}test/` for a bucket, one event for Splunk. The answer says what the destination said.",
+        "operationId": "audit_test_destination",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
             "content": {
               "application/json": {
                 "schema": {
@@ -16522,6 +18134,487 @@
         },
         "responses": {
           "204": {},
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "admin"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orgs/{org}/network": {
+      "get": {
+        "tags": [
+          "organizations"
+        ],
+        "summary": "Get the network allowlist",
+        "operationId": "organizations_get_network",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetworkSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "admin"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "organizations"
+        ],
+        "summary": "Save the network allowlist",
+        "description": "Replaces the list. A list that leaves out the caller's own address is refused unless `confirm` is set. An owner saving a list while no recovery code is issued is given one, once, in the answer.",
+        "operationId": "organizations_put_network",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NetworkInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetworkSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The list leaves out the caller's own address and `confirm` is not set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "admin"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orgs/{org}/network/recover": {
+      "post": {
+        "tags": [
+          "organizations"
+        ],
+        "summary": "Redeem a network recovery code",
+        "description": "For an owner the allowlist shuts out. Takes the owner's own session, which must meet the organization's two-factor policy, and the code; the code is spent, every owner is told by email, and for 15 minutes this session may read and save the allowlist from any address. Nothing else of the organization opens.",
+        "operationId": "organizations_recover",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecoverInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryPass"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "admin"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orgs/{org}/network/recovery-code": {
+      "post": {
+        "tags": [
+          "organizations"
+        ],
+        "summary": "Issue a network recovery code",
+        "description": "An owner's way back in if the allowlist ever shuts them out: redeemed with their own signed-in session from any address, it opens the allowlist and nothing else for 15 minutes. Issuing one replaces the one before.",
+        "operationId": "organizations_issue_recovery_code",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryCode"
+                }
+              }
+            }
+          },
           "400": {
             "description": "The request is malformed: its query or body could not be read.",
             "content": {
@@ -44237,6 +46330,612 @@
         ]
       }
     },
+    "/api/v1/orgs/{org}/roles": {
+      "get": {
+        "tags": [
+          "organizations"
+        ],
+        "summary": "List custom roles",
+        "description": "The organization's own roles, with how many people, groups, invitations and keys hold each. Everyone but a guest reads them, since members and project access name them.",
+        "operationId": "organizations_list_roles",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_CustomRoleView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "checks:read"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "organizations"
+        ],
+        "summary": "Create a custom role",
+        "description": "A role of the built-in actions, which may be assigned wherever a built-in role is. It cannot allow anything its creator cannot do.",
+        "operationId": "organizations_create_role",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoleInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomRoleView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "admin"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orgs/{org}/roles/{id}": {
+      "get": {
+        "tags": [
+          "organizations"
+        ],
+        "summary": "Get a custom role",
+        "operationId": "organizations_get_role",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomRoleView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "checks:read"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "organizations"
+        ],
+        "summary": "Delete a custom role",
+        "description": "A role no one holds goes at once. One in use needs `replacement`: every member, group, invitation, key and project membership holding it moves to that role in the same change.",
+        "operationId": "organizations_delete_role",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "replacement",
+            "in": "query",
+            "description": "Where the role's holders move: `admin`, `member` or `viewer`, or\nanother custom role's id. Needed while anyone holds it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The role is in use and no replacement was named",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "admin"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "organizations"
+        ],
+        "summary": "Update a custom role",
+        "description": "Every holder has the new actions from their next request, on every replica. The role cannot be made to allow anything its editor cannot do.",
+        "operationId": "organizations_update_role",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RolePatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomRoleView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "admin"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/orgs/{org}/runners/{id}": {
       "get": {
         "tags": [
@@ -57233,6 +59932,21 @@
           "always"
         ]
       },
+      "AllowedNetwork": {
+        "type": "object",
+        "required": [
+          "cidr"
+        ],
+        "properties": {
+          "cidr": {
+            "type": "string",
+            "description": "An IPv4 or IPv6 address, or a range in CIDR notation."
+          },
+          "note": {
+            "type": "string"
+          }
+        }
+      },
       "Announcement": {
         "type": "object",
         "required": [
@@ -57453,7 +60167,15 @@
           },
           "role": {
             "$ref": "#/components/schemas/Role",
-            "description": "The key's organization role: the one it was made with, or what its\nscopes amount to."
+            "description": "The key's organization role: the one it was made with, or what its\nscopes amount to; a custom role's base for a key made with one."
+          },
+          "customRoleId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The custom role it was made with."
           },
           "scopes": {
             "type": "array",
@@ -57779,6 +60501,79 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "AuditDestination": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "config",
+          "enabled",
+          "state",
+          "pending",
+          "nextAttemptAt",
+          "recent",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "config": {
+            "$ref": "#/components/schemas/DestinationConfig",
+            "description": "Where it delivers; its secret is never shown."
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "state": {
+            "$ref": "#/components/schemas/DeliveryState"
+          },
+          "pending": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Entries waiting to be delivered."
+          },
+          "lastError": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "failingSince": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "nextAttemptAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lastDeliveredAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "recent": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeliveredBatch"
+            },
+            "description": "The last few objects or batches delivered, newest first."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },
@@ -62249,6 +65044,60 @@
           }
         }
       },
+      "CustomRoleView": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "description",
+          "base",
+          "orgActions",
+          "projectActions",
+          "holders",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "base": {
+            "$ref": "#/components/schemas/Role",
+            "description": "What it reads as: `viewer` (every project open to the organization's\nmembers, and what belongs to the organization) or `guest` (only the\nprojects it is given)."
+          },
+          "orgActions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OrgAction"
+            }
+          },
+          "projectActions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectAction"
+            },
+            "description": "Taken in every project the holder reaches."
+          },
+          "holders": {
+            "$ref": "#/components/schemas/Holders"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "DataControls": {
         "type": "object",
         "description": "What an organization chose to keep, each at most what its plan allows.\n`None` takes the plan's own limit.",
@@ -62558,6 +65407,33 @@
           }
         }
       },
+      "DeliveredBatch": {
+        "type": "object",
+        "description": "An object or batch a destination took.",
+        "required": [
+          "entries"
+        ],
+        "properties": {
+          "objectKey": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The object's key, for a bucket."
+          },
+          "entries": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "deliveredAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
       "Delivery": {
         "type": "object",
         "required": [
@@ -62707,6 +65583,15 @@
               }
             }
           }
+        ]
+      },
+      "DeliveryState": {
+        "type": "string",
+        "description": "Where a destination's delivery stands.",
+        "enum": [
+          "delivering",
+          "failing",
+          "paused"
         ]
       },
       "DeployAlerts": {
@@ -63079,6 +65964,151 @@
             "description": "IANA name; UTC when omitted."
           }
         }
+      },
+      "DestinationConfig": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "An S3-compatible bucket: AWS, or any store answering the S3 API.",
+            "required": [
+              "region",
+              "bucket",
+              "accessKeyId",
+              "kind"
+            ],
+            "properties": {
+              "endpoint": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The store's URL; AWS when absent."
+              },
+              "region": {
+                "type": "string"
+              },
+              "bucket": {
+                "type": "string"
+              },
+              "prefix": {
+                "type": "string",
+                "description": "Prepended to every key, such as `ferricheck/`."
+              },
+              "pathStyle": {
+                "type": "boolean",
+                "description": "Address the bucket in the path rather than the host name, as most\nstores other than AWS expect."
+              },
+              "accessKeyId": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "s3"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A Splunk HTTP Event Collector with indexer acknowledgement on.",
+            "required": [
+              "url",
+              "kind"
+            ],
+            "properties": {
+              "url": {
+                "type": "string",
+                "description": "The collector's base URL, such as `https://splunk.example.com:8088`."
+              },
+              "index": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "source": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "sourcetype": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "splunk"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Where a destination delivers, without its secret."
+      },
+      "DestinationInput": {
+        "type": "object",
+        "required": [
+          "name",
+          "config",
+          "secret"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "config": {
+            "$ref": "#/components/schemas/DestinationConfig"
+          },
+          "secret": {
+            "type": "string",
+            "description": "The bucket's secret access key, or the collector's HEC token."
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "DestinationPatch": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "config": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DestinationConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "secret": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A new secret; the one it has stays otherwise."
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Off holds entries for it until it is on again."
+          }
+        },
+        "additionalProperties": false
       },
       "Device": {
         "type": "string",
@@ -64506,15 +67536,22 @@
           },
           "role": {
             "type": "string",
-            "description": "The organization role the group's members get. A group's role in a\nproject is a project membership."
+            "description": "The organization role the group's members get, a custom role's base\nfor a group mapped to one. A group's role in a project is a project\nmembership."
+          },
+          "customRoleId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The custom role the group's members hold while they are in it, its\nactions added on every request."
           }
         }
       },
       "GroupRoleInput": {
         "type": "object",
         "required": [
-          "groupName",
-          "role"
+          "groupName"
         ],
         "properties": {
           "groupName": {
@@ -64522,7 +67559,22 @@
             "description": "As the provider names it: the groups claim's value or the SCIM\ngroup's display name."
           },
           "role": {
-            "$ref": "#/components/schemas/Role"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Role"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "customRoleId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "One of the organization's custom roles, in place of `role`."
           }
         }
       },
@@ -64696,6 +67748,42 @@
           }
         ],
         "description": "One hour of a check's history."
+      },
+      "Holders": {
+        "type": "object",
+        "description": "How many principals hold a role, by where it is assigned.",
+        "required": [
+          "members",
+          "groups",
+          "invitations",
+          "keys",
+          "projectMembers"
+        ],
+        "properties": {
+          "members": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "groups": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Identity-provider groups mapped to it."
+          },
+          "invitations": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Invitations not yet accepted."
+          },
+          "keys": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "projectMembers": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Memberships in single projects, of people, groups and keys."
+          }
+        }
       },
       "Hours": {
         "type": "object",
@@ -65700,7 +68788,15 @@
             "type": "string"
           },
           "role": {
-            "$ref": "#/components/schemas/Role"
+            "$ref": "#/components/schemas/Role",
+            "description": "A custom role's base for an invitation to one."
+          },
+          "customRoleId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
           },
           "projects": {
             "type": "array",
@@ -65768,15 +68864,29 @@
       "Invite": {
         "type": "object",
         "required": [
-          "email",
-          "role"
+          "email"
         ],
         "properties": {
           "email": {
             "type": "string"
           },
           "role": {
-            "$ref": "#/components/schemas/Role"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Role"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "customRoleId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "One of the organization's custom roles, in place of `role`."
           },
           "projects": {
             "type": "array",
@@ -66072,6 +69182,14 @@
               }
             ]
           },
+          "customRoleId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "One of the organization's custom roles, in place of `role`."
+          },
           "scopes": {
             "type": [
               "array",
@@ -66351,7 +69469,10 @@
           "sessionReplays",
           "maxBrowserProfiles",
           "maxShareLinkDays",
-          "maxPhonePages"
+          "maxPhonePages",
+          "maxCustomRoles",
+          "maxAllowedNetworks",
+          "maxAuditDestinations"
         ],
         "properties": {
           "maxChecks": {
@@ -66497,6 +69618,21 @@
             "type": "integer",
             "format": "int64",
             "description": "Texts and calls paging people in a calendar month (UTC), where the\nserver pages by phone. Past it, pages go by email."
+          },
+          "maxCustomRoles": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Roles the organization defines from the built-in actions."
+          },
+          "maxAllowedNetworks": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Address ranges an allowlist may name; none, and the organization has\nno allowlist."
+          },
+          "maxAuditDestinations": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Where the audit log is delivered besides webhooks: S3-compatible\nbuckets and Splunk."
           }
         }
       },
@@ -67429,7 +70565,16 @@
             "type": "string"
           },
           "role": {
-            "$ref": "#/components/schemas/Role"
+            "$ref": "#/components/schemas/Role",
+            "description": "A custom role's base for someone holding one."
+          },
+          "customRoleId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The custom role they hold, if any."
           },
           "projects": {
             "type": "array",
@@ -67455,9 +70600,6 @@
       "MemberInput": {
         "type": "object",
         "description": "Exactly one of `userId`, `groupName` and `keyId`.",
-        "required": [
-          "role"
-        ],
         "properties": {
           "userId": {
             "type": [
@@ -67483,7 +70625,16 @@
             "description": "One of the organization's API keys."
           },
           "role": {
-            "$ref": "#/components/schemas/ProjectRole"
+            "$ref": "#/components/schemas/ProjectRole",
+            "description": "`viewer` for a custom role."
+          },
+          "customRoleId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "One of the organization's custom roles, in place of `role`."
           }
         }
       },
@@ -67500,6 +70651,14 @@
           },
           "role": {
             "$ref": "#/components/schemas/ProjectRole"
+          },
+          "customRoleId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The custom role it gives, beside `role` (`viewer`)."
           }
         }
       },
@@ -67830,12 +70989,19 @@
         "type": "object",
         "required": [
           "enabled",
+          "passkeys",
           "recoveryCodesLeft",
           "requiredBy"
         ],
         "properties": {
           "enabled": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "An authenticator app is set up."
+          },
+          "passkeys": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Passkeys registered, each a second factor too."
           },
           "recoveryCodesLeft": {
             "type": "integer",
@@ -68334,6 +71500,26 @@
           }
         }
       },
+      "NetworkInput": {
+        "type": "object",
+        "required": [
+          "entries"
+        ],
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AllowedNetwork"
+            },
+            "description": "The whole list; empty admits every address."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Save a list that does not admit the address this request came from,\nwhich ends the caller's own access from here."
+          }
+        },
+        "additionalProperties": false
+      },
       "NetworkLog": {
         "type": "object",
         "description": "The run's network and console in full, stored beside the run as\n`detail.json.gz` and read only by the run page.",
@@ -68367,6 +71553,51 @@
           "slow-4g",
           "fast-4g"
         ]
+      },
+      "NetworkSettings": {
+        "type": "object",
+        "required": [
+          "entries",
+          "youAreInside",
+          "maxEntries",
+          "recoveryCodeIssued"
+        ],
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AllowedNetwork"
+            },
+            "description": "Empty: every address is admitted."
+          },
+          "yourAddress": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The address this request came from, as the list judges it."
+          },
+          "youAreInside": {
+            "type": "boolean",
+            "description": "Whether the list admits `yourAddress`."
+          },
+          "maxEntries": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The most entries the plan allows; none, and the organization has no\nallowlist."
+          },
+          "recoveryCodeIssued": {
+            "type": "boolean",
+            "description": "Whether an owner holds an unused recovery code."
+          },
+          "recoveryCode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Set once, when saving issued an owner a recovery code: keep it\nsomewhere outside the networks the list names."
+          }
+        }
       },
       "NotifyInput": {
         "type": "object",
@@ -68540,7 +71771,9 @@
           "alerts.edit",
           "status_pages.edit",
           "status_reports.post",
-          "audit.read"
+          "audit.read",
+          "audit_destinations.manage",
+          "network.manage"
         ]
       },
       "OrgRow": {
@@ -69502,7 +72735,15 @@
                 },
                 "role": {
                   "$ref": "#/components/schemas/Role",
-                  "description": "The key's organization role: the one it was made with, or what its\nscopes amount to."
+                  "description": "The key's organization role: the one it was made with, or what its\nscopes amount to; a custom role's base for a key made with one."
+                },
+                "customRoleId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid",
+                  "description": "The custom role it was made with."
                 },
                 "scopes": {
                   "type": "array",
@@ -69538,6 +72779,97 @@
                     "string",
                     "null"
                   ],
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_AuditDestination": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name",
+                "config",
+                "enabled",
+                "state",
+                "pending",
+                "nextAttemptAt",
+                "recent",
+                "createdAt"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "config": {
+                  "$ref": "#/components/schemas/DestinationConfig",
+                  "description": "Where it delivers; its secret is never shown."
+                },
+                "enabled": {
+                  "type": "boolean"
+                },
+                "state": {
+                  "$ref": "#/components/schemas/DeliveryState"
+                },
+                "pending": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Entries waiting to be delivered."
+                },
+                "lastError": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "failingSince": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "nextAttemptAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "lastDeliveredAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "recent": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DeliveredBatch"
+                  },
+                  "description": "The last few objects or batches delivered, newest first."
+                },
+                "createdAt": {
+                  "type": "string",
                   "format": "date-time"
                 }
               }
@@ -70272,6 +73604,78 @@
           }
         }
       },
+      "Page_CustomRoleView": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name",
+                "description",
+                "base",
+                "orgActions",
+                "projectActions",
+                "holders",
+                "createdAt",
+                "updatedAt"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "base": {
+                  "$ref": "#/components/schemas/Role",
+                  "description": "What it reads as: `viewer` (every project open to the organization's\nmembers, and what belongs to the organization) or `guest` (only the\nprojects it is given)."
+                },
+                "orgActions": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OrgAction"
+                  }
+                },
+                "projectActions": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProjectAction"
+                  },
+                  "description": "Taken in every project the holder reaches."
+                },
+                "holders": {
+                  "$ref": "#/components/schemas/Holders"
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "updatedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
       "Page_DeletedProject": {
         "type": "object",
         "required": [
@@ -70851,7 +74255,15 @@
                 },
                 "role": {
                   "type": "string",
-                  "description": "The organization role the group's members get. A group's role in a\nproject is a project membership."
+                  "description": "The organization role the group's members get, a custom role's base\nfor a group mapped to one. A group's role in a project is a project\nmembership."
+                },
+                "customRoleId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid",
+                  "description": "The custom role the group's members hold while they are in it, its\nactions added on every request."
                 }
               }
             }
@@ -71122,7 +74534,15 @@
                   "type": "string"
                 },
                 "role": {
-                  "$ref": "#/components/schemas/Role"
+                  "$ref": "#/components/schemas/Role",
+                  "description": "A custom role's base for an invitation to one."
+                },
+                "customRoleId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid"
                 },
                 "projects": {
                   "type": "array",
@@ -71648,7 +75068,16 @@
                   "type": "string"
                 },
                 "role": {
-                  "$ref": "#/components/schemas/Role"
+                  "$ref": "#/components/schemas/Role",
+                  "description": "A custom role's base for someone holding one."
+                },
+                "customRoleId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid",
+                  "description": "The custom role they hold, if any."
                 },
                 "projects": {
                   "type": "array",
@@ -71946,6 +75375,52 @@
                 },
                 "role": {
                   "type": "string"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_PasskeyView": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name",
+                "createdAt"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "lastUsedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
                 }
               }
             }
@@ -74813,6 +78288,96 @@
           }
         }
       },
+      "PasskeyAssertion": {
+        "type": "object",
+        "required": [
+          "credential"
+        ],
+        "properties": {
+          "credential": {
+            "description": "The `PublicKeyCredential` `get` answered, as its `toJSON()`."
+          }
+        }
+      },
+      "PasskeyCeremony": {
+        "type": "object",
+        "required": [
+          "options"
+        ],
+        "properties": {
+          "ceremonyId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Names this registration when finishing it."
+          },
+          "options": {
+            "description": "The options in the JSON form `WebAuthn` defines\n(`PublicKeyCredentialCreationOptionsJSON` or\n`PublicKeyCredentialRequestOptionsJSON`), which\n`PublicKeyCredential.parseCreationOptionsFromJSON` and\n`parseRequestOptionsFromJSON` read."
+          }
+        }
+      },
+      "PasskeyRegistration": {
+        "type": "object",
+        "required": [
+          "ceremonyId",
+          "name",
+          "credential"
+        ],
+        "properties": {
+          "ceremonyId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "description": "What to call it, such as the device it lives on."
+          },
+          "credential": {
+            "description": "The `PublicKeyCredential` `create` answered, as its `toJSON()`."
+          }
+        }
+      },
+      "PasskeyRename": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "PasskeyView": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lastUsedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
       "PerformanceConfig": {
         "type": "object",
         "description": "Loads a page in Chromium under a performance trace and judges Core Web\nVitals against budgets.",
@@ -75794,7 +79359,7 @@
       },
       "ProjectGrant": {
         "type": "object",
-        "description": "A role in one project.",
+        "description": "A role in one project: a built-in role, or one of the organization's\ncustom roles, which reaches the project as a viewer and adds its\nproject actions there.",
         "required": [
           "projectId",
           "role"
@@ -75805,7 +79370,15 @@
             "format": "uuid"
           },
           "role": {
-            "$ref": "#/components/schemas/ProjectRole"
+            "$ref": "#/components/schemas/ProjectRole",
+            "description": "`viewer` for a custom role."
+          },
+          "customRoleId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
           }
         }
       },
@@ -75939,8 +79512,7 @@
       "ProjectKeyInput": {
         "type": "object",
         "required": [
-          "name",
-          "role"
+          "name"
         ],
         "properties": {
           "name": {
@@ -75948,7 +79520,15 @@
           },
           "role": {
             "$ref": "#/components/schemas/ProjectRole",
-            "description": "The key's role in this project, the only one it reaches."
+            "description": "The key's role in this project, the only one it reaches; `viewer` for\na custom role."
+          },
+          "customRoleId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "One of the organization's custom roles, in place of `role`."
           },
           "expiresAt": {
             "type": [
@@ -77441,6 +81021,30 @@
           }
         }
       },
+      "RecoverInput": {
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RecoveryCode": {
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Shown once. It replaces any code issued before."
+          }
+        }
+      },
       "RecoveryCodes": {
         "type": "object",
         "required": [
@@ -77453,6 +81057,19 @@
               "type": "string"
             },
             "description": "Shown once. Each signs in once in place of a code."
+          }
+        }
+      },
+      "RecoveryPass": {
+        "type": "object",
+        "required": [
+          "expiresAt"
+        ],
+        "properties": {
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Until then this session may read and save the allowlist, and nothing\nelse of the organization, from any address."
           }
         }
       },
@@ -78334,6 +81951,84 @@
           "viewer",
           "guest"
         ]
+      },
+      "RoleInput": {
+        "type": "object",
+        "required": [
+          "name",
+          "base"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "base": {
+            "$ref": "#/components/schemas/Role",
+            "description": "`viewer` or `guest`."
+          },
+          "orgActions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OrgAction"
+            }
+          },
+          "projectActions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectAction"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "RolePatch": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "base": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Role"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "orgActions": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/OrgAction"
+            }
+          },
+          "projectActions": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ProjectAction"
+            }
+          }
+        },
+        "additionalProperties": false
       },
       "RotatedSecret": {
         "type": "object",
@@ -84400,6 +88095,22 @@
           }
         ]
       },
+      "TestResult": {
+        "type": "object",
+        "required": [
+          "delivered",
+          "message"
+        ],
+        "properties": {
+          "delivered": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": "string",
+            "description": "What the destination answered."
+          }
+        }
+      },
       "TestRun": {
         "type": "object",
         "description": "How a test went in one run: a suite run, or a browser check's retry\nchain, linked by its last attempt's run.",
@@ -85822,12 +89533,24 @@
       },
       "UpdateMember": {
         "type": "object",
-        "required": [
-          "role"
-        ],
+        "description": "A built-in role, or one of the organization's custom roles.",
         "properties": {
           "role": {
-            "$ref": "#/components/schemas/Role"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Role"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "customRoleId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
           }
         }
       },

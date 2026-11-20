@@ -135,6 +135,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/mfa/passkey": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answer a sign-in's challenge with a passkey
+         * @description Starts the session, holding a second factor.
+         */
+        post: operations["auth_second_factor"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/mfa/passkey/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start answering a sign-in's challenge with a passkey
+         * @description For a password sign-in that owes a second factor: answers the options for `navigator.credentials.get` naming the account's passkeys.
+         */
+        post: operations["auth_second_factor_options"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/oauth/{provider}/callback": {
         parameters: {
             query?: never;
@@ -183,6 +223,46 @@ export interface paths {
          * @description Exchanges a CI provider's OIDC id token for a short-lived token in the project whose trust policy admits it: the issuer pinned, the audience required, the signature checked against the issuer's published keys, and every condition of the policy met by the token's claims.
          */
         post: operations["auth_exchange"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/passkey": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sign in with a passkey
+         * @description Finishes the sign-in `options` started. The session holds a second factor. An address an organization closes to everything but its identity provider is refused, as with a password.
+         */
+        post: operations["auth_sign_in"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/passkey/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start signing in with a passkey
+         * @description Answers the options for `navigator.credentials.get`, asking for any passkey this site holds, so no address is needed.
+         */
+        post: operations["auth_sign_in_options"];
         delete?: never;
         options?: never;
         head?: never;
@@ -631,7 +711,7 @@ export interface paths {
         post: operations["auth_setup"];
         /**
          * Turn off two-factor authentication
-         * @description Turns two-factor authentication off, given a current code or a recovery code. Refused while an organization you belong to requires it.
+         * @description Turns the authenticator app off, given a current code or a recovery code. Refused while an organization you belong to requires a second factor and you have no passkey.
          */
         delete: operations["auth_disable"];
         options?: never;
@@ -798,6 +878,68 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/passkeys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List your passkeys */
+        get: operations["auth_list_passkeys"];
+        put?: never;
+        /**
+         * Add a passkey
+         * @description Finishes the registration `options` started. The verification it took is a second factor presented in this session.
+         */
+        post: operations["auth_finish_registration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/passkeys/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start adding a passkey
+         * @description Answers the options for `navigator.credentials.create`. Like setting up an authenticator, it needs the account's password, or a sign-in in the last 15 minutes for an account without one.
+         */
+        post: operations["auth_start_registration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/passkeys/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a passkey
+         * @description The last second factor of an account in an organization that requires one stays, as an authenticator app's does.
+         */
+        delete: operations["auth_remove_passkey"];
+        options?: never;
+        head?: never;
+        /** Rename a passkey */
+        patch: operations["auth_rename_passkey"];
         trace?: never;
     };
     "/api/v1/me/password": {
@@ -1206,6 +1348,72 @@ export interface paths {
         get: operations["audit_list"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/audit-destinations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List audit destinations */
+        get: operations["audit_list_destinations"];
+        put?: never;
+        /**
+         * Add an audit destination
+         * @description From now on every entry of the organization's audit log is delivered there too: to a bucket as one gzipped JSON Lines object an hour, under `{prefix}{yyyy}/{mm}/{dd}/{HH}/`, or to a Splunk HTTP Event Collector in acknowledged batches.
+         */
+        post: operations["audit_create_destination"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/audit-destinations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get an audit destination */
+        get: operations["audit_get_destination"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete an audit destination
+         * @description Entries waiting for it are dropped with it; what it delivered stays where it is.
+         */
+        delete: operations["audit_delete_destination"];
+        options?: never;
+        head?: never;
+        /**
+         * Update an audit destination
+         * @description Its kind stays; what is waiting is delivered under the new settings. Switching it on again retries at once.
+         */
+        patch: operations["audit_update_destination"];
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/audit-destinations/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a test entry to an audit destination
+         * @description Sends one entry made for the purpose, at once and outside the queue: an object under `{prefix}test/` for a bucket, one event for Splunk. The answer says what the destination said.
+         */
+        post: operations["audit_test_destination"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2259,6 +2467,67 @@ export interface paths {
          * @description Owners manage owners; admins manage everyone else. An organization always keeps at least one owner. A member's project memberships stay whatever their role becomes.
          */
         patch: operations["organizations_update_member"];
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/network": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get the network allowlist */
+        get: operations["organizations_get_network"];
+        /**
+         * Save the network allowlist
+         * @description Replaces the list. A list that leaves out the caller's own address is refused unless `confirm` is set. An owner saving a list while no recovery code is issued is given one, once, in the answer.
+         */
+        put: operations["organizations_put_network"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/network/recover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Redeem a network recovery code
+         * @description For an owner the allowlist shuts out. Takes the owner's own session, which must meet the organization's two-factor policy, and the code; the code is spent, every owner is told by email, and for 15 minutes this session may read and save the allowlist from any address. Nothing else of the organization opens.
+         */
+        post: operations["organizations_recover"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/network/recovery-code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Issue a network recovery code
+         * @description An owner's way back in if the allowlist ever shuts them out: redeemed with their own signed-in session from any address, it opens the allowlist and nothing else for 15 minutes. Issuing one replaces the one before.
+         */
+        post: operations["organizations_issue_recovery_code"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/orgs/{org}/observability": {
@@ -5462,6 +5731,55 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/roles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List custom roles
+         * @description The organization's own roles, with how many people, groups, invitations and keys hold each. Everyone but a guest reads them, since members and project access name them.
+         */
+        get: operations["organizations_list_roles"];
+        put?: never;
+        /**
+         * Create a custom role
+         * @description A role of the built-in actions, which may be assigned wherever a built-in role is. It cannot allow anything its creator cannot do.
+         */
+        post: operations["organizations_create_role"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/roles/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get a custom role */
+        get: operations["organizations_get_role"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a custom role
+         * @description A role no one holds goes at once. One in use needs `replacement`: every member, group, invitation, key and project membership holding it moves to that role in the same change.
+         */
+        delete: operations["organizations_delete_role"];
+        options?: never;
+        head?: never;
+        /**
+         * Update a custom role
+         * @description Every holder has the new actions from their next request, on every replica. The role cannot be made to allow anything its editor cannot do.
+         */
+        patch: operations["organizations_update_role"];
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/runners/{id}": {
         parameters: {
             query?: never;
@@ -7308,6 +7626,11 @@ export interface components {
          * @enum {string}
          */
         Allowance: "never" | "on_failure" | "always";
+        AllowedNetwork: {
+            /** @description An IPv4 or IPv6 address, or a range in CIDR notation. */
+            cidr: string;
+            note?: string;
+        };
         Announcement: {
             /** Format: uuid */
             id: string;
@@ -7377,9 +7700,14 @@ export interface components {
             prefix: string;
             /**
              * @description The key's organization role: the one it was made with, or what its
-             *     scopes amount to.
+             *     scopes amount to; a custom role's base for a key made with one.
              */
             role: components["schemas"]["Role"];
+            /**
+             * Format: uuid
+             * @description The custom role it was made with.
+             */
+            customRoleId?: string | null;
             /**
              * @description Every scope the key holds, those its role or other scopes imply
              *     included. A key made with a role holds those of the most it does in
@@ -7481,6 +7809,31 @@ export interface components {
             latencyMs?: number | null;
             responseExcerpt?: string | null;
             error?: string | null;
+        };
+        AuditDestination: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description Where it delivers; its secret is never shown. */
+            config: components["schemas"]["DestinationConfig"];
+            enabled: boolean;
+            state: components["schemas"]["DeliveryState"];
+            /**
+             * Format: int64
+             * @description Entries waiting to be delivered.
+             */
+            pending: number;
+            lastError?: string | null;
+            /** Format: date-time */
+            failingSince?: string | null;
+            /** Format: date-time */
+            nextAttemptAt: string;
+            /** Format: date-time */
+            lastDeliveredAt?: string | null;
+            /** @description The last few objects or batches delivered, newest first. */
+            recent: components["schemas"]["DeliveredBatch"][];
+            /** Format: date-time */
+            createdAt: string;
         };
         AuditEntry: {
             /** Format: uuid */
@@ -8995,6 +9348,26 @@ export interface components {
             /** @description Usually `{{SECRET_NAME}}`. */
             password: string;
         };
+        CustomRoleView: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            description: string;
+            /**
+             * @description What it reads as: `viewer` (every project open to the organization's
+             *     members, and what belongs to the organization) or `guest` (only the
+             *     projects it is given).
+             */
+            base: components["schemas"]["Role"];
+            orgActions: components["schemas"]["OrgAction"][];
+            /** @description Taken in every project the holder reaches. */
+            projectActions: components["schemas"]["ProjectAction"][];
+            holders: components["schemas"]["Holders"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
         /**
          * @description What an organization chose to keep, each at most what its plan allows.
          *     `None` takes the plan's own limit.
@@ -9126,6 +9499,15 @@ export interface components {
             /** @description Another project took its slug since: restoring it needs another. */
             slugTaken: boolean;
         };
+        /** @description An object or batch a destination took. */
+        DeliveredBatch: {
+            /** @description The object's key, for a bucket. */
+            objectKey?: string | null;
+            /** Format: int32 */
+            entries: number;
+            /** Format: date-time */
+            deliveredAt?: string | null;
+        };
         Delivery: {
             /** Format: uuid */
             id: string;
@@ -9183,6 +9565,11 @@ export interface components {
             request?: unknown;
             can: components["schemas"]["OrgAction"][];
         };
+        /**
+         * @description Where a destination's delivery stands.
+         * @enum {string}
+         */
+        DeliveryState: "delivering" | "failing" | "paused";
         /** @description The project's alerting in a deploy file: `[[alerts.route]]`. */
         DeployAlerts: {
             routes?: components["schemas"]["DeployRoute"][];
@@ -9320,6 +9707,46 @@ export interface components {
             recurrence?: components["schemas"]["Recurrence"];
             /** @description IANA name; UTC when omitted. */
             timezone?: string | null;
+        };
+        /** @description Where a destination delivers, without its secret. */
+        DestinationConfig: {
+            /** @description The store's URL; AWS when absent. */
+            endpoint?: string | null;
+            region: string;
+            bucket: string;
+            /** @description Prepended to every key, such as `ferricheck/`. */
+            prefix?: string;
+            /**
+             * @description Address the bucket in the path rather than the host name, as most
+             *     stores other than AWS expect.
+             */
+            pathStyle?: boolean;
+            accessKeyId: string;
+            /** @enum {string} */
+            kind: "s3";
+        } | {
+            /** @description The collector's base URL, such as `https://splunk.example.com:8088`. */
+            url: string;
+            index?: string | null;
+            source?: string | null;
+            sourcetype?: string | null;
+            /** @enum {string} */
+            kind: "splunk";
+        };
+        DestinationInput: {
+            name: string;
+            config: components["schemas"]["DestinationConfig"];
+            /** @description The bucket's secret access key, or the collector's HEC token. */
+            secret: string;
+            enabled?: boolean;
+        };
+        DestinationPatch: {
+            name?: string | null;
+            config?: components["schemas"]["DestinationConfig"] | null;
+            /** @description A new secret; the one it has stays otherwise. */
+            secret?: string | null;
+            /** @description Off holds entries for it until it is on again. */
+            enabled?: boolean | null;
         };
         /**
          * @description What a page-load audit emulates.
@@ -9877,10 +10304,17 @@ export interface components {
             id: string;
             groupName: string;
             /**
-             * @description The organization role the group's members get. A group's role in a
-             *     project is a project membership.
+             * @description The organization role the group's members get, a custom role's base
+             *     for a group mapped to one. A group's role in a project is a project
+             *     membership.
              */
             role: string;
+            /**
+             * Format: uuid
+             * @description The custom role the group's members hold while they are in it, its
+             *     actions added on every request.
+             */
+            customRoleId?: string | null;
         };
         GroupRoleInput: {
             /**
@@ -9888,7 +10322,12 @@ export interface components {
              *     group's display name.
              */
             groupName: string;
-            role: components["schemas"]["Role"];
+            role?: components["schemas"]["Role"] | null;
+            /**
+             * Format: uuid
+             * @description One of the organization's custom roles, in place of `role`.
+             */
+            customRoleId?: string | null;
         };
         /**
          * @description What a replayed archive does with a request it holds no response for.
@@ -9960,6 +10399,28 @@ export interface components {
              *     not run.
              */
             notJudged: number;
+        };
+        /** @description How many principals hold a role, by where it is assigned. */
+        Holders: {
+            /** Format: int64 */
+            members: number;
+            /**
+             * Format: int64
+             * @description Identity-provider groups mapped to it.
+             */
+            groups: number;
+            /**
+             * Format: int64
+             * @description Invitations not yet accepted.
+             */
+            invitations: number;
+            /** Format: int64 */
+            keys: number;
+            /**
+             * Format: int64
+             * @description Memberships in single projects, of people, groups and keys.
+             */
+            projectMembers: number;
         };
         /**
          * @description One weekly window a layer is on call in: `day` 0 is Monday; `to` before
@@ -10299,7 +10760,10 @@ export interface components {
             /** Format: uuid */
             id: string;
             email: string;
+            /** @description A custom role's base for an invitation to one. */
             role: components["schemas"]["Role"];
+            /** Format: uuid */
+            customRoleId?: string | null;
             /** @description The memberships the invitee holds once they accept. */
             projects: components["schemas"]["ProjectGrant"][];
             /** Format: date-time */
@@ -10330,7 +10794,12 @@ export interface components {
         };
         Invite: {
             email: string;
-            role: components["schemas"]["Role"];
+            role?: components["schemas"]["Role"] | null;
+            /**
+             * Format: uuid
+             * @description One of the organization's custom roles, in place of `role`.
+             */
+            customRoleId?: string | null;
             /**
              * @description Memberships the invitee holds once they accept; a guest reaches
              *     nothing else.
@@ -10431,6 +10900,11 @@ export interface components {
         KeyInput: {
             name: string;
             role?: components["schemas"]["Role"] | null;
+            /**
+             * Format: uuid
+             * @description One of the organization's custom roles, in place of `role`.
+             */
+            customRoleId?: string | null;
             scopes?: components["schemas"]["Scope"][] | null;
             projects?: components["schemas"]["ProjectGrant"][];
             /** Format: date-time */
@@ -10642,6 +11116,23 @@ export interface components {
              *     server pages by phone. Past it, pages go by email.
              */
             maxPhonePages: number;
+            /**
+             * Format: int64
+             * @description Roles the organization defines from the built-in actions.
+             */
+            maxCustomRoles: number;
+            /**
+             * Format: int64
+             * @description Address ranges an allowlist may name; none, and the organization has
+             *     no allowlist.
+             */
+            maxAllowedNetworks: number;
+            /**
+             * Format: int64
+             * @description Where the audit log is delivered besides webhooks: S3-compatible
+             *     buckets and Splunk.
+             */
+            maxAuditDestinations: number;
         };
         /** @description One test as ferridriver lists it. */
         ListedTest: {
@@ -11056,7 +11547,13 @@ export interface components {
             userId: string;
             name: string;
             email: string;
+            /** @description A custom role's base for someone holding one. */
             role: components["schemas"]["Role"];
+            /**
+             * Format: uuid
+             * @description The custom role they hold, if any.
+             */
+            customRoleId?: string | null;
             /** @description Their own memberships, in the projects the caller reaches. */
             projects: components["schemas"]["ProjectGrant"][];
             /** @description Deactivated by the identity provider: still listed, no access. */
@@ -11080,12 +11577,23 @@ export interface components {
              * @description One of the organization's API keys.
              */
             keyId?: string | null;
-            role: components["schemas"]["ProjectRole"];
+            /** @description `viewer` for a custom role. */
+            role?: components["schemas"]["ProjectRole"];
+            /**
+             * Format: uuid
+             * @description One of the organization's custom roles, in place of `role`.
+             */
+            customRoleId?: string | null;
         };
         Membership: {
             /** Format: uuid */
             id: string;
             role: components["schemas"]["ProjectRole"];
+            /**
+             * Format: uuid
+             * @description The custom role it gives, beside `role` (`viewer`).
+             */
+            customRoleId?: string | null;
         };
         MergeOutcome: {
             branch: string;
@@ -11205,7 +11713,13 @@ export interface components {
             redirect: string;
         };
         MfaStatus: {
+            /** @description An authenticator app is set up. */
             enabled: boolean;
+            /**
+             * Format: int64
+             * @description Passkeys registered, each a second factor too.
+             */
+            passkeys: number;
             /**
              * Format: int64
              * @description Recovery codes not yet used.
@@ -11387,6 +11901,15 @@ export interface components {
                 string
             ][];
         };
+        NetworkInput: {
+            /** @description The whole list; empty admits every address. */
+            entries: components["schemas"]["AllowedNetwork"][];
+            /**
+             * @description Save a list that does not admit the address this request came from,
+             *     which ends the caller's own access from here.
+             */
+            confirm?: boolean;
+        };
         /**
          * @description The run's network and console in full, stored beside the run as
          *     `detail.json.gz` and read only by the run page.
@@ -11403,6 +11926,27 @@ export interface components {
          * @enum {string}
          */
         NetworkPreset: "slow-3g" | "slow-4g" | "fast-4g";
+        NetworkSettings: {
+            /** @description Empty: every address is admitted. */
+            entries: components["schemas"]["AllowedNetwork"][];
+            /** @description The address this request came from, as the list judges it. */
+            yourAddress?: string | null;
+            /** @description Whether the list admits `yourAddress`. */
+            youAreInside: boolean;
+            /**
+             * Format: int64
+             * @description The most entries the plan allows; none, and the organization has no
+             *     allowlist.
+             */
+            maxEntries: number;
+            /** @description Whether an owner holds an unused recovery code. */
+            recoveryCodeIssued: boolean;
+            /**
+             * @description Set once, when saving issued an owner a recovery code: keep it
+             *     somewhere outside the networks the list names.
+             */
+            recoveryCode?: string | null;
+        };
         NotifyInput: {
             /** @description The organization's alert channels, by id. */
             channelIds?: string[];
@@ -11454,7 +11998,7 @@ export interface components {
          * @description Something a caller may do across the organization.
          * @enum {string}
          */
-        OrgAction: "projects.create" | "organization.edit" | "organization.delete" | "members.manage" | "owners.manage" | "keys.manage" | "agents.manage" | "sso.manage" | "billing.manage" | "locations.manage" | "values.edit" | "alerts.read" | "channels.edit" | "alerts.edit" | "status_pages.edit" | "status_reports.post" | "audit.read";
+        OrgAction: "projects.create" | "organization.edit" | "organization.delete" | "members.manage" | "owners.manage" | "keys.manage" | "agents.manage" | "sso.manage" | "billing.manage" | "locations.manage" | "values.edit" | "alerts.read" | "channels.edit" | "alerts.edit" | "status_pages.edit" | "status_reports.post" | "audit.read" | "audit_destinations.manage" | "network.manage";
         OrgRow: {
             /** Format: uuid */
             id: string;
@@ -11778,9 +12322,14 @@ export interface components {
                 prefix: string;
                 /**
                  * @description The key's organization role: the one it was made with, or what its
-                 *     scopes amount to.
+                 *     scopes amount to; a custom role's base for a key made with one.
                  */
                 role: components["schemas"]["Role"];
+                /**
+                 * Format: uuid
+                 * @description The custom role it was made with.
+                 */
+                customRoleId?: string | null;
                 /**
                  * @description Every scope the key holds, those its role or other scopes imply
                  *     included. A key made with a role holds those of the most it does in
@@ -11797,6 +12346,35 @@ export interface components {
                 lastUsedAt?: string | null;
                 /** Format: date-time */
                 expiresAt?: string | null;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_AuditDestination: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+                /** @description Where it delivers; its secret is never shown. */
+                config: components["schemas"]["DestinationConfig"];
+                enabled: boolean;
+                state: components["schemas"]["DeliveryState"];
+                /**
+                 * Format: int64
+                 * @description Entries waiting to be delivered.
+                 */
+                pending: number;
+                lastError?: string | null;
+                /** Format: date-time */
+                failingSince?: string | null;
+                /** Format: date-time */
+                nextAttemptAt: string;
+                /** Format: date-time */
+                lastDeliveredAt?: string | null;
+                /** @description The last few objects or batches delivered, newest first. */
+                recent: components["schemas"]["DeliveredBatch"][];
+                /** Format: date-time */
+                createdAt: string;
             }[];
             /** Format: uuid */
             nextCursor?: string | null;
@@ -12037,6 +12615,30 @@ export interface components {
             /** Format: uuid */
             nextCursor?: string | null;
         };
+        Page_CustomRoleView: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+                description: string;
+                /**
+                 * @description What it reads as: `viewer` (every project open to the organization's
+                 *     members, and what belongs to the organization) or `guest` (only the
+                 *     projects it is given).
+                 */
+                base: components["schemas"]["Role"];
+                orgActions: components["schemas"]["OrgAction"][];
+                /** @description Taken in every project the holder reaches. */
+                projectActions: components["schemas"]["ProjectAction"][];
+                holders: components["schemas"]["Holders"];
+                /** Format: date-time */
+                createdAt: string;
+                /** Format: date-time */
+                updatedAt: string;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
         Page_DeletedProject: {
             items: {
                 /** Format: uuid */
@@ -12239,10 +12841,17 @@ export interface components {
                 id: string;
                 groupName: string;
                 /**
-                 * @description The organization role the group's members get. A group's role in a
-                 *     project is a project membership.
+                 * @description The organization role the group's members get, a custom role's base
+                 *     for a group mapped to one. A group's role in a project is a project
+                 *     membership.
                  */
                 role: string;
+                /**
+                 * Format: uuid
+                 * @description The custom role the group's members hold while they are in it, its
+                 *     actions added on every request.
+                 */
+                customRoleId?: string | null;
             }[];
             /** Format: uuid */
             nextCursor?: string | null;
@@ -12331,7 +12940,10 @@ export interface components {
                 /** Format: uuid */
                 id: string;
                 email: string;
+                /** @description A custom role's base for an invitation to one. */
                 role: components["schemas"]["Role"];
+                /** Format: uuid */
+                customRoleId?: string | null;
                 /** @description The memberships the invitee holds once they accept. */
                 projects: components["schemas"]["ProjectGrant"][];
                 /** Format: date-time */
@@ -12583,7 +13195,13 @@ export interface components {
                 userId: string;
                 name: string;
                 email: string;
+                /** @description A custom role's base for someone holding one. */
                 role: components["schemas"]["Role"];
+                /**
+                 * Format: uuid
+                 * @description The custom role they hold, if any.
+                 */
+                customRoleId?: string | null;
                 /** @description Their own memberships, in the projects the caller reaches. */
                 projects: components["schemas"]["ProjectGrant"][];
                 /** @description Deactivated by the identity provider: still listed, no access. */
@@ -12669,6 +13287,19 @@ export interface components {
                 name: string;
                 plan: string;
                 role: string;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_PasskeyView: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+                /** Format: date-time */
+                createdAt: string;
+                /** Format: date-time */
+                lastUsedAt?: string | null;
             }[];
             /** Format: uuid */
             nextCursor?: string | null;
@@ -13749,6 +14380,45 @@ export interface components {
             next: string[];
             stopped?: components["schemas"]["RunStop"] | null;
         };
+        PasskeyAssertion: {
+            /** @description The `PublicKeyCredential` `get` answered, as its `toJSON()`. */
+            credential: unknown;
+        };
+        PasskeyCeremony: {
+            /**
+             * Format: uuid
+             * @description Names this registration when finishing it.
+             */
+            ceremonyId?: string | null;
+            /**
+             * @description The options in the JSON form `WebAuthn` defines
+             *     (`PublicKeyCredentialCreationOptionsJSON` or
+             *     `PublicKeyCredentialRequestOptionsJSON`), which
+             *     `PublicKeyCredential.parseCreationOptionsFromJSON` and
+             *     `parseRequestOptionsFromJSON` read.
+             */
+            options: unknown;
+        };
+        PasskeyRegistration: {
+            /** Format: uuid */
+            ceremonyId: string;
+            /** @description What to call it, such as the device it lives on. */
+            name: string;
+            /** @description The `PublicKeyCredential` `create` answered, as its `toJSON()`. */
+            credential: unknown;
+        };
+        PasskeyRename: {
+            name: string;
+        };
+        PasskeyView: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            lastUsedAt?: string | null;
+        };
         /**
          * @description Loads a page in Chromium under a performance trace and judges Core Web
          *     Vitals against budgets.
@@ -14141,11 +14811,18 @@ export interface components {
             /** Format: int64 */
             tunnels: number;
         };
-        /** @description A role in one project. */
+        /**
+         * @description A role in one project: a built-in role, or one of the organization's
+         *     custom roles, which reaches the project as a viewer and adds its
+         *     project actions there.
+         */
         ProjectGrant: {
             /** Format: uuid */
             projectId: string;
+            /** @description `viewer` for a custom role. */
             role: components["schemas"]["ProjectRole"];
+            /** Format: uuid */
+            customRoleId?: string | null;
         };
         /** @description What deleting the project takes with it. */
         ProjectImpact: {
@@ -14212,8 +14889,16 @@ export interface components {
         };
         ProjectKeyInput: {
             name: string;
-            /** @description The key's role in this project, the only one it reaches. */
-            role: components["schemas"]["ProjectRole"];
+            /**
+             * @description The key's role in this project, the only one it reaches; `viewer` for
+             *     a custom role.
+             */
+            role?: components["schemas"]["ProjectRole"];
+            /**
+             * Format: uuid
+             * @description One of the organization's custom roles, in place of `role`.
+             */
+            customRoleId?: string | null;
             /** Format: date-time */
             expiresAt?: string | null;
         };
@@ -14702,9 +15387,24 @@ export interface components {
              */
             secrets: components["schemas"]["KeptSecret"][];
         };
+        RecoverInput: {
+            code: string;
+        };
+        RecoveryCode: {
+            /** @description Shown once. It replaces any code issued before. */
+            code: string;
+        };
         RecoveryCodes: {
             /** @description Shown once. Each signs in once in place of a code. */
             recoveryCodes: string[];
+        };
+        RecoveryPass: {
+            /**
+             * Format: date-time
+             * @description Until then this session may read and save the allowlist, and nothing
+             *     else of the organization, from any address.
+             */
+            expiresAt: string;
         };
         /** @enum {string} */
         Recurrence: "none" | "daily" | "weekly";
@@ -15040,6 +15740,21 @@ export interface components {
          * @enum {string}
          */
         Role: "owner" | "admin" | "member" | "viewer" | "guest";
+        RoleInput: {
+            name: string;
+            description?: string;
+            /** @description `viewer` or `guest`. */
+            base: components["schemas"]["Role"];
+            orgActions?: components["schemas"]["OrgAction"][];
+            projectActions?: components["schemas"]["ProjectAction"][];
+        };
+        RolePatch: {
+            name?: string | null;
+            description?: string | null;
+            base?: components["schemas"]["Role"] | null;
+            orgActions?: components["schemas"]["OrgAction"][] | null;
+            projectActions?: components["schemas"]["ProjectAction"][] | null;
+        };
         RotatedSecret: {
             /** @description The new signing secret, shown this once. */
             secret: string;
@@ -17263,6 +17978,11 @@ export interface components {
             /** @description Labels a runner must carry to run the test, as a saved check's. */
             runnerLabels?: string[];
         };
+        TestResult: {
+            delivered: boolean;
+            /** @description What the destination answered. */
+            message: string;
+        };
         /**
          * @description How a test went in one run: a suite run, or a browser check's retry
          *     chain, linked by its last attempt's run.
@@ -17871,8 +18591,11 @@ export interface components {
             weeklyDigest?: boolean | null;
             theme?: components["schemas"]["Theme"] | null;
         };
+        /** @description A built-in role, or one of the organization's custom roles. */
         UpdateMember: {
-            role: components["schemas"]["Role"];
+            role?: components["schemas"]["Role"] | null;
+            /** Format: uuid */
+            customRoleId?: string | null;
         };
         UpdateOrg: {
             name?: string | null;
@@ -19081,6 +19804,174 @@ export interface operations {
             };
         };
     };
+    auth_second_factor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasskeyAssertion"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MfaPassed"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The change conflicts with the resource as it is now. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    auth_second_factor_options: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyCeremony"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The change conflicts with the resource as it is now. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     auth_callback: {
         parameters: {
             query?: {
@@ -19279,6 +20170,174 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description The change conflicts with the resource as it is now. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    auth_sign_in: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasskeyAssertion"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The address must sign in with SSO */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The change conflicts with the resource as it is now. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    auth_sign_in_options: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyCeremony"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
             };
             /** @description The change conflicts with the resource as it is now. */
             409: {
@@ -22037,6 +23096,430 @@ export interface operations {
             };
         };
     };
+    auth_list_passkeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_PasskeyView"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    auth_finish_registration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasskeyRegistration"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyView"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The change conflicts with the resource as it is now. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    auth_start_registration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetupRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyCeremony"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The change conflicts with the resource as it is now. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    auth_remove_passkey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description It is the last second factor an organization requires */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    auth_rename_passkey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasskeyRename"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyView"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The change conflicts with the resource as it is now. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     auth_change_password: {
         parameters: {
             query?: never;
@@ -24648,6 +26131,538 @@ export interface operations {
             };
             /** @description Nothing is there, or the caller does not reach it. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    audit_list_destinations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_AuditDestination"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    audit_create_destination: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DestinationInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditDestination"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The change conflicts with the resource as it is now. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    audit_get_destination: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditDestination"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    audit_delete_destination: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The change conflicts with the resource as it is now. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    audit_update_destination: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DestinationPatch"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditDestination"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The change conflicts with the resource as it is now. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    audit_test_destination: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestResult"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The change conflicts with the resource as it is now. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -30950,6 +32965,368 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The change conflicts with the resource as it is now. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    organizations_get_network: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NetworkSettings"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    organizations_put_network: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NetworkInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NetworkSettings"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The list leaves out the caller's own address and `confirm` is not set */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    organizations_recover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecoverInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecoveryPass"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The change conflicts with the resource as it is now. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    organizations_issue_recovery_code: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecoveryCode"];
+                };
             };
             /** @description The request is malformed: its query or body could not be read. */
             400: {
@@ -49363,6 +51740,450 @@ export interface operations {
             };
             /** @description Nothing is there, or the caller does not reach it. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    organizations_list_roles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_CustomRoleView"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    organizations_create_role: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoleInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomRoleView"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The change conflicts with the resource as it is now. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    organizations_get_role: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomRoleView"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    organizations_delete_role: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Where the role's holders move: `admin`, `member` or `viewer`, or
+                 *     another custom role's id. Needed while anyone holds it.
+                 */
+                replacement?: string;
+            };
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The role is in use and no replacement was named */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    organizations_update_role: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RolePatch"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomRoleView"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The change conflicts with the resource as it is now. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

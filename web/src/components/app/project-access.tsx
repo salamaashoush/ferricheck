@@ -9,7 +9,8 @@ import { DialogField, FormDialog, KEEP_OPEN } from "#/components/app/dialog";
 import { EmptyState } from "#/components/app/empty-state";
 import { InlineSelect } from "#/components/app/inline-select";
 import { PROJECT_ROLES, projectRoleText } from "#/components/app/project-grants";
-import type { ProjectRole } from "#/components/app/project-grants";
+import { RolePicker, choiceOf, grantOf, roleDescription, useCustomRoles } from "#/components/app/roles";
+import type { CustomRole, RoleChoice } from "#/components/app/roles";
 import { RadioCards } from "#/components/app/radio-cards";
 import { SecretReveal } from "#/components/app/secret-reveal";
 import { SettingsCard, useDraft } from "#/components/app/settings";
@@ -49,7 +50,18 @@ function why(source: Schemas["AccessSource"] | null | undefined, guest: boolean)
   }
 }
 
-const roleOptions = PROJECT_ROLES.map((r) => ({ value: r.value, label: r.text }));
+/** The roles a membership may hold: the built-in ones, then the organization's own. */
+const roleOptions = (custom: CustomRole[]) => [
+  ...PROJECT_ROLES.map((r) => ({ value: r.value as string, label: r.text })),
+  ...custom.map((role) => ({ value: `custom:${role.id}`, label: role.name })),
+];
+
+/** A membership's role as people read it. */
+function membershipText(membership: Schemas["Membership"], custom: CustomRole[]): string {
+  return membership.customRoleId
+    ? (custom.find((role) => role.id === membership.customRoleId)?.name ?? "Custom role")
+    : projectRoleText(membership.role);
+}
 
 /**
  * Who reaches a project, in what role and why: its default access, then
@@ -59,11 +71,12 @@ const roleOptions = PROJECT_ROLES.map((r) => ({ value: r.value, label: r.text })
 export function ProjectAccessCards({ org, project }: { org: string; project: Project }) {
   const { data: access } = useSuspenseQuery(projectAccessQuery(org, project.id));
   const managing = project.can.includes("access.edit");
+  const custom = useCustomRoles(org);
   return (
     <>
       <DefaultAccessCard org={org} project={project} access={access} />
-      <PeopleCard org={org} project={project} access={access} managing={managing} />
-      {managing && <KeysCard org={org} project={project} access={access} />}
+      <PeopleCard org={org} project={project} access={access} managing={managing} custom={custom} />
+      {managing && <KeysCard org={org} project={project} access={access} custom={custom} />}
     </>
   );
 }
@@ -153,11 +166,13 @@ function PeopleCard({
   project,
   access,
   managing,
+  custom,
 }: {
   org: string;
   project: Project;
   access: Access;
   managing: boolean;
+  custom: CustomRole[];
 }) {
   const { data: organization } = useSuspenseQuery(orgQuery(org));
   const { data: me } = useSuspenseQuery(meQuery);
@@ -257,18 +272,18 @@ function PeopleCard({
                   if (!membership) return <span className="text-faint">None</span>;
                   const subject = row.kind === "person" ? row.person.name : row.group.name;
                   if (!managing || own(row))
-                    return <span className="text-muted-foreground">{projectRoleText(membership.role)}</span>;
+                    return <span className="text-muted-foreground">{membershipText(membership, custom)}</span>;
                   return (
                     <InlineSelect
                       label={`Membership of ${subject}`}
-                      value={membership.role}
-                      options={roleOptions}
+                      value={choiceOf(membership.role, membership.customRoleId)}
+                      options={roleOptions(custom)}
                       pending={change.isPending}
-                      onChange={(role) =>
+                      onChange={(choice) =>
                         change.mutate(
                           row.kind === "person"
-                            ? { userId: row.person.userId, role: role as ProjectRole }
-                            : { groupName: row.group.name, role: role as ProjectRole },
+                            ? { userId: row.person.userId, ...grantOf(choice) }
+                            : { groupName: row.group.name, ...grantOf(choice) },
                         )
                       }
                     />
@@ -306,7 +321,14 @@ function PeopleCard({
         }
       />
       {managing && (
-        <AddPeopleDialog org={org} project={project} access={access} open={adding} onOpenChange={setAdding} />
+        <AddPeopleDialog
+          org={org}
+          project={project}
+          access={access}
+          custom={custom}
+          open={adding}
+          onOpenChange={setAdding}
+        />
       )}
     </>
   );
@@ -316,26 +338,29 @@ function AddPeopleDialog({
   org,
   project,
   access,
+  custom,
   open,
   onOpenChange,
 }: {
   org: string;
   project: Project;
   access: Access;
+  custom: CustomRole[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
   const [kind, setKind] = useState<"person" | "group">("person");
   const [person, setPerson] = useState("");
   const [group, setGroup] = useState("");
-  const [role, setRole] = useState<ProjectRole>("member");
+  const [role, setRole] = useState<RoleChoice>("member");
   const candidates = access.people.filter((p) => !p.membership && !p.suspended);
   const add = useAction(
     () =>
       unwrap(
         api.PUT("/api/v1/orgs/{org}/projects/{project}/members", {
           params: { path: { org, project: project.id } },
-          body: kind === "person" ? { userId: person, role } : { groupName: group.trim(), role },
+          body:
+            kind === "person" ? { userId: person, ...grantOf(role) } : { groupName: group.trim(), ...grantOf(role) },
         }),
       ),
     {
@@ -431,33 +456,42 @@ function AddPeopleDialog({
           </datalist>
         </Field>
       )}
-      <RoleField role={role} onChange={setRole} />
+      <RoleField role={role} onChange={setRole} custom={custom} />
     </FormDialog>
   );
 }
 
-function RoleField({ role, onChange }: { role: ProjectRole; onChange: (role: ProjectRole) => void }) {
+function RoleField({
+  role,
+  onChange,
+  custom,
+}: {
+  role: RoleChoice;
+  onChange: (role: RoleChoice) => void;
+  custom: CustomRole[];
+}) {
   return (
     <Field>
       <FieldLabel>Role here</FieldLabel>
-      <Select value={role} onValueChange={(v) => onChange(v as ProjectRole)}>
-        <SelectTrigger aria-label="Role here">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {PROJECT_ROLES.map((r) => (
-            <SelectItem key={r.value} value={r.value}>
-              {r.text}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      <FieldDescription>{PROJECT_ROLES.find((r) => r.value === role)?.description}</FieldDescription>
+      <RolePicker value={role} onChange={onChange} builtIn={PROJECT_ROLES} custom={custom} label="Role here" />
+      <FieldDescription>
+        {PROJECT_ROLES.find((r) => r.value === role)?.description ?? roleDescription(role, custom)}
+      </FieldDescription>
     </Field>
   );
 }
 
-function KeysCard({ org, project, access }: { org: string; project: Project; access: Access }) {
+function KeysCard({
+  org,
+  project,
+  access,
+  custom,
+}: {
+  org: string;
+  project: Project;
+  access: Access;
+  custom: CustomRole[];
+}) {
   const { change, remove } = useMembership(org, project);
   const [creating, setCreating] = useState(false);
   const reaching = access.keys.filter((k) => k.role || k.membership);
@@ -528,10 +562,10 @@ function KeysCard({ org, project, access }: { org: string; project: Project; acc
                   k.membership ? (
                     <InlineSelect
                       label={`Membership of ${k.name}`}
-                      value={k.membership.role}
-                      options={roleOptions}
+                      value={choiceOf(k.membership.role, k.membership.customRoleId)}
+                      options={roleOptions(custom)}
                       pending={change.isPending}
-                      onChange={(role) => change.mutate({ keyId: k.keyId, role: role as ProjectRole })}
+                      onChange={(choice) => change.mutate({ keyId: k.keyId, ...grantOf(choice) })}
                     />
                   ) : (
                     <span className="text-faint">None</span>
@@ -569,7 +603,7 @@ function KeysCard({ org, project, access }: { org: string; project: Project; acc
           />
         }
       />
-      <NewKeyDialog org={org} project={project} open={creating} onOpenChange={setCreating} />
+      <NewKeyDialog org={org} project={project} custom={custom} open={creating} onOpenChange={setCreating} />
     </>
   );
 }
@@ -577,17 +611,19 @@ function KeysCard({ org, project, access }: { org: string; project: Project; acc
 function NewKeyDialog({
   org,
   project,
+  custom,
   open,
   onOpenChange,
 }: {
   org: string;
   project: Project;
+  custom: CustomRole[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
   const queryClient = useQueryClient();
   const [name, setName] = useState("");
-  const [role, setRole] = useState<ProjectRole>("member");
+  const [role, setRole] = useState<RoleChoice>("member");
   const [token, setToken] = useState<string>();
   return (
     <FormDialog
@@ -613,7 +649,7 @@ function NewKeyDialog({
         const created = await unwrap(
           api.POST("/api/v1/orgs/{org}/projects/{project}/api-keys", {
             params: { path: { org, project: project.id } },
-            body: { name: name.trim(), role, expiresAt: null },
+            body: { name: name.trim(), ...grantOf(role), expiresAt: null },
           }),
         );
         await queryClient.invalidateQueries({ queryKey: [...keys.org(org), "projects"] });
@@ -638,7 +674,7 @@ function NewKeyDialog({
           )}
         </DialogField>
       </Field>
-      <RoleField role={role} onChange={setRole} />
+      <RoleField role={role} onChange={setRole} custom={custom} />
     </FormDialog>
   );
 }

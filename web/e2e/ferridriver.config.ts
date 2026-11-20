@@ -10,6 +10,7 @@ import {
   operatorUrl,
   sitePort,
   siteUrl,
+  splunkUrl,
   stripeUrl,
   twilioUrl,
   webPort,
@@ -84,6 +85,14 @@ export default {
         reuseExistingServer: true,
         timeout: 30000,
         env: { TWILIO_AUTH_TOKEN, FERRICHECK_PUBLIC_URL: webUrl },
+      },
+      {
+        name: "splunk",
+        command: `bun scripts/fake-splunk.ts ${Number(mailPort) + 8}`,
+        cwd: "..",
+        url: `${splunkUrl}/health`,
+        reuseExistingServer: true,
+        timeout: 30000,
       },
       {
         // Started before the control plane, which reads its plans' prices here.

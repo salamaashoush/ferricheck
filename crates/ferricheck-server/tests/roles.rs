@@ -380,7 +380,7 @@ async fn a_role_in_use_goes_only_with_a_replacement(pool: PgPool) {
     .post(
       &format!("/api/v1/orgs/{org}/api-keys"),
       &owner,
-      json!({ "name": "ci", "role": "guest", "projects": [{ "projectId": project, "customRoleId": id }] }),
+      json!({ "name": "ci", "role": "guest", "projects": [{ "projectId": project, "role": "viewer", "customRoleId": id }] }),
     )
     .await;
   assert_eq!(key.status, StatusCode::CREATED, "{}", key.body);

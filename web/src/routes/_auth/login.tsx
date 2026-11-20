@@ -1,7 +1,7 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { KeyRound } from "lucide-react";
+import { Fingerprint, KeyRound } from "lucide-react";
 import { z } from "zod";
 import { ApiError, api, errorMessage, unwrap } from "#/api/client";
 import { AuthHeader } from "#/components/app/auth-header";
@@ -12,6 +12,7 @@ import { FieldGroup } from "#/components/ui/field";
 import { Spinner } from "#/components/ui/spinner";
 import { ProviderButtons } from "#/components/app/providers";
 import { landing, remember } from "#/lib/session";
+import { dismissed, getPasskey, passkeysSupported } from "#/lib/webauthn";
 
 export const Route = createFileRoute("/_auth/login")({
   validateSearch: z.object({ redirect: z.string().optional(), error: z.string().optional() }),
@@ -29,6 +30,7 @@ function Login() {
     providerError ? { title: "Couldn't sign in", message: providerError } : undefined,
   );
   const [finding, setFinding] = useState(false);
+  const [unlocking, setUnlocking] = useState(false);
   const form = useAppForm({
     defaultValues: { email: "", password: "" },
     validators: {
@@ -88,6 +90,30 @@ function Login() {
     }
   }
 
+  async function signInWithPasskey() {
+    setFailure(undefined);
+    setUnlocking(true);
+    try {
+      const ceremony = await unwrap(api.POST("/api/v1/auth/passkey/options"));
+      const credential = await getPasskey(ceremony.options);
+      const me = await unwrap(api.POST("/api/v1/auth/passkey", { body: { credential } }));
+      remember(queryClient, me);
+      await navigate({ to: landing(me, redirect) });
+    } catch (cause) {
+      setUnlocking(false);
+      if (dismissed(cause)) return;
+      setFailure(
+        cause instanceof ApiError && cause.code === "sso_required"
+          ? {
+              title: "Sign in with SSO",
+              message: "Your organization signs you in through its identity provider.",
+              sso: true,
+            }
+          : { title: "Couldn't sign in with a passkey", message: errorMessage(cause) },
+      );
+    }
+  }
+
   return (
     <div className="flex flex-col gap-6">
       <AuthHeader
@@ -139,6 +165,18 @@ function Login() {
             <form.AppForm>
               <form.SubmitButton className="w-full">Sign in</form.SubmitButton>
             </form.AppForm>
+            {passkeysSupported() && (
+              <Button
+                type="button"
+                variant="outline"
+                className="w-full"
+                disabled={unlocking}
+                onClick={() => void signInWithPasskey()}
+              >
+                {unlocking ? <Spinner /> : <Fingerprint />}
+                Sign in with a passkey
+              </Button>
+            )}
             <Button
               type="button"
               variant="outline"

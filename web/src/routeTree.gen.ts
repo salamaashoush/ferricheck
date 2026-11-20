@@ -21,6 +21,7 @@ import { Route as AppOrgRouteImport } from './routes/_app/$org'
 import { Route as AppAccountRouteRouteImport } from './routes/_app/account/route'
 import { Route as AppAuthorizeRouteImport } from './routes/_app/authorize'
 import { Route as AppDeviceRouteImport } from './routes/_app/device'
+import { Route as AppNetworkRecoveryRouteImport } from './routes/_app/network-recovery'
 import { Route as AuthForgotPasswordRouteImport } from './routes/_auth/forgot-password'
 import { Route as AuthInviteRouteImport } from './routes/_auth/invite'
 import { Route as AuthLoginRouteImport } from './routes/_auth/login'
@@ -107,10 +108,13 @@ import { Route as AppOrgSettingsIndexRouteImport } from './routes/_app/$org/sett
 import { Route as AppOrgSettingsAgentsRouteImport } from './routes/_app/$org/settings/agents'
 import { Route as AppOrgSettingsApiKeysRouteImport } from './routes/_app/$org/settings/api-keys'
 import { Route as AppOrgSettingsAuditRouteImport } from './routes/_app/$org/settings/audit'
+import { Route as AppOrgSettingsAuditDestinationsRouteImport } from './routes/_app/$org/settings/audit-destinations'
 import { Route as AppOrgSettingsBillingRouteImport } from './routes/_app/$org/settings/billing'
 import { Route as AppOrgSettingsDataRouteImport } from './routes/_app/$org/settings/data'
 import { Route as AppOrgSettingsMembersRouteImport } from './routes/_app/$org/settings/members'
+import { Route as AppOrgSettingsNetworkRouteImport } from './routes/_app/$org/settings/network'
 import { Route as AppOrgSettingsObservabilityRouteImport } from './routes/_app/$org/settings/observability'
+import { Route as AppOrgSettingsRolesRouteImport } from './routes/_app/$org/settings/roles'
 import { Route as AppOrgSettingsSsoRouteRouteImport } from './routes/_app/$org/settings/sso/route'
 import { Route as AppOrgStatusPagesIndexRouteImport } from './routes/_app/$org/status-pages/index'
 import { Route as AppOrgStatusPagesPageIdRouteRouteImport } from './routes/_app/$org/status-pages/$pageId/route'
@@ -335,6 +339,11 @@ const AppAuthorizeRoute = AppAuthorizeRouteImport.update({
 const AppDeviceRoute = AppDeviceRouteImport.update({
   id: '/device',
   path: '/device',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppNetworkRecoveryRoute = AppNetworkRecoveryRouteImport.update({
+  id: '/network-recovery',
+  path: '/network-recovery',
   getParentRoute: () => AppRoute,
 } as any)
 const AuthForgotPasswordRoute = AuthForgotPasswordRouteImport.update({
@@ -780,6 +789,12 @@ const AppOrgSettingsAuditRoute = AppOrgSettingsAuditRouteImport.update({
   path: '/audit',
   getParentRoute: () => AppOrgSettingsRouteRoute,
 } as any)
+const AppOrgSettingsAuditDestinationsRoute =
+  AppOrgSettingsAuditDestinationsRouteImport.update({
+    id: '/audit-destinations',
+    path: '/audit-destinations',
+    getParentRoute: () => AppOrgSettingsRouteRoute,
+  } as any)
 const AppOrgSettingsBillingRoute = AppOrgSettingsBillingRouteImport.update({
   id: '/billing',
   path: '/billing',
@@ -795,12 +810,22 @@ const AppOrgSettingsMembersRoute = AppOrgSettingsMembersRouteImport.update({
   path: '/members',
   getParentRoute: () => AppOrgSettingsRouteRoute,
 } as any)
+const AppOrgSettingsNetworkRoute = AppOrgSettingsNetworkRouteImport.update({
+  id: '/network',
+  path: '/network',
+  getParentRoute: () => AppOrgSettingsRouteRoute,
+} as any)
 const AppOrgSettingsObservabilityRoute =
   AppOrgSettingsObservabilityRouteImport.update({
     id: '/observability',
     path: '/observability',
     getParentRoute: () => AppOrgSettingsRouteRoute,
   } as any)
+const AppOrgSettingsRolesRoute = AppOrgSettingsRolesRouteImport.update({
+  id: '/roles',
+  path: '/roles',
+  getParentRoute: () => AppOrgSettingsRouteRoute,
+} as any)
 const AppOrgSettingsSsoRouteRoute = AppOrgSettingsSsoRouteRouteImport.update({
   id: '/sso',
   path: '/sso',
@@ -1791,6 +1816,7 @@ export interface FileRoutesByFullPath {
   '/$org': typeof AppOrgRouteWithChildren
   '/authorize': typeof AppAuthorizeRoute
   '/device': typeof AppDeviceRoute
+  '/network-recovery': typeof AppNetworkRecoveryRoute
   '/forgot-password': typeof AuthForgotPasswordRoute
   '/invite': typeof AuthInviteRoute
   '/login': typeof AuthLoginRoute
@@ -1869,10 +1895,13 @@ export interface FileRoutesByFullPath {
   '/$org/settings/agents': typeof AppOrgSettingsAgentsRoute
   '/$org/settings/api-keys': typeof AppOrgSettingsApiKeysRoute
   '/$org/settings/audit': typeof AppOrgSettingsAuditRoute
+  '/$org/settings/audit-destinations': typeof AppOrgSettingsAuditDestinationsRoute
   '/$org/settings/billing': typeof AppOrgSettingsBillingRoute
   '/$org/settings/data': typeof AppOrgSettingsDataRoute
   '/$org/settings/members': typeof AppOrgSettingsMembersRoute
+  '/$org/settings/network': typeof AppOrgSettingsNetworkRoute
   '/$org/settings/observability': typeof AppOrgSettingsObservabilityRoute
+  '/$org/settings/roles': typeof AppOrgSettingsRolesRoute
   '/$org/suites/$': typeof AppOrgSuitesSplatRoute
   '/$org/suites/runs': typeof AppOrgSuitesRunsRoute
   '/docs/api/$tag/$operation': typeof DocsApiTagOperationRoute
@@ -2039,6 +2068,7 @@ export interface FileRoutesByTo {
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/authorize': typeof AppAuthorizeRoute
   '/device': typeof AppDeviceRoute
+  '/network-recovery': typeof AppNetworkRecoveryRoute
   '/forgot-password': typeof AuthForgotPasswordRoute
   '/invite': typeof AuthInviteRoute
   '/login': typeof AuthLoginRoute
@@ -2099,10 +2129,13 @@ export interface FileRoutesByTo {
   '/$org/settings/agents': typeof AppOrgSettingsAgentsRoute
   '/$org/settings/api-keys': typeof AppOrgSettingsApiKeysRoute
   '/$org/settings/audit': typeof AppOrgSettingsAuditRoute
+  '/$org/settings/audit-destinations': typeof AppOrgSettingsAuditDestinationsRoute
   '/$org/settings/billing': typeof AppOrgSettingsBillingRoute
   '/$org/settings/data': typeof AppOrgSettingsDataRoute
   '/$org/settings/members': typeof AppOrgSettingsMembersRoute
+  '/$org/settings/network': typeof AppOrgSettingsNetworkRoute
   '/$org/settings/observability': typeof AppOrgSettingsObservabilityRoute
+  '/$org/settings/roles': typeof AppOrgSettingsRolesRoute
   '/$org/suites/$': typeof AppOrgSuitesSplatRoute
   '/$org/suites/runs': typeof AppOrgSuitesRunsRoute
   '/docs/api/$tag/$operation': typeof DocsApiTagOperationRoute
@@ -2256,6 +2289,7 @@ export interface FileRoutesById {
   '/_app/$org': typeof AppOrgRouteWithChildren
   '/_app/authorize': typeof AppAuthorizeRoute
   '/_app/device': typeof AppDeviceRoute
+  '/_app/network-recovery': typeof AppNetworkRecoveryRoute
   '/_auth/forgot-password': typeof AuthForgotPasswordRoute
   '/_auth/invite': typeof AuthInviteRoute
   '/_auth/login': typeof AuthLoginRoute
@@ -2338,10 +2372,13 @@ export interface FileRoutesById {
   '/_app/$org/settings/agents': typeof AppOrgSettingsAgentsRoute
   '/_app/$org/settings/api-keys': typeof AppOrgSettingsApiKeysRoute
   '/_app/$org/settings/audit': typeof AppOrgSettingsAuditRoute
+  '/_app/$org/settings/audit-destinations': typeof AppOrgSettingsAuditDestinationsRoute
   '/_app/$org/settings/billing': typeof AppOrgSettingsBillingRoute
   '/_app/$org/settings/data': typeof AppOrgSettingsDataRoute
   '/_app/$org/settings/members': typeof AppOrgSettingsMembersRoute
+  '/_app/$org/settings/network': typeof AppOrgSettingsNetworkRoute
   '/_app/$org/settings/observability': typeof AppOrgSettingsObservabilityRoute
+  '/_app/$org/settings/roles': typeof AppOrgSettingsRolesRoute
   '/_app/$org/suites/$': typeof AppOrgSuitesSplatRoute
   '/_app/$org/suites/runs': typeof AppOrgSuitesRunsRoute
   '/docs/api/$tag/$operation': typeof DocsApiTagOperationRoute
@@ -2527,6 +2564,7 @@ export interface FileRouteTypes {
     | '/$org'
     | '/authorize'
     | '/device'
+    | '/network-recovery'
     | '/forgot-password'
     | '/invite'
     | '/login'
@@ -2605,10 +2643,13 @@ export interface FileRouteTypes {
     | '/$org/settings/agents'
     | '/$org/settings/api-keys'
     | '/$org/settings/audit'
+    | '/$org/settings/audit-destinations'
     | '/$org/settings/billing'
     | '/$org/settings/data'
     | '/$org/settings/members'
+    | '/$org/settings/network'
     | '/$org/settings/observability'
+    | '/$org/settings/roles'
     | '/$org/suites/$'
     | '/$org/suites/runs'
     | '/docs/api/$tag/$operation'
@@ -2775,6 +2816,7 @@ export interface FileRouteTypes {
     | '/sitemap.xml'
     | '/authorize'
     | '/device'
+    | '/network-recovery'
     | '/forgot-password'
     | '/invite'
     | '/login'
@@ -2835,10 +2877,13 @@ export interface FileRouteTypes {
     | '/$org/settings/agents'
     | '/$org/settings/api-keys'
     | '/$org/settings/audit'
+    | '/$org/settings/audit-destinations'
     | '/$org/settings/billing'
     | '/$org/settings/data'
     | '/$org/settings/members'
+    | '/$org/settings/network'
     | '/$org/settings/observability'
+    | '/$org/settings/roles'
     | '/$org/suites/$'
     | '/$org/suites/runs'
     | '/docs/api/$tag/$operation'
@@ -2991,6 +3036,7 @@ export interface FileRouteTypes {
     | '/_app/$org'
     | '/_app/authorize'
     | '/_app/device'
+    | '/_app/network-recovery'
     | '/_auth/forgot-password'
     | '/_auth/invite'
     | '/_auth/login'
@@ -3073,10 +3119,13 @@ export interface FileRouteTypes {
     | '/_app/$org/settings/agents'
     | '/_app/$org/settings/api-keys'
     | '/_app/$org/settings/audit'
+    | '/_app/$org/settings/audit-destinations'
     | '/_app/$org/settings/billing'
     | '/_app/$org/settings/data'
     | '/_app/$org/settings/members'
+    | '/_app/$org/settings/network'
     | '/_app/$org/settings/observability'
+    | '/_app/$org/settings/roles'
     | '/_app/$org/suites/$'
     | '/_app/$org/suites/runs'
     | '/docs/api/$tag/$operation'
@@ -3351,6 +3400,13 @@ declare module '@tanstack/react-router' {
       path: '/device'
       fullPath: '/device'
       preLoaderRoute: typeof AppDeviceRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/network-recovery': {
+      id: '/_app/network-recovery'
+      path: '/network-recovery'
+      fullPath: '/network-recovery'
+      preLoaderRoute: typeof AppNetworkRecoveryRouteImport
       parentRoute: typeof AppRoute
     }
     '/_auth/forgot-password': {
@@ -3955,6 +4011,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrgSettingsAuditRouteImport
       parentRoute: typeof AppOrgSettingsRouteRoute
     }
+    '/_app/$org/settings/audit-destinations': {
+      id: '/_app/$org/settings/audit-destinations'
+      path: '/audit-destinations'
+      fullPath: '/$org/settings/audit-destinations'
+      preLoaderRoute: typeof AppOrgSettingsAuditDestinationsRouteImport
+      parentRoute: typeof AppOrgSettingsRouteRoute
+    }
     '/_app/$org/settings/billing': {
       id: '/_app/$org/settings/billing'
       path: '/billing'
@@ -3976,11 +4039,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrgSettingsMembersRouteImport
       parentRoute: typeof AppOrgSettingsRouteRoute
     }
+    '/_app/$org/settings/network': {
+      id: '/_app/$org/settings/network'
+      path: '/network'
+      fullPath: '/$org/settings/network'
+      preLoaderRoute: typeof AppOrgSettingsNetworkRouteImport
+      parentRoute: typeof AppOrgSettingsRouteRoute
+    }
     '/_app/$org/settings/observability': {
       id: '/_app/$org/settings/observability'
       path: '/observability'
       fullPath: '/$org/settings/observability'
       preLoaderRoute: typeof AppOrgSettingsObservabilityRouteImport
+      parentRoute: typeof AppOrgSettingsRouteRoute
+    }
+    '/_app/$org/settings/roles': {
+      id: '/_app/$org/settings/roles'
+      path: '/roles'
+      fullPath: '/$org/settings/roles'
+      preLoaderRoute: typeof AppOrgSettingsRolesRouteImport
       parentRoute: typeof AppOrgSettingsRouteRoute
     }
     '/_app/$org/settings/sso': {
@@ -6163,10 +6240,13 @@ interface AppOrgSettingsRouteRouteChildren {
   AppOrgSettingsAgentsRoute: typeof AppOrgSettingsAgentsRoute
   AppOrgSettingsApiKeysRoute: typeof AppOrgSettingsApiKeysRoute
   AppOrgSettingsAuditRoute: typeof AppOrgSettingsAuditRoute
+  AppOrgSettingsAuditDestinationsRoute: typeof AppOrgSettingsAuditDestinationsRoute
   AppOrgSettingsBillingRoute: typeof AppOrgSettingsBillingRoute
   AppOrgSettingsDataRoute: typeof AppOrgSettingsDataRoute
   AppOrgSettingsMembersRoute: typeof AppOrgSettingsMembersRoute
+  AppOrgSettingsNetworkRoute: typeof AppOrgSettingsNetworkRoute
   AppOrgSettingsObservabilityRoute: typeof AppOrgSettingsObservabilityRoute
+  AppOrgSettingsRolesRoute: typeof AppOrgSettingsRolesRoute
   AppOrgSettingsIndexRoute: typeof AppOrgSettingsIndexRoute
 }
 
@@ -6175,10 +6255,13 @@ const AppOrgSettingsRouteRouteChildren: AppOrgSettingsRouteRouteChildren = {
   AppOrgSettingsAgentsRoute: AppOrgSettingsAgentsRoute,
   AppOrgSettingsApiKeysRoute: AppOrgSettingsApiKeysRoute,
   AppOrgSettingsAuditRoute: AppOrgSettingsAuditRoute,
+  AppOrgSettingsAuditDestinationsRoute: AppOrgSettingsAuditDestinationsRoute,
   AppOrgSettingsBillingRoute: AppOrgSettingsBillingRoute,
   AppOrgSettingsDataRoute: AppOrgSettingsDataRoute,
   AppOrgSettingsMembersRoute: AppOrgSettingsMembersRoute,
+  AppOrgSettingsNetworkRoute: AppOrgSettingsNetworkRoute,
   AppOrgSettingsObservabilityRoute: AppOrgSettingsObservabilityRoute,
+  AppOrgSettingsRolesRoute: AppOrgSettingsRolesRoute,
   AppOrgSettingsIndexRoute: AppOrgSettingsIndexRoute,
 }
 
@@ -6362,6 +6445,7 @@ interface AppRouteChildren {
   AppOrgRoute: typeof AppOrgRouteWithChildren
   AppAuthorizeRoute: typeof AppAuthorizeRoute
   AppDeviceRoute: typeof AppDeviceRoute
+  AppNetworkRecoveryRoute: typeof AppNetworkRecoveryRoute
   AppGoToRoute: typeof AppGoToRoute
   AppOnboardingIndexRoute: typeof AppOnboardingIndexRoute
 }
@@ -6371,6 +6455,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppOrgRoute: AppOrgRouteWithChildren,
   AppAuthorizeRoute: AppAuthorizeRoute,
   AppDeviceRoute: AppDeviceRoute,
+  AppNetworkRecoveryRoute: AppNetworkRecoveryRoute,
   AppGoToRoute: AppGoToRoute,
   AppOnboardingIndexRoute: AppOnboardingIndexRoute,
 }

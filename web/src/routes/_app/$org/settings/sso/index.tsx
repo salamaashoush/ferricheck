@@ -16,15 +16,14 @@ import { PageHeader } from "#/components/app/page";
 import { SecretReveal } from "#/components/app/secret-reveal";
 import { SettingsCard } from "#/components/app/settings";
 import { PageSkeleton } from "#/components/app/skeletons";
+import { ORG_ROLES, RolePicker, bodyOf, choiceOf, roleText, useCustomRoles } from "#/components/app/roles";
+import type { RoleChoice } from "#/components/app/roles";
 import { StatusBadge, statusLabel } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
 import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
-
-type Role = Schemas["Role"];
 
 export const Route = createFileRoute("/_app/$org/settings/sso/")({
   loader: async ({ context, params }) => {
@@ -326,13 +325,14 @@ function MapGroupDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const [group, setGroup] = useState("");
-  const [role, setRole] = useState<Role>("member");
+  const [role, setRole] = useState<RoleChoice>("member");
+  const custom = useCustomRoles(org);
   const add = useAction(
     () =>
       unwrap(
         api.POST("/api/v1/orgs/{org}/group-roles", {
           params: { path: { org } },
-          body: { groupName: group.trim(), role },
+          body: { groupName: group.trim(), ...bodyOf(role) },
         }),
       ),
     { success: "Group mapped", invalidates: [[...keys.org(org), "group-roles"]], inline: true },
@@ -373,19 +373,16 @@ function MapGroupDialog({
       </Field>
       <Field>
         <FieldLabel>Organization role</FieldLabel>
-        <Select value={role} onValueChange={(v) => setRole(v as Role)}>
-          <SelectTrigger aria-label="Organization role">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="admin">Admin</SelectItem>
-            <SelectItem value="member">Member</SelectItem>
-            <SelectItem value="viewer">Viewer</SelectItem>
-            <SelectItem value="guest">Guest</SelectItem>
-          </SelectContent>
-        </Select>
+        <RolePicker
+          value={role}
+          onChange={setRole}
+          builtIn={ORG_ROLES.filter((r) => r.value !== "owner")}
+          custom={custom}
+          label="Organization role"
+        />
         <FieldDescription>
-          A group&apos;s role in one project is a membership there, added from the project&apos;s Access card.
+          A custom role mapped here adds its actions for whoever is in the group, on every request. A group&apos;s role
+          in one project is a membership there, added from the project&apos;s Access card.
         </FieldDescription>
       </Field>
     </FormDialog>
@@ -395,6 +392,7 @@ function MapGroupDialog({
 function GroupRoles() {
   const { org } = Route.useParams();
   const { data: mappings } = useSuspenseQuery(groupRolesQuery(org));
+  const custom = useCustomRoles(org);
   const [adding, setAdding] = useState(false);
   const remove = useAction(
     (id: string) => unwrap(api.DELETE("/api/v1/orgs/{org}/group-roles/{id}", { params: { path: { org, id } } })),
@@ -435,7 +433,11 @@ function GroupRoles() {
               {
                 id: "role",
                 header: "Role",
-                cell: (m) => <span className="text-muted-foreground">{statusLabel(m.role)}</span>,
+                cell: (m) => (
+                  <span className="text-muted-foreground">
+                    {m.customRoleId ? roleText(choiceOf(m.role, m.customRoleId), custom) : statusLabel(m.role)}
+                  </span>
+                ),
               },
               {
                 id: "remove",

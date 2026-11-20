@@ -10,8 +10,10 @@ import { scopeSummary } from "#/lib/scopes";
 import type { Scope } from "#/lib/scopes";
 import { ScopePicker } from "#/components/app/scope-picker";
 import { SegmentedControl } from "#/components/app/toolbar";
-import { ProjectGrants, projectRoleText } from "#/components/app/project-grants";
+import { ProjectGrants, grantText } from "#/components/app/project-grants";
 import type { Grant } from "#/components/app/project-grants";
+import { RolePicker, bodyOf, choiceOf, roleDescription, roleText, useCustomRoles } from "#/components/app/roles";
+import type { CustomRole, RoleChoice } from "#/components/app/roles";
 import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
 import { Errors } from "#/components/app/check-form/shared";
 import { ConfirmDialog, FormDialog, KEEP_OPEN } from "#/components/app/dialog";
@@ -52,7 +54,7 @@ const EXPIRY = [
 
 type KeyValues = {
   name: string;
-  role: Schemas["Role"];
+  role: RoleChoice;
   limit: "role" | "scopes";
   scopes: Scope[];
   projects: Grant[];
@@ -82,11 +84,22 @@ function Expiry({ iso }: { iso: string | null | undefined }) {
 }
 
 /** A key's role, its scopes in short when it has its own, and its memberships. */
-function Access({ apiKey, projectName }: { apiKey: Schemas["ApiKey"]; projectName: (id: string) => string }) {
+function Access({
+  apiKey,
+  projectName,
+  custom,
+}: {
+  apiKey: Schemas["ApiKey"];
+  projectName: (id: string) => string;
+  custom: CustomRole[];
+}) {
   const shown = apiKey.scoped ? scopeSummary(apiKey.scopes) : [];
   const scopes = shown.length <= 2 ? shown.join(", ") : `${shown.slice(0, 2).join(", ")} +${shown.length - 2}`;
-  const label = apiKey.scoped ? `${statusLabel(apiKey.role)}: ${scopes}` : statusLabel(apiKey.role);
-  const memberOf = apiKey.projects.map((grant) => `${projectName(grant.projectId)} (${projectRoleText(grant.role)})`);
+  const role = apiKey.customRoleId
+    ? roleText(choiceOf(apiKey.role, apiKey.customRoleId), custom)
+    : statusLabel(apiKey.role);
+  const label = apiKey.scoped ? `${role}: ${scopes}` : role;
+  const memberOf = apiKey.projects.map((grant) => `${projectName(grant.projectId)} (${grantText(grant, custom)})`);
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -111,12 +124,14 @@ function Access({ apiKey, projectName }: { apiKey: Schemas["ApiKey"]; projectNam
 function CreateKeyDialog({
   org,
   projects,
+  custom,
   open,
   onOpenChange,
   onCreated,
 }: {
   org: string;
   projects: Schemas["Project"][];
+  custom: CustomRole[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onCreated: (token: string) => void;
@@ -147,7 +162,7 @@ function CreateKeyDialog({
           params: { path: { org } },
           body: {
             name: value.name,
-            role: value.role,
+            ...bodyOf(value.role),
             ...(value.limit === "scopes" ? { scopes: value.scopes } : {}),
             projects: value.projects,
             expiresAt: expiresAt(value.expiry),
@@ -187,19 +202,18 @@ function CreateKeyDialog({
         {(field) => (
           <Field>
             <FieldLabel>Organization role</FieldLabel>
-            <Select value={field.state.value} onValueChange={(v) => field.handleChange(v as Schemas["Role"])}>
-              <SelectTrigger aria-label="Organization role" className="sm:w-48">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {KEY_ROLES.map((r) => (
-                  <SelectItem key={r.value} value={r.value}>
-                    {r.text}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <FieldDescription>{KEY_ROLES.find((r) => r.value === field.state.value)?.description}</FieldDescription>
+            <RolePicker
+              value={field.state.value}
+              onChange={field.handleChange}
+              builtIn={KEY_ROLES}
+              custom={custom}
+              label="Organization role"
+              className="sm:w-48"
+            />
+            <FieldDescription>
+              {KEY_ROLES.find((r) => r.value === field.state.value)?.description ??
+                roleDescription(field.state.value, custom)}
+            </FieldDescription>
           </Field>
         )}
       </form.Field>
@@ -209,6 +223,7 @@ function CreateKeyDialog({
             projects={projects}
             value={field.state.value}
             onChange={field.handleChange}
+            custom={custom}
             description="Optional. In these projects the key holds the role picked, above what its organization role gives."
           />
         )}
@@ -288,6 +303,7 @@ function ApiKeys() {
   const { data: apiKeys } = useSuspenseQuery(apiKeysQuery(org));
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
   const projectName = (id: string) => projects.find((p) => p.id === id)?.name ?? "Deleted project";
+  const custom = useCustomRoles(org);
   const [creating, setCreating] = useCreateDialog();
   const [token, setToken] = useState<string>();
   // The server cannot know the address the browser used; fill it in after hydration.
@@ -353,7 +369,7 @@ function ApiKeys() {
               {
                 id: "access",
                 header: "Access",
-                cell: (key) => <Access apiKey={key} projectName={projectName} />,
+                cell: (key) => <Access apiKey={key} projectName={projectName} custom={custom} />,
               },
               {
                 id: "used",
@@ -422,7 +438,14 @@ function ApiKeys() {
         </div>
       </SettingsCard>
 
-      <CreateKeyDialog org={org} projects={projects} open={creating} onOpenChange={setCreating} onCreated={setToken} />
+      <CreateKeyDialog
+        org={org}
+        projects={projects}
+        custom={custom}
+        open={creating}
+        onOpenChange={setCreating}
+        onCreated={setToken}
+      />
     </>
   );
 }

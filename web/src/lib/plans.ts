@@ -148,6 +148,21 @@ export function comparison(catalogue: PlanCatalogue): ComparisonGroup[] {
         ),
       ],
     },
+    {
+      title: "Security and compliance",
+      rows: [
+        row("Passkeys and two-factor authentication", () => "Included"),
+        limit("Custom roles", (l) => (l.maxCustomRoles > 0 ? count(l.maxCustomRoles) : null)),
+        limit("Network allowlist", (l) =>
+          l.maxAllowedNetworks > 0 ? `Up to ${count(l.maxAllowedNetworks)} ranges` : null,
+        ),
+        limit("Audit log to S3 and Splunk", (l) =>
+          l.maxAuditDestinations > 0
+            ? `${count(l.maxAuditDestinations)} ${l.maxAuditDestinations === 1 ? "destination" : "destinations"}`
+            : null,
+        ),
+      ],
+    },
   ];
   return groups
     .map((group) => ({ ...group, rows: group.rows.filter((r) => r.values.some((value) => value !== null)) }))

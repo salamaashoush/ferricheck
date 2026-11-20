@@ -129,7 +129,7 @@ test("Recent shows the last projects visited, across a sign-out and sign-in", as
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password", { exact: true }).fill("correct horse battery");
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
 
   // Signing in lands on the last page open, and Recent is kept on the account.
   await expect(page).toHaveURL(new RegExp(`/${org}/${payments.slug}/checks(\\?|$)`));

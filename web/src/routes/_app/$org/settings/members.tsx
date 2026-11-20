@@ -13,8 +13,18 @@ import { StatusBadge } from "#/components/app/status";
 import { ConfirmDialog, DialogField, FormDialog } from "#/components/app/dialog";
 import { DataTable, Truncate } from "#/components/app/data-table";
 import { PageHeader } from "#/components/app/page";
-import { ProjectGrants, projectRoleText } from "#/components/app/project-grants";
+import { ProjectGrants, grantText } from "#/components/app/project-grants";
 import type { Grant } from "#/components/app/project-grants";
+import {
+  ORG_ROLES,
+  RolePicker,
+  bodyOf,
+  choiceOf,
+  roleDescription,
+  roleText,
+  useCustomRoles,
+} from "#/components/app/roles";
+import type { CustomRole, RoleChoice } from "#/components/app/roles";
 import { SettingsCard } from "#/components/app/settings";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { Timestamp } from "#/components/app/time";
@@ -23,9 +33,6 @@ import { useCreateDialog } from "#/hooks/use-create-dialog";
 import { Button } from "#/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
-
-type Role = Schemas["Role"];
 
 export const Route = createFileRoute("/_app/$org/settings/members")({
   // `project` ticks a project in the invite dialog, for a link from a project's setup guide.
@@ -40,18 +47,6 @@ export const Route = createFileRoute("/_app/$org/settings/members")({
   component: Members,
 });
 
-const ROLES: { value: Role; text: string; description: string }[] = [
-  {
-    value: "owner",
-    text: "Owner",
-    description: "Billing, owners and deleting the organization, besides an admin's work.",
-  },
-  { value: "admin", text: "Admin", description: "Every setting, and admin of every project." },
-  { value: "member", text: "Member", description: "Works in every project its default access opens to members." },
-  { value: "viewer", text: "Viewer", description: "Reads every project open to the organization, changes nothing." },
-  { value: "guest", text: "Guest", description: "Reaches only the projects they are added to." },
-];
-
 function Members() {
   const { org } = Route.useParams();
   const { data: members } = useSuspenseQuery(membersQuery(org));
@@ -59,10 +54,11 @@ function Members() {
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
   const { data: organization } = useSuspenseQuery(orgQuery(org));
   const projectName = (id: string) => projects.find((p) => p.id === id)?.name ?? "a project";
+  const custom = useCustomRoles(org);
   const admin = organization.can.includes("members.manage");
   const owners = organization.can.includes("owners.manage");
   const memberships = (grants: Grant[]) =>
-    grants.map((grant) => `${projectName(grant.projectId)} (${projectRoleText(grant.role)})`).join(", ");
+    grants.map((grant) => `${projectName(grant.projectId)} (${grantText(grant, custom)})`).join(", ");
   const [inviting, setInviting] = useCreateDialog(["project"]);
   const { project: invitingTo } = Route.useSearch();
   const invitations = useQuery({ ...invitationsQuery(org), enabled: admin });
@@ -71,11 +67,11 @@ function Members() {
     [...keys.org(org), "invitations"],
   ];
   const change = useAction(
-    ({ user, role }: { user: string; role: Role }) =>
+    ({ user, role }: { user: string; role: RoleChoice }) =>
       unwrap(
         api.PATCH("/api/v1/orgs/{org}/members/{user}", {
           params: { path: { org, user } },
-          body: { role },
+          body: bodyOf(role),
         }),
       ),
     { success: "Role changed", invalidates },
@@ -89,12 +85,11 @@ function Members() {
     { success: "Invitation revoked", invalidates, inline: true },
   );
 
-  const roleText = (r: string) => ROLES.find((x) => x.value === r)?.text ?? r;
   return (
     <>
       <PageHeader
         title="Members"
-        description="Admins manage settings and every project; members and viewers reach projects open to the organization; guests reach only the projects they are added to. Project memberships are set on each project's Access cards."
+        description="Admins manage settings and every project; members and viewers reach projects open to the organization; guests reach only the projects they are added to. A custom role adds the actions it names. Project memberships are set on each project's Access cards."
       />
       <SettingsCard
         id="members"
@@ -175,23 +170,19 @@ function Members() {
                 header: "Role",
                 cell: (member) =>
                   admin && member.userId !== me.user.id && (owners || member.role !== "owner") ? (
-                    <Select
-                      value={member.role}
-                      onValueChange={(value) => change.mutate({ user: member.userId, role: value as Role })}
-                    >
-                      <SelectTrigger size="sm" aria-label={`Role of ${member.name}`} className="w-28">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {ROLES.filter((r) => owners || r.value !== "owner").map((r) => (
-                          <SelectItem key={r.value} value={r.value}>
-                            {r.text}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                    <RolePicker
+                      value={choiceOf(member.role, member.customRoleId)}
+                      onChange={(value) => change.mutate({ user: member.userId, role: value })}
+                      builtIn={ORG_ROLES.filter((r) => owners || r.value !== "owner")}
+                      custom={custom}
+                      label={`Role of ${member.name}`}
+                      size="sm"
+                      className="w-36"
+                    />
                   ) : (
-                    <span className="text-muted-foreground">{roleText(member.role)}</span>
+                    <span className="text-muted-foreground">
+                      {roleText(choiceOf(member.role, member.customRoleId), custom)}
+                    </span>
                   ),
               },
               {
@@ -243,7 +234,7 @@ function Members() {
                   grow: true,
                   cell: (inv) => <span className="truncate">{inv.email}</span>,
                 },
-                { id: "role", header: "Role", cell: (inv) => roleText(inv.role) },
+                { id: "role", header: "Role", cell: (inv) => roleText(choiceOf(inv.role, inv.customRoleId), custom) },
                 {
                   id: "projects",
                   header: "Projects",
@@ -288,6 +279,7 @@ function Members() {
         <InviteDialog
           org={org}
           projects={projects}
+          custom={custom}
           open={inviting}
           onOpenChange={setInviting}
           preset={projects.find((p) => p.slug === invitingTo)?.id}
@@ -300,19 +292,21 @@ function Members() {
 function InviteDialog({
   org,
   projects,
+  custom,
   open,
   onOpenChange,
   preset,
 }: {
   org: string;
   projects: Schemas["Project"][];
+  custom: CustomRole[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** A project to tick when the dialog opens. */
   preset?: string;
 }) {
   const [email, setEmail] = useState("");
-  const [role, setRole] = useState<Role>("member");
+  const [role, setRole] = useState<RoleChoice>("member");
   const [grants, setGrants] = useState<Grant[]>([]);
   useEffect(() => {
     if (open && preset) setGrants([{ projectId: preset, role: "member" }]);
@@ -322,7 +316,7 @@ function InviteDialog({
       unwrap(
         api.POST("/api/v1/orgs/{org}/invitations", {
           params: { path: { org } },
-          body: { email, role, projects: grants },
+          body: { email, ...bodyOf(role), projects: grants },
         }),
       ),
     {
@@ -372,19 +366,14 @@ function InviteDialog({
       </Field>
       <Field>
         <FieldLabel>Organization role</FieldLabel>
-        <Select value={role} onValueChange={(v) => setRole(v as Role)}>
-          <SelectTrigger aria-label="Organization role">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {ROLES.filter((r) => r.value !== "owner").map((r) => (
-              <SelectItem key={r.value} value={r.value}>
-                {r.text}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <FieldDescription>{ROLES.find((r) => r.value === role)?.description}</FieldDescription>
+        <RolePicker
+          value={role}
+          onChange={setRole}
+          builtIn={ORG_ROLES.filter((r) => r.value !== "owner")}
+          custom={custom}
+          label="Organization role"
+        />
+        <FieldDescription>{roleDescription(role, custom)}</FieldDescription>
       </Field>
       <DialogField name="projects">
         {() => (
@@ -392,6 +381,7 @@ function InviteDialog({
             projects={projects}
             value={grants}
             onChange={setGrants}
+            custom={custom}
             description={
               role === "guest"
                 ? "A guest reaches these projects and nothing else."

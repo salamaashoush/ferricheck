@@ -3,11 +3,12 @@ import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { LogOut, Monitor } from "lucide-react";
 import { api, unwrap } from "#/api/client";
-import { meQuery, sessionsQuery } from "#/api/queries";
+import { meQuery, passkeysQuery, sessionsQuery } from "#/api/queries";
 import { DataTable, Truncate } from "#/components/app/data-table";
 import { PageHeader } from "#/components/app/page";
 import { SettingsCard } from "#/components/app/settings";
 import { Timestamp } from "#/components/app/time";
+import { Passkeys } from "#/components/app/passkeys";
 import { TwoFactor } from "#/components/app/two-factor";
 import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
@@ -15,6 +16,7 @@ import { Field, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 
 export const Route = createFileRoute("/_app/account/security")({
+  loader: ({ context }) => context.queryClient.ensureQueryData(passkeysQuery),
   staticData: { crumb: "Security" },
   component: SecurityPage,
 });
@@ -189,7 +191,8 @@ function SecurityPage() {
       ) : (
         <SetPassword email={me.user.email} providers={me.user.providers} />
       )}
-      <div id="two-factor" className="mt-6 scroll-mt-20">
+      <div id="two-factor" className="mt-6 flex scroll-mt-20 flex-col gap-6">
+        <Passkeys hasPassword={me.user.hasPassword} />
         <TwoFactor hasPassword={me.user.hasPassword} />
       </div>
       <Sessions />

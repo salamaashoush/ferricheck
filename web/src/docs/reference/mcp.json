@@ -4942,7 +4942,9 @@
             "alerts.edit",
             "status_pages.edit",
             "status_reports.post",
-            "audit.read"
+            "audit.read",
+            "audit_destinations.manage",
+            "network.manage"
           ],
           "type": "string"
         },
@@ -21423,7 +21425,9 @@
             "alerts.edit",
             "status_pages.edit",
             "status_reports.post",
-            "audit.read"
+            "audit.read",
+            "audit_destinations.manage",
+            "network.manage"
           ],
           "type": "string"
         },
@@ -21987,7 +21991,9 @@
             "alerts.edit",
             "status_pages.edit",
             "status_reports.post",
-            "audit.read"
+            "audit.read",
+            "audit_destinations.manage",
+            "network.manage"
           ],
           "type": "string"
         },
@@ -23542,14 +23548,22 @@
     "outputSchema": {
       "$defs": {
         "ProjectGrant": {
-          "description": "A role in one project.",
+          "description": "A role in one project: a built-in role, or one of the organization's\ncustom roles, which reaches the project as a viewer and adds its\nproject actions there.",
           "properties": {
+            "customRoleId": {
+              "format": "uuid",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "projectId": {
               "format": "uuid",
               "type": "string"
             },
             "role": {
-              "$ref": "#/$defs/ProjectRole"
+              "$ref": "#/$defs/ProjectRole",
+              "description": "`viewer` for a custom role."
             }
           },
           "required": [
@@ -42792,7 +42806,9 @@
             "alerts.edit",
             "status_pages.edit",
             "status_reports.post",
-            "audit.read"
+            "audit.read",
+            "audit_destinations.manage",
+            "network.manage"
           ],
           "type": "string"
         },

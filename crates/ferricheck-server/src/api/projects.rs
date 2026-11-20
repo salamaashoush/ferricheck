@@ -822,7 +822,6 @@ async fn resolve(
 pub struct ProjectGrant {
   pub project_id: Uuid,
   /// `viewer` for a custom role.
-  #[serde(default = "viewer")]
   pub role: ProjectRole,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub custom_role_id: Option<Uuid>,

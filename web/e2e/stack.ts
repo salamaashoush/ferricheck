@@ -24,6 +24,8 @@ export const keycloakUrl = `http://127.0.0.1:${Number(mailPort) + 6}`;
 /** The Twilio pages are texted and called through (`scripts/fake-twilio.ts`). */
 export const twilioUrl = `http://127.0.0.1:${Number(mailPort) + 7}`;
 export const TWILIO_AUTH_TOKEN = "twilio_e2e";
+/** A Splunk HTTP Event Collector audit destinations deliver to (`scripts/fake-splunk.ts`). */
+export const splunkUrl = `http://127.0.0.1:${Number(mailPort) + 8}`;
 /** The web app, the origin every spec drives and every cookie belongs to. */
 export const webUrl = `http://localhost:${webPort}`;
 /**

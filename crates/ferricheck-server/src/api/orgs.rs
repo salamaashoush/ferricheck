@@ -60,6 +60,7 @@ pub const RESERVED_ORG_SLUGS: &[&str] = &[
   "invite",
   "login",
   "mcp",
+  "network-recovery",
   "onboarding",
   "ping",
   "pricing",

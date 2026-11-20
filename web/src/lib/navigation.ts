@@ -160,6 +160,7 @@ export const ORG_SETTINGS: readonly SettingsGroup[] = [
     items: [
       { key: "general", label: "General", path: "" },
       { key: "members", label: "Members", path: "members", gate: { org: "members.manage" } },
+      { key: "roles", label: "Roles", path: "roles", gate: { org: "members.manage" } },
       { key: "billing", label: "Billing", path: "billing", gate: { member: true } },
       { key: "observability", label: "Observability", path: "observability", gate: { org: "organization.edit" } },
       { key: "data", label: "Data", path: "data", gate: { org: "organization.edit" } },
@@ -171,7 +172,14 @@ export const ORG_SETTINGS: readonly SettingsGroup[] = [
       { key: "api-keys", label: "API keys", path: "api-keys", gate: { org: "keys.manage" } },
       { key: "agents", label: "Connected agents", path: "agents", gate: { org: "agents.manage" } },
       { key: "sso", label: "Single sign-on", path: "sso", gate: { org: "sso.manage" } },
+      { key: "network", label: "Network", path: "network", gate: { org: "network.manage" } },
       { key: "audit", label: "Audit log", path: "audit", gate: { org: "audit.read" } },
+      {
+        key: "audit-destinations",
+        label: "Audit destinations",
+        path: "audit-destinations",
+        gate: { org: "audit.read" },
+      },
     ],
   },
 ];

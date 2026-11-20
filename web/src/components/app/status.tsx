@@ -29,6 +29,7 @@ const TONE: Record<string, Tone> = {
   published: "ok",
   connected: "ok",
   delivered: "ok",
+  delivering: "ok",
   healthy: "ok",
   degraded: "warn",
   retrying: "warn",
