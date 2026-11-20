@@ -40,6 +40,7 @@ pub mod lifecycle;
 pub mod locations;
 pub mod maintenance;
 pub mod mfa;
+pub mod network;
 pub mod oauth;
 pub mod observability;
 pub mod orgs;
@@ -51,6 +52,7 @@ pub mod postmortems;
 pub mod projects;
 pub mod reports;
 pub mod respond;
+pub mod roles;
 pub mod runner;
 pub mod runs;
 pub mod schedules;
@@ -210,6 +212,8 @@ fn request_router() -> OpenApiRouter<AppState> {
     .merge(observability::router())
     .merge(anthropic_key::router())
     .merge(keys::router())
+    .merge(roles::router())
+    .merge(network::router())
     .merge(agents::router())
     .merge(status::router())
     .merge(agent_runs::router())

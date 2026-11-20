@@ -13,7 +13,7 @@
 //! offers exactly what the handlers allow.
 
 use ferricheck_core::{DefaultAccess, ProjectRole, Role};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -39,6 +39,8 @@ pub struct Held {
   pub role: ProjectRole,
   /// `None` for the principal's own membership.
   pub group: Option<String>,
+  /// The project actions a custom role adds; nothing for a built-in role.
+  pub extra: ProjectActions,
 }
 
 /// A principal's role in one project, and the grant that gives it.
@@ -46,6 +48,9 @@ pub struct Held {
 pub struct Standing {
   pub role: ProjectRole,
   pub source: AccessSource,
+  /// What custom roles add to the role: every membership's, and the
+  /// organization role's when it is custom.
+  pub extra: ProjectActions,
 }
 
 /// The rule. A principal's role in a project is the highest of: admin, for
@@ -58,16 +63,24 @@ pub struct Standing {
 /// more in one project. `None`: the project is not reached at all.
 #[must_use]
 pub fn standing(org: Role, default: DefaultAccess, held: &[Held]) -> Option<Standing> {
+  standing_with(org, ProjectActions::NONE, default, held)
+}
+
+/// [`standing`] for a principal whose organization role is custom, adding
+/// `everywhere` (its project actions) to each project it reaches.
+#[must_use]
+pub fn standing_with(org: Role, everywhere: ProjectActions, default: DefaultAccess, held: &[Held]) -> Option<Standing> {
   if org.at_least(Role::Admin) {
     return Some(Standing {
       role: ProjectRole::Admin,
       source: AccessSource::Organization { role: org },
+      extra: ProjectActions::NONE,
     });
   }
-  let mut best: Option<Standing> = None;
+  let mut best: Option<(ProjectRole, AccessSource)> = None;
   let mut offer = |role: ProjectRole, source: AccessSource| {
-    if best.as_ref().is_none_or(|held| !held.role.at_least(role)) {
-      best = Some(Standing { role, source });
+    if best.as_ref().is_none_or(|(held, _)| !held.at_least(role)) {
+      best = Some((role, source));
     }
   };
   for membership in held.iter().filter(|held| held.group.is_none()) {
@@ -86,25 +99,68 @@ pub fn standing(org: Role, default: DefaultAccess, held: &[Held]) -> Option<Stan
   if let Some(role) = by_default {
     offer(role, AccessSource::DefaultAccess);
   }
-  best
+  let extra = held
+    .iter()
+    .fold(everywhere, |extra, membership| extra.union(membership.extra));
+  best.map(|(role, source)| Standing { role, source, extra })
 }
 
-/// The projects a caller reaches, each with its role there.
+/// The projects a caller reaches, each with its role there and what custom
+/// roles add to it.
 #[derive(Debug, Clone)]
 pub enum Reach {
   /// Every project of the organization, in one role: admin for its owners
   /// and admins, viewer for staff looking in.
   Every(ProjectRole),
-  /// These projects, sorted by id, with the role in each.
-  Only { ids: Vec<Uuid>, roles: Vec<ProjectRole> },
+  /// These projects, sorted by id, with the role in each and the project
+  /// actions custom roles add there.
+  Only {
+    ids: Vec<Uuid>,
+    roles: Vec<ProjectRole>,
+    extra: Vec<ProjectActions>,
+  },
 }
 
 impl Reach {
+  /// No project at all.
+  #[must_use]
+  pub const fn nothing() -> Self {
+    Self::Only {
+      ids: Vec::new(),
+      roles: Vec::new(),
+      extra: Vec::new(),
+    }
+  }
+
+  /// One project, in `role`.
+  #[must_use]
+  pub fn one(project: Uuid, role: ProjectRole) -> Self {
+    Self::Only {
+      ids: vec![project],
+      roles: vec![role],
+      extra: vec![ProjectActions::NONE],
+    }
+  }
+
   #[must_use]
   pub fn role_in(&self, project: Uuid) -> Option<ProjectRole> {
+    self.grant_in(project).map(|(role, _)| role)
+  }
+
+  /// The role held in `project` and what custom roles add there.
+  #[must_use]
+  pub fn grant_in(&self, project: Uuid) -> Option<(ProjectRole, ProjectActions)> {
     match self {
-      Self::Every(role) => Some(*role),
-      Self::Only { ids, roles } => ids.binary_search(&project).ok().map(|at| roles[at]),
+      Self::Every(role) => Some((*role, ProjectActions::NONE)),
+      Self::Only { ids, roles, extra } => ids.binary_search(&project).ok().map(|at| (roles[at], extra[at])),
+    }
+  }
+
+  /// Every project reached, with its role and what custom roles add.
+  pub fn grants(&self) -> Box<dyn Iterator<Item = (ProjectRole, ProjectActions)> + '_> {
+    match self {
+      Self::Every(role) => Box::new(std::iter::once((*role, ProjectActions::NONE))),
+      Self::Only { roles, extra, .. } => Box::new(roles.iter().copied().zip(extra.iter().copied())),
     }
   }
 
@@ -126,15 +182,24 @@ impl Reach {
     }
   }
 
+  /// Every project action custom roles add anywhere.
+  #[must_use]
+  pub fn extra_anywhere(&self) -> ProjectActions {
+    self
+      .grants()
+      .fold(ProjectActions::NONE, |all, (_, extra)| all.union(extra))
+  }
+
   /// The same projects, no role above `cap`: what a credential whose
   /// scopes amount to less than its principal holds may do.
   #[must_use]
   pub fn capped(self, cap: ProjectRole) -> Self {
     match self {
       Self::Every(role) => Self::Every(role.min(cap)),
-      Self::Only { ids, roles } => Self::Only {
+      Self::Only { ids, roles, extra } => Self::Only {
         ids,
         roles: roles.into_iter().map(|role| role.min(cap)).collect(),
+        extra,
       },
     }
   }
@@ -143,18 +208,37 @@ impl Reach {
   /// reached at all.
   #[must_use]
   pub fn narrowed_to(self, project: Uuid) -> Self {
-    let (ids, roles) = self.role_in(project).map(|role| (project, role)).into_iter().unzip();
-    Self::Only { ids, roles }
+    match self.grant_in(project) {
+      Some((role, extra)) => Self::Only {
+        ids: vec![project],
+        roles: vec![role],
+        extra: vec![extra],
+      },
+      None => Self::nothing(),
+    }
   }
 
-  fn of(org: Role, rows: impl IntoIterator<Item = (Uuid, DefaultAccess, Vec<Held>)>) -> Self {
-    let mut reached: Vec<(Uuid, ProjectRole)> = rows
+  fn of(
+    org: Role,
+    everywhere: ProjectActions,
+    rows: impl IntoIterator<Item = (Uuid, DefaultAccess, Vec<Held>)>,
+  ) -> Self {
+    let mut reached: Vec<(Uuid, ProjectRole, ProjectActions)> = rows
       .into_iter()
-      .filter_map(|(id, default, held)| standing(org, default, &held).map(|standing| (id, standing.role)))
+      .filter_map(|(id, default, held)| {
+        standing_with(org, everywhere, default, &held).map(|standing| (id, standing.role, standing.extra))
+      })
       .collect();
-    reached.sort_unstable_by_key(|(id, _)| *id);
-    let (ids, roles) = reached.into_iter().unzip();
-    Self::Only { ids, roles }
+    reached.sort_unstable_by_key(|(id, _, _)| *id);
+    let mut ids = Vec::with_capacity(reached.len());
+    let mut roles = Vec::with_capacity(reached.len());
+    let mut extra = Vec::with_capacity(reached.len());
+    for (id, role, added) in reached {
+      ids.push(id);
+      roles.push(role);
+      extra.push(added);
+    }
+    Self::Only { ids, roles, extra }
   }
 }
 
@@ -170,11 +254,32 @@ pub fn highest(org: Role, reach: &Reach) -> Role {
 }
 
 /// The scopes a key holds: those it was made with, or for a key made with a
-/// role, those of the most it does anywhere, so a guest key admin of one
-/// project can do an admin's work there.
+/// role, those of the most it does anywhere and of every action a custom
+/// role gives it, so a guest key admin of one project can do an admin's
+/// work there.
 #[must_use]
-pub fn key_scopes(role: Role, reach: &Reach, explicit: Option<&[Scope]>) -> Scopes {
-  explicit.map_or_else(|| Scopes::for_role(highest(role, reach)), Scopes::of)
+pub fn key_scopes(role: Role, reach: &Reach, custom: Custom, explicit: Option<&[Scope]>) -> Scopes {
+  explicit.map_or_else(|| role_scopes(role, reach, custom), Scopes::of)
+}
+
+/// The scopes a principal's roles amount to: its built-in role's, at the
+/// most it holds anywhere, and those each action its custom roles hold
+/// needs.
+#[must_use]
+pub fn role_scopes(role: Role, reach: &Reach, custom: Custom) -> Scopes {
+  let project = reach.extra_anywhere().union(custom.project);
+  let scopes = ProjectAction::ALL
+    .iter()
+    .filter(|action| project.contains(**action))
+    .map(|action| action.scope())
+    .chain(
+      OrgAction::ALL
+        .iter()
+        .filter(|action| custom.org.contains(**action))
+        .map(|action| action.scope()),
+    )
+    .collect::<Vec<_>>();
+  Scopes::for_role(highest(role, reach)).union(Scopes::of(&scopes))
 }
 
 /// The project role a set of scopes allows at most.
@@ -187,11 +292,75 @@ pub fn scope_cap(scopes: Scopes) -> ProjectRole {
   }
 }
 
+/// What custom roles give a principal across the organization: the custom
+/// role it holds there, and for a person those mapped to the
+/// identity-provider groups they are in, whose actions add up.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Custom {
+  pub org: OrgActions,
+  /// Added in every project the principal reaches.
+  pub project: ProjectActions,
+}
+
+impl Custom {
+  pub const NONE: Self = Self {
+    org: OrgActions::NONE,
+    project: ProjectActions::NONE,
+  };
+
+  #[must_use]
+  pub fn of(org: &[String], project: &[String]) -> Self {
+    Self {
+      org: OrgActions::parse(org),
+      project: ProjectActions::parse(project),
+    }
+  }
+}
+
+/// The custom roles a person holds in `org`: their membership's, and those
+/// the groups their last sign-in reported or SCIM provisioned are mapped to.
+pub async fn person_custom(db: &PgPool, org: Uuid, user: Uuid) -> sqlx::Result<Custom> {
+  let row = sqlx::query!(
+    r#"WITH groups AS (
+         SELECT g AS name FROM sso_identities i, unnest(i.groups) g WHERE i.org_id = $1 AND i.user_id = $2
+         UNION
+         SELECT sg.display_name FROM scim_groups sg JOIN scim_group_members gm ON gm.group_id = sg.id
+         WHERE sg.org_id = $1 AND gm.user_id = $2
+       ), held AS (
+         SELECT r.org_actions, r.project_actions FROM memberships m JOIN org_roles r ON r.id = m.custom_role_id
+         WHERE m.org_id = $1 AND m.user_id = $2 AND m.suspended_at IS NULL
+         UNION ALL
+         SELECT r.org_actions, r.project_actions FROM group_roles gr JOIN org_roles r ON r.id = gr.custom_role_id
+         WHERE gr.org_id = $1 AND gr.group_name IN (SELECT name FROM groups)
+       )
+       SELECT coalesce((SELECT array_agg(DISTINCT a) FROM held, unnest(held.org_actions) a), '{}') AS "org!",
+              coalesce((SELECT array_agg(DISTINCT a) FROM held, unnest(held.project_actions) a), '{}') AS "project!""#,
+    org,
+    user,
+  )
+  .fetch_one(db)
+  .await?;
+  Ok(Custom::of(&row.org, &row.project))
+}
+
+/// The custom role an API key was made with, if any.
+pub async fn key_custom(db: &PgPool, key: Uuid) -> sqlx::Result<Custom> {
+  let row = sqlx::query!(
+    "SELECT r.org_actions, r.project_actions FROM api_keys k JOIN org_roles r ON r.id = k.custom_role_id
+     WHERE k.id = $1",
+    key,
+  )
+  .fetch_optional(db)
+  .await?;
+  Ok(row.map_or(Custom::NONE, |row| Custom::of(&row.org_actions, &row.project_actions)))
+}
+
 /// What a person reaches in the organization by their role, their own
 /// memberships and their groups' (the groups their last sign-in reported
 /// and those SCIM provisioned).
 pub async fn person_reach(db: &PgPool, org: Uuid, user: Uuid, role: Role) -> sqlx::Result<Reach> {
-  person_reach_among(db, org, user, role, Among::Live).await
+  let custom = person_custom(db, org, user).await?;
+  person_reach_among(db, org, user, role, custom, Among::Live).await
 }
 
 /// Which of an organization's projects a reach is over: the live ones, or
@@ -202,8 +371,16 @@ pub enum Among {
   Deleted,
 }
 
-/// [`person_reach`] over the projects `among` names.
-pub async fn person_reach_among(db: &PgPool, org: Uuid, user: Uuid, role: Role, among: Among) -> sqlx::Result<Reach> {
+/// [`person_reach`] over the projects `among` names, for a person holding
+/// `custom` across the organization.
+pub async fn person_reach_among(
+  db: &PgPool,
+  org: Uuid,
+  user: Uuid,
+  role: Role,
+  custom: Custom,
+  among: Among,
+) -> sqlx::Result<Reach> {
   if role.at_least(Role::Admin) {
     return match among {
       Among::Live => every(db, org, ProjectRole::Admin).await,
@@ -219,10 +396,13 @@ pub async fn person_reach_among(db: &PgPool, org: Uuid, user: Uuid, role: Role, 
        )
        SELECT p.id, p.default_access,
               coalesce(array_agg(pm.role) FILTER (WHERE pm.id IS NOT NULL), '{}') AS "roles!",
-              coalesce(array_agg(coalesce(pm.group_name, '')) FILTER (WHERE pm.id IS NOT NULL), '{}') AS "groups!"
+              coalesce(array_agg(coalesce(pm.group_name, '')) FILTER (WHERE pm.id IS NOT NULL), '{}') AS "groups!",
+              coalesce(array_agg(array_to_string(coalesce(r.project_actions, '{}'), ','))
+                         FILTER (WHERE pm.id IS NOT NULL), '{}') AS "extra!"
        FROM projects p
        LEFT JOIN project_members pm ON pm.project_id = p.id
          AND (pm.user_id = $2 OR pm.group_name IN (SELECT name FROM groups))
+       LEFT JOIN org_roles r ON r.id = pm.custom_role_id
        WHERE p.org_id = $1 AND (p.deleted_at IS NOT NULL) = $3
        GROUP BY p.id"#,
     org,
@@ -233,18 +413,33 @@ pub async fn person_reach_among(db: &PgPool, org: Uuid, user: Uuid, role: Role, 
   .await?;
   rows
     .into_iter()
-    .map(|row| Ok((row.id, parse(&row.default_access)?, held(&row.roles, &row.groups)?)))
+    .map(|row| {
+      Ok((
+        row.id,
+        parse(&row.default_access)?,
+        held(&row.roles, &row.groups, &row.extra)?,
+      ))
+    })
     .collect::<sqlx::Result<Vec<_>>>()
-    .map(|rows| Reach::of(role, rows))
+    .map(|rows| Reach::of(role, custom.project, rows))
 }
 
 /// What an API key reaches by its role and its memberships.
 pub async fn key_reach(db: &PgPool, org: Uuid, key: Uuid, role: Role) -> sqlx::Result<Reach> {
-  key_reach_among(db, org, key, role, Among::Live).await
+  let custom = key_custom(db, key).await?;
+  key_reach_among(db, org, key, role, custom, Among::Live).await
 }
 
-/// [`key_reach`] over the projects `among` names.
-pub async fn key_reach_among(db: &PgPool, org: Uuid, key: Uuid, role: Role, among: Among) -> sqlx::Result<Reach> {
+/// [`key_reach`] over the projects `among` names, for a key made with
+/// `custom`.
+pub async fn key_reach_among(
+  db: &PgPool,
+  org: Uuid,
+  key: Uuid,
+  role: Role,
+  custom: Custom,
+  among: Among,
+) -> sqlx::Result<Reach> {
   if role.at_least(Role::Admin) {
     return match among {
       Among::Live => every(db, org, ProjectRole::Admin).await,
@@ -253,9 +448,12 @@ pub async fn key_reach_among(db: &PgPool, org: Uuid, key: Uuid, role: Role, amon
   }
   let rows = sqlx::query!(
     r#"SELECT p.id, p.default_access,
-              coalesce(array_agg(pm.role) FILTER (WHERE pm.id IS NOT NULL), '{}') AS "roles!"
+              coalesce(array_agg(pm.role) FILTER (WHERE pm.id IS NOT NULL), '{}') AS "roles!",
+              coalesce(array_agg(array_to_string(coalesce(r.project_actions, '{}'), ','))
+                         FILTER (WHERE pm.id IS NOT NULL), '{}') AS "extra!"
        FROM projects p
        LEFT JOIN project_members pm ON pm.project_id = p.id AND pm.key_id = $2
+       LEFT JOIN org_roles r ON r.id = pm.custom_role_id
        WHERE p.org_id = $1 AND (p.deleted_at IS NOT NULL) = $3
        GROUP BY p.id"#,
     org,
@@ -268,10 +466,14 @@ pub async fn key_reach_among(db: &PgPool, org: Uuid, key: Uuid, role: Role, amon
     .into_iter()
     .map(|row| {
       let groups = vec![String::new(); row.roles.len()];
-      Ok((row.id, parse(&row.default_access)?, held(&row.roles, &groups)?))
+      Ok((
+        row.id,
+        parse(&row.default_access)?,
+        held(&row.roles, &groups, &row.extra)?,
+      ))
     })
     .collect::<sqlx::Result<Vec<_>>>()
-    .map(|rows| Reach::of(role, rows))
+    .map(|rows| Reach::of(role, custom.project, rows))
 }
 
 /// Every live project of the organization in `role`. A deleted project is
@@ -292,19 +494,23 @@ pub async fn every(db: &PgPool, org: Uuid, role: ProjectRole) -> sqlx::Result<Re
     .await?;
   ids.sort_unstable();
   let roles = vec![role; ids.len()];
-  Ok(Reach::Only { ids, roles })
+  let extra = vec![ProjectActions::NONE; ids.len()];
+  Ok(Reach::Only { ids, roles, extra })
 }
 
 /// Memberships as the reach queries return them: parallel arrays, an empty
-/// group name for a membership held directly.
-fn held(roles: &[String], groups: &[String]) -> sqlx::Result<Vec<Held>> {
+/// group name for a membership held directly, and a custom role's project
+/// actions joined by commas.
+fn held(roles: &[String], groups: &[String], extra: &[String]) -> sqlx::Result<Vec<Held>> {
   roles
     .iter()
     .zip(groups)
-    .map(|(role, group)| {
+    .zip(extra)
+    .map(|((role, group), extra)| {
       Ok(Held {
         role: parse(role)?,
         group: (!group.is_empty()).then(|| group.clone()),
+        extra: ProjectActions::parse_joined(extra),
       })
     })
     .collect()
@@ -315,7 +521,7 @@ pub(crate) fn parse<T: std::str::FromStr<Err = ferricheck_core::model::UnknownVa
 }
 
 /// Something a caller may do inside one project.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, utoipa::ToSchema)]
 pub enum ProjectAction {
   /// Create, change, mute and delete checks; agent runs and recordings;
   /// deploy and export; test unsaved definitions.
@@ -468,7 +674,7 @@ impl ProjectAction {
 }
 
 /// Something a caller may do across the organization.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, utoipa::ToSchema)]
 pub enum OrgAction {
   /// Create a project, becoming its admin.
   #[serde(rename = "projects.create")]
@@ -479,7 +685,8 @@ pub enum OrgAction {
   OrganizationEdit,
   #[serde(rename = "organization.delete")]
   OrganizationDelete,
-  /// Invite people, change their roles and remove them.
+  /// Invite people, change their roles and remove them; define the
+  /// organization's custom roles.
   #[serde(rename = "members.manage")]
   MembersManage,
   /// Make someone an owner, or change or remove an owner.
@@ -520,6 +727,14 @@ pub enum OrgAction {
   StatusReportsPost,
   #[serde(rename = "audit.read")]
   AuditRead,
+  /// Where the audit log is delivered beside webhooks: object storage and
+  /// a SIEM.
+  #[serde(rename = "audit_destinations.manage")]
+  AuditDestinationsManage,
+  /// The network addresses members, keys and agents may reach the
+  /// organization from.
+  #[serde(rename = "network.manage")]
+  NetworkManage,
 }
 
 impl OrgAction {
@@ -541,6 +756,8 @@ impl OrgAction {
     Self::StatusPagesEdit,
     Self::StatusReportsPost,
     Self::AuditRead,
+    Self::AuditDestinationsManage,
+    Self::NetworkManage,
   ];
 
   #[must_use]
@@ -563,7 +780,16 @@ impl OrgAction {
       Self::StatusPagesEdit => "status_pages.edit",
       Self::StatusReportsPost => "status_reports.post",
       Self::AuditRead => "audit.read",
+      Self::AuditDestinationsManage => "audit_destinations.manage",
+      Self::NetworkManage => "network.manage",
     }
+  }
+
+  /// Whether a custom role may hold the action. Owning the organization
+  /// (deleting it, making and removing owners) stays with its owners.
+  #[must_use]
+  pub const fn customizable(self) -> bool {
+    !matches!(self, Self::OrganizationDelete | Self::OwnersManage)
   }
 }
 
@@ -588,7 +814,9 @@ impl OrgAction {
       | Self::ChannelsEdit
       | Self::AlertsEdit
       | Self::StatusPagesEdit
-      | Self::AuditRead => Role::Admin,
+      | Self::AuditRead
+      | Self::AuditDestinationsManage
+      | Self::NetworkManage => Role::Admin,
     }
   }
 
@@ -609,7 +837,9 @@ impl OrgAction {
       | Self::SsoManage
       | Self::BillingManage
       | Self::LocationsManage
-      | Self::AuditRead => Scope::Admin,
+      | Self::AuditRead
+      | Self::AuditDestinationsManage
+      | Self::NetworkManage => Scope::Admin,
     }
   }
 
@@ -623,18 +853,183 @@ impl OrgAction {
   }
 }
 
+macro_rules! action_set {
+  ($(#[$meta:meta])* $name:ident, $action:ident) => {
+    $(#[$meta])*
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+    pub struct $name(u32);
+
+    impl $name {
+      pub const NONE: Self = Self(0);
+
+      const fn bit(action: $action) -> u32 {
+        1 << action as u32
+      }
+
+      #[must_use]
+      pub fn of(actions: &[$action]) -> Self {
+        Self(actions.iter().fold(0, |bits, action| bits | Self::bit(*action)))
+      }
+
+      /// Names as stored; a name no longer known is left out.
+      #[must_use]
+      pub fn parse(names: &[String]) -> Self {
+        Self(
+          names
+            .iter()
+            .filter_map(|name| $action::ALL.iter().copied().find(|action| action.as_str() == name))
+            .fold(0, |bits, action| bits | Self::bit(action)),
+        )
+      }
+
+      /// Names joined by commas, as the reach queries return them.
+      #[must_use]
+      pub fn parse_joined(joined: &str) -> Self {
+        Self(
+          joined
+            .split(',')
+            .filter_map(|name| $action::ALL.iter().copied().find(|action| action.as_str() == name))
+            .fold(0, |bits, action| bits | Self::bit(action)),
+        )
+      }
+
+      #[must_use]
+      pub const fn contains(self, action: $action) -> bool {
+        self.0 & Self::bit(action) != 0
+      }
+
+      /// Whether every action of `other` is here too.
+      #[must_use]
+      pub const fn covers(self, other: Self) -> bool {
+        other.0 & !self.0 == 0
+      }
+
+      #[must_use]
+      pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+      }
+
+      #[must_use]
+      pub const fn is_empty(self) -> bool {
+        self.0 == 0
+      }
+
+      /// Each action held, in the order of `ALL`.
+      #[must_use]
+      pub fn list(self) -> Vec<$action> {
+        $action::ALL.iter().copied().filter(|action| self.contains(*action)).collect()
+      }
+
+      #[must_use]
+      pub fn names(self) -> Vec<String> {
+        self.list().into_iter().map(|action| action.as_str().to_owned()).collect()
+      }
+    }
+  };
+}
+
+action_set!(
+  /// A set of [`ProjectAction`]s: what a role allows in a project.
+  ProjectActions,
+  ProjectAction
+);
+
+action_set!(
+  /// A set of [`OrgAction`]s: what a role allows across the organization.
+  OrgActions,
+  OrgAction
+);
+
+impl ProjectActions {
+  /// Every action `role` allows in a project.
+  #[must_use]
+  pub fn for_role(role: ProjectRole) -> Self {
+    Self::of(
+      &ProjectAction::ALL
+        .iter()
+        .copied()
+        .filter(|action| role.at_least(action.role()))
+        .collect::<Vec<_>>(),
+    )
+  }
+}
+
+impl OrgActions {
+  /// Every action `role` allows across the organization.
+  #[must_use]
+  pub fn for_role(role: Role, members_create_projects: bool) -> Self {
+    Self::of(
+      &OrgAction::ALL
+        .iter()
+        .copied()
+        .filter(|action| role.at_least(action.role(members_create_projects)))
+        .collect::<Vec<_>>(),
+    )
+  }
+}
+
+/// A role an organization defined: what it reads as (`base`, a viewer or a
+/// guest) and the actions it may take beyond reading.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CustomRole {
+  pub id: Uuid,
+  pub base: Role,
+  pub org: OrgActions,
+  pub project: ProjectActions,
+}
+
+impl CustomRole {
+  /// What holding it across the organization adds.
+  #[must_use]
+  pub const fn custom(&self) -> Custom {
+    Custom {
+      org: self.org,
+      project: self.project,
+    }
+  }
+}
+
+/// The custom role `id` of `org`, if it is one.
+pub async fn custom_role<'e, E>(executor: E, org: Uuid, id: Uuid) -> sqlx::Result<Option<CustomRole>>
+where
+  E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+  let row = sqlx::query!(
+    "SELECT id, base, org_actions, project_actions FROM org_roles WHERE org_id = $1 AND id = $2",
+    org,
+    id
+  )
+  .fetch_optional(executor)
+  .await?;
+  row
+    .map(|row| {
+      Ok(CustomRole {
+        id: row.id,
+        base: parse(&row.base)?,
+        org: OrgActions::parse(&row.org_actions),
+        project: ProjectActions::parse(&row.project_actions),
+      })
+    })
+    .transpose()
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
 
   fn own(role: ProjectRole) -> Held {
-    Held { role, group: None }
+    Held {
+      role,
+      group: None,
+      extra: ProjectActions::NONE,
+    }
   }
 
   fn group(role: ProjectRole, name: &str) -> Held {
     Held {
       role,
       group: Some(name.to_owned()),
+      extra: ProjectActions::NONE,
     }
   }
 
@@ -691,6 +1086,7 @@ mod tests {
     let c = Uuid::from_u128(3);
     let reach = Reach::of(
       Role::Viewer,
+      ProjectActions::NONE,
       [
         (a, DefaultAccess::Member, vec![]),
         (b, DefaultAccess::None, vec![own(ProjectRole::Admin)]),
@@ -705,6 +1101,63 @@ mod tests {
     assert_eq!(highest(Role::Viewer, &reach), Role::Admin);
     let capped = reach.capped(ProjectRole::Member);
     assert_eq!(capped.role_in(b), Some(ProjectRole::Member));
+  }
+
+  #[test]
+  fn a_custom_role_holds_the_scope_each_of_its_actions_needs_and_no_write_beyond() {
+    let base = Scopes::for_role(Role::Viewer);
+    for action in ProjectAction::ALL {
+      let custom = Custom {
+        org: OrgActions::NONE,
+        project: ProjectActions::of(&[*action]),
+      };
+      let scopes = role_scopes(Role::Viewer, &Reach::nothing(), custom);
+      assert!(scopes.allows(action.scope()), "{}", action.as_str());
+      assert_eq!(scopes, base.union(Scopes::of(&[action.scope()])), "{}", action.as_str());
+    }
+    for action in OrgAction::ALL.iter().filter(|action| action.customizable()) {
+      let custom = Custom {
+        org: OrgActions::of(&[*action]),
+        project: ProjectActions::NONE,
+      };
+      let scopes = role_scopes(Role::Guest, &Reach::nothing(), custom);
+      assert!(scopes.allows(action.scope()), "{}", action.as_str());
+    }
+    assert_eq!(role_scopes(Role::Guest, &Reach::nothing(), Custom::NONE), base);
+    // Project actions a membership's custom role adds count as well.
+    let reach = Reach::Only {
+      ids: vec![Uuid::from_u128(1)],
+      roles: vec![ProjectRole::Viewer],
+      extra: vec![ProjectActions::of(&[ProjectAction::SuitesRun])],
+    };
+    assert!(role_scopes(Role::Guest, &reach, Custom::NONE).allows(Scope::SuitesRun));
+  }
+
+  #[test]
+  fn a_custom_role_adds_its_actions_to_every_project_it_reaches() {
+    let everywhere = ProjectActions::of(&[ProjectAction::ChecksRun]);
+    let own = Held {
+      role: ProjectRole::Viewer,
+      group: None,
+      extra: ProjectActions::of(&[ProjectAction::VisualReview]),
+    };
+    let standing = standing_with(Role::Viewer, everywhere, DefaultAccess::None, &[own]).unwrap();
+    assert_eq!(standing.role, ProjectRole::Viewer);
+    assert_eq!(
+      standing.extra,
+      ProjectActions::of(&[ProjectAction::ChecksRun, ProjectAction::VisualReview])
+    );
+    // A guest base reaches only what it is given, its actions with it.
+    assert_eq!(standing_with(Role::Guest, everywhere, DefaultAccess::Admin, &[]), None);
+    // Default access never lifts a viewer base past viewing.
+    let by_default = standing_with(Role::Viewer, everywhere, DefaultAccess::Admin, &[]).unwrap();
+    assert_eq!(by_default.role, ProjectRole::Viewer);
+    assert_eq!(by_default.extra, everywhere);
+    assert!(OrgActions::parse(&["audit.read".to_owned(), "gone".to_owned()]).contains(OrgAction::AuditRead));
+    assert_eq!(
+      ProjectActions::parse_joined("checks.run,,visual.review"),
+      ProjectActions::of(&[ProjectAction::ChecksRun, ProjectAction::VisualReview])
+    );
   }
 
   #[test]

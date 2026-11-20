@@ -791,9 +791,13 @@ async fn remove_domain(
 pub struct GroupRole {
   pub id: Uuid,
   pub group_name: String,
-  /// The organization role the group's members get. A group's role in a
-  /// project is a project membership.
+  /// The organization role the group's members get, a custom role's base
+  /// for a group mapped to one. A group's role in a project is a project
+  /// membership.
   pub role: String,
+  /// The custom role the group's members hold while they are in it, its
+  /// actions added on every request.
+  pub custom_role_id: Option<Uuid>,
 }
 
 /// List group roles.
@@ -803,7 +807,7 @@ async fn list_group_roles(State(state): State<AppState>, access: OrgAccess) -> A
   access.require(OrgAction::SsoManage)?;
   let rows = sqlx::query_as!(
     GroupRole,
-    "SELECT id, group_name, role FROM group_roles WHERE org_id = $1 ORDER BY group_name",
+    "SELECT id, group_name, role, custom_role_id FROM group_roles WHERE org_id = $1 ORDER BY group_name",
     access.org_id
   )
   .fetch_all(&state.db)
@@ -817,7 +821,9 @@ pub struct GroupRoleInput {
   /// As the provider names it: the groups claim's value or the SCIM
   /// group's display name.
   pub group_name: String,
-  pub role: Role,
+  pub role: Option<Role>,
+  /// One of the organization's custom roles, in place of `role`.
+  pub custom_role_id: Option<Uuid>,
 }
 
 /// Map a group to a role.
@@ -833,20 +839,23 @@ async fn add_group_role(
 ) -> ApiResult<(StatusCode, Json<GroupRole>)> {
   access.require(OrgAction::SsoManage)?;
   let group = required("groupName", &input.group_name, 256)?;
-  if input.role == Role::Owner {
+  if input.role == Some(Role::Owner) && input.custom_role_id.is_none() {
     return Err(ApiError::invalid(
       "role",
       "groups grant admin at most; owners are made by hand",
     ));
   }
   let mut tx = state.db.begin().await?;
+  let (role, custom) = crate::api::roles::org_role(&mut tx, &access, input.role, input.custom_role_id).await?;
+  let custom_id = custom.map(|custom| custom.id);
   let row = sqlx::query_as!(
     GroupRole,
-    "INSERT INTO group_roles (org_id, group_name, role) VALUES ($1, $2, $3)
-     RETURNING id, group_name, role",
+    "INSERT INTO group_roles (org_id, group_name, role, custom_role_id) VALUES ($1, $2, $3, $4)
+     RETURNING id, group_name, role, custom_role_id",
     access.org_id,
     group,
-    input.role.as_str(),
+    role.as_str(),
+    custom_id,
   )
   .fetch_one(&mut *tx)
   .await?;
@@ -855,9 +864,10 @@ async fn add_group_role(
     &access,
     "group_role.added",
     &group,
-    json!({ "role": input.role }),
+    json!({ "role": role, "customRoleId": custom_id }),
   )
   .await?;
+  crate::events::publish(&mut *tx, access.org_id, None, EventKind::AccessUpdated, json!({})).await?;
   tx.commit().await?;
   Ok((StatusCode::CREATED, Json(row)))
 }
@@ -882,6 +892,7 @@ async fn remove_group_role(
   .await?
   .ok_or(ApiError::NotFound("group role"))?;
   audit::record(&mut *tx, &access, "group_role.removed", &group, json!({})).await?;
+  crate::events::publish(&mut *tx, access.org_id, None, EventKind::AccessUpdated, json!({})).await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
 }
@@ -1689,8 +1700,10 @@ pub(crate) async fn apply_group_roles(
   if current == role.as_str() {
     return Ok(());
   }
+  // The groups now decide the role; a custom role mapped to a group
+  // applies through the group on every request.
   sqlx::query!(
-    "UPDATE memberships SET role = $3 WHERE org_id = $1 AND user_id = $2",
+    "UPDATE memberships SET role = $3, custom_role_id = NULL WHERE org_id = $1 AND user_id = $2",
     org,
     user,
     role.as_str()

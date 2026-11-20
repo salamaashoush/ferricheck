@@ -174,13 +174,14 @@ async fn whoami(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Who
 fn grants(reach: &crate::access::Reach) -> Option<Vec<crate::api::projects::ProjectGrant>> {
   match reach {
     crate::access::Reach::Every(_) => None,
-    crate::access::Reach::Only { ids, roles } => Some(
+    crate::access::Reach::Only { ids, roles, .. } => Some(
       ids
         .iter()
         .zip(roles)
         .map(|(project_id, role)| crate::api::projects::ProjectGrant {
           project_id: *project_id,
           role: *role,
+          custom_role_id: None,
         })
         .collect(),
     ),

@@ -34,6 +34,7 @@ const MADE: &[&str] = &[
   "jobs",
   "invitations",
   "browser-profiles",
+  "roles",
 ];
 
 /// The rest, given an id no one has: a refusal there still shows the route
@@ -111,9 +112,19 @@ async fn made(app: &TestApp, cookie: &str, path: &str, body: Value) -> String {
     .unwrap_or_else(|| panic!("{path} answered no id: {}", created.body))
 }
 
+/// Lets `slug` have everything only the Enterprise plan carries.
+async fn enterprise(app: &TestApp, slug: &str) {
+  sqlx::query("UPDATE organizations SET assigned_plan = 'enterprise' WHERE slug = $1")
+    .bind(slug)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+}
+
 /// Globex, with one of each resource `MADE` names.
 async fn victim(app: &TestApp) -> Victim {
   let (cookie, slug) = app.signup("salama+globex@example.com", "Globex").await;
+  enterprise(app, &slug).await;
   let org = format!("/api/v1/orgs/{slug}");
   let project = format!("{org}/projects/web");
   let (location, _) = app.location(&cookie, &slug).await;
@@ -184,6 +195,11 @@ async fn victim(app: &TestApp) -> Victim {
       json!({ "email": "dev@example.com", "role": "member" }),
     ),
     ("browser-profiles", &project, json!({ "name": "shop-admin" })),
+    (
+      "roles",
+      &org,
+      json!({ "name": "Responder", "base": "viewer", "projectActions": ["incidents.respond"] }),
+    ),
   ];
   for (kind, under, body) in rest {
     ids.insert(kind, made(app, &cookie, &format!("{under}/{kind}"), body).await);
@@ -221,10 +237,49 @@ fn fill(path: &str, org: &str, ids: &BTreeMap<&'static str, String>, unknown: &m
   filled.join("/")
 }
 
+/// Someone in `own` holding a custom role with every action a custom role
+/// may hold.
+async fn custom_holder(app: &TestApp, owner: &str, own: &str) -> String {
+  enterprise(app, own).await;
+  let every_org: Vec<&str> = ferricheck_server::access::OrgAction::ALL
+    .iter()
+    .filter(|action| action.customizable())
+    .map(|action| action.as_str())
+    .collect();
+  let every_project: Vec<&str> = ferricheck_server::access::ProjectAction::ALL
+    .iter()
+    .map(|action| action.as_str())
+    .collect();
+  let role = made(
+    app,
+    owner,
+    &format!("/api/v1/orgs/{own}/roles"),
+    json!({ "name": "Everything", "base": "viewer", "orgActions": every_org, "projectActions": every_project }),
+  )
+  .await;
+  let (cookie, _) = app.signup("holder@example.com", "Holder's own").await;
+  let user: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'holder@example.com'")
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  sqlx::query(
+    "INSERT INTO memberships (org_id, user_id, role, custom_role_id)
+     SELECT id, $2, 'viewer', $3::uuid FROM organizations WHERE slug = $1",
+  )
+  .bind(own)
+  .bind(user)
+  .bind(&role)
+  .execute(&app.state.db)
+  .await
+  .unwrap();
+  cookie
+}
+
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn no_route_answers_one_organization_about_another(pool: PgPool) {
   let app = TestApp::new(pool);
-  let (cookie, own) = app.signup("salama@example.com", "Acme").await;
+  let (owner, own) = app.signup("salama@example.com", "Acme").await;
+  let holder = custom_holder(&app, &owner, &own).await;
   let them = victim(&app).await;
   for kind in MADE {
     assert!(
@@ -256,13 +311,19 @@ async fn no_route_answers_one_organization_about_another(pool: PgPool) {
       let names_ids = path
         .split('/')
         .any(|part| part.starts_with('{') && part != "{org}" && part != "{project}");
-      // Their organization by its slug, and their ids under our own.
-      for org in [them.slug.as_str(), own.as_str()] {
+      // Their organization by its slug, and their ids under our own, as
+      // our owner and as someone holding a custom role with every action.
+      for (org, cookie) in [
+        (them.slug.as_str(), &owner),
+        (own.as_str(), &owner),
+        (them.slug.as_str(), &holder),
+        (own.as_str(), &holder),
+      ] {
         if org == own && !names_ids {
           continue;
         }
         let url = fill(path, org, &them.ids, &mut unknown);
-        let answer = app.request(method.clone(), &url, Some(&cookie), body.clone()).await;
+        let answer = app.request(method.clone(), &url, Some(cookie), body.clone()).await;
         walked += 1;
         if matches!(answer.status, StatusCode::FORBIDDEN | StatusCode::NOT_FOUND) {
           continue;
@@ -276,7 +337,7 @@ async fn no_route_answers_one_organization_about_another(pool: PgPool) {
         );
         if refused_input {
           let nobody = fill(path, org, &BTreeMap::new(), &mut Vec::new());
-          let alike = app.request(method.clone(), &nobody, Some(&cookie), body.clone()).await;
+          let alike = app.request(method.clone(), &nobody, Some(cookie), body.clone()).await;
           if alike.status == answer.status && alike.body == answer.body {
             continue;
           }
@@ -292,7 +353,7 @@ async fn no_route_answers_one_organization_about_another(pool: PgPool) {
     "place each in MADE or UNMADE:\n{}",
     unknown.join("\n")
   );
-  assert!(walked > 400, "walked only {walked} requests");
+  assert!(walked > 800, "walked only {walked} requests");
   assert!(
     leaks.is_empty(),
     "{} answers other than 403 or 404:\n{}",

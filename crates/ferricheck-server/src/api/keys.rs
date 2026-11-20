@@ -35,8 +35,10 @@ pub struct ApiKey {
   /// The first characters, to tell keys apart.
   pub prefix: String,
   /// The key's organization role: the one it was made with, or what its
-  /// scopes amount to.
+  /// scopes amount to; a custom role's base for a key made with one.
   pub role: Role,
+  /// The custom role it was made with.
+  pub custom_role_id: Option<Uuid>,
   /// Every scope the key holds, those its role or other scopes imply
   /// included. A key made with a role holds those of the most it does in
   /// any project.
@@ -55,9 +57,11 @@ struct KeyRow {
   name: String,
   prefix: String,
   role: String,
+  custom_role_id: Option<Uuid>,
   scopes: Option<Vec<String>>,
   project_ids: Vec<Uuid>,
   project_roles: Vec<String>,
+  project_custom_roles: Vec<Uuid>,
   created_at: DateTime<Utc>,
   last_used_at: Option<DateTime<Utc>>,
   expires_at: Option<DateTime<Utc>>,
@@ -70,10 +74,12 @@ impl KeyRow {
       .project_ids
       .iter()
       .zip(&self.project_roles)
-      .map(|(project_id, role)| {
+      .zip(&self.project_custom_roles)
+      .map(|((project_id, role), custom)| {
         Ok(ProjectGrant {
           project_id: *project_id,
           role: role.parse()?,
+          custom_role_id: (!custom.is_nil()).then_some(*custom),
         })
       })
       .collect::<Result<Vec<_>, ApiError>>()?;
@@ -87,13 +93,15 @@ impl KeyRow {
           .collect::<Result<Vec<_>, _>>()
       })
       .transpose()?;
-    let reach = access::key_reach(db, org, self.id, role).await?;
+    let custom = access::key_custom(db, self.id).await?;
+    let reach = access::key_reach_among(db, org, self.id, role, custom, access::Among::Live).await?;
     Ok(ApiKey {
       id: self.id,
       name: self.name,
       prefix: self.prefix,
       role,
-      scopes: access::key_scopes(role, &reach, explicit.as_deref()).list(),
+      custom_role_id: self.custom_role_id,
+      scopes: access::key_scopes(role, &reach, custom, explicit.as_deref()).list(),
       scoped: explicit.is_some(),
       projects,
       created_at: self.created_at,
@@ -106,9 +114,11 @@ impl KeyRow {
 pub(crate) async fn load(db: &sqlx::PgPool, org: Uuid, only: Option<Uuid>) -> ApiResult<Vec<ApiKey>> {
   let keys = sqlx::query_as!(
     KeyRow,
-    r#"SELECT k.id, k.name, k.prefix, k.role, k.scopes, k.created_at, k.last_used_at, k.expires_at,
+    r#"SELECT k.id, k.name, k.prefix, k.role, k.custom_role_id, k.scopes, k.created_at, k.last_used_at, k.expires_at,
               coalesce(array_agg(pm.project_id ORDER BY pm.project_id) FILTER (WHERE pm.id IS NOT NULL), '{}') AS "project_ids!",
-              coalesce(array_agg(pm.role ORDER BY pm.project_id) FILTER (WHERE pm.id IS NOT NULL), '{}') AS "project_roles!"
+              coalesce(array_agg(pm.role ORDER BY pm.project_id) FILTER (WHERE pm.id IS NOT NULL), '{}') AS "project_roles!",
+              coalesce(array_agg(coalesce(pm.custom_role_id, '00000000-0000-0000-0000-000000000000'::uuid)
+                                 ORDER BY pm.project_id) FILTER (WHERE pm.id IS NOT NULL), '{}') AS "project_custom_roles!"
        FROM api_keys k
        LEFT JOIN project_members pm ON pm.key_id = k.id
          AND EXISTS (SELECT 1 FROM projects p WHERE p.id = pm.project_id AND p.deleted_at IS NULL)
@@ -155,6 +165,8 @@ async fn list(
 pub struct KeyInput {
   pub name: String,
   pub role: Option<Role>,
+  /// One of the organization's custom roles, in place of `role`.
+  pub custom_role_id: Option<Uuid>,
   pub scopes: Option<Vec<Scope>>,
   #[serde(default)]
   pub projects: Vec<ProjectGrant>,
@@ -177,7 +189,14 @@ async fn create(
   Json(input): Json<KeyInput>,
 ) -> ApiResult<(StatusCode, Json<KeyCreated>)> {
   access.require(OrgAction::KeysManage)?;
-  let (role, scopes) = match (input.role, &input.scopes) {
+  let mut tx = state.db.begin().await?;
+  let custom = match input.custom_role_id {
+    Some(id) => Some(crate::api::roles::org_role(&mut tx, &access, None, Some(id)).await?.1),
+    None => None,
+  }
+  .flatten();
+  let named = input.role.or(custom.map(|custom| custom.base));
+  let (role, scopes) = match (named, &input.scopes) {
     (None, None) => return Err(ApiError::invalid("scopes", "pick at least one scope")),
     (_, Some(scopes)) if scopes.is_empty() => {
       return Err(ApiError::invalid("scopes", "pick at least one scope"));
@@ -189,19 +208,30 @@ async fn create(
   if role == Role::Owner {
     return Err(ApiError::Unprocessable("keys can be admin at most".to_owned()));
   }
+  if custom.is_some_and(|custom| custom.base != role) {
+    return Err(ApiError::invalid(
+      "role",
+      "a key made with a custom role takes that role's base",
+    ));
+  }
   // A key cannot hold more than whoever made it.
-  let held = scopes.as_deref().map_or_else(|| Scopes::for_role(role), Scopes::of);
-  if !access.role.at_least(role) || !Scopes::for_role(access.role).contains(held) {
+  let mine = access::role_scopes(access.role, &access.reach, access.custom);
+  let held = match (&scopes, custom) {
+    (Some(scopes), _) => Scopes::of(scopes),
+    (None, Some(custom)) => access::role_scopes(role, &access::Reach::nothing(), custom.custom()),
+    (None, None) => Scopes::for_role(role),
+  };
+  if (custom.is_none() && !access.role.at_least(role)) || !mine.contains(held) {
     return Err(ApiError::Forbidden("a key cannot outrank its creator"));
   }
-  let mut tx = state.db.begin().await?;
-  let projects = crate::api::projects::valid_grants(&mut tx, access.org_id, &input.projects).await?;
+  let projects = crate::api::projects::valid_grants(&mut tx, &access, &input.projects).await?;
   let (id, token) = insert(
     &mut tx,
     &access,
     NewKey {
       name: &input.name,
       role,
+      custom,
       scopes: scopes.as_deref(),
       projects: &projects,
       expires_at: input.expires_at,
@@ -209,7 +239,7 @@ async fn create(
   )
   .await?;
   for grant in &projects {
-    crate::api::projects::grant(&mut tx, access.org_id, grant.project_id, Principal::Key(id), grant.role).await?;
+    crate::api::projects::grant(&mut tx, access.org_id, Principal::Key(id), *grant).await?;
   }
   tx.commit().await?;
   let key = load(&state.db, access.org_id, Some(id))
@@ -222,6 +252,7 @@ async fn create(
 pub(crate) struct NewKey<'a> {
   pub name: &'a str,
   pub role: Role,
+  pub custom: Option<access::CustomRole>,
   pub scopes: Option<&'a [Scope]>,
   /// The memberships it is made with, for the audit log.
   pub projects: &'a [ProjectGrant],
@@ -244,13 +275,14 @@ pub(crate) async fn insert(
     .scopes
     .map(|scopes| scopes.iter().map(|scope| scope.as_str().to_owned()).collect());
   let id = sqlx::query_scalar!(
-    "INSERT INTO api_keys (org_id, name, prefix, token_hash, role, created_by, expires_at, scopes)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
+    "INSERT INTO api_keys (org_id, name, prefix, token_hash, role, custom_role_id, created_by, expires_at, scopes)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id",
     access.org_id,
     name,
     prefix,
     hash_token(&token),
     key.role.as_str(),
+    key.custom.map(|custom| custom.id),
     access.actor.user_id(),
     key.expires_at,
     scope_names.as_deref(),
@@ -262,7 +294,8 @@ pub(crate) async fn insert(
     access,
     "api_key.created",
     id,
-    json!({ "name": name, "role": key.role, "scopes": scope_names, "projects": key.projects }),
+    json!({ "name": name, "role": key.role, "customRoleId": key.custom.map(|custom| custom.id),
+            "scopes": scope_names, "projects": key.projects }),
   )
   .await?;
   Ok((id, token))

@@ -130,5 +130,16 @@ async fn still_allowed(state: &AppState, access: &OrgAccess) -> bool {
     },
   };
   // A database hiccup is not a revocation; the next check decides.
-  result.unwrap_or(true)
+  if !result.unwrap_or(true) {
+    return false;
+  }
+  // An allowlist saved since the stream opened ends it from outside.
+  let exempt = matches!(
+    access.actor,
+    Actor::Share { .. } | Actor::ApiKey { agent_run: Some(_), .. }
+  );
+  exempt
+    || crate::network::admits(state, access.org_id, access.client.ip)
+      .await
+      .unwrap_or(true)
 }

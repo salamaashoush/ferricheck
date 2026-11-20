@@ -464,7 +464,10 @@ pub struct Member {
   pub user_id: Uuid,
   pub name: String,
   pub email: String,
+  /// A custom role's base for someone holding one.
   pub role: Role,
+  /// The custom role they hold, if any.
+  pub custom_role_id: Option<Uuid>,
   /// Their own memberships, in the projects the caller reaches.
   pub projects: Vec<ProjectGrant>,
   /// Deactivated by the identity provider: still listed, no access.
@@ -483,14 +486,20 @@ async fn list_members(
   crate::extract::Query(cursor): crate::extract::Query<crate::api::types::Cursor>,
 ) -> ApiResult<Json<Page<Member>>> {
   let rows = sqlx::query!(
-    r#"SELECT u.id AS user_id, u.name, u.email::text AS "email!", m.role, m.suspended_at IS NOT NULL AS "suspended!",
-              u.totp_enabled_at IS NOT NULL AS "mfa!", m.created_at AS joined_at,
+    r#"SELECT u.id AS user_id, u.name, u.email::text AS "email!", m.role, m.custom_role_id,
+              m.suspended_at IS NOT NULL AS "suspended!",
+              u.totp_enabled_at IS NOT NULL AS "mfa!",
+              m.created_at AS joined_at,
               coalesce((SELECT array_agg(pm.project_id ORDER BY pm.project_id) FROM project_members pm
                         WHERE pm.org_id = m.org_id AND pm.user_id = m.user_id
                           AND ($2::uuid[] IS NULL OR pm.project_id = ANY($2))), '{}') AS "project_ids!",
               coalesce((SELECT array_agg(pm.role ORDER BY pm.project_id) FROM project_members pm
                         WHERE pm.org_id = m.org_id AND pm.user_id = m.user_id
-                          AND ($2::uuid[] IS NULL OR pm.project_id = ANY($2))), '{}') AS "project_roles!"
+                          AND ($2::uuid[] IS NULL OR pm.project_id = ANY($2))), '{}') AS "project_roles!",
+              coalesce((SELECT array_agg(coalesce(pm.custom_role_id, '00000000-0000-0000-0000-000000000000'::uuid)
+                                         ORDER BY pm.project_id) FROM project_members pm
+                        WHERE pm.org_id = m.org_id AND pm.user_id = m.user_id
+                          AND ($2::uuid[] IS NULL OR pm.project_id = ANY($2))), '{}') AS "project_custom_roles!"
        FROM memberships m JOIN users u ON u.id = m.user_id
        WHERE m.org_id = $1 ORDER BY m.created_at"#,
     access.org_id,
@@ -506,7 +515,8 @@ async fn list_members(
         name: row.name,
         email: row.email,
         role: row.role.parse()?,
-        projects: grants_of(&row.project_ids, &row.project_roles)?,
+        custom_role_id: row.custom_role_id,
+        projects: grants_of(&row.project_ids, &row.project_roles, &row.project_custom_roles)?,
         suspended: row.suspended,
         mfa_enabled: row.mfa,
         joined_at: row.joined_at,
@@ -516,24 +526,29 @@ async fn list_members(
   Ok(Json(Page::after(members, &cursor, |item| item.user_id)))
 }
 
-/// Memberships as queries aggregate them: parallel arrays of projects and
-/// roles.
-fn grants_of(projects: &[Uuid], roles: &[String]) -> ApiResult<Vec<ProjectGrant>> {
+/// Memberships as queries aggregate them: parallel arrays of projects,
+/// roles and custom roles (the nil id for none).
+fn grants_of(projects: &[Uuid], roles: &[String], custom: &[Uuid]) -> ApiResult<Vec<ProjectGrant>> {
   projects
     .iter()
     .zip(roles)
-    .map(|(project_id, role)| {
+    .zip(custom)
+    .map(|((project_id, role), custom)| {
       Ok(ProjectGrant {
         project_id: *project_id,
         role: role.parse()?,
+        custom_role_id: (!custom.is_nil()).then_some(*custom),
       })
     })
     .collect()
 }
 
+/// A built-in role, or one of the organization's custom roles.
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct UpdateMember {
-  pub role: Role,
+  pub role: Option<Role>,
+  pub custom_role_id: Option<Uuid>,
 }
 
 /// Change a member's role.
@@ -552,26 +567,38 @@ async fn update_member(
   let (_, user) = path;
   access.require(OrgAction::MembersManage)?;
   let mut tx = state.db.begin().await?;
-  let current: Role = sqlx::query_scalar!(
-    "SELECT role FROM memberships WHERE org_id = $1 AND user_id = $2 FOR UPDATE",
+  let held = sqlx::query!(
+    "SELECT role, custom_role_id FROM memberships WHERE org_id = $1 AND user_id = $2 FOR UPDATE",
     access.org_id,
     user
   )
   .fetch_optional(&mut *tx)
   .await?
-  .ok_or(ApiError::NotFound("member"))?
-  .parse()?;
-  if current == Role::Owner || body.role == Role::Owner {
+  .ok_or(ApiError::NotFound("member"))?;
+  let current: Role = held.role.parse()?;
+  let (role, custom) = crate::api::roles::org_role(&mut tx, &access, body.role, body.custom_role_id).await?;
+  if current == Role::Owner {
     access.require(OrgAction::OwnersManage)?;
   }
-  if current == Role::Owner && body.role != Role::Owner {
+  // Someone holding more than the caller could give is not theirs to change.
+  if current != Role::Owner && held.custom_role_id.is_none() {
+    access.may_grant(current, None)?;
+  }
+  if let Some(id) = held.custom_role_id
+    && let Some(previous) = crate::access::custom_role(&mut *tx, access.org_id, id).await?
+  {
+    access.may_grant(previous.base, Some(&previous))?;
+  }
+  if current == Role::Owner && role != Role::Owner {
     ensure_another_owner(&mut tx, access.org_id, user).await?;
   }
+  let custom_id = custom.map(|custom| custom.id);
   sqlx::query!(
-    "UPDATE memberships SET role = $3 WHERE org_id = $1 AND user_id = $2",
+    "UPDATE memberships SET role = $3, custom_role_id = $4 WHERE org_id = $1 AND user_id = $2",
     access.org_id,
     user,
-    body.role.as_str()
+    role.as_str(),
+    custom_id,
   )
   .execute(&mut *tx)
   .await?;
@@ -580,7 +607,7 @@ async fn update_member(
     &access,
     "member.role_changed",
     user,
-    json!({ "from": current, "to": body.role }),
+    json!({ "from": current, "fromCustomRoleId": held.custom_role_id, "to": role, "toCustomRoleId": custom_id }),
   )
   .await?;
   crate::events::publish(
@@ -606,17 +633,20 @@ pub(crate) async fn join(
   invitation: Option<Uuid>,
 ) -> sqlx::Result<()> {
   sqlx::query!(
-    "INSERT INTO memberships (org_id, user_id, role) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+    "INSERT INTO memberships (org_id, user_id, role, custom_role_id)
+     VALUES ($1, $2, $3, (SELECT custom_role_id FROM invitations WHERE id = $4 AND role = $3))
+     ON CONFLICT DO NOTHING",
     org,
     user,
     role,
+    invitation,
   )
   .execute(&mut **tx)
   .await?;
   if let Some(invitation) = invitation {
     sqlx::query!(
-      "INSERT INTO project_members (org_id, project_id, user_id, role)
-       SELECT org_id, project_id, $2, role FROM invitation_projects WHERE invitation_id = $1
+      "INSERT INTO project_members (org_id, project_id, user_id, role, custom_role_id)
+       SELECT org_id, project_id, $2, role, custom_role_id FROM invitation_projects WHERE invitation_id = $1
        ON CONFLICT (project_id, user_id) DO NOTHING",
       invitation,
       user,
@@ -713,18 +743,20 @@ async fn remove_member(
     ));
   }
   let mut tx = state.db.begin().await?;
-  let role: Role = sqlx::query_scalar!(
-    "SELECT role FROM memberships WHERE org_id = $1 AND user_id = $2 FOR UPDATE",
+  let held = sqlx::query!(
+    "SELECT role, custom_role_id FROM memberships WHERE org_id = $1 AND user_id = $2 FOR UPDATE",
     access.org_id,
     user
   )
   .fetch_optional(&mut *tx)
   .await?
-  .ok_or(ApiError::NotFound("member"))?
-  .parse()?;
+  .ok_or(ApiError::NotFound("member"))?;
+  let role: Role = held.role.parse()?;
   if role == Role::Owner {
     access.require(OrgAction::OwnersManage)?;
     ensure_another_owner(&mut tx, access.org_id, user).await?;
+  } else if held.custom_role_id.is_none() {
+    access.may_grant(role, None)?;
   }
   leave(&mut tx, access.org_id, user).await?;
   audit::record(&mut *tx, &access, "member.removed", user, json!({})).await?;
@@ -780,7 +812,9 @@ async fn leave_org(State(state): State<AppState>, access: OrgAccess) -> ApiResul
 pub struct Invitation {
   pub id: Uuid,
   pub email: String,
+  /// A custom role's base for an invitation to one.
   pub role: Role,
+  pub custom_role_id: Option<Uuid>,
   /// The memberships the invitee holds once they accept.
   pub projects: Vec<ProjectGrant>,
   pub expires_at: DateTime<Utc>,
@@ -797,11 +831,14 @@ async fn list_invitations(
 ) -> ApiResult<Json<Page<Invitation>>> {
   access.require(OrgAction::MembersManage)?;
   let rows = sqlx::query!(
-    r#"SELECT i.id, i.email::text AS "email!", i.role, i.expires_at, i.created_at,
+    r#"SELECT i.id, i.email::text AS "email!", i.role, i.custom_role_id, i.expires_at, i.created_at,
               coalesce(array_agg(ip.project_id ORDER BY ip.project_id) FILTER (WHERE ip.project_id IS NOT NULL), '{}')
                 AS "project_ids!",
               coalesce(array_agg(ip.role ORDER BY ip.project_id) FILTER (WHERE ip.project_id IS NOT NULL), '{}')
-                AS "project_roles!"
+                AS "project_roles!",
+              coalesce(array_agg(coalesce(ip.custom_role_id, '00000000-0000-0000-0000-000000000000'::uuid)
+                                 ORDER BY ip.project_id) FILTER (WHERE ip.project_id IS NOT NULL), '{}')
+                AS "project_custom_roles!"
        FROM invitations i
        LEFT JOIN invitation_projects ip ON ip.invitation_id = i.id
          AND EXISTS (SELECT 1 FROM projects p WHERE p.id = ip.project_id AND p.deleted_at IS NULL)
@@ -818,7 +855,8 @@ async fn list_invitations(
         id: row.id,
         email: row.email,
         role: row.role.parse()?,
-        projects: grants_of(&row.project_ids, &row.project_roles)?,
+        custom_role_id: row.custom_role_id,
+        projects: grants_of(&row.project_ids, &row.project_roles, &row.project_custom_roles)?,
         expires_at: row.expires_at,
         created_at: row.created_at,
       })
@@ -831,7 +869,9 @@ async fn list_invitations(
 #[serde(rename_all = "camelCase")]
 pub struct Invite {
   pub email: String,
-  pub role: Role,
+  pub role: Option<Role>,
+  /// One of the organization's custom roles, in place of `role`.
+  pub custom_role_id: Option<Uuid>,
   /// Memberships the invitee holds once they accept; a guest reaches
   /// nothing else.
   #[serde(default)]
@@ -847,7 +887,7 @@ async fn invite(
   Json(body): Json<Invite>,
 ) -> ApiResult<(StatusCode, Json<Invitation>)> {
   access.require(OrgAction::MembersManage)?;
-  if body.role == Role::Owner {
+  if body.role == Some(Role::Owner) && body.custom_role_id.is_none() {
     return Err(ApiError::Unprocessable(
       "invite as admin, then promote to owner".to_owned(),
     ));
@@ -858,35 +898,42 @@ async fn invite(
     .map_err(|_| ApiError::invalid("email", "that is not an email address"))?;
   let token = new_token("fci");
   let mut tx = state.db.begin().await?;
-  let projects = crate::api::projects::valid_grants(&mut tx, access.org_id, &body.projects).await?;
+  let (role, custom) = crate::api::roles::org_role(&mut tx, &access, body.role, body.custom_role_id).await?;
+  let custom_id = custom.map(|custom| custom.id);
+  let projects = crate::api::projects::valid_grants(&mut tx, &access, &body.projects).await?;
   let row = sqlx::query!(
-    r#"INSERT INTO invitations (org_id, email, role, token_hash, invited_by, expires_at)
-       VALUES ($1, $2, $3, $4, $5, now() + make_interval(secs => $6))
+    r#"INSERT INTO invitations (org_id, email, role, custom_role_id, token_hash, invited_by, expires_at)
+       VALUES ($1, $2, $3, $4, $5, $6, now() + make_interval(secs => $7))
        RETURNING id, email::text AS "email!", expires_at, created_at"#,
     access.org_id,
     email,
-    body.role.as_str(),
+    role.as_str(),
+    custom_id,
     hash_token(&token),
     access.actor.user_id(),
     f64::from(state.config.invitation_seconds),
   )
   .fetch_one(&mut *tx)
   .await?;
-  for grant in &projects {
-    sqlx::query!(
-      "INSERT INTO invitation_projects (invitation_id, org_id, project_id, role) VALUES ($1, $2, $3, $4)",
-      row.id,
-      access.org_id,
-      grant.project_id,
-      grant.role.as_str(),
-    )
-    .execute(&mut *tx)
-    .await?;
-  }
+  let ids: Vec<Uuid> = projects.iter().map(|grant| grant.project_id).collect();
+  let roles: Vec<&str> = projects.iter().map(|grant| grant.role.as_str()).collect();
+  let customs: Vec<Option<Uuid>> = projects.iter().map(|grant| grant.custom_role_id).collect();
+  sqlx::query!(
+    "INSERT INTO invitation_projects (invitation_id, org_id, project_id, role, custom_role_id)
+     SELECT $1, $2, p, r, c FROM unnest($3::uuid[], $4::text[], $5::uuid[]) AS g(p, r, c)",
+    row.id,
+    access.org_id,
+    &ids,
+    &roles as &[&str],
+    &customs as &[Option<Uuid>],
+  )
+  .execute(&mut *tx)
+  .await?;
   let invitation = Invitation {
     id: row.id,
     email: row.email,
-    role: body.role,
+    role,
+    custom_role_id: custom_id,
     projects,
     expires_at: row.expires_at,
     created_at: row.created_at,
@@ -896,11 +943,26 @@ async fn invite(
     &access,
     "member.invited",
     &email,
-    json!({ "role": body.role, "projects": invitation.projects }),
+    json!({ "role": role, "customRoleId": custom_id, "projects": invitation.projects }),
   )
   .await?;
+  send_invitation(&mut tx, &state, &access, &invitation, &token).await?;
+  tx.commit().await?;
+  Ok((StatusCode::CREATED, Json(invitation)))
+}
+
+/// Queues the invitation's email inside `tx`: who invited them, to what,
+/// as what, and the link carrying `token`.
+async fn send_invitation(
+  tx: &mut sqlx::PgConnection,
+  state: &AppState,
+  access: &OrgAccess,
+  invitation: &Invitation,
+  token: &str,
+) -> ApiResult<()> {
   let names = sqlx::query!(
     r#"SELECT o.name AS organization, (SELECT name FROM users WHERE id = $2) AS inviter,
+              (SELECT name FROM org_roles WHERE id = $4) AS custom_role,
               coalesce((SELECT array_agg(p.name ORDER BY p.name) FROM projects p
                         WHERE p.id = ANY($3) AND p.deleted_at IS NULL), '{}') AS "projects!"
        FROM organizations o WHERE o.id = $1"#,
@@ -911,6 +973,7 @@ async fn invite(
       .iter()
       .map(|grant| grant.project_id)
       .collect::<Vec<_>>(),
+    invitation.custom_role_id,
   )
   .fetch_one(&mut *tx)
   .await?;
@@ -922,12 +985,12 @@ async fn invite(
       state.config.invitation_seconds,
     ))),
     &Mail {
-      to: email,
+      to: invitation.email.clone(),
       subject: format!("You are invited to {} on ferricheck", names.organization),
       text: invitation_text(
         names.inviter.as_deref(),
         &names.organization,
-        body.role,
+        names.custom_role.as_deref().unwrap_or(invitation.role.as_str()),
         &names.projects,
         &link,
         state.config.invitation_seconds,
@@ -937,8 +1000,7 @@ async fn invite(
   )
   .await
   .map_err(ApiError::Internal)?;
-  tx.commit().await?;
-  Ok((StatusCode::CREATED, Json(invitation)))
+  Ok(())
 }
 
 /// The invitation email: who invited whom to what, with which role and
@@ -946,14 +1008,13 @@ async fn invite(
 fn invitation_text(
   inviter: Option<&str>,
   organization: &str,
-  role: Role,
+  role: &str,
   projects: &[String],
   link: &str,
   lifetime_seconds: u32,
 ) -> String {
   let who = inviter.unwrap_or("Someone");
-  let role = role.as_str();
-  let article = if role.starts_with(['a', 'e', 'i', 'o', 'u']) {
+  let article = if role.to_lowercase().starts_with(['a', 'e', 'i', 'o', 'u']) {
     "an"
   } else {
     "a"
@@ -1081,7 +1142,7 @@ mod tests {
     let text = super::invitation_text(
       Some("Salama Ashoush"),
       "Acme",
-      ferricheck_core::Role::Admin,
+      "admin",
       &["Payments".to_owned(), "Storefront".to_owned()],
       "https://example.com/invite?token=t",
       604_800,
@@ -1093,12 +1154,12 @@ mod tests {
       ),
       "{text}"
     );
-    let plain = super::invitation_text(None, "Acme", ferricheck_core::Role::Member, &[], "l", 3_600);
+    let plain = super::invitation_text(None, "Acme", "member", &[], "l", 3_600);
     assert!(
       plain.starts_with("Someone invited you to join Acme on ferricheck as a member.\n"),
       "{plain}"
     );
-    let one = super::invitation_text(None, "Acme", ferricheck_core::Role::Guest, &["Web".to_owned()], "l", 45);
+    let one = super::invitation_text(None, "Acme", "guest", &["Web".to_owned()], "l", 45);
     assert!(one.contains("as a guest, with access to the Web project."), "{one}");
     assert!(text.ends_with("The invitation expires in 7 days."), "{text}");
     assert!(plain.ends_with("The invitation expires in 1 hour."), "{plain}");

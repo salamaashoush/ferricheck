@@ -11,7 +11,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
-use crate::access::{self, AccessSource, Held, OrgAction, ProjectAction};
+use crate::access::{self, AccessSource, Held, OrgAction, ProjectAction, ProjectActions};
 use crate::api::keys::{KeyCreated, NewKey};
 use crate::api::lifecycle::DeletedProject;
 use crate::api::types::Page;
@@ -446,7 +446,17 @@ pub(crate) async fn create_in(
   .await?;
   lifecycle::claim_slug(tx, org, row.id, project.slug).await?;
   if let Some(user) = actor.user {
-    grant(tx, org, row.id, Principal::User(user), ProjectRole::Admin).await?;
+    grant(
+      tx,
+      org,
+      Principal::User(user),
+      ProjectGrant {
+        project_id: row.id,
+        role: ProjectRole::Admin,
+        custom_role_id: None,
+      },
+    )
+    .await?;
   }
   audit::write(
     &mut **tx,
@@ -804,12 +814,22 @@ async fn resolve(
   }))
 }
 
-/// A role in one project.
+/// A role in one project: a built-in role, or one of the organization's
+/// custom roles, which reaches the project as a viewer and adds its
+/// project actions there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectGrant {
   pub project_id: Uuid,
+  /// `viewer` for a custom role.
+  #[serde(default = "viewer")]
   pub role: ProjectRole,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub custom_role_id: Option<Uuid>,
+}
+
+const fn viewer() -> ProjectRole {
+  ProjectRole::Viewer
 }
 
 /// Who a membership is for.
@@ -821,48 +841,54 @@ pub enum Principal<'a> {
   Key(Uuid),
 }
 
-/// Gives `principal` `role` in `project` inside `tx`, replacing what it held
-/// there; answers the membership's id.
+/// Gives `principal` `grant`'s role in its project inside `tx`, replacing
+/// what it held there; answers the membership's id.
 pub(crate) async fn grant(
   tx: &mut Transaction<'_, Postgres>,
   org: Uuid,
-  project: Uuid,
   principal: Principal<'_>,
-  role: ProjectRole,
+  grant: ProjectGrant,
 ) -> ApiResult<Uuid> {
+  let (project, role, custom) = (grant.project_id, grant.role.as_str(), grant.custom_role_id);
   let id = match principal {
     Principal::User(user) => {
       sqlx::query_scalar!(
-        "INSERT INTO project_members (org_id, project_id, user_id, role) VALUES ($1, $2, $3, $4)
-         ON CONFLICT (project_id, user_id) DO UPDATE SET role = EXCLUDED.role RETURNING id",
+        "INSERT INTO project_members (org_id, project_id, user_id, role, custom_role_id) VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (project_id, user_id) DO UPDATE SET role = EXCLUDED.role, custom_role_id = EXCLUDED.custom_role_id
+         RETURNING id",
         org,
         project,
         user,
-        role.as_str(),
+        role,
+        custom,
       )
       .fetch_one(&mut **tx)
       .await?
     },
     Principal::Group(name) => {
       sqlx::query_scalar!(
-        "INSERT INTO project_members (org_id, project_id, group_name, role) VALUES ($1, $2, $3, $4)
-         ON CONFLICT (project_id, group_name) DO UPDATE SET role = EXCLUDED.role RETURNING id",
+        "INSERT INTO project_members (org_id, project_id, group_name, role, custom_role_id) VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (project_id, group_name) DO UPDATE SET role = EXCLUDED.role, custom_role_id = EXCLUDED.custom_role_id
+         RETURNING id",
         org,
         project,
         name,
-        role.as_str(),
+        role,
+        custom,
       )
       .fetch_one(&mut **tx)
       .await?
     },
     Principal::Key(key) => {
       sqlx::query_scalar!(
-        "INSERT INTO project_members (org_id, project_id, key_id, role) VALUES ($1, $2, $3, $4)
-         ON CONFLICT (project_id, key_id) DO UPDATE SET role = EXCLUDED.role RETURNING id",
+        "INSERT INTO project_members (org_id, project_id, key_id, role, custom_role_id) VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (project_id, key_id) DO UPDATE SET role = EXCLUDED.role, custom_role_id = EXCLUDED.custom_role_id
+         RETURNING id",
         org,
         project,
         key,
-        role.as_str(),
+        role,
+        custom,
       )
       .fetch_one(&mut **tx)
       .await?
@@ -871,10 +897,12 @@ pub(crate) async fn grant(
   Ok(id)
 }
 
-/// Memberships a request names, each project once and in the organization.
+/// Memberships a request names, each project once and in the organization,
+/// each role one the caller may give there: a custom role reads as a
+/// viewer.
 pub(crate) async fn valid_grants(
   tx: &mut Transaction<'_, Postgres>,
-  org: Uuid,
+  access: &OrgAccess,
   grants: &[ProjectGrant],
 ) -> ApiResult<Vec<ProjectGrant>> {
   let ids: BTreeSet<Uuid> = grants.iter().map(|grant| grant.project_id).collect();
@@ -884,7 +912,7 @@ pub(crate) async fn valid_grants(
   let ids: Vec<Uuid> = ids.into_iter().collect();
   let found = sqlx::query_scalar!(
     r#"SELECT count(*) AS "n!" FROM projects WHERE org_id = $1 AND id = ANY($2) AND deleted_at IS NULL"#,
-    org,
+    access.org_id,
     &ids
   )
   .fetch_one(&mut **tx)
@@ -892,7 +920,17 @@ pub(crate) async fn valid_grants(
   if usize::try_from(found).unwrap_or(0) != ids.len() {
     return Err(ApiError::invalid("projects", "unknown project"));
   }
-  Ok(grants.to_vec())
+  let mut valid = Vec::with_capacity(grants.len());
+  for grant in grants {
+    let (role, custom) =
+      crate::api::roles::project_role(tx, access, grant.project_id, grant.role, grant.custom_role_id).await?;
+    valid.push(ProjectGrant {
+      project_id: grant.project_id,
+      role,
+      custom_role_id: custom.map(|custom| custom.id),
+    });
+  }
+  Ok(valid)
 }
 
 #[derive(Debug, Clone, Copy, Serialize, utoipa::ToSchema)]
@@ -900,6 +938,8 @@ pub(crate) async fn valid_grants(
 pub struct Membership {
   pub id: Uuid,
   pub role: ProjectRole,
+  /// The custom role it gives, beside `role` (`viewer`).
+  pub custom_role_id: Option<Uuid>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -1027,7 +1067,7 @@ struct Members {
 impl Members {
   async fn of(state: &AppState, project: Uuid) -> ApiResult<Self> {
     let rows = sqlx::query!(
-      "SELECT id, user_id, group_name, key_id, role FROM project_members WHERE project_id = $1",
+      "SELECT id, user_id, group_name, key_id, role, custom_role_id FROM project_members WHERE project_id = $1",
       project
     )
     .fetch_all(&state.db)
@@ -1037,6 +1077,7 @@ impl Members {
       let membership = Membership {
         id: row.id,
         role: row.role.parse()?,
+        custom_role_id: row.custom_role_id,
       };
       match (row.user_id, row.group_name, row.key_id) {
         (Some(user), _, _) => {
@@ -1103,6 +1144,7 @@ async fn people(
       .map(|membership| Held {
         role: membership.role,
         group: None,
+        extra: ProjectActions::NONE,
       })
       .collect();
     for group in groups_of.get(&person.user_id).into_iter().flatten() {
@@ -1110,6 +1152,7 @@ async fn people(
         held.push(Held {
           role: membership.role,
           group: Some(group.clone()),
+          extra: ProjectActions::NONE,
         });
       }
     }
@@ -1161,6 +1204,7 @@ async fn keys_reaching(
       .map(|membership| Held {
         role: membership.role,
         group: None,
+        extra: ProjectActions::NONE,
       })
       .collect();
     let mut standing = access::standing(org_role, default, &held);
@@ -1208,7 +1252,11 @@ pub struct MemberInput {
   pub group_name: Option<String>,
   /// One of the organization's API keys.
   pub key_id: Option<Uuid>,
+  /// `viewer` for a custom role.
+  #[serde(default = "viewer")]
   pub role: ProjectRole,
+  /// One of the organization's custom roles, in place of `role`.
+  pub custom_role_id: Option<Uuid>,
 }
 
 /// Set a project member's role.
@@ -1269,14 +1317,25 @@ async fn put_member(
     },
     Principal::Group(_) => {},
   }
-  let membership = grant(&mut tx, access.org_id, id, principal, body.role).await?;
+  let (role, custom) = crate::api::roles::project_role(&mut tx, &access, id, body.role, body.custom_role_id).await?;
+  let membership = grant(
+    &mut tx,
+    access.org_id,
+    principal,
+    ProjectGrant {
+      project_id: id,
+      role,
+      custom_role_id: custom.map(|custom| custom.id),
+    },
+  )
+  .await?;
   audit::record(
     &mut *tx,
     &access,
     "project.member_set",
     id,
     json!({ "membershipId": membership, "userId": body.user_id, "groupName": group, "keyId": body.key_id,
-            "role": body.role }),
+            "role": role, "customRoleId": body.custom_role_id }),
   )
   .await?;
   publish(&mut *tx, access.org_id, Some(id), EventKind::AccessUpdated, json!({})).await?;
@@ -1300,7 +1359,7 @@ async fn remove_member(
   let mut tx = state.db.begin().await?;
   let removed = sqlx::query!(
     "DELETE FROM project_members WHERE id = $1 AND project_id = $2
-     RETURNING user_id, group_name, key_id, role",
+     RETURNING user_id, group_name, key_id, role, custom_role_id",
     member,
     id,
   )
@@ -1313,7 +1372,7 @@ async fn remove_member(
     "project.member_removed",
     id,
     json!({ "membershipId": member, "userId": removed.user_id, "groupName": removed.group_name,
-            "keyId": removed.key_id, "role": removed.role }),
+            "keyId": removed.key_id, "role": removed.role, "customRoleId": removed.custom_role_id }),
   )
   .await?;
   publish(&mut *tx, access.org_id, Some(id), EventKind::AccessUpdated, json!({})).await?;
@@ -1325,8 +1384,12 @@ async fn remove_member(
 #[serde(rename_all = "camelCase")]
 pub struct ProjectKeyInput {
   pub name: String,
-  /// The key's role in this project, the only one it reaches.
+  /// The key's role in this project, the only one it reaches; `viewer` for
+  /// a custom role.
+  #[serde(default = "viewer")]
   pub role: ProjectRole,
+  /// One of the organization's custom roles, in place of `role`.
+  pub custom_role_id: Option<Uuid>,
   pub expires_at: Option<DateTime<Utc>>,
 }
 
@@ -1344,25 +1407,33 @@ async fn create_key(
 ) -> ApiResult<(StatusCode, Json<KeyCreated>)> {
   access.allow(ProjectAction::AccessEdit)?;
   let id = access.project_id;
-  let grants = [ProjectGrant {
-    project_id: id,
-    role: body.role,
-  }];
   let mut tx = state.db.begin().await?;
-  valid_grants(&mut tx, access.org_id, &grants).await?;
+  let grants = valid_grants(
+    &mut tx,
+    &access,
+    &[ProjectGrant {
+      project_id: id,
+      role: body.role,
+      custom_role_id: body.custom_role_id,
+    }],
+  )
+  .await?;
   let (key, token) = crate::api::keys::insert(
     &mut tx,
     &access,
     NewKey {
       name: &body.name,
       role: Role::Guest,
+      custom: None,
       scopes: None,
       projects: &grants,
       expires_at: body.expires_at,
     },
   )
   .await?;
-  grant(&mut tx, access.org_id, id, Principal::Key(key), body.role).await?;
+  for one in &grants {
+    grant(&mut tx, access.org_id, Principal::Key(key), *one).await?;
+  }
   publish(&mut *tx, access.org_id, Some(id), EventKind::AccessUpdated, json!({})).await?;
   tx.commit().await?;
   let key = crate::api::keys::load(&state.db, access.org_id, Some(key))

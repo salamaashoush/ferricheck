@@ -1,0 +1,45 @@
+-- Network allowlist ------------------------------------------------------------
+
+-- The address ranges members, keys, agents and SCIM may reach an
+-- organization from. No rows: every address. Runners, tunnels, public
+-- status pages and inbound webhooks are not member access and never read it.
+CREATE TABLE org_networks (
+  id         uuid PRIMARY KEY DEFAULT uuidv7(),
+  org_id     uuid NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
+  cidr       cidr NOT NULL,
+  note       text NOT NULL DEFAULT '' CHECK (length(note) <= 200),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (org_id, cidr)
+);
+
+-- Whether `org` admits a request from `ip`: it has no allowlist, or the
+-- address is in one of its ranges. An unknown address is admitted only
+-- where there is no list.
+CREATE FUNCTION org_network_admits(org uuid, ip inet) RETURNS boolean
+LANGUAGE sql STABLE AS $$
+  SELECT NOT EXISTS (SELECT 1 FROM org_networks WHERE org_id = org)
+      OR (ip IS NOT NULL AND EXISTS (SELECT 1 FROM org_networks WHERE org_id = org AND ip <<= cidr))
+$$;
+
+-- An owner's way back in when the list shuts them out: a single-use code,
+-- kept as its hash, shown once to the owner who asked for it.
+CREATE TABLE network_recovery_codes (
+  org_id     uuid PRIMARY KEY REFERENCES organizations (id) ON DELETE CASCADE,
+  code_hash  bytea NOT NULL,
+  issued_to  uuid REFERENCES users (id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- What redeeming the code gives: one owner's session, for a quarter of an
+-- hour, the allowlist's own routes and nothing else of the organization.
+CREATE TABLE network_recovery_passes (
+  session_id uuid NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+  org_id     uuid NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
+  expires_at timestamptz NOT NULL,
+  PRIMARY KEY (session_id, org_id)
+);
+
+-- Owners are told by email when the recovery code is used.
+ALTER TABLE mail_outbox DROP CONSTRAINT mail_outbox_kind_check;
+ALTER TABLE mail_outbox
+  ADD CONSTRAINT mail_outbox_kind_check CHECK (kind IN ('verify', 'invitation', 'reset', 'digest', 'billing', 'security'));

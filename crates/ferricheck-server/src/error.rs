@@ -301,6 +301,9 @@ fn taken(constraint: Option<&str>) -> (Option<&'static str>, String) {
     Some("escalation_policies_name") => (Some("name"), "another escalation policy already has that name"),
     Some("schedules_name") => (Some("name"), "another schedule already has that name"),
     Some("tunnels_name") => (Some("name"), "the project already has an open tunnel with that name"),
+    Some("org_roles_name") => (Some("name"), "another role already has that name"),
+    Some("audit_destinations_name") => (Some("name"), "another audit destination already has that name"),
+    Some("passkeys_credential") => (None, "that passkey is already registered"),
     Some(other) => return (None, format!("already exists ({other})")),
     None => (None, "already exists"),
   };

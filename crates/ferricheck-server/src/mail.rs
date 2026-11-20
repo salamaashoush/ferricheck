@@ -120,6 +120,9 @@ pub enum Kind {
   /// A usage threshold, a refusal or a failed payment: worth knowing for
   /// two days.
   Billing,
+  /// Something changed about how the organization or the account is
+  /// protected: worth knowing for two days.
+  Security,
 }
 
 impl Kind {
@@ -130,12 +133,13 @@ impl Kind {
       Self::Reset => "reset",
       Self::Digest => "digest",
       Self::Billing => "billing",
+      Self::Security => "security",
     }
   }
 
   const fn lifetime(self) -> Duration {
     match self {
-      Self::Verify | Self::Billing => Duration::from_hours(48),
+      Self::Verify | Self::Billing | Self::Security => Duration::from_hours(48),
       Self::Invitation(lifetime) => lifetime,
       Self::Reset => Duration::from_hours(1),
       Self::Digest => Duration::from_hours(24),

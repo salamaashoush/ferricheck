@@ -2223,3 +2223,55 @@ async fn an_agent_creates_a_project_its_environments_and_secrets(pool: PgPool) {
   let (failed, _) = answered(&call(&app, &token, "create_project", json!({ "org": acme, "name": "Nope" })).await);
   assert!(failed, "a viewer's agent creates no project");
 }
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn an_agent_outside_the_organization_s_allowlist_is_refused(pool: PgPool) {
+  let app = TestApp::with(pool, |config| config.trust_proxy = true);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  let agent = connect(&app, &owner, &org, &["checks:read"]).await;
+  sqlx::query("INSERT INTO org_networks (org_id, cidr) SELECT id, '203.0.113.0/24' FROM organizations WHERE slug = $1")
+    .bind(&org)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  let call_from = |address: &'static str| {
+    let app = &app;
+    let token = agent.access.clone();
+    let org = org.clone();
+    async move {
+      let headers = [
+        ("host", "ferricheck.example.com".to_owned()),
+        ("authorization", format!("Bearer {token}")),
+        ("accept", "application/json, text/event-stream".to_owned()),
+        ("mcp-protocol-version", "2025-06-18".to_owned()),
+        ("x-forwarded-for", address.to_owned()),
+      ];
+      let headers: Vec<(&str, &str)> = headers.iter().map(|(name, value)| (*name, value.as_str())).collect();
+      let message = json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                            "params": { "name": "list_projects", "arguments": { "org": org } } });
+      let reply = send(
+        app,
+        Method::POST,
+        "/mcp",
+        &headers,
+        Some(("application/json", message.to_string())),
+      )
+      .await;
+      answered(&reply)
+    }
+  };
+  let (failed, content) = call_from("203.0.113.9").await;
+  assert!(!failed, "{content}");
+  let (failed, content) = call_from("198.51.100.7").await;
+  assert!(failed, "{content}");
+  assert!(
+    content.as_str().unwrap_or_default().contains("allowed networks"),
+    "{content}"
+  );
+  let refused: i64 =
+    sqlx::query_scalar("SELECT count(*) FROM audit_log WHERE action = 'network.refused' AND auth_method = 'mcp'")
+      .fetch_one(&app.state.db)
+      .await
+      .unwrap();
+  assert_eq!(refused, 1);
+}

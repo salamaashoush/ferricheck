@@ -782,7 +782,7 @@ async fn list_org(
     let Some(project) = projects.iter().find(|p| p.id == row.project_id) else {
       continue;
     };
-    let Some(role) = access.role_in(project.id) else {
+    let Some((role, extra)) = access.reach.grant_in(project.id) else {
       continue;
     };
     let here = ProjectAccess {
@@ -790,6 +790,7 @@ async fn list_org(
       project_id: project.id,
       project_slug: project.slug.clone(),
       role,
+      extra,
       archived: project.archived,
     };
     items.push(row.into_session(&here)?);

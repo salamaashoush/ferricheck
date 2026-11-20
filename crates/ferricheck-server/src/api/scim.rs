@@ -306,12 +306,28 @@ impl FromRequestParts<AppState> for Scim {
           .await;
       });
     }
-    Ok(Self {
+    let scim = Self {
       org: row.org_id,
       token: row.id,
       by_owner: row.by_owner,
       client: Client::of(parts, state),
-    })
+    };
+    if !crate::network::admits(state, scim.org, scim.client.ip).await? {
+      let refusal = crate::network::refuse(
+        state,
+        scim.org,
+        scim.client.ip,
+        scim.actor(),
+        parts
+          .extensions
+          .get::<axum::extract::MatchedPath>()
+          .map(axum::extract::MatchedPath::as_str),
+        parts.method.as_str(),
+      )
+      .await?;
+      return Err(refusal.into());
+    }
+    Ok(scim)
   }
 }
 

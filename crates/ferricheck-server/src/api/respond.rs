@@ -134,8 +134,39 @@ async fn find(state: &AppState, token: &str, resolved: Resolved) -> ApiResult<Fo
 /// rides in the path, which the request log redacts.
 #[utoipa::path(get, path = "/api/v1/respond/{token}", tag = "incidents", params(("token" = String, Path)),
   responses((status = 200, body = RespondLink), (status = 404)))]
-async fn view(State(state): State<AppState>, Path(token): Path<String>) -> ApiResult<Json<RespondLink>> {
-  Ok(Json(find(&state, &token, Resolved::Refused).await?.link))
+async fn view(
+  State(state): State<AppState>,
+  client: crate::auth::Client,
+  Path(token): Path<String>,
+) -> ApiResult<Json<RespondLink>> {
+  let found = find(&state, &token, Resolved::Refused).await?;
+  inside(&state, &found, &client, "GET").await?;
+  Ok(Json(found.link))
+}
+
+/// Refuses a link opened from outside its organization's allowlist: it
+/// acts as a person, so it is member access.
+async fn inside(state: &AppState, found: &Found, client: &crate::auth::Client, method: &str) -> ApiResult<()> {
+  if crate::network::admits(state, found.org_id, client.ip).await? {
+    return Ok(());
+  }
+  let actor = audit::Actor {
+    user: found.user,
+    key: None,
+    method: "link",
+    client: Some(client),
+  };
+  Err(
+    crate::network::refuse(
+      state,
+      found.org_id,
+      client.ip,
+      actor,
+      Some("/api/v1/respond/{token}"),
+      method,
+    )
+    .await?,
+  )
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -161,10 +192,9 @@ pub(crate) async fn may_respond(state: &AppState, org: Uuid, project: Uuid, user
   .and_then(|role| role.parse::<ferricheck_core::Role>().ok())
   .ok_or(ApiError::Forbidden("you are no longer a member of the organization"))?;
   let reach = access::person_reach(&state.db, org, user, role).await?;
-  if !reach
-    .role_in(project)
-    .is_some_and(|held| held.at_least(ProjectAction::IncidentsRespond.role()))
-  {
+  if !reach.grant_in(project).is_some_and(|(held, extra)| {
+    held.at_least(ProjectAction::IncidentsRespond.role()) || extra.contains(ProjectAction::IncidentsRespond)
+  }) {
     return Err(ApiError::Forbidden(ProjectAction::IncidentsRespond.denial()));
   }
   Ok(())
@@ -178,10 +208,12 @@ pub(crate) async fn may_respond(state: &AppState, org: Uuid, project: Uuid, user
   request_body = RespondInput, responses((status = 200, body = RespondLink), (status = 403), (status = 409)))]
 async fn respond(
   State(state): State<AppState>,
+  client: crate::auth::Client,
   Path(token): Path<String>,
   Json(input): Json<RespondInput>,
 ) -> ApiResult<Json<RespondLink>> {
   let found = find(&state, &token, Resolved::Refused).await?;
+  inside(&state, &found, &client, "POST").await?;
   let Some(user) = found.user else {
     return Err(ApiError::Forbidden(
       "this link was posted to a room and acts as nobody: sign in to respond",

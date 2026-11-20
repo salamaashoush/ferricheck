@@ -1,0 +1,439 @@
+#![cfg(test)]
+
+//! The network allowlist: member access from outside it is refused and
+//! audited within a budget, a list shutting out its saver needs
+//! confirmation, and an owner's recovery code opens the list and nothing
+//! else.
+
+mod common;
+
+use axum::http::{Method, StatusCode};
+use common::{Response, TestApp};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+
+const INSIDE: &str = "203.0.113.5";
+const OUTSIDE: &str = "198.51.100.7";
+
+fn behind_proxy(pool: PgPool) -> TestApp {
+  TestApp::with(pool, |config| config.trust_proxy = true)
+}
+
+async fn enterprise(app: &TestApp, org: &str) {
+  sqlx::query("UPDATE organizations SET assigned_plan = 'enterprise' WHERE slug = $1")
+    .bind(org)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+}
+
+async fn from(app: &TestApp, method: Method, path: &str, auth: &str, address: &str, body: Option<Value>) -> Response {
+  app
+    .request_with(method, path, Some(auth), body, &[("x-forwarded-for", address)])
+    .await
+}
+
+async fn refusals(app: &TestApp, org: &str) -> i64 {
+  sqlx::query_scalar(
+    "SELECT count(*) FROM audit_log a JOIN organizations o ON o.id = a.org_id
+     WHERE o.slug = $1 AND a.action = 'network.refused'",
+  )
+  .bind(org)
+  .fetch_one(&app.state.db)
+  .await
+  .unwrap()
+}
+
+/// Saves `[203.0.113.0/24]` from inside it, answering the recovery code the
+/// owner is given.
+async fn restrict(app: &TestApp, owner: &str, org: &str) -> String {
+  let saved = from(
+    app,
+    Method::PUT,
+    &format!("/api/v1/orgs/{org}/network"),
+    owner,
+    INSIDE,
+    Some(json!({ "entries": [{ "cidr": "203.0.113.0/24", "note": "Office" }, { "cidr": "2001:db8::/32" }] })),
+  )
+  .await;
+  assert_eq!(saved.status, StatusCode::OK, "{}", saved.body);
+  assert_eq!(saved.body["youAreInside"], true);
+  assert_eq!(saved.body["entries"][0]["cidr"], "203.0.113.0/24");
+  saved.body["recoveryCode"].as_str().unwrap().to_owned()
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn member_access_from_outside_the_list_is_refused_and_audited(pool: PgPool) {
+  let app = behind_proxy(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  enterprise(&app, &org).await;
+  let key = from(
+    &app,
+    Method::POST,
+    &format!("/api/v1/orgs/{org}/api-keys"),
+    &owner,
+    INSIDE,
+    Some(json!({ "name": "ci", "role": "viewer" })),
+  )
+  .await
+  .body["token"]
+    .as_str()
+    .unwrap()
+    .to_owned();
+  let scim = from(
+    &app,
+    Method::POST,
+    &format!("/api/v1/orgs/{org}/scim-tokens"),
+    &owner,
+    INSIDE,
+    Some(json!({ "name": "Okta" })),
+  )
+  .await
+  .body["secret"]
+    .as_str()
+    .unwrap()
+    .to_owned();
+  restrict(&app, &owner, &org).await;
+
+  let checks = format!("/api/v1/orgs/{org}/projects/web/checks");
+  for credential in [&owner, &key] {
+    assert_eq!(
+      from(&app, Method::GET, &checks, credential, INSIDE, None).await.status,
+      StatusCode::OK
+    );
+    assert_eq!(
+      from(&app, Method::GET, &checks, credential, "2001:db8:5::1", None)
+        .await
+        .status,
+      StatusCode::OK
+    );
+    let refused = from(&app, Method::GET, &checks, credential, OUTSIDE, None).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+  }
+  let users = app
+    .request_with(
+      Method::GET,
+      "/scim/v2/Users",
+      None,
+      None,
+      &[
+        ("authorization", &format!("Bearer {scim}")),
+        ("x-forwarded-for", OUTSIDE),
+      ],
+    )
+    .await;
+  assert_eq!(users.status, StatusCode::FORBIDDEN, "{}", users.body);
+  let inside = app
+    .request_with(
+      Method::GET,
+      "/scim/v2/Users",
+      None,
+      None,
+      &[
+        ("authorization", &format!("Bearer {scim}")),
+        ("x-forwarded-for", INSIDE),
+      ],
+    )
+    .await;
+  assert_eq!(inside.status, StatusCode::OK, "{}", inside.body);
+
+  // One entry for an address however often it knocks; a second address is
+  // a second entry.
+  assert_eq!(refusals(&app, &org).await, 1);
+  for _ in 0..5 {
+    from(&app, Method::GET, &checks, &owner, OUTSIDE, None).await;
+  }
+  assert_eq!(refusals(&app, &org).await, 1);
+  from(&app, Method::GET, &checks, &owner, "198.51.100.8", None).await;
+  assert_eq!(refusals(&app, &org).await, 2);
+  let audit = from(
+    &app,
+    Method::GET,
+    &format!("/api/v1/orgs/{org}/audit?action=network.refused"),
+    &owner,
+    INSIDE,
+    None,
+  )
+  .await;
+  assert_eq!(audit.body["items"][1]["target"], OUTSIDE, "{}", audit.body);
+
+  // The address is the proxy's own entry, the right-most: one a client
+  // wrote left of it counts for nothing.
+  let spoofed = from(&app, Method::GET, &checks, &owner, "203.0.113.9, 198.51.100.7", None).await;
+  assert_eq!(spoofed.status, StatusCode::FORBIDDEN, "{}", spoofed.body);
+
+  // Not member access: a heartbeat's ping from anywhere.
+  let heartbeat = from(
+    &app,
+    Method::POST,
+    &checks,
+    &owner,
+    INSIDE,
+    Some(
+      json!({ "name": "Nightly", "kind": "heartbeat", "config": { "periodSeconds": 3600 },
+                 "intervalSeconds": 300 }),
+    ),
+  )
+  .await;
+  assert_eq!(heartbeat.status, StatusCode::CREATED, "{}", heartbeat.body);
+  let token = heartbeat.body["pingUrl"]
+    .as_str()
+    .unwrap()
+    .rsplit('/')
+    .next()
+    .unwrap()
+    .to_owned();
+  let ping = app
+    .request_with(
+      Method::POST,
+      &format!("/ping/{token}"),
+      None,
+      None,
+      &[("x-forwarded-for", OUTSIDE)],
+    )
+    .await;
+  assert!(ping.status.is_success(), "{}", ping.body);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn without_a_trusted_proxy_a_forwarded_address_is_never_read(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  enterprise(&app, &org).await;
+  // The request has no peer address here and the header is not trusted,
+  // so the list cannot admit it and saving needs confirmation.
+  let saved = from(
+    &app,
+    Method::PUT,
+    &format!("/api/v1/orgs/{org}/network"),
+    &owner,
+    INSIDE,
+    Some(json!({ "entries": [{ "cidr": "203.0.113.0/24" }] })),
+  )
+  .await;
+  assert_eq!(saved.status, StatusCode::CONFLICT, "{}", saved.body);
+  let confirmed = from(
+    &app,
+    Method::PUT,
+    &format!("/api/v1/orgs/{org}/network"),
+    &owner,
+    INSIDE,
+    Some(json!({ "entries": [{ "cidr": "203.0.113.0/24" }], "confirm": true })),
+  )
+  .await;
+  assert_eq!(confirmed.status, StatusCode::OK, "{}", confirmed.body);
+  let refused = from(&app, Method::GET, &format!("/api/v1/orgs/{org}"), &owner, INSIDE, None).await;
+  assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_list_shutting_out_its_saver_needs_confirmation(pool: PgPool) {
+  let app = behind_proxy(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  let path = format!("/api/v1/orgs/{org}/network");
+  let body = json!({ "entries": [{ "cidr": "203.0.113.0/24" }] });
+  let on_free = from(&app, Method::PUT, &path, &owner, OUTSIDE, Some(body.clone())).await;
+  assert_eq!(on_free.status, StatusCode::PAYMENT_REQUIRED, "{}", on_free.body);
+  enterprise(&app, &org).await;
+  for (entry, why) in [
+    ("203.0.113.5/24", "bits set"),
+    ("0.0.0.0/0", "admits everyone"),
+    ("office", "not an IPv4"),
+  ] {
+    let refused = from(
+      &app,
+      Method::PUT,
+      &path,
+      &owner,
+      OUTSIDE,
+      Some(json!({ "entries": [{ "cidr": entry }] })),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", refused.body);
+    assert!(refused.body.to_string().contains(why), "{entry}: {}", refused.body);
+  }
+  let unconfirmed = from(&app, Method::PUT, &path, &owner, OUTSIDE, Some(body.clone())).await;
+  assert_eq!(unconfirmed.status, StatusCode::CONFLICT, "{}", unconfirmed.body);
+  assert!(unconfirmed.body.to_string().contains(OUTSIDE), "{}", unconfirmed.body);
+  assert_eq!(
+    from(&app, Method::GET, &path, &owner, OUTSIDE, None).await.body["entries"],
+    json!([])
+  );
+  let confirmed = from(
+    &app,
+    Method::PUT,
+    &path,
+    &owner,
+    OUTSIDE,
+    Some(json!({ "entries": [{ "cidr": "203.0.113.0/24" }], "confirm": true })),
+  )
+  .await;
+  assert_eq!(confirmed.status, StatusCode::OK, "{}", confirmed.body);
+  assert_eq!(confirmed.body["youAreInside"], false);
+  assert!(confirmed.body["recoveryCode"].is_string(), "{}", confirmed.body);
+  assert_eq!(
+    from(&app, Method::GET, &path, &owner, OUTSIDE, None).await.status,
+    StatusCode::FORBIDDEN
+  );
+  let updated: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_log WHERE action = 'network.updated'")
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  assert_eq!(updated, 1);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn the_recovery_code_opens_the_list_and_nothing_else(pool: PgPool) {
+  let app = behind_proxy(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  enterprise(&app, &org).await;
+  let (admin, _) = app.signup("admin@example.com", "Elsewhere").await;
+  sqlx::query(
+    "INSERT INTO memberships (org_id, user_id, role)
+     SELECT o.id, u.id, 'admin' FROM organizations o, users u WHERE o.slug = $1 AND u.email = 'admin@example.com'",
+  )
+  .bind(&org)
+  .execute(&app.state.db)
+  .await
+  .unwrap();
+  let code = restrict(&app, &owner, &org).await;
+  let base = format!("/api/v1/orgs/{org}");
+  let network = format!("{base}/network");
+  let recover = format!("{base}/network/recover");
+
+  // Only an owner's own session, with the code, from anywhere.
+  let wrong = from(
+    &app,
+    Method::POST,
+    &recover,
+    &owner,
+    OUTSIDE,
+    Some(json!({ "code": "fcn_nope" })),
+  )
+  .await;
+  assert_eq!(wrong.status, StatusCode::FORBIDDEN, "{}", wrong.body);
+  let by_admin = from(
+    &app,
+    Method::POST,
+    &recover,
+    &admin,
+    OUTSIDE,
+    Some(json!({ "code": code })),
+  )
+  .await;
+  assert_eq!(by_admin.status, StatusCode::FORBIDDEN, "{}", by_admin.body);
+  let redeemed = from(
+    &app,
+    Method::POST,
+    &recover,
+    &owner,
+    OUTSIDE,
+    Some(json!({ "code": code })),
+  )
+  .await;
+  assert_eq!(redeemed.status, StatusCode::CREATED, "{}", redeemed.body);
+  let again = from(
+    &app,
+    Method::POST,
+    &recover,
+    &owner,
+    OUTSIDE,
+    Some(json!({ "code": code })),
+  )
+  .await;
+  assert_eq!(again.status, StatusCode::FORBIDDEN, "the code is spent: {}", again.body);
+  let told: i64 = sqlx::query_scalar("SELECT count(*) FROM mail_outbox WHERE kind = 'security'")
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  assert_eq!(told, 1, "every owner is told");
+
+  // The pass opens the list, from outside, for that session alone...
+  let read = from(&app, Method::GET, &network, &owner, OUTSIDE, None).await;
+  assert_eq!(read.status, StatusCode::OK, "{}", read.body);
+  assert_eq!(read.body["youAreInside"], false);
+  // ...and nothing else of the organization.
+  for (method, path) in [
+    (Method::GET, base.clone()),
+    (Method::GET, format!("{base}/projects/web/checks")),
+    (Method::GET, format!("{base}/members")),
+    (Method::GET, format!("{base}/audit")),
+    (Method::GET, format!("{base}/events")),
+    (Method::POST, format!("{base}/network/recovery-code")),
+    (Method::POST, format!("{base}/api-keys")),
+    (Method::PATCH, base.clone()),
+  ] {
+    let answer = from(
+      &app,
+      method.clone(),
+      &path,
+      &owner,
+      OUTSIDE,
+      Some(json!({ "name": "x" })),
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::FORBIDDEN, "{method} {path}: {}", answer.body);
+  }
+  let other_session = app
+    .request(
+      Method::POST,
+      "/api/v1/auth/login",
+      None,
+      Some(json!({ "email": "salama@example.com", "password": "correct horse battery" })),
+    )
+    .await
+    .set_cookie
+    .unwrap();
+  assert_eq!(
+    from(&app, Method::GET, &network, &other_session, OUTSIDE, None)
+      .await
+      .status,
+    StatusCode::FORBIDDEN,
+    "another session of the same owner holds no pass"
+  );
+  // The owner adds where they are, and is back in everywhere.
+  let fixed = from(
+    &app,
+    Method::PUT,
+    &network,
+    &owner,
+    OUTSIDE,
+    Some(json!({ "entries": [{ "cidr": "203.0.113.0/24" }, { "cidr": "198.51.100.0/24", "note": "Home" }] })),
+  )
+  .await;
+  assert_eq!(fixed.status, StatusCode::OK, "{}", fixed.body);
+  assert_eq!(fixed.body["youAreInside"], true);
+  assert!(
+    fixed.body["recoveryCode"].is_string(),
+    "a spent code is replaced: {}",
+    fixed.body
+  );
+  assert_eq!(
+    from(
+      &app,
+      Method::GET,
+      &format!("{base}/projects/web/checks"),
+      &other_session,
+      OUTSIDE,
+      None
+    )
+    .await
+    .status,
+    StatusCode::OK
+  );
+  let actions: Vec<String> =
+    sqlx::query_scalar("SELECT action FROM audit_log WHERE action LIKE 'network.recovery%' ORDER BY id")
+      .fetch_all(&app.state.db)
+      .await
+      .unwrap();
+  assert_eq!(
+    actions,
+    vec![
+      "network.recovery_code_issued",
+      "network.recovery_refused",
+      "network.recovery_used",
+      "network.recovery_refused",
+      "network.recovery_code_issued",
+    ]
+  );
+}

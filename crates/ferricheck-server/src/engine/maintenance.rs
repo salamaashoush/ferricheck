@@ -219,6 +219,13 @@ async fn sweep_credentials(state: &AppState, failed: &mut Vec<&'static str>) {
       .execute(&state.db)
       .await,
   );
+  step(
+    failed,
+    "network recovery passes",
+    sqlx::query!("DELETE FROM network_recovery_passes WHERE expires_at < now()")
+      .execute(&state.db)
+      .await,
+  );
 }
 
 /// Sent mail and notifications, deleted channels and schedules, and

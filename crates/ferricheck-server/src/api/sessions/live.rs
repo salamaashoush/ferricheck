@@ -1242,6 +1242,21 @@ impl FromRequestParts<AppState> for EndpointCaller {
     if slug.as_deref() != Some(row.slug.as_str()) || !own_project || id != Some(row.session_id) {
       return Err(ApiError::Unauthenticated);
     }
+    // A connect URL drives the browser as whoever minted it: member access.
+    let client = crate::auth::Client::of(parts, state);
+    if !crate::network::admits(state, row.org_id, client.ip).await? {
+      let actor = crate::api::audit::Actor {
+        user: row.created_by,
+        key: row.api_key_id,
+        method: "session_url",
+        client: Some(&client),
+      };
+      let route = parts
+        .extensions
+        .get::<axum::extract::MatchedPath>()
+        .map(axum::extract::MatchedPath::as_str);
+      return Err(crate::network::refuse(state, row.org_id, client.ip, actor, route, parts.method.as_str()).await?);
+    }
     Ok(Self::Token {
       session: row.session_id,
       endpoint: row.endpoint.parse()?,
@@ -1290,10 +1305,12 @@ async fn authorize(
       let action = action(session.recorder);
       let may = crate::auth::standing_now(state, org, project, minter)
         .await?
-        .is_some_and(|(role, scopes)| {
+        .is_some_and(|(role, extra, scopes)| {
           let own = minter.user.is_some_and(|user| session.created_by == Some(user))
             || minter.key.is_some_and(|key| session.api_key_id == Some(key));
-          role.at_least(action.role()) && scopes.allows(action.scope()) && (own || role == ProjectRole::Admin)
+          (role.at_least(action.role()) || extra.contains(action))
+            && scopes.allows(action.scope())
+            && (own || role == ProjectRole::Admin)
         });
       if !may {
         return Err(ApiError::Unauthenticated);

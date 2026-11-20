@@ -303,7 +303,7 @@ pub fn for_route(method: &Method, template: &str) -> Option<Need> {
       | "browser-files" | "browser-profiles",
     ] if read => Need::Scope(ChecksRead),
     ["projects"] => pick(ChecksRead, ProjectsWrite),
-    ["locations" | "runners" | "billing", ..] => pick(ChecksRead, Admin),
+    ["locations" | "runners" | "billing" | "roles", ..] => pick(ChecksRead, Admin),
     ["variables" | "secret-stores", ..] => pick(ChecksRead, SecretsWrite),
     [
       "channels" | "alert-routes" | "escalation-policies" | "maintenance" | "deliveries" | "schedules" | "on-call",
@@ -314,7 +314,7 @@ pub fn for_route(method: &Method, template: &str) -> Option<Need> {
     | [
       "members" | "invitations" | "api-keys" | "agents" | "agent-policy" | "sso" | "domains" | "group-roles"
       | "scim-tokens" | "audit" | "data-controls" | "data-export" | "observability" | "deleted-projects" | "leave"
-      | "encryption" | "anthropic-key",
+      | "encryption" | "anthropic-key" | "network" | "audit-destinations",
       ..,
     ] => Need::Scope(Admin),
     _ => return None,

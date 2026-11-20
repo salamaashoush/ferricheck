@@ -18,7 +18,7 @@ use chrono::{DateTime, Utc};
 use ferricheck_core::{ProjectRole, Role};
 use uuid::Uuid;
 
-use crate::access::{self, OrgAction, ProjectAction, Reach};
+use crate::access::{self, Custom, OrgAction, OrgActions, ProjectAction, ProjectActions, Reach};
 use crate::agent_policy::AgentPolicy;
 use crate::crypto::hash_token;
 use crate::error::ApiError;
@@ -90,6 +90,8 @@ pub enum Actor {
     scopes: Scopes,
     /// The projects the key reaches, capped at what its scopes amount to.
     reach: Reach,
+    /// What the custom role it was made with adds.
+    custom: Custom,
     /// Set for a token a CI job exchanged its OIDC id token for.
     federation: Option<Box<Federation>>,
     /// Set for the key of a run of the built-in agent.
@@ -424,6 +426,8 @@ struct KeyRow {
   org_id: Uuid,
   role: String,
   scopes: Option<Vec<String>>,
+  custom_org: Option<Vec<String>>,
+  custom_project: Option<Vec<String>>,
   last_used_at: Option<DateTime<Utc>>,
   plan: String,
   oidc_claims: Option<serde_json::Value>,
@@ -444,13 +448,15 @@ async fn api_key(state: &AppState, token: &str) -> Result<(Actor, Vec<(String, Q
   }
   let row = sqlx::query_as!(
     KeyRow,
-    r#"SELECT k.id, k.org_id, k.role, k.scopes, k.last_used_at, o.plan, k.oidc_claims, k.agent_run_id,
+    r#"SELECT k.id, k.org_id, k.role, k.scopes, cr.org_actions AS "custom_org?", cr.project_actions AS "custom_project?",
+              k.last_used_at, o.plan, k.oidc_claims, k.agent_run_id,
               p.id AS "policy_id?", p.provider AS "provider?", p.project_id AS "policy_project?",
               p.scopes AS "policy_scopes?",
               ARRAY(SELECT t.environment_id FROM trust_policy_environments t WHERE t.policy_id = p.id) AS "policy_environments?",
               p.conditions AS "policy_conditions?"
        FROM api_keys k
        JOIN organizations o ON o.id = k.org_id AND o.deletion_requested_at IS NULL
+       LEFT JOIN org_roles cr ON cr.id = k.custom_role_id
        LEFT JOIN trust_policies p ON p.id = k.trust_policy_id AND p.enabled AND EXISTS (
          SELECT 1 FROM projects pr WHERE pr.id = p.project_id AND pr.archived_at IS NULL AND pr.deleted_at IS NULL)
        WHERE k.token_hash = $1 AND k.agent_run_id IS NULL AND k.revoked_at IS NULL
@@ -469,12 +475,14 @@ async fn api_key(state: &AppState, token: &str) -> Result<(Actor, Vec<(String, Q
 async fn agent_key(state: &AppState, key: Uuid) -> Result<(Actor, Vec<(String, Quota)>), ApiError> {
   let row = sqlx::query_as!(
     KeyRow,
-    r#"SELECT k.id, k.org_id, k.role, k.scopes, k.last_used_at, o.plan, k.oidc_claims, k.agent_run_id,
+    r#"SELECT k.id, k.org_id, k.role, k.scopes, cr.org_actions AS "custom_org?", cr.project_actions AS "custom_project?",
+              k.last_used_at, o.plan, k.oidc_claims, k.agent_run_id,
               NULL::uuid AS "policy_id?", NULL::text AS "provider?", NULL::uuid AS "policy_project?",
               NULL::text[] AS "policy_scopes?", NULL::uuid[] AS "policy_environments?",
               NULL::jsonb AS "policy_conditions?"
        FROM api_keys k
        JOIN organizations o ON o.id = k.org_id AND o.deletion_requested_at IS NULL
+       LEFT JOIN org_roles cr ON cr.id = k.custom_role_id
        WHERE k.id = $1 AND k.agent_run_id IS NOT NULL AND k.revoked_at IS NULL
          AND (k.expires_at IS NULL OR k.expires_at > now())"#,
     key,
@@ -500,13 +508,15 @@ const AGENT_RUN_QUOTA: Quota = Quota::per_minute("agent-run", 600);
 async fn key_now(state: &AppState, org: Uuid, key: Uuid) -> Result<Option<Actor>, ApiError> {
   let row = sqlx::query_as!(
     KeyRow,
-    r#"SELECT k.id, k.org_id, k.role, k.scopes, k.last_used_at, o.plan, k.oidc_claims, k.agent_run_id,
+    r#"SELECT k.id, k.org_id, k.role, k.scopes, cr.org_actions AS "custom_org?", cr.project_actions AS "custom_project?",
+              k.last_used_at, o.plan, k.oidc_claims, k.agent_run_id,
               p.id AS "policy_id?", p.provider AS "provider?", p.project_id AS "policy_project?",
               p.scopes AS "policy_scopes?",
               ARRAY(SELECT t.environment_id FROM trust_policy_environments t WHERE t.policy_id = p.id) AS "policy_environments?",
               p.conditions AS "policy_conditions?"
        FROM api_keys k
        JOIN organizations o ON o.id = k.org_id AND o.deletion_requested_at IS NULL
+       LEFT JOIN org_roles cr ON cr.id = k.custom_role_id
        LEFT JOIN trust_policies p ON p.id = k.trust_policy_id AND p.enabled AND EXISTS (
          SELECT 1 FROM projects pr WHERE pr.id = p.project_id AND pr.archived_at IS NULL AND pr.deleted_at IS NULL)
        WHERE k.id = $1 AND k.org_id = $2 AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now())"#,
@@ -534,8 +544,8 @@ pub struct Minter {
   pub grant: Option<Uuid>,
 }
 
-/// What `minter` holds in `project` of `org` now: its role there and what
-/// its credential may do. `None` once it holds nothing there: a person no
+/// What `minter` holds in `project` of `org` now: its role there, what
+/// custom roles add to it and what its credential may do. `None` once it holds nothing there: a person no
 /// longer an active member or no longer reaching the project, a key
 /// revoked, expired or taken off it, an agent whose grant was revoked or no
 /// longer names the organization, or whose organization's policy refuses
@@ -545,10 +555,10 @@ pub async fn standing_now(
   org: Uuid,
   project: Uuid,
   minter: Minter,
-) -> Result<Option<(ProjectRole, Scopes)>, ApiError> {
+) -> Result<Option<(ProjectRole, ProjectActions, Scopes)>, ApiError> {
   if let Some(key) = minter.key {
     return Ok(key_now(state, org, key).await?.and_then(|actor| match actor {
-      Actor::ApiKey { reach, scopes, .. } => reach.role_in(project).map(|role| (role, scopes)),
+      Actor::ApiKey { reach, scopes, .. } => reach.grant_in(project).map(|(role, extra)| (role, extra, scopes)),
       Actor::User { .. } | Actor::Agent { .. } | Actor::Share { .. } => None,
     }));
   }
@@ -571,7 +581,11 @@ pub async fn standing_now(
   };
   let role: Role = role.parse()?;
   let reach = access::person_reach(&state.db, org, user, role).await?;
-  Ok(reach.role_in(project).map(|role| (role, Scopes::EVERYTHING)))
+  Ok(
+    reach
+      .grant_in(project)
+      .map(|(role, extra)| (role, extra, Scopes::EVERYTHING)),
+  )
 }
 
 /// What an agent's grant holds in `project` of `org` now, as a request it
@@ -582,7 +596,7 @@ async fn grant_now(
   project: Uuid,
   user: Uuid,
   grant: Uuid,
-) -> Result<Option<(ProjectRole, Scopes)>, ApiError> {
+) -> Result<Option<(ProjectRole, ProjectActions, Scopes)>, ApiError> {
   let Some(row) = sqlx::query!(
     "SELECT g.client_id, g.client_name, g.sso_org_id, g.second_factor, g.scopes, o.slug
      FROM oauth_grants g JOIN organizations o ON o.id = $2
@@ -610,7 +624,12 @@ async fn grant_now(
       .await?
       .into_iter()
       .find_map(|org| org.held.ok())
-      .and_then(|standing| standing.reach.role_in(project).map(|role| (role, standing.scopes))),
+      .and_then(|standing| {
+        standing
+          .reach
+          .grant_in(project)
+          .map(|(role, extra)| (role, extra, standing.scopes))
+      }),
   )
 }
 
@@ -650,6 +669,10 @@ async fn key_actor(state: &AppState, row: KeyRow) -> Result<(Actor, Vec<(String,
     return Ok((federated(row.id, row.org_id, claims, policy)?, buckets));
   }
   let role: Role = row.role.parse()?;
+  let custom = Custom::of(
+    row.custom_org.as_deref().unwrap_or_default(),
+    row.custom_project.as_deref().unwrap_or_default(),
+  );
   // An agent run's key acts as a member in its run's project and reaches
   // no other.
   let reach = match row.agent_run_id {
@@ -662,15 +685,12 @@ async fn key_actor(state: &AppState, row: KeyRow) -> Result<(Actor, Vec<(String,
       .fetch_optional(&state.db)
       .await?
       .ok_or(ApiError::Unauthenticated)?;
-      Reach::Only {
-        ids: vec![project],
-        roles: vec![ProjectRole::Member],
-      }
+      Reach::one(project, ProjectRole::Member)
     },
-    None => access::key_reach(&state.db, row.org_id, row.id, role).await?,
+    None => access::key_reach_among(&state.db, row.org_id, row.id, role, custom, access::Among::Live).await?,
   };
   let explicit = row.scopes.as_deref().map(parse_scopes).transpose()?;
-  let scopes = access::key_scopes(role, &reach, explicit.as_deref());
+  let scopes = access::key_scopes(role, &reach, custom, explicit.as_deref());
   Ok((
     Actor::ApiKey {
       key_id: row.id,
@@ -678,6 +698,7 @@ async fn key_actor(state: &AppState, row: KeyRow) -> Result<(Actor, Vec<(String,
       role: lower(role, scopes.role()),
       scopes,
       reach: reach.capped(access::scope_cap(scopes)),
+      custom,
       federation: None,
       agent_run: row.agent_run_id,
     },
@@ -734,10 +755,8 @@ fn federated(key: Uuid, org: Uuid, claims: serde_json::Value, policy: FederatedP
     org_id: org,
     role: Role::Guest,
     scopes,
-    reach: Reach::Only {
-      ids: vec![project],
-      roles: vec![access::scope_cap(scopes)],
-    },
+    reach: Reach::one(project, access::scope_cap(scopes)),
+    custom: Custom::NONE,
     agent_run: None,
     federation: Some(Box::new(Federation {
       policy: id,
@@ -827,6 +846,9 @@ pub struct AgentStanding {
   /// The projects the person reaches, capped at what the scopes amount to;
   /// the one project of a grant to one project.
   pub reach: Reach,
+  /// What the person's custom roles add; nothing across the organization
+  /// for a grant to one project.
+  pub custom: Custom,
   pub project: Option<Uuid>,
   pub members_create_projects: bool,
 }
@@ -906,15 +928,16 @@ pub async fn agent_standings(state: &AppState, actor: &Actor, slug: Option<&str>
       Err(AgentRefusal::Policy(reason))
     } else {
       let member: Role = row.role.parse()?;
-      let reach = access::person_reach(&state.db, row.id, *user_id, member).await?;
+      let custom = access::person_custom(&state.db, row.id, *user_id).await?;
+      let reach = access::person_reach_among(&state.db, row.id, *user_id, member, custom, access::Among::Live).await?;
       let scopes = carried
         .intersection(Scopes::of(&parse_scopes(&row.scopes)?))
-        .intersection(Scopes::for_role(access::highest(member, &reach)))
+        .intersection(access::role_scopes(member, &reach, custom))
         .intersection(policy.cap());
       let reach = reach.capped(access::scope_cap(scopes));
-      let (role, reach) = match row.project_id {
-        Some(project) => (Role::Guest, reach.narrowed_to(project)),
-        None => (lower(member, scopes.role()), reach),
+      let (role, reach, custom) = match row.project_id {
+        Some(project) => (Role::Guest, reach.narrowed_to(project), Custom::NONE),
+        None => (lower(member, scopes.role()), reach, custom),
       };
       Ok(AgentStanding {
         org_id: row.id,
@@ -924,6 +947,7 @@ pub async fn agent_standings(state: &AppState, actor: &Actor, slug: Option<&str>
         role,
         scopes,
         reach,
+        custom,
         project: row.project_id,
         members_create_projects: row.members_create_projects,
       })
@@ -952,6 +976,8 @@ pub struct OrgAccess {
   pub client: Client,
   /// The projects the caller reaches, by [`access::standing`].
   pub reach: Reach,
+  /// What the caller's custom roles add across the organization.
+  pub custom: Custom,
   /// What the credential may do: everything for a person in the browser.
   scopes: Scopes,
   members_create_projects: bool,
@@ -960,9 +986,10 @@ pub struct OrgAccess {
 }
 
 impl OrgAccess {
-  /// An organization-wide action.
+  /// An organization-wide action: the caller's role allows it, or a custom
+  /// role they hold names it.
   pub fn require(&self, action: OrgAction) -> Result<(), ApiError> {
-    if !self.role.at_least(action.role(self.members_create_projects)) {
+    if !self.role.at_least(action.role(self.members_create_projects)) && !self.custom.org.contains(action) {
       return Err(ApiError::Forbidden(action.denial(self.members_create_projects)));
     }
     if !self.scopes.allows(action.scope()) {
@@ -979,6 +1006,60 @@ impl OrgAccess {
       .copied()
       .filter(|action| self.require(*action).is_ok())
       .collect()
+  }
+
+  /// What the caller may do in every project it could be given: all of it
+  /// for an owner or admin, else what its custom roles add everywhere.
+  #[must_use]
+  pub fn project_actions_everywhere(&self) -> ProjectActions {
+    if self.role.at_least(Role::Admin) {
+      ProjectActions::for_role(ProjectRole::Admin)
+    } else {
+      self.custom.project
+    }
+  }
+
+  /// Refuses an organization role the caller could not hold themselves: a
+  /// built-in role above their own, or a custom role naming an action they
+  /// may not take across the organization or in every project.
+  pub fn may_grant(&self, role: Role, custom: Option<&access::CustomRole>) -> Result<(), ApiError> {
+    match custom {
+      None if role == Role::Owner => self.require(OrgAction::OwnersManage),
+      None if self.role.at_least(role) => Ok(()),
+      None => Err(ApiError::Forbidden("you cannot give a role above your own")),
+      Some(custom) => {
+        let held = OrgActions::of(&self.can());
+        if held.covers(custom.org) && self.project_actions_everywhere().covers(custom.project) {
+          Ok(())
+        } else {
+          Err(ApiError::Forbidden("that role allows something you cannot do yourself"))
+        }
+      },
+    }
+  }
+
+  /// Refuses a role in `project` the caller could not hold there
+  /// themselves.
+  pub fn may_grant_in(
+    &self,
+    project: Uuid,
+    role: ProjectRole,
+    custom: Option<&access::CustomRole>,
+  ) -> Result<(), ApiError> {
+    let Some((held, extra)) = self.reach.grant_in(project) else {
+      return Err(ApiError::NotFound("project"));
+    };
+    let ok = match custom {
+      None => held.at_least(role),
+      Some(custom) => ProjectActions::of(&self.can_with(held, extra)).covers(custom.project),
+    };
+    if ok {
+      Ok(())
+    } else {
+      Err(ApiError::Forbidden(
+        "you cannot give a role in this project above your own",
+      ))
+    }
   }
 
   /// For the few routes whose body decides what they do (a bulk action
@@ -1021,12 +1102,13 @@ impl OrgAccess {
   #[must_use]
   pub fn may(&self, project: Uuid, action: ProjectAction) -> bool {
     self
-      .role_in(project)
-      .is_some_and(|role| self.permits(role, action).is_ok())
+      .reach
+      .grant_in(project)
+      .is_some_and(|(role, extra)| self.permits(role, extra, action).is_ok())
   }
 
-  fn permits(&self, role: ProjectRole, action: ProjectAction) -> Result<(), ApiError> {
-    if !role.at_least(action.role()) {
+  fn permits(&self, role: ProjectRole, extra: ProjectActions, action: ProjectAction) -> Result<(), ApiError> {
+    if !role.at_least(action.role()) && !extra.contains(action) {
       return Err(ApiError::Forbidden(action.denial()));
     }
     if !self.scopes.allows(action.scope()) {
@@ -1038,17 +1120,27 @@ impl OrgAccess {
   /// The actions the caller may take in a project it reaches.
   #[must_use]
   pub fn can_in(&self, project: Uuid) -> Vec<ProjectAction> {
-    self.role_in(project).map(|role| self.can_as(role)).unwrap_or_default()
+    self
+      .reach
+      .grant_in(project)
+      .map(|(role, extra)| self.can_with(role, extra))
+      .unwrap_or_default()
   }
 
   /// The actions `role` allows in a project under this credential's
   /// scopes: what the caller may do in a project it has just been given.
   #[must_use]
   pub fn can_as(&self, role: ProjectRole) -> Vec<ProjectAction> {
+    self.can_with(role, self.custom.project)
+  }
+
+  /// The actions `role` and `extra` allow under this credential's scopes.
+  #[must_use]
+  pub fn can_with(&self, role: ProjectRole, extra: ProjectActions) -> Vec<ProjectAction> {
     ProjectAction::ALL
       .iter()
       .copied()
-      .filter(|action| self.permits(role, *action).is_ok())
+      .filter(|action| self.permits(role, extra, *action).is_ok())
       .collect()
   }
 
@@ -1056,10 +1148,10 @@ impl OrgAccess {
   /// organization routes that serve project work (shipping a suite's files
   /// before the run names its project).
   pub fn allow_somewhere(&self, action: ProjectAction) -> Result<(), ApiError> {
-    let somewhere = match &self.reach {
-      Reach::Every(role) => self.permits(*role, action).is_ok(),
-      Reach::Only { roles, .. } => roles.iter().any(|role| self.permits(*role, action).is_ok()),
-    };
+    let somewhere = self
+      .reach
+      .grants()
+      .any(|(role, extra)| self.permits(role, extra, action).is_ok());
     if somewhere {
       Ok(())
     } else {
@@ -1091,15 +1183,28 @@ impl OrgAccess {
       Actor::ApiKey {
         federation: Some(_), ..
       }
-      | Actor::Share { .. } => Reach::Only {
-        ids: Vec::new(),
-        roles: Vec::new(),
-      },
-      Actor::ApiKey { key_id, .. } => {
-        access::key_reach_among(&state.db, self.org_id, *key_id, self.role, access::Among::Deleted).await?
+      | Actor::Share { .. } => Reach::nothing(),
+      Actor::ApiKey { key_id, custom, .. } => {
+        access::key_reach_among(
+          &state.db,
+          self.org_id,
+          *key_id,
+          self.role,
+          *custom,
+          access::Among::Deleted,
+        )
+        .await?
       },
       Actor::User { user_id, .. } | Actor::Agent { user_id, .. } => {
-        access::person_reach_among(&state.db, self.org_id, *user_id, self.role, access::Among::Deleted).await?
+        access::person_reach_among(
+          &state.db,
+          self.org_id,
+          *user_id,
+          self.role,
+          self.custom,
+          access::Among::Deleted,
+        )
+        .await?
       },
     };
     let reach = reach.capped(access::scope_cap(self.scopes));
@@ -1124,15 +1229,14 @@ impl OrgAccess {
         self.role = standing.role;
         self.scopes = standing.scopes;
         self.reach = standing.reach;
+        self.custom = standing.custom;
       } else {
         // Taken off this organization, or refused by its policy: the
         // stream shows nothing more until it ends.
         self.role = Role::Guest;
         self.scopes = Scopes::NOTHING;
-        self.reach = Reach::Only {
-          ids: Vec::new(),
-          roles: Vec::new(),
-        };
+        self.reach = Reach::nothing();
+        self.custom = Custom::NONE;
       }
       return Ok(());
     }
@@ -1154,8 +1258,11 @@ impl OrgAccess {
           .await?;
         if let Some(role) = role {
           let role: Role = role.parse()?;
-          let reach = access::key_reach(&state.db, self.org_id, *key_id, role).await?;
+          let custom = access::key_custom(&state.db, *key_id).await?;
+          let reach =
+            access::key_reach_among(&state.db, self.org_id, *key_id, role, custom, access::Among::Live).await?;
           self.reach = reach.capped(access::scope_cap(self.scopes));
+          self.custom = custom;
         }
       },
       (_, Some(user)) => {
@@ -1168,9 +1275,12 @@ impl OrgAccess {
         .await?;
         if let Some(role) = role {
           let role: Role = role.parse()?;
-          let reach = access::person_reach(&state.db, self.org_id, user, role).await?;
+          let custom = access::person_custom(&state.db, self.org_id, user).await?;
+          let reach =
+            access::person_reach_among(&state.db, self.org_id, user, role, custom, access::Among::Live).await?;
           self.role = lower(role, self.scopes.role());
           self.reach = reach.capped(access::scope_cap(self.scopes));
+          self.custom = custom;
         }
       },
       _ => {},
@@ -1197,55 +1307,44 @@ impl FromRequestParts<AppState> for OrgAccess {
       .find(|(name, _)| *name == "org")
       .map(|(_, value)| value.to_owned())
       .ok_or_else(|| ApiError::BadRequest("missing organization".to_owned()))?;
-    let (org_id, role, reach, scopes, members_create_projects, only_project) = match &actor {
+    let ip = client_ip(parts, state);
+    let address = ip.map(|ip| ip.to_canonical().to_string());
+    let (org_id, role, reach, custom, scopes, members_create_projects, only_project) = match &actor {
       Actor::User { user_id, is_staff, .. } => {
-        let row = sqlx::query!(
-          r#"SELECT o.id, o.require_mfa, o.members_create_projects, m.role AS "role?"
-             FROM organizations o
-             LEFT JOIN memberships m ON m.org_id = o.id AND m.user_id = $2 AND m.suspended_at IS NULL
-             WHERE o.slug = $1 AND o.deletion_requested_at IS NULL"#,
-          slug,
-          user_id,
-        )
-        .fetch_optional(&state.db)
-        .await?
-        .ok_or(ApiError::NotFound("organization"))?;
-        let role: Option<Role> = row.role.as_deref().map(str::parse).transpose()?;
-        if role.is_none() && !*is_staff {
-          return Err(ApiError::NotFound("organization"));
-        }
-        if row.require_mfa && !actor.meets_mfa(row.id) {
-          return Err(ApiError::MfaRequired);
-        }
-        let (role, reach) = match role {
-          Some(role) => (role, access::person_reach(&state.db, row.id, *user_id, role).await?),
-          // Staff can look, never touch.
-          None => (
-            Role::Viewer,
-            access::every(&state.db, row.id, ProjectRole::Viewer).await?,
-          ),
-        };
-        (
-          row.id,
-          role,
-          reach,
-          Scopes::EVERYTHING,
-          row.members_create_projects,
-          None,
-        )
+        person_access(state, parts, &actor, *user_id, *is_staff, &slug, ip).await?
       },
       Actor::ApiKey {
         org_id,
         role,
         scopes,
         reach,
+        custom,
+        agent_run,
         ..
       } => {
-        let members_create_projects = own_org(state, &slug, *org_id).await?;
+        let (members_create_projects, network_ok) = own_org(state, &slug, *org_id, address.as_deref()).await?;
+        // The built-in agent calls the API from inside the server.
+        if !network_ok && agent_run.is_none() {
+          crate::network::outside(state, parts, &actor, *org_id, ip).await?;
+        }
         route_scope(parts, *scopes)?;
-        (*org_id, *role, reach.clone(), *scopes, members_create_projects, None)
+        (
+          *org_id,
+          *role,
+          reach.clone(),
+          *custom,
+          *scopes,
+          members_create_projects,
+          None,
+        )
       },
-      Actor::Agent { grant_id, .. } => agent_access(state, parts, &actor, *grant_id, &slug).await?,
+      Actor::Agent { grant_id, .. } => {
+        let held = agent_access(state, parts, &actor, *grant_id, &slug).await?;
+        if !crate::network::admits(state, held.0, ip).await? {
+          crate::network::outside(state, parts, &actor, held.0, ip).await?;
+        }
+        held
+      },
       Actor::Share { org_id, project_id, .. } => share_access(state, &slug, *org_id, *project_id).await?,
     };
     let mut client = Client::of(parts, state);
@@ -1259,6 +1358,7 @@ impl FromRequestParts<AppState> for OrgAccess {
       actor,
       client,
       reach,
+      custom,
       scopes,
       members_create_projects,
       only_project,
@@ -1271,6 +1371,68 @@ impl FromRequestParts<AppState> for OrgAccess {
   }
 }
 
+/// What a person signed in holds in the organization `slug` names, once
+/// its allowlist and two-factor policy admit them: their membership, or a
+/// viewer's look for staff.
+async fn person_access(
+  state: &AppState,
+  parts: &Parts,
+  actor: &Actor,
+  user_id: Uuid,
+  is_staff: bool,
+  slug: &str,
+  ip: Option<std::net::IpAddr>,
+) -> Result<(Uuid, Role, Reach, Custom, Scopes, bool, Option<Uuid>), ApiError> {
+  let address = ip.map(|ip| ip.to_canonical().to_string());
+  let row = sqlx::query!(
+    r#"SELECT o.id, o.require_mfa, o.members_create_projects, m.role AS "role?",
+                org_network_admits(o.id, $3::text::inet) AS "network_ok!"
+         FROM organizations o
+         LEFT JOIN memberships m ON m.org_id = o.id AND m.user_id = $2 AND m.suspended_at IS NULL
+         WHERE o.slug = $1 AND o.deletion_requested_at IS NULL"#,
+    slug,
+    user_id,
+    address,
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .ok_or(ApiError::NotFound("organization"))?;
+  let role: Option<Role> = row.role.as_deref().map(str::parse).transpose()?;
+  if role.is_none() && !is_staff {
+    return Err(ApiError::NotFound("organization"));
+  }
+  // Staff looking in act for the organization's own support requests,
+  // read only, from the operator's network.
+  if !row.network_ok && role.is_some() {
+    crate::network::outside(state, parts, actor, row.id, ip).await?;
+  }
+  if row.require_mfa && !actor.meets_mfa(row.id) {
+    return Err(ApiError::MfaRequired);
+  }
+  let (role, reach, custom) = match role {
+    Some(role) => {
+      let custom = access::person_custom(&state.db, row.id, user_id).await?;
+      let reach = access::person_reach_among(&state.db, row.id, user_id, role, custom, access::Among::Live).await?;
+      (role, reach, custom)
+    },
+    // Staff can look, never touch.
+    None => (
+      Role::Viewer,
+      access::every(&state.db, row.id, ProjectRole::Viewer).await?,
+      Custom::NONE,
+    ),
+  };
+  Ok((
+    row.id,
+    role,
+    reach,
+    custom,
+    Scopes::EVERYTHING,
+    row.members_create_projects,
+    None,
+  ))
+}
+
 /// A share link's standing in the organization `slug` names: a guest
 /// reaching the link's project alone, as a viewer. Another organization is
 /// not found.
@@ -1279,7 +1441,7 @@ async fn share_access(
   slug: &str,
   org: Uuid,
   project: Uuid,
-) -> Result<(Uuid, Role, Reach, Scopes, bool, Option<Uuid>), ApiError> {
+) -> Result<(Uuid, Role, Reach, Custom, Scopes, bool, Option<Uuid>), ApiError> {
   let named = sqlx::query_scalar!(
     "SELECT id FROM organizations WHERE slug = $1 AND deletion_requested_at IS NULL",
     slug
@@ -1292,10 +1454,8 @@ async fn share_access(
   Ok((
     org,
     Role::Guest,
-    Reach::Only {
-      ids: vec![project],
-      roles: vec![ProjectRole::Viewer],
-    },
+    Reach::one(project, ProjectRole::Viewer),
+    Custom::NONE,
     Scopes::of(&[Scope::ChecksRead, Scope::IncidentsRead]),
     false,
     Some(project),
@@ -1317,6 +1477,7 @@ impl OrgAccess {
         .ok_or(ApiError::NotFound("project"))?;
       self.role = Role::Guest;
       self.reach = std::mem::replace(&mut self.reach, Reach::Every(ProjectRole::Viewer)).narrowed_to(project.id);
+      self.custom = Custom::NONE;
       self.only_project = Some(project.id);
     }
     Ok(())
@@ -1337,6 +1498,8 @@ pub struct ProjectAccess {
   pub project_slug: String,
   /// The caller's role here, by [`access::standing`].
   pub role: ProjectRole,
+  /// What custom roles add to the role here.
+  pub extra: ProjectActions,
   /// Archived: nothing changes here but bringing it back or deleting it.
   pub archived: bool,
 }
@@ -1352,7 +1515,7 @@ impl std::ops::Deref for ProjectAccess {
 impl ProjectAccess {
   /// An action in this project.
   pub fn allow(&self, action: ProjectAction) -> Result<(), ApiError> {
-    self.org.permits(self.role, action)?;
+    self.org.permits(self.role, self.extra, action)?;
     if self.archived && !action.while_archived() {
       return Err(archived(&self.project_slug));
     }
@@ -1362,7 +1525,7 @@ impl ProjectAccess {
   /// The actions the caller may take here.
   #[must_use]
   pub fn can(&self) -> Vec<ProjectAction> {
-    let mut can = self.org.can_as(self.role);
+    let mut can = self.org.can_with(self.role, self.extra);
     if self.archived {
       can.retain(|action| action.while_archived());
     }
@@ -1415,7 +1578,7 @@ impl FromRequestParts<AppState> for ProjectAccess {
     let project = resolve_project(state, org.org_id, &named)
       .await?
       .ok_or(ApiError::NotFound("project"))?;
-    let role = org.role_in(project.id).ok_or(ApiError::NotFound("project"))?;
+    let (role, extra) = org.reach.grant_in(project.id).ok_or(ApiError::NotFound("project"))?;
     if project.slug != named
       && project.id.to_string() != named
       && let Some(warnings) = parts.extensions.get::<Warnings>()
@@ -1431,6 +1594,7 @@ impl FromRequestParts<AppState> for ProjectAccess {
       project_id: project.id,
       project_slug: project.slug,
       role,
+      extra,
       archived: project.archived,
     })
   }
@@ -1568,7 +1732,7 @@ async fn agent_access(
   actor: &Actor,
   grant: Uuid,
   slug: &str,
-) -> Result<(Uuid, Role, Reach, Scopes, bool, Option<Uuid>), ApiError> {
+) -> Result<(Uuid, Role, Reach, Custom, Scopes, bool, Option<Uuid>), ApiError> {
   let org = agent_standings(state, actor, Some(slug))
     .await?
     .into_iter()
@@ -1598,6 +1762,7 @@ async fn agent_access(
     standing.org_id,
     standing.role,
     standing.reach,
+    standing.custom,
     standing.scopes,
     standing.members_create_projects,
     standing.project,
@@ -1605,17 +1770,19 @@ async fn agent_access(
 }
 
 /// Whether members may create projects in the organization named by
-/// `slug`, when it is the one a key belongs to; any other answers as not
-/// found.
-async fn own_org(state: &AppState, slug: &str, org_id: Uuid) -> Result<bool, ApiError> {
+/// `slug`, when it is the one a key belongs to, and whether its network
+/// allowlist admits `address`; any other answers as not found.
+async fn own_org(state: &AppState, slug: &str, org_id: Uuid, address: Option<&str>) -> Result<(bool, bool), ApiError> {
   sqlx::query!(
-    "SELECT id, members_create_projects FROM organizations WHERE slug = $1 AND deletion_requested_at IS NULL",
-    slug
+    r#"SELECT id, members_create_projects, org_network_admits(id, $2::text::inet) AS "network_ok!"
+       FROM organizations WHERE slug = $1 AND deletion_requested_at IS NULL"#,
+    slug,
+    address,
   )
   .fetch_optional(&state.db)
   .await?
   .filter(|row| row.id == org_id)
-  .map(|row| row.members_create_projects)
+  .map(|row| (row.members_create_projects, row.network_ok))
   .ok_or(ApiError::NotFound("organization"))
 }
 
@@ -1703,7 +1870,7 @@ impl FromRequestParts<AppState> for ClientIp {
   }
 }
 
-fn client_ip(parts: &Parts, state: &AppState) -> Option<std::net::IpAddr> {
+pub(crate) fn client_ip(parts: &Parts, state: &AppState) -> Option<std::net::IpAddr> {
   let forwarded = state
     .config
     .trust_proxy

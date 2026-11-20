@@ -1,0 +1,557 @@
+#![cfg(test)]
+
+//! Custom roles: what a holder may do is exactly what the role names, on
+//! every surface a role is assigned, nobody hands out more than they hold,
+//! a change applies to the next request on any replica, and a role in use
+//! goes only with a replacement.
+
+mod common;
+
+use axum::http::{Method, StatusCode};
+use common::TestApp;
+use ferricheck_core::{ProjectRole, Role};
+use ferricheck_server::access::{OrgAction, OrgActions, ProjectAction, ProjectActions};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+async fn enterprise(app: &TestApp, org: &str) {
+  sqlx::query("UPDATE organizations SET assigned_plan = 'enterprise' WHERE slug = $1")
+    .bind(org)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+}
+
+/// Someone with an organization of their own, added to `org` as a viewer.
+async fn join(app: &TestApp, org: &str, email: &str) -> (String, Uuid) {
+  let (cookie, _) = app.signup(email, &format!("{email} own")).await;
+  let user: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
+    .bind(email)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  sqlx::query(
+    "INSERT INTO memberships (org_id, user_id, role) SELECT id, $2, 'viewer' FROM organizations WHERE slug = $1",
+  )
+  .bind(org)
+  .bind(user)
+  .execute(&app.state.db)
+  .await
+  .unwrap();
+  (cookie, user)
+}
+
+async fn role(app: &TestApp, cookie: &str, org: &str, body: Value) -> String {
+  let made = app.post(&format!("/api/v1/orgs/{org}/roles"), cookie, body).await;
+  assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+  made.body["id"].as_str().unwrap().to_owned()
+}
+
+async fn assign(app: &TestApp, cookie: &str, org: &str, user: Uuid, custom: &str) -> StatusCode {
+  app
+    .request(
+      Method::PATCH,
+      &format!("/api/v1/orgs/{org}/members/{user}"),
+      Some(cookie),
+      Some(json!({ "customRoleId": custom })),
+    )
+    .await
+    .status
+}
+
+fn names(value: &Value) -> Vec<String> {
+  value
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|name| name.as_str().unwrap().to_owned())
+    .collect()
+}
+
+async fn check(app: &TestApp, cookie: &str, org: &str) -> String {
+  let made = app
+    .post(
+      &format!("/api/v1/orgs/{org}/projects/web/checks"),
+      cookie,
+      json!({ "name": "Health", "kind": "heartbeat", "config": { "periodSeconds": 3600 }, "intervalSeconds": 300 }),
+    )
+    .await;
+  assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+  made.body["id"].as_str().unwrap().to_owned()
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_holder_may_take_exactly_the_actions_the_role_names(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  enterprise(&app, &org).await;
+  let id = role(
+    &app,
+    &owner,
+    &org,
+    json!({ "name": "Responder", "description": "Answers pages", "base": "viewer",
+            "orgActions": ["audit.read", "status_reports.post"],
+            "projectActions": ["checks.run", "incidents.respond"] }),
+  )
+  .await;
+  let (holder, user) = join(&app, &org, "responder@example.com").await;
+  assert_eq!(assign(&app, &owner, &org, user, &id).await, StatusCode::NO_CONTENT);
+
+  // `can` comes from the checks every handler makes, so it lists exactly
+  // what the holder is allowed and leaves out each action the role lacks.
+  let granted_org = OrgActions::for_role(Role::Viewer, true)
+    .union(OrgActions::of(&[OrgAction::AuditRead, OrgAction::StatusReportsPost]));
+  let me = app.get(&format!("/api/v1/orgs/{org}"), &holder).await;
+  assert_eq!(me.status, StatusCode::OK, "{}", me.body);
+  assert_eq!(names(&me.body["can"]), granted_org.names());
+  for action in OrgAction::ALL {
+    assert_eq!(
+      names(&me.body["can"]).contains(&action.as_str().to_owned()),
+      granted_org.contains(*action),
+      "{}",
+      action.as_str()
+    );
+  }
+  let granted_project = ProjectActions::for_role(ProjectRole::Viewer).union(ProjectActions::of(&[
+    ProjectAction::ChecksRun,
+    ProjectAction::IncidentsRespond,
+  ]));
+  let project = app.get(&format!("/api/v1/orgs/{org}/projects/web"), &holder).await;
+  assert_eq!(names(&project.body["can"]), granted_project.names(), "{}", project.body);
+  for action in ProjectAction::ALL {
+    assert_eq!(
+      names(&project.body["can"]).contains(&action.as_str().to_owned()),
+      granted_project.contains(*action),
+      "{}",
+      action.as_str()
+    );
+  }
+
+  // And the routes behind them agree.
+  let health = check(&app, &owner, &org).await;
+  let audit = app.get(&format!("/api/v1/orgs/{org}/audit"), &holder).await;
+  assert_eq!(audit.status, StatusCode::OK, "{}", audit.body);
+  let opened = app
+    .post(
+      &format!("/api/v1/orgs/{org}/projects/web/incidents"),
+      &holder,
+      json!({ "title": "Checkout is slow" }),
+    )
+    .await;
+  assert_eq!(opened.status, StatusCode::CREATED, "{}", opened.body);
+  for (method, path, body) in [
+    (
+      Method::POST,
+      "/projects/web/checks",
+      json!({ "name": "Other", "kind": "heartbeat",
+      "config": { "periodSeconds": 3600 }, "intervalSeconds": 300 }),
+    ),
+    (Method::DELETE, &*format!("/projects/web/checks/{health}"), json!({})),
+    (Method::POST, "/api-keys", json!({ "name": "ci", "role": "viewer" })),
+    (
+      Method::POST,
+      "/invitations",
+      json!({ "email": "x@example.com", "role": "viewer" }),
+    ),
+    (Method::POST, "/roles", json!({ "name": "More", "base": "viewer" })),
+    (Method::PATCH, "", json!({ "name": "Renamed" })),
+    (
+      Method::POST,
+      "/projects/web/variables",
+      json!({ "kind": "plain", "name": "A", "value": "b" }),
+    ),
+    (Method::PUT, "/network", json!({ "entries": [] })),
+  ] {
+    let answer = app
+      .request(
+        method.clone(),
+        &format!("/api/v1/orgs/{org}{path}"),
+        Some(&holder),
+        Some(body),
+      )
+      .await;
+    assert_eq!(answer.status, StatusCode::FORBIDDEN, "{method} {path}: {}", answer.body);
+  }
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn nobody_hands_out_or_edits_a_role_beyond_their_own(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  enterprise(&app, &org).await;
+  let manager = role(
+    &app,
+    &owner,
+    &org,
+    json!({ "name": "People manager", "base": "viewer", "orgActions": ["members.manage", "keys.manage"],
+            "projectActions": ["checks.run", "access.edit"] }),
+  )
+  .await;
+  let wider = role(
+    &app,
+    &owner,
+    &org,
+    json!({ "name": "Editor", "base": "viewer", "projectActions": ["checks.edit"] }),
+  )
+  .await;
+  let (holder, user) = join(&app, &org, "people@example.com").await;
+  assert_eq!(assign(&app, &owner, &org, user, &manager).await, StatusCode::NO_CONTENT);
+  let (_, other) = join(&app, &org, "dev@example.com").await;
+
+  // A role they could hold is theirs to hand out; one beyond it is not.
+  assert_eq!(
+    assign(&app, &holder, &org, other, &manager).await,
+    StatusCode::NO_CONTENT
+  );
+  assert_eq!(assign(&app, &holder, &org, other, &wider).await, StatusCode::FORBIDDEN);
+  let promote = app
+    .request(
+      Method::PATCH,
+      &format!("/api/v1/orgs/{org}/members/{other}"),
+      Some(&holder),
+      Some(json!({ "role": "admin" })),
+    )
+    .await;
+  assert_eq!(promote.status, StatusCode::FORBIDDEN, "{}", promote.body);
+  for body in [
+    json!({ "email": "a@example.com", "role": "member" }),
+    json!({ "email": "a@example.com", "customRoleId": wider }),
+    json!({ "email": "a@example.com", "role": "viewer", "projects": [{ "projectId": app.project(&owner, &org).await,
+             "role": "admin" }] }),
+  ] {
+    let invited = app
+      .post(&format!("/api/v1/orgs/{org}/invitations"), &holder, body.clone())
+      .await;
+    assert_eq!(invited.status, StatusCode::FORBIDDEN, "{body}: {}", invited.body);
+  }
+  let invited = app
+    .post(
+      &format!("/api/v1/orgs/{org}/invitations"),
+      &holder,
+      json!({ "email": "a@example.com", "customRoleId": manager }),
+    )
+    .await;
+  assert_eq!(invited.status, StatusCode::CREATED, "{}", invited.body);
+  assert_eq!(invited.body["customRoleId"], manager.as_str());
+
+  // Keys hold no more than their maker.
+  for body in [
+    json!({ "name": "wide", "customRoleId": wider }),
+    json!({ "name": "member", "role": "member" }),
+    json!({ "name": "scoped", "scopes": ["checks:write"] }),
+  ] {
+    let key = app
+      .post(&format!("/api/v1/orgs/{org}/api-keys"), &holder, body.clone())
+      .await;
+    assert_eq!(key.status, StatusCode::FORBIDDEN, "{body}: {}", key.body);
+  }
+  let key = app
+    .post(
+      &format!("/api/v1/orgs/{org}/api-keys"),
+      &holder,
+      json!({ "name": "runner", "customRoleId": manager }),
+    )
+    .await;
+  assert_eq!(key.status, StatusCode::CREATED, "{}", key.body);
+
+  // In a project, access.edit hands out what the holder has there and no
+  // more.
+  for body in [
+    json!({ "userId": other, "role": "admin" }),
+    json!({ "userId": other, "customRoleId": wider }),
+  ] {
+    let set = app
+      .request(
+        Method::PUT,
+        &format!("/api/v1/orgs/{org}/projects/web/members"),
+        Some(&holder),
+        Some(body.clone()),
+      )
+      .await;
+    assert_eq!(set.status, StatusCode::FORBIDDEN, "{body}: {}", set.body);
+  }
+  let set = app
+    .request(
+      Method::PUT,
+      &format!("/api/v1/orgs/{org}/projects/web/members"),
+      Some(&holder),
+      Some(json!({ "userId": other, "role": "viewer" })),
+    )
+    .await;
+  assert_eq!(set.status, StatusCode::NO_CONTENT, "{}", set.body);
+
+  // Editing a role cannot raise its holders above the editor.
+  let raise = app
+    .request(
+      Method::PATCH,
+      &format!("/api/v1/orgs/{org}/roles/{manager}"),
+      Some(&holder),
+      Some(json!({ "orgActions": ["members.manage", "keys.manage", "billing.manage"] })),
+    )
+    .await;
+  assert_eq!(raise.status, StatusCode::FORBIDDEN, "{}", raise.body);
+  let narrow = app
+    .request(
+      Method::PATCH,
+      &format!("/api/v1/orgs/{org}/roles/{manager}"),
+      Some(&holder),
+      Some(json!({ "projectActions": ["checks.run"] })),
+    )
+    .await;
+  assert_eq!(narrow.status, StatusCode::OK, "{}", narrow.body);
+  // Owning the organization stays with its owners.
+  let owning = app
+    .post(
+      &format!("/api/v1/orgs/{org}/roles"),
+      &owner,
+      json!({ "name": "Co-owner", "base": "viewer", "orgActions": ["owners.manage"] }),
+    )
+    .await;
+  assert_eq!(owning.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", owning.body);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn removing_an_action_applies_to_the_next_request_on_every_replica(pool: PgPool) {
+  let one = TestApp::new(pool.clone());
+  let two = TestApp::new(pool);
+  let (owner, org) = one.signup("salama@example.com", "Acme").await;
+  enterprise(&one, &org).await;
+  let id = role(
+    &one,
+    &owner,
+    &org,
+    json!({ "name": "Runner", "base": "viewer", "projectActions": ["checks.run"] }),
+  )
+  .await;
+  let (holder, user) = join(&one, &org, "ops@example.com").await;
+  assert_eq!(assign(&one, &owner, &org, user, &id).await, StatusCode::NO_CONTENT);
+  let health = check(&one, &owner, &org).await;
+  let key = one
+    .post(
+      &format!("/api/v1/orgs/{org}/api-keys"),
+      &owner,
+      json!({ "name": "ci", "customRoleId": id }),
+    )
+    .await;
+  assert_eq!(key.status, StatusCode::CREATED, "{}", key.body);
+  let token = key.body["token"].as_str().unwrap().to_owned();
+  let run = format!("/api/v1/orgs/{org}/projects/web/checks/{health}/run");
+  for (app, credential) in [(&one, &holder), (&two, &token)] {
+    let ran = app.post(&run, credential, json!({})).await;
+    assert!(
+      ran.status != StatusCode::FORBIDDEN && ran.status != StatusCode::NOT_FOUND,
+      "{}",
+      ran.body
+    );
+  }
+  let edited = one
+    .request(
+      Method::PATCH,
+      &format!("/api/v1/orgs/{org}/roles/{id}"),
+      Some(&owner),
+      Some(json!({ "projectActions": [] })),
+    )
+    .await;
+  assert_eq!(edited.status, StatusCode::OK, "{}", edited.body);
+  for (app, credential) in [(&two, &holder), (&two, &token), (&one, &holder)] {
+    let ran = app.post(&run, credential, json!({})).await;
+    assert_eq!(ran.status, StatusCode::FORBIDDEN, "{}", ran.body);
+  }
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_role_in_use_goes_only_with_a_replacement(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  enterprise(&app, &org).await;
+  let id = role(
+    &app,
+    &owner,
+    &org,
+    json!({ "name": "Runner", "base": "guest", "projectActions": ["checks.run"] }),
+  )
+  .await;
+  let next = role(&app, &owner, &org, json!({ "name": "Reader", "base": "viewer" })).await;
+  let (_, user) = join(&app, &org, "ops@example.com").await;
+  assert_eq!(assign(&app, &owner, &org, user, &id).await, StatusCode::NO_CONTENT);
+  let project = app.project(&owner, &org).await;
+  let key = app
+    .post(
+      &format!("/api/v1/orgs/{org}/api-keys"),
+      &owner,
+      json!({ "name": "ci", "role": "guest", "projects": [{ "projectId": project, "customRoleId": id }] }),
+    )
+    .await;
+  assert_eq!(key.status, StatusCode::CREATED, "{}", key.body);
+  let group = app
+    .post(
+      &format!("/api/v1/orgs/{org}/group-roles"),
+      &owner,
+      json!({ "groupName": "oncall", "customRoleId": id }),
+    )
+    .await;
+  assert_eq!(group.status, StatusCode::CREATED, "{}", group.body);
+  let listed = app.get(&format!("/api/v1/orgs/{org}/roles/{id}"), &owner).await;
+  assert_eq!(listed.body["holders"]["members"], 1, "{}", listed.body);
+  assert_eq!(listed.body["holders"]["groups"], 1);
+  assert_eq!(listed.body["holders"]["projectMembers"], 1);
+
+  let path = format!("/api/v1/orgs/{org}/roles/{id}");
+  let refused = app.request(Method::DELETE, &path, Some(&owner), None).await;
+  assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+  let into_itself = app
+    .request(Method::DELETE, &format!("{path}?replacement={id}"), Some(&owner), None)
+    .await;
+  assert_eq!(
+    into_itself.status,
+    StatusCode::UNPROCESSABLE_ENTITY,
+    "{}",
+    into_itself.body
+  );
+  let deleted = app
+    .request(
+      Method::DELETE,
+      &format!("{path}?replacement={next}"),
+      Some(&owner),
+      None,
+    )
+    .await;
+  assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+  let moved = app.get(&format!("/api/v1/orgs/{org}/roles/{next}"), &owner).await;
+  assert_eq!(moved.body["holders"]["members"], 1, "{}", moved.body);
+  assert_eq!(moved.body["holders"]["groups"], 1);
+  assert_eq!(moved.body["holders"]["projectMembers"], 1);
+  let (role_now,): (String,) =
+    sqlx::query_as("SELECT role FROM memberships WHERE user_id = $1 AND custom_role_id IS NOT NULL")
+      .bind(user)
+      .fetch_one(&app.state.db)
+      .await
+      .unwrap();
+  assert_eq!(role_now, "viewer", "a holder reads as the new role's base");
+  // An unused role goes at once.
+  let unused = role(&app, &owner, &org, json!({ "name": "Spare", "base": "viewer" })).await;
+  let gone = app
+    .request(
+      Method::DELETE,
+      &format!("/api/v1/orgs/{org}/roles/{unused}"),
+      Some(&owner),
+      None,
+    )
+    .await;
+  assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.body);
+  let audit = app
+    .get(&format!("/api/v1/orgs/{org}/audit?action=role.*"), &owner)
+    .await;
+  let actions: Vec<&str> = audit.body["items"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|entry| entry["action"].as_str().unwrap())
+    .collect();
+  assert_eq!(
+    actions,
+    vec![
+      "role.deleted",
+      "role.created",
+      "role.deleted",
+      "role.created",
+      "role.created"
+    ]
+  );
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn groups_and_invitations_carry_custom_roles(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  enterprise(&app, &org).await;
+  let id = role(
+    &app,
+    &owner,
+    &org,
+    json!({ "name": "Auditor", "base": "guest", "orgActions": ["audit.read"] }),
+  )
+  .await;
+  // A group mapped to the role gives its actions to whoever the provider
+  // last said is in it, on each request.
+  let (member, user) = join(&app, &org, "ops@example.com").await;
+  let audit = format!("/api/v1/orgs/{org}/audit");
+  assert_eq!(app.get(&audit, &member).await.status, StatusCode::FORBIDDEN);
+  let mapped = app
+    .post(
+      &format!("/api/v1/orgs/{org}/group-roles"),
+      &owner,
+      json!({ "groupName": "auditors", "customRoleId": id }),
+    )
+    .await;
+  assert_eq!(mapped.status, StatusCode::CREATED, "{}", mapped.body);
+  sqlx::query(
+    "INSERT INTO sso_identities (org_id, subject, user_id, email, groups)
+     SELECT id, 'ops', $2, 'ops@example.com', '{auditors}' FROM organizations WHERE slug = $1",
+  )
+  .bind(&org)
+  .bind(user)
+  .execute(&app.state.db)
+  .await
+  .unwrap();
+  assert_eq!(app.get(&audit, &member).await.status, StatusCode::OK);
+
+  // An invitation to the role makes a member holding it.
+  let invited = app
+    .post(
+      &format!("/api/v1/orgs/{org}/invitations"),
+      &owner,
+      json!({ "email": "auditor@example.com", "customRoleId": id }),
+    )
+    .await;
+  assert_eq!(invited.status, StatusCode::CREATED, "{}", invited.body);
+  assert_eq!(invited.body["role"], "guest");
+  assert_eq!(invited.body["customRoleId"], id.as_str());
+  sqlx::query("UPDATE invitations SET token_hash = $1 WHERE email = 'auditor@example.com'")
+    .bind(ferricheck_server::crypto::hash_token("fci_auditor"))
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  let (auditor, _) = app.signup("auditor@example.com", "Elsewhere").await;
+  let accepted = app
+    .post(
+      "/api/v1/invitations/accept",
+      &auditor,
+      json!({ "token": "fci_auditor" }),
+    )
+    .await;
+  assert_eq!(accepted.status, StatusCode::OK, "{}", accepted.body);
+  assert_eq!(app.get(&audit, &auditor).await.status, StatusCode::OK);
+  let members = app.get(&format!("/api/v1/orgs/{org}/members"), &owner).await;
+  let joined = members.body["items"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .find(|member| member["email"] == "auditor@example.com")
+    .unwrap();
+  assert_eq!(joined["customRoleId"], id.as_str(), "{}", members.body);
+  assert_eq!(joined["role"], "guest");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn custom_roles_come_with_the_enterprise_plan(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  let refused = app
+    .post(
+      &format!("/api/v1/orgs/{org}/roles"),
+      &owner,
+      json!({ "name": "Responder", "base": "viewer" }),
+    )
+    .await;
+  assert_eq!(refused.status, StatusCode::PAYMENT_REQUIRED, "{}", refused.body);
+  let catalogue = app.request(Method::GET, "/api/v1/public/plans", None, None).await;
+  let enterprise = catalogue.body["plans"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .find(|plan| plan["id"] == "enterprise")
+    .unwrap();
+  assert_eq!(enterprise["limits"]["maxCustomRoles"], 50, "{}", catalogue.body);
+}

@@ -3255,7 +3255,7 @@ async fn restrictions_migrate_into_memberships(pool: PgPool) {
   };
   let reach = |reach: access::Reach| match reach {
     access::Reach::Every(role) => vec![(Uuid::nil(), role.to_string())],
-    access::Reach::Only { ids, roles } => ids
+    access::Reach::Only { ids, roles, .. } => ids
       .into_iter()
       .zip(roles.into_iter().map(|role| role.to_string()))
       .collect(),
