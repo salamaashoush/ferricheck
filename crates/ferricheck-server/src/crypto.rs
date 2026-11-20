@@ -125,22 +125,24 @@ fn decrypt(cipher: &Aes256Gcm, nonce: &[u8], ciphertext: &[u8], aad: &[u8]) -> a
 struct OperatorKey {
   id: [u8; 8],
   cipher: Aes256Gcm,
-  /// A key derived from it for what anyone, signed in or not, can have
-  /// sealed on demand (a passkey sign-in's state): a random nonce is safe
-  /// for a bounded number of values per key, and the operator key's are
-  /// kept for secrets.
-  anonymous: Aes256Gcm,
+  /// A key derived from it for each purpose in [`SEALED_FOR_ANYONE`],
+  /// in that order.
+  anonymous: Vec<Aes256Gcm>,
 }
 
-/// What the key for [`OperatorKey::anonymous`] is derived with.
-const ANONYMOUS_LABEL: &[u8] = b"ferricheck passkey sign-in state";
+/// What anyone, signed in or not, can have sealed on demand, each under a
+/// key of its own derived from the operator key: a random nonce is safe
+/// for a bounded number of values per key, and the operator key's are
+/// kept for secrets at rest. All of them are short-lived state carried by
+/// the client, so changing their keys drops only sign-ins in progress.
+const SEALED_FOR_ANYONE: [Purpose; 2] = [Purpose::PasskeySignIn, Purpose::OauthState];
 
 impl OperatorKey {
   fn cipher_for(&self, purpose: Purpose) -> &Aes256Gcm {
-    match purpose {
-      Purpose::PasskeySignIn => &self.anonymous,
-      _ => &self.cipher,
-    }
+    SEALED_FOR_ANYONE
+      .iter()
+      .position(|anyone| *anyone == purpose)
+      .map_or(&self.cipher, |at| &self.anonymous[at])
   }
 
   fn from_base64(key: &str) -> anyhow::Result<Self> {
@@ -152,11 +154,20 @@ impl OperatorKey {
     let digest = Sha256::digest(&bytes);
     let mut id = [0_u8; 8];
     id.copy_from_slice(&digest[..8]);
-    let mut derived = [0_u8; 32];
-    hkdf::Hkdf::<Sha256>::new(None, &bytes)
-      .expand(ANONYMOUS_LABEL, &mut derived)
-      .map_err(|_| anyhow!("deriving the sign-in key"))?;
-    let anonymous = Aes256Gcm::new_from_slice(&derived).map_err(|_| anyhow!("deriving the sign-in key"))?;
+    let derive = hkdf::Hkdf::<Sha256>::new(None, &bytes);
+    let anonymous = SEALED_FOR_ANYONE
+      .iter()
+      .map(|purpose| {
+        let mut derived = [0_u8; 32];
+        derive
+          .expand(
+            format!("ferricheck sealed for anyone: {}", purpose.as_str()).as_bytes(),
+            &mut derived,
+          )
+          .map_err(|_| anyhow!("deriving the {} key", purpose.as_str()))?;
+        Aes256Gcm::new_from_slice(&derived).map_err(|_| anyhow!("deriving the {} key", purpose.as_str()))
+      })
+      .collect::<anyhow::Result<Vec<_>>>()?;
     Ok(Self { id, cipher, anonymous })
   }
 }
@@ -518,19 +529,45 @@ mod tests {
   }
 
   #[test]
-  fn a_sign_in_state_is_sealed_under_a_key_of_its_own() {
+  fn what_anyone_can_have_sealed_is_under_a_key_of_its_own() {
     let crypto = Crypto::from_base64(&key(7)).unwrap();
-    let sealed = crypto.seal(Purpose::PasskeySignIn, b"state").unwrap();
-    assert_eq!(crypto.open(Purpose::PasskeySignIn, &sealed).unwrap(), b"state");
-    let (nonce, ciphertext) = sealed[9..].split_at(NONCE_LEN);
-    assert!(
-      decrypt(&crypto.active.cipher, nonce, ciphertext, b"passkey_sign_in").is_err(),
-      "the operator key itself opens a sign-in's state"
-    );
-    // Neither purpose opens the other's values.
-    assert!(crypto.open(Purpose::OauthState, &sealed).is_err());
-    let secret = crypto.seal(Purpose::OauthState, b"secret").unwrap();
-    assert!(crypto.open(Purpose::PasskeySignIn, &secret).is_err());
+    for purpose in SEALED_FOR_ANYONE {
+      let sealed = crypto.seal(purpose, b"state").unwrap();
+      assert_eq!(crypto.open(purpose, &sealed).unwrap(), b"state");
+      let (nonce, ciphertext) = sealed[9..].split_at(NONCE_LEN);
+      let aad = purpose.as_str().as_bytes();
+      assert!(
+        decrypt(&crypto.active.cipher, nonce, ciphertext, aad).is_err(),
+        "the operator key itself opens {purpose:?}"
+      );
+      for other in SEALED_FOR_ANYONE.into_iter().filter(|other| *other != purpose) {
+        assert!(
+          decrypt(crypto.active.cipher_for(other), nonce, ciphertext, aad).is_err(),
+          "{other:?}'s key opens {purpose:?}"
+        );
+        assert!(crypto.open(other, &sealed).is_err());
+      }
+      // A secret at rest stays under the operator key itself.
+      let stored = crypto.seal(Purpose::Totp, b"secret").unwrap();
+      let (nonce, ciphertext) = stored[9..].split_at(NONCE_LEN);
+      assert_eq!(
+        decrypt(&crypto.active.cipher, nonce, ciphertext, b"totp").unwrap(),
+        b"secret"
+      );
+      assert!(crypto.open(purpose, &stored).is_err());
+    }
+  }
+
+  #[test]
+  fn what_anyone_had_sealed_still_opens_after_a_rotation() {
+    let before = Crypto::from_base64(&key(7)).unwrap();
+    let after = Crypto::new(&key(8), &key(7)).unwrap();
+    for purpose in SEALED_FOR_ANYONE {
+      let sealed = before.seal(purpose, b"state").unwrap();
+      assert_eq!(after.open(purpose, &sealed).unwrap(), b"state", "{purpose:?}");
+      let fresh = after.seal(purpose, b"state").unwrap();
+      assert!(before.open(purpose, &fresh).is_err(), "{purpose:?}");
+    }
   }
 
   #[test]
