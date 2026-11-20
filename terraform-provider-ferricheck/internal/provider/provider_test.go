@@ -69,7 +69,7 @@ func startControlPlane() (func(), error) {
 		"DATABASE_URL="+database,
 		"FERRICHECK_BIND="+address,
 		"FERRICHECK_PUBLIC_URL="+base,
-		"FERRICHECK_SECRET_KEY=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+		"FERRICHECK_SECRET_KEY="+secretKey,
 		"FERRICHECK_SMTP_URL=smtp://"+mail.address,
 		"FERRICHECK_AUTH_ATTEMPTS=100000",
 		// The operator's organization is on the Enterprise plan: the
@@ -151,6 +151,9 @@ provider "ferricheck" {
 `, os.Getenv("FERRICHECK_ACC_ENTERPRISE_ORG"), os.Getenv("FERRICHECK_ACC_ENTERPRISE_KEY"))
 }
 
+// secretKey is the control plane's operator key in these tests.
+const secretKey = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+
 // makeOwner makes the person who signed up an owner of the Enterprise
 // organization, as the operator grants anyone a role there: on the host,
 // for an address that is verified. The verification link comes by mail.
@@ -181,7 +184,10 @@ func makeOwner(base, binary, database string, mail *mailSink, email string) erro
 		return fmt.Errorf("verifying the address answered %d", response.StatusCode)
 	}
 	grant := exec.Command(binary, "operator", "grant", email, "--role", "owner")
-	grant.Env = append(os.Environ(), "DATABASE_URL="+database, "FERRICHECK_OPERATOR_ORG="+enterpriseOrg)
+	// On the host the command runs in a replica, with the control plane's
+	// environment: its key seals the mail a change of owners may send.
+	grant.Env = append(os.Environ(), "DATABASE_URL="+database, "FERRICHECK_OPERATOR_ORG="+enterpriseOrg,
+		"FERRICHECK_SECRET_KEY="+secretKey, "FERRICHECK_PUBLIC_URL="+base)
 	if said, err := grant.CombinedOutput(); err != nil {
 		return fmt.Errorf("granting the owner role: %w: %s", err, said)
 	}
