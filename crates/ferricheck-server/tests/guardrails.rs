@@ -18,6 +18,7 @@ fn config(connect: &PgConnectOptions) -> ferricheck_server::ServerConfig {
   let mut config = common::config(url.to_string());
   config.database_pool = 2;
   config.database_background_pool = 2;
+  config.database_claim_pool = 2;
   config.database_statement_timeout_seconds = 1;
   config.database_background_statement_timeout_seconds = 3;
   config.database_idle_transaction_timeout_seconds = 1;

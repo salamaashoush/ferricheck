@@ -21,6 +21,9 @@ pub struct AppState {
 pub struct Inner {
   api: PgPool,
   background: PgPool,
+  /// The pool runners' claims take: a claim's plan and the memory it
+  /// worked in stay with the backend that ran it, so only these hold them.
+  pub claims: PgPool,
   pub config: ServerConfig,
   pub crypto: Crypto,
   /// Each organization's data key, which seals its values.
@@ -67,7 +70,7 @@ impl std::ops::Deref for AppState {
 impl AppState {
   /// One pool for requests and background loops alike, as tests run.
   pub fn new(db: PgPool, config: ServerConfig) -> anyhow::Result<Self> {
-    Self::with_pools(db.clone(), db, config)
+    Self::with_pools(db.clone(), db.clone(), db, config)
   }
 
   /// The application's routes while the server that built them runs.
@@ -89,16 +92,17 @@ impl AppState {
     }
   }
 
-  /// The API's pool and the background loops', by name.
+  /// The API's pool, the background loops' and the claims', by name.
   #[must_use]
-  pub fn pools(&self) -> [(&'static str, PgPool); 2] {
+  pub fn pools(&self) -> [(&'static str, PgPool); 3] {
     [
       ("api", self.inner.api.clone()),
       ("background", self.inner.background.clone()),
+      ("claims", self.inner.claims.clone()),
     ]
   }
 
-  pub fn with_pools(db: PgPool, background: PgPool, config: ServerConfig) -> anyhow::Result<Self> {
+  pub fn with_pools(db: PgPool, background: PgPool, claims: PgPool, config: ServerConfig) -> anyhow::Result<Self> {
     let crypto = Crypto::new(&config.secret_key, &config.secret_keys_previous)?;
     let keys = OrgKeys::new(db.clone(), crypto.clone());
     let storage = Storage::from_url(&config.storage)?;
@@ -116,6 +120,7 @@ impl AppState {
       inner: Arc::new(Inner {
         api: db,
         background,
+        claims,
         config,
         crypto,
         keys,

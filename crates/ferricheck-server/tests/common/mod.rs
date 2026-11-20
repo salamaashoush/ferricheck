@@ -92,6 +92,7 @@ pub fn config(database_url: String) -> ServerConfig {
     database_url,
     database_pool: 8,
     database_background_pool: 4,
+    database_claim_pool: 2,
     database_statement_timeout_seconds: 30,
     database_background_statement_timeout_seconds: 300,
     database_idle_transaction_timeout_seconds: 60,

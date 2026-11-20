@@ -56,6 +56,19 @@
           "values": []
         },
         {
+          "default": "4",
+          "env": "FERRICHECK_DATABASE_CLAIM_POOL",
+          "help": "Connections runners' claims take in this replica, apart from the API's. A claim's plan and the memory it worked in stay with the Postgres backend that ran it, so only these hold them.",
+          "long": "database-claim-pool",
+          "name": "--database-claim-pool",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "DATABASE_CLAIM_POOL",
+          "values": []
+        },
+        {
           "default": "30",
           "env": "FERRICHECK_DATABASE_STATEMENT_TIMEOUT_SECONDS",
           "help": "The longest one statement of an API request runs before Postgres cancels it, in seconds; 0 for no limit. Exports set their own.",
@@ -1217,6 +1230,19 @@
           "required": false,
           "short": null,
           "value": "DATABASE_BACKGROUND_POOL",
+          "values": []
+        },
+        {
+          "default": "4",
+          "env": "FERRICHECK_DATABASE_CLAIM_POOL",
+          "help": "Connections runners' claims take in this replica, apart from the API's. A claim's plan and the memory it worked in stay with the Postgres backend that ran it, so only these hold them.",
+          "long": "database-claim-pool",
+          "name": "--database-claim-pool",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "DATABASE_CLAIM_POOL",
           "values": []
         },
         {

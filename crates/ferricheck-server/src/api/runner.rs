@@ -744,7 +744,7 @@ async fn take(state: &AppState, runner: RunnerAuth, capabilities: &Capabilities,
     &caps.browser,
   )
   .persistent(false)
-  .fetch_one(&state.db)
+  .fetch_one(&state.claims)
   .await?;
   handed_out(serde_json::from_value(rows).map_err(anyhow::Error::from)?, &tokens)
 }

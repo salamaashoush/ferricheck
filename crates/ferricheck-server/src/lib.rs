@@ -97,6 +97,11 @@ pub async fn connect_background(config: &ServerConfig) -> anyhow::Result<sqlx::P
   .await
 }
 
+/// The pool runners' claims take, apart from the API's.
+pub async fn connect_claims(config: &ServerConfig) -> anyhow::Result<sqlx::PgPool> {
+  pool(config, config.database_claim_pool, config.database_statement_timeout_seconds).await
+}
+
 /// A connection for the schema's migrations and the data migrations after
 /// them, which take as long as the database's size asks and set no limit.
 pub async fn connect_unbounded(config: &ServerConfig) -> anyhow::Result<sqlx::PgPool> {
@@ -153,7 +158,8 @@ pub async fn serve(
   migrate(&unbounded).await?;
   let pool = connect(&config).await?;
   let background = connect_background(&config).await?;
-  let state = AppState::with_pools(pool.clone(), background, config.clone())?;
+  let claims = connect_claims(&config).await?;
+  let state = AppState::with_pools(pool.clone(), background, claims, config.clone())?;
   state.mailer.require(config.email)?;
   data_migrations::run(&unbounded, &state.crypto).await?;
   unbounded.close().await;
@@ -222,7 +228,7 @@ pub async fn gateway(config: ServerConfig, listening: Option<tokio::sync::onesho
     "the database is at migration {applied} and this gateway needs {ours}: start a replica of this release first"
   );
   let background = connect_background(&config).await?;
-  let state = AppState::with_pools(pool, background, config.clone())?;
+  let state = AppState::with_pools(pool.clone(), background, pool, config.clone())?;
   engine::spawn_hub(&state.background());
   let shutdown = state.shutdown.clone();
   let app = api::gateway_router(state);

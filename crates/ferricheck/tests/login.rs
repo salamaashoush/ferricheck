@@ -20,6 +20,7 @@ fn config(storage: &Path, public: &str) -> ServerConfig {
     database_url: "postgres://unused".to_owned(),
     database_pool: 8,
     database_background_pool: 4,
+    database_claim_pool: 2,
     database_statement_timeout_seconds: 30,
     database_background_statement_timeout_seconds: 300,
     database_idle_transaction_timeout_seconds: 60,

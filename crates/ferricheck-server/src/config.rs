@@ -26,6 +26,12 @@ pub struct ServerConfig {
   #[arg(long, env = "FERRICHECK_DATABASE_BACKGROUND_POOL", default_value_t = 10)]
   pub database_background_pool: u32,
 
+  /// Connections runners' claims take in this replica, apart from the
+  /// API's. A claim's plan and the memory it worked in stay with the
+  /// Postgres backend that ran it, so only these hold them.
+  #[arg(long, env = "FERRICHECK_DATABASE_CLAIM_POOL", default_value_t = 4)]
+  pub database_claim_pool: u32,
+
   /// The longest one statement of an API request runs before Postgres
   /// cancels it, in seconds; 0 for no limit. Exports set their own.
   #[arg(long, env = "FERRICHECK_DATABASE_STATEMENT_TIMEOUT_SECONDS", default_value_t = 30)]

@@ -84,7 +84,10 @@ for the platform it is deployed on; the control plane never calls it.
   rest of the statement is planned on every claim. Planning the
   candidates into every claim took 4 MB of planner memory and left each
   backend holding about 11 MB rather than 6.5 MB, which a 900 MB Postgres
-  serving 70 connections could not hold. Locking walks only
+  serving 70 connections could not hold. What a claim runs in stays with
+  the backend too (glibc keeps it), so claims take a pool of their own,
+  four connections a replica (`FERRICHECK_DATABASE_CLAIM_POOL`), and only
+  those backends hold it. Locking walks only
   the window of the ranking by primary key and skips rows another claim
   holds, so concurrent claims share the head of the queue rather than
   collide on it. A location's cap (`max_running`) limits a claim to what
