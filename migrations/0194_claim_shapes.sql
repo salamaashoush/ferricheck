@@ -155,6 +155,22 @@ LANGUAGE sql STABLE AS $$
   SELECT * FROM oldest o WHERE o.id NOT IN (SELECT h.id FROM heads h)
 $$;
 
+-- What the claim reads its candidates through. A function with a setting
+-- is never inlined, so each connection plans claim_candidates once and
+-- keeps the plan: planned into every claim, its 4 MB of planner memory
+-- left each backend holding about 11 MB, against 6.5 MB kept. A kept plan
+-- may be generic and made while jobs was small, so it may not read jobs
+-- whole; every read it makes has an index of its own.
+CREATE FUNCTION claim_candidates_kept(
+  location uuid, only_org uuid, runner_kinds text[], runner_browsers text[], runner_labels text[], runner_isolation text,
+  browser_slots boolean, browser_room bigint, room bigint, depth bigint, aging_seconds float8
+) RETURNS TABLE (id uuid, org_id uuid, resource text, kind text, priority smallint, scheduled_at timestamptz,
+                 due_by timestamptz)
+LANGUAGE sql STABLE SET enable_seqscan = off AS $$
+  SELECT * FROM claim_candidates(location, only_org, runner_kinds, runner_browsers, runner_labels, runner_isolation,
+                                 browser_slots, browser_room, room, depth, aging_seconds)
+$$;
+
 -- In the order of the claim's indexes, as before.
 CREATE OR REPLACE FUNCTION queue_waiting(location uuid, only_org uuid, most bigint) RETURNS TABLE (queued bigint)
 LANGUAGE sql STABLE AS $$

@@ -243,11 +243,35 @@ async fn a_claim_reads_head_windows_however_long_the_queue(db: &PgPool, orgs: u3
   // Statistics taken while nothing is queued, as after a quiet night: the
   // planner then expects every organization's queue to be empty.
   sqlx::query("ANALYZE jobs").execute(db).await.unwrap();
+  // A connection keeps the plan claim_candidates_kept makes, which may be
+  // generic: this one is made now, as on a connection opened that night.
+  let mut kept = without_jit(db).await;
+  for setting in [
+    "SET enable_seqscan = off",
+    "SET plan_cache_mode = force_generic_plan",
+    "PREPARE kept(uuid, bigint, bigint) AS
+       SELECT * FROM claim_candidates($1, NULL, ARRAY['run', 'trial'], '{}', '{}', 'sandbox', false, 0, $2, $3, 120)",
+  ] {
+    sqlx::raw_sql(setting).execute(&mut *kept).await.unwrap();
+  }
+  // The values are this test's own, never input.
+  let explain_kept = format!("EXPLAIN (ANALYZE, TIMING OFF, FORMAT JSON) EXECUTE kept('{location}', {ROOM}, {DEPTH})");
+  let _: Value = sqlx::query_scalar(sqlx::AssertSqlSafe(explain_kept.clone()))
+    .fetch_one(&mut *kept)
+    .await
+    .unwrap();
   let per_tenant = 100_000 / i64::from(orgs);
   queue_runs(db, location, &tenants, per_tenant * 9 / 10, 1, 120).await;
   queue_api_runs(db, location, &tenants, per_tenant / 10).await;
   let (scans, _) = fastest(db, location).await;
   assert_reads_head_windows(&scans, orgs, "statistics of an empty queue");
+  let plan: Value = sqlx::query_scalar(sqlx::AssertSqlSafe(explain_kept))
+    .fetch_one(&mut *kept)
+    .await
+    .unwrap();
+  let mut scans = Vec::new();
+  scans_of_jobs(&plan[0]["Plan"], &mut scans);
+  assert_reads_head_windows(&scans, orgs, "a generic plan kept from an empty queue");
 
   sqlx::query("ANALYZE jobs").execute(db).await.unwrap();
   let (scans, took) = fastest(db, location).await;

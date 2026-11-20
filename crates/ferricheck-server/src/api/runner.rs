@@ -642,9 +642,11 @@ impl TakenRow {
 ///
 /// Ranking reads only the candidates `claim_candidates` picks through the
 /// queue's indexes, so a claim costs the same with a hundred jobs waiting
-/// or a hundred thousand. The statement is planned for each claim, as the
-/// queue's counts are (`queue_waiting`): a plan kept from when the jobs
-/// table was small reads it whole once it is not. sqlx keeps a plan only
+/// or a hundred thousand. The candidates' plan is kept per connection
+/// (`claim_candidates_kept`), which cannot read jobs whole; the rest of the
+/// statement is planned for each claim, as the queue's counts are
+/// (`queue_waiting`): a plan kept from when the jobs table was small reads
+/// it whole once it is not. sqlx keeps a plan only
 /// for the statements it caches, and only a scalar query may opt out, so
 /// the claim answers with its jobs as JSON. Locking then walks a window of the ranking and
 /// skips rows another claim holds, so concurrent claims share the head of
@@ -657,7 +659,7 @@ async fn take(state: &AppState, runner: RunnerAuth, capabilities: &Capabilities,
   let rows = sqlx::query_scalar!(
     r#"WITH held AS (SELECT * FROM held_at($1)),
        candidates AS (
-         SELECT c.* FROM claim_candidates($1, $2, $4, $9, $10, $11, $12, $6, $5, $13, $14) c
+         SELECT c.* FROM claim_candidates_kept($1, $2, $4, $9, $10, $11, $12, $6, $5, $13, $14) c
          -- A paused location or runner, or a draining one, is offered nothing;
          -- the runner stays parked on the location's wakeups until resumed.
          WHERE NOT EXISTS (SELECT 1 FROM locations l WHERE l.id = $1

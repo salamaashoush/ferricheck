@@ -77,10 +77,14 @@ for the platform it is deployed on; the control plane never calls it.
   follows the groups waiting, not their backlog. With 100,000
   jobs waiting at one location, ranking them takes 1 ms when they are one
   organization's or ten's and 4.5 ms when they are a hundred's, on a
-  4-vCPU Postgres (self-hosting/capacity.md). The statement is planned on
-  every claim rather than kept per connection: a plan kept while the jobs
-  table was small read it with a sequential scan per organization once it
-  had grown. Locking walks only
+  4-vCPU Postgres (self-hosting/capacity.md). Each connection plans the
+  candidates once and keeps the plan (`claim_candidates_kept`), with
+  sequential scans off, since a plan kept while the jobs table was small
+  read it with a sequential scan per organization once it had grown; the
+  rest of the statement is planned on every claim. Planning the
+  candidates into every claim took 4 MB of planner memory and left each
+  backend holding about 11 MB rather than 6.5 MB, which a 900 MB Postgres
+  serving 70 connections could not hold. Locking walks only
   the window of the ranking by primary key and skips rows another claim
   holds, so concurrent claims share the head of the queue rather than
   collide on it. A location's cap (`max_running`) limits a claim to what
