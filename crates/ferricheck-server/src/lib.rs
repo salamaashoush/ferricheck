@@ -63,9 +63,18 @@ pub static MIGRATOR: std::sync::LazyLock<sqlx::migrate::Migrator> = std::sync::L
   migrator
 });
 
+/// How long a replica waits for another's migration before it gives up.
+pub const MIGRATION_WAIT: Duration = Duration::from_mins(15);
+
 /// Applies this release's pending migrations, saying so when the database
 /// already has some of a later release.
 pub async fn migrate(pool: &sqlx::PgPool) -> anyhow::Result<()> {
+  migrate_within(pool, MIGRATION_WAIT).await
+}
+
+/// [`migrate`], waiting at most `wait` for another replica's migration and
+/// then failing with who holds it.
+pub async fn migrate_within(pool: &sqlx::PgPool, wait: Duration) -> anyhow::Result<()> {
   // One replica at a time clears failed builds and migrates: another's
   // build in progress is INVALID too, and must not be taken for a leftover.
   // The migrator's own lock covers only its run, so this one, held on a
@@ -76,12 +85,20 @@ pub async fn migrate(pool: &sqlx::PgPool) -> anyhow::Result<()> {
   // deadlock.
   let mut conn = pool.acquire().await?;
   conn.close_on_drop();
+  let until = std::time::Instant::now() + wait;
   while !sqlx::query_scalar!(r#"SELECT pg_try_advisory_lock(hashtextextended('migrate', 0)) AS "locked!""#)
     .fetch_one(&mut *conn)
     .await
     .context("waiting for another replica's migration")?
   {
-    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    if std::time::Instant::now() >= until {
+      anyhow::bail!(
+        "waited {}s for the advisory lock 'migrate' another migration holds: {}",
+        wait.as_secs(),
+        migration_holder(&mut conn).await?
+      );
+    }
+    tokio::time::sleep(Duration::from_millis(250)).await;
   }
   drop_failed_builds(&mut conn)
     .await
@@ -100,6 +117,41 @@ pub async fn migrate(pool: &sqlx::PgPool) -> anyhow::Result<()> {
     );
   }
   Ok(())
+}
+
+/// Who holds the advisory lock [`migrate_within`] takes, as `pg_locks` and
+/// `pg_stat_activity` show it, to name in its refusal.
+async fn migration_holder(conn: &mut sqlx::PgConnection) -> anyhow::Result<String> {
+  // An advisory lock's 64-bit key is its class id (high half) and object
+  // id (low half), with `objsubid` 1 for a single-key lock.
+  let holder = sqlx::query!(
+    r#"SELECT a.pid AS "pid!", a.application_name, host(a.client_addr) AS client, a.backend_start, a.state
+       FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+       WHERE l.locktype = 'advisory' AND l.granted AND l.objsubid = 1
+         AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+         AND ((l.classid::bigint << 32) | l.objid::bigint) = hashtextextended('migrate', 0)
+       LIMIT 1"#
+  )
+  .fetch_optional(&mut *conn)
+  .await?;
+  Ok(holder.map_or_else(
+    || "pg_locks shows no holder now".to_owned(),
+    |holder| {
+      format!(
+        "pid {} ({}, from {}, connected since {}, {})",
+        holder.pid,
+        holder
+          .application_name
+          .filter(|name| !name.is_empty())
+          .unwrap_or_else(|| "no application name".to_owned()),
+        holder.client.unwrap_or_else(|| "a local socket".to_owned()),
+        holder
+          .backend_start
+          .map_or_else(|| "an unknown time".to_owned(), |at| at.to_rfc3339()),
+        holder.state.unwrap_or_else(|| "state unknown".to_owned()),
+      )
+    },
+  ))
 }
 
 /// Drops what a concurrent index build that failed left behind: an INVALID

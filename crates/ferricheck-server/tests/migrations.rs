@@ -275,3 +275,27 @@ async fn stored_roles_lose_single_sign_on(pool: sqlx::PgPool) {
     .unwrap();
   assert_eq!(actions, ["audit.read"]);
 }
+
+/// A replica waiting on another's migration gives up after its bound and
+/// says who holds the lock.
+#[sqlx::test(migrations = false)]
+async fn a_migration_waits_a_bounded_time_and_names_who_holds_it(pool: sqlx::PgPool) {
+  let mut holding = pool.acquire().await.unwrap();
+  let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+    .fetch_one(&mut *holding)
+    .await
+    .unwrap();
+  sqlx::query("SELECT pg_advisory_lock(hashtextextended('migrate', 0))")
+    .execute(&mut *holding)
+    .await
+    .unwrap();
+  let waited = tokio::time::timeout(
+    std::time::Duration::from_secs(20),
+    ferricheck_server::migrate_within(&pool, std::time::Duration::from_secs(1)),
+  )
+  .await
+  .expect("the migration waited past its bound");
+  let refusal = format!("{:#}", waited.unwrap_err());
+  assert!(refusal.contains("'migrate'"), "{refusal}");
+  assert!(refusal.contains(&format!("pid {pid}")), "{refusal}");
+}
