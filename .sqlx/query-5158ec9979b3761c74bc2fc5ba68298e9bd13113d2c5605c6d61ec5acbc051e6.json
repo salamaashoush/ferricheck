@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM mfa_challenges WHERE token_hash = $1 AND user_id = $2 AND expires_at > now() RETURNING method, redirect",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "method",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "mfa_challenges",
+            "name": "method"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "redirect",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "mfa_challenges",
+            "name": "redirect"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "5158ec9979b3761c74bc2fc5ba68298e9bd13113d2c5605c6d61ec5acbc051e6"
+}

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE memberships SET role = $2, custom_role_id = $3 WHERE custom_role_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "717926bdbfec984fef53aa6d0289d9b6c54b6061fb1a9576879296c39dd7ce80"
+}

@@ -240,6 +240,13 @@ async fn sweep_credentials(state: &AppState, failed: &mut Vec<&'static str>) {
       .execute(&state.db)
       .await,
   );
+  step(
+    failed,
+    "deleted audit destinations",
+    sqlx::query!("DELETE FROM audit_destinations WHERE deleted_at < now() - interval '1 hour'")
+      .execute(&state.db)
+      .await,
+  );
 }
 
 /// Sent mail and notifications, deleted channels and schedules, and
@@ -821,7 +828,7 @@ pub async fn purge_deleted_orgs(state: &AppState) -> anyhow::Result<usize> {
          AND (o.deletion_requested_at < now() - interval '1 hour'
               OR (NOT EXISTS (SELECT 1 FROM notifications n WHERE n.org_id = o.id AND n.status = 'pending')
                   AND NOT EXISTS (SELECT 1 FROM audit_deliveries x JOIN audit_destinations d ON d.id = x.destination_id
-                                  WHERE d.org_id = o.id AND d.enabled)))
+                                  WHERE d.org_id = o.id AND d.enabled AND d.deleted_at IS NULL)))
        ORDER BY o.deletion_requested_at LIMIT 1"
     )
     .fetch_optional(&state.db)

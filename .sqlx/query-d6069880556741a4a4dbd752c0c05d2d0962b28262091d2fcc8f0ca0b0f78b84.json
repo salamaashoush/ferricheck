@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO invitation_projects (invitation_id, org_id, project_id, role, custom_role_id)\n     SELECT $1, $2, p, r, c FROM unnest($3::uuid[], $4::text[], $5::uuid[]) AS g(p, r, c)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "UuidArray",
+        "TextArray",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d6069880556741a4a4dbd752c0c05d2d0962b28262091d2fcc8f0ca0b0f78b84"
+}

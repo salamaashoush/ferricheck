@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT org_network_admits($1, $2::text::inet) AS \"admits!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "admits!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "cdfa41320a1f55e15742a5cacef41422dfa492e551b52cd461252c566f5d5e02"
+}

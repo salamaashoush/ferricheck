@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO memberships (org_id, user_id, role, custom_role_id)\n     VALUES ($1, $2, $3, (SELECT custom_role_id FROM invitations WHERE id = $4 AND role = $3))\n     ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4bbf47962f3e5fe71b8d5a7f4f5f23ca0f8138d96f00c223bd3e8b7b4a997631"
+}

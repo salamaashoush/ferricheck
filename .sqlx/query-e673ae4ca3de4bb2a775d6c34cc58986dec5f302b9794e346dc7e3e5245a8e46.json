@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE invitations SET role = $2, custom_role_id = $3 WHERE custom_role_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e673ae4ca3de4bb2a775d6c34cc58986dec5f302b9794e346dc7e3e5245a8e46"
+}

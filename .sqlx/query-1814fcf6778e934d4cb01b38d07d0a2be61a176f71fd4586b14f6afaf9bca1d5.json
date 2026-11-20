@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE api_keys SET role = $2, custom_role_id = $3 WHERE custom_role_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1814fcf6778e934d4cb01b38d07d0a2be61a176f71fd4586b14f6afaf9bca1d5"
+}

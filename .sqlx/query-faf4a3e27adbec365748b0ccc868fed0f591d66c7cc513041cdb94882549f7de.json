@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE org_roles SET name = $3, description = $4, base = $5, org_actions = $6, project_actions = $7,\n                          updated_at = now()\n     WHERE org_id = $1 AND id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "faf4a3e27adbec365748b0ccc868fed0f591d66c7cc513041cdb94882549f7de"
+}

@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT o.name AS organization, (SELECT name FROM users WHERE id = $2) AS inviter,\n              (SELECT name FROM org_roles WHERE id = $4) AS custom_role,\n              coalesce((SELECT array_agg(p.name ORDER BY p.name) FROM projects p\n                        WHERE p.id = ANY($3) AND p.deleted_at IS NULL), '{}') AS \"projects!\"\n       FROM organizations o WHERE o.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "organization",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "inviter",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "custom_role",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "projects!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "UuidArray",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "d5da9ed79ae5fa92ba1c5edad7e2d02f8e7e3da35b348f577bc2814c26c6ebe1"
+}

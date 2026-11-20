@@ -4,7 +4,7 @@
 //!
 //! The statement that writes an entry queues it once per destination
 //! (`audit_deliveries`). A destination is delivered for by whichever replica
-//! takes its lease (`FOR UPDATE SKIP LOCKED`); one that dies lets the lease
+//! takes its lease (`FOR NO KEY UPDATE SKIP LOCKED`); one that dies lets the lease
 //! lapse and another takes it. Entries are sealed into a batch, committed,
 //! before anything is sent, so a batch sent again holds the same entries in
 //! the same order, and they leave the outbox only once the destination has
@@ -131,7 +131,7 @@ impl Destination {
   /// The destination `id` of `org`, secret opened.
   pub async fn of(state: &AppState, org: Uuid, id: Uuid) -> anyhow::Result<Option<Self>> {
     let row = sqlx::query!(
-      "SELECT id, org_id, config, secret FROM audit_destinations WHERE id = $1 AND org_id = $2",
+      "SELECT id, org_id, config, secret FROM audit_destinations WHERE id = $1 AND org_id = $2 AND deleted_at IS NULL",
       id,
       org
     )
@@ -168,13 +168,13 @@ pub async fn deliver_due(state: &AppState) -> anyhow::Result<usize> {
     r#"UPDATE audit_destinations d SET leased_until = now() + interval '5 minutes'
        WHERE d.id IN (
          SELECT d.id FROM audit_destinations d JOIN organizations o ON o.id = d.org_id
-         WHERE d.enabled AND d.next_attempt_at <= now() AND (d.leased_until IS NULL OR d.leased_until < now())
+         WHERE d.enabled AND d.deleted_at IS NULL AND d.next_attempt_at <= now() AND (d.leased_until IS NULL OR d.leased_until < now())
            AND EXISTS (SELECT 1 FROM audit_deliveries x WHERE x.destination_id = d.id
                          AND (d.kind = 'splunk' OR x.batch_id IS NOT NULL
                               OR x.hour <= now() - make_interval(hours => 1, mins => $1)
                               OR o.deletion_requested_at IS NOT NULL))
          ORDER BY d.next_attempt_at
-         FOR UPDATE OF d SKIP LOCKED LIMIT $2)
+         FOR NO KEY UPDATE OF d SKIP LOCKED LIMIT $2)
        RETURNING d.id, d.org_id, d.config, d.secret"#,
     GRACE_MINUTES,
     LEASES,
@@ -284,7 +284,7 @@ async fn seal(state: &AppState, destination: &Destination) -> anyhow::Result<Opt
   let mut tx = state.db.begin().await?;
   let deleting = sqlx::query_scalar!(
     r#"SELECT o.deletion_requested_at IS NOT NULL AS "deleting!" FROM audit_destinations d
-       JOIN organizations o ON o.id = d.org_id WHERE d.id = $1 FOR UPDATE OF d"#,
+       JOIN organizations o ON o.id = d.org_id WHERE d.id = $1 AND d.deleted_at IS NULL FOR NO KEY UPDATE OF d"#,
     destination.id
   )
   .fetch_optional(&mut *tx)

@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT coalesce(max(part) + 1, 0) AS \"part!\" FROM audit_batches WHERE destination_id = $1 AND hour = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "part!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "75f19cb5cec46a3cffd6d248d998b088fe220c8977df58168755f5e23416a2a0"
+}

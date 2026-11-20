@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE audit_destinations SET leased_until = NULL, attempts = 0, failing_since = NULL, last_error = NULL,\n                next_attempt_at = now() + make_interval(secs => $2)\n         WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6f0b42bb914e47ee46535714b0d5ad18adf8ab06b8cfa3f42f03428ad77a804f"
+}

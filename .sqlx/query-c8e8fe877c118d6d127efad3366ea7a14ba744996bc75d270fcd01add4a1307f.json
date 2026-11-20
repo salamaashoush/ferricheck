@@ -1,0 +1,76 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, object_key, ack_channel, sent_at, ack_id FROM audit_batches\n     WHERE destination_id = $1 AND delivered_at IS NULL ORDER BY id LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "audit_batches",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "object_key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "audit_batches",
+            "name": "object_key"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "ack_channel",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "audit_batches",
+            "name": "ack_channel"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "sent_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "audit_batches",
+            "name": "sent_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "ack_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "audit_batches",
+            "name": "ack_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "c8e8fe877c118d6d127efad3366ea7a14ba744996bc75d270fcd01add4a1307f"
+}

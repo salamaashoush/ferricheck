@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.org_actions, r.project_actions FROM api_keys k JOIN org_roles r ON r.id = k.custom_role_id\n     WHERE k.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "org_actions",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "org_roles",
+            "name": "org_actions"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "project_actions",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "org_roles",
+            "name": "project_actions"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "6ac1f377f58fc59d5115f996e22dfb5ae6d17ed5b77bf9633a0a044c938d0cab"
+}

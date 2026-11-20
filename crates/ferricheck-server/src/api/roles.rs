@@ -290,7 +290,7 @@ async fn update_role(
   let mut tx = state.db.begin().await?;
   let before = sqlx::query!(
     "SELECT name, description, base, org_actions, project_actions FROM org_roles
-     WHERE org_id = $1 AND id = $2 FOR UPDATE",
+     WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE",
     access.org_id,
     id
   )

@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT entry FROM audit_deliveries WHERE batch_id = $1 ORDER BY entry_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "entry",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "audit_deliveries",
+            "name": "entry"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "a3de1578a893f86ead610f5ed27001f6bf067c138a87fb8d5675450dc8aba785"
+}

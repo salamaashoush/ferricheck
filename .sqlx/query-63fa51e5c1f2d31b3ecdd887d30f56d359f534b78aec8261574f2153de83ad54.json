@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO passkey_ceremonies (kind, user_id, token_hash, state, expires_at)\n     VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5))\n     ON CONFLICT (token_hash) DO UPDATE SET kind = EXCLUDED.kind, user_id = EXCLUDED.user_id,\n       state = EXCLUDED.state, expires_at = EXCLUDED.expires_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid",
+        "Bytea",
+        "Bytea",
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "63fa51e5c1f2d31b3ecdd887d30f56d359f534b78aec8261574f2153de83ad54"
+}

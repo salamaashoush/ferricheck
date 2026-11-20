@@ -75,7 +75,7 @@ async fn load(state: &AppState, org: Uuid, only: Option<Uuid>) -> ApiResult<Vec<
     r#"SELECT d.id, d.name, d.config, d.enabled, d.last_error, d.failing_since, d.next_attempt_at,
               d.last_delivered_at, d.created_at,
               (SELECT count(*) FROM audit_deliveries x WHERE x.destination_id = d.id) AS "pending!"
-       FROM audit_destinations d WHERE d.org_id = $1 AND ($2::uuid IS NULL OR d.id = $2)
+       FROM audit_destinations d WHERE d.org_id = $1 AND d.deleted_at IS NULL AND ($2::uuid IS NULL OR d.id = $2)
        ORDER BY lower(d.name)"#,
     org,
     only,
@@ -245,7 +245,7 @@ async fn create_destination(
     .await?
     .max_audit_destinations;
   let held = sqlx::query_scalar!(
-    r#"SELECT count(*) AS "n!" FROM audit_destinations WHERE org_id = $1"#,
+    r#"SELECT count(*) AS "n!" FROM audit_destinations WHERE org_id = $1 AND deleted_at IS NULL"#,
     access.org_id
   )
   .fetch_one(&mut *tx)
@@ -316,7 +316,8 @@ async fn update_destination(
   access.require(OrgAction::AuditDestinationsManage)?;
   let mut tx = state.db.begin().await?;
   let before = sqlx::query!(
-    "SELECT name, kind, config, enabled FROM audit_destinations WHERE org_id = $1 AND id = $2 FOR UPDATE",
+    "SELECT name, kind, config, enabled FROM audit_destinations WHERE org_id = $1 AND id = $2 AND deleted_at IS NULL
+     FOR NO KEY UPDATE",
     access.org_id,
     id
   )
@@ -360,7 +361,7 @@ async fn update_destination(
   sqlx::query!(
     "UPDATE audit_destinations SET name = $3, config = $4, secret = coalesce($5, secret), enabled = $6,
             updated_at = now(), next_attempt_at = CASE WHEN $6 AND NOT enabled THEN now() ELSE next_attempt_at END
-     WHERE org_id = $1 AND id = $2",
+     WHERE org_id = $1 AND id = $2 AND deleted_at IS NULL",
     access.org_id,
     id,
     name,
@@ -405,13 +406,17 @@ async fn delete_destination(
   access.require(OrgAction::AuditDestinationsManage)?;
   let mut tx = state.db.begin().await?;
   let name = sqlx::query_scalar!(
-    "DELETE FROM audit_destinations WHERE org_id = $1 AND id = $2 RETURNING name",
+    "UPDATE audit_destinations SET deleted_at = now(), enabled = false
+     WHERE org_id = $1 AND id = $2 AND deleted_at IS NULL RETURNING name",
     access.org_id,
     id
   )
   .fetch_optional(&mut *tx)
   .await?
   .ok_or(ApiError::NotFound("audit destination"))?;
+  sqlx::query!("DELETE FROM audit_deliveries WHERE destination_id = $1", id)
+    .execute(&mut *tx)
+    .await?;
   audit::record(
     &mut *tx,
     &access,

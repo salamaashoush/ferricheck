@@ -6,6 +6,13 @@
 -- secret; `secret` (the bucket's secret access key, the HEC token) is
 -- sealed with the organization's data key. The delivery state beside it is
 -- the destination's: whichever replica holds its lease delivers for it.
+--
+-- Removing one marks it deleted and the maintenance loop deletes it an hour
+-- on: a transaction writing an audit entry may have read it a moment
+-- before, and its queued row must still find the destination it names.
+-- Its row is locked FOR NO KEY UPDATE by whatever changes it, never FOR
+-- UPDATE, so writing an entry (whose queued rows hold a KEY SHARE lock on
+-- each destination) never waits on, nor deadlocks with, a change to one.
 CREATE TABLE audit_destinations (
   id                uuid PRIMARY KEY DEFAULT uuidv7(),
   org_id            uuid NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
@@ -22,9 +29,11 @@ CREATE TABLE audit_destinations (
   failing_since     timestamptz,
   last_error        text,
   last_delivered_at timestamptz,
+  deleted_at        timestamptz,
   UNIQUE (org_id, id)
 );
-CREATE UNIQUE INDEX audit_destinations_name ON audit_destinations (org_id, lower(name));
+CREATE UNIQUE INDEX audit_destinations_name ON audit_destinations (org_id, lower(name)) WHERE deleted_at IS NULL;
+CREATE INDEX audit_destinations_deleted ON audit_destinations (deleted_at) WHERE deleted_at IS NOT NULL;
 
 -- The outbox: each entry once per destination, queued by the statement that
 -- writes the entry, with the entry as delivered. A row is sealed into a

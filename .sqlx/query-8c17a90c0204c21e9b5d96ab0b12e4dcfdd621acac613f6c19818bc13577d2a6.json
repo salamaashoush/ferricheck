@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT cidr::text AS \"cidr!\" FROM org_networks WHERE org_id = $1 ORDER BY cidr",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "cidr!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "8c17a90c0204c21e9b5d96ab0b12e4dcfdd621acac613f6c19818bc13577d2a6"
+}

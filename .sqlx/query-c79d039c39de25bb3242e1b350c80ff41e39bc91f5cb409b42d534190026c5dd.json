@@ -1,0 +1,148 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.id, r.name, r.description, r.base, r.org_actions, r.project_actions, r.created_at, r.updated_at,\n              (SELECT count(*) FROM memberships m WHERE m.custom_role_id = r.id) AS \"members!\",\n              (SELECT count(*) FROM group_roles g WHERE g.custom_role_id = r.id) AS \"groups!\",\n              (SELECT count(*) FROM invitations i WHERE i.custom_role_id = r.id AND i.accepted_at IS NULL)\n                + (SELECT count(*) FROM invitation_projects ip JOIN invitations i ON i.id = ip.invitation_id\n                   WHERE ip.custom_role_id = r.id AND i.accepted_at IS NULL) AS \"invitations!\",\n              (SELECT count(*) FROM api_keys k WHERE k.custom_role_id = r.id AND k.revoked_at IS NULL) AS \"keys!\",\n              (SELECT count(*) FROM project_members pm WHERE pm.custom_role_id = r.id) AS \"project_members!\"\n       FROM org_roles r WHERE r.org_id = $1 AND ($2::uuid IS NULL OR r.id = $2)\n       ORDER BY lower(r.name)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "org_roles",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "org_roles",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "description",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "org_roles",
+            "name": "description"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "base",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "org_roles",
+            "name": "base"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "org_actions",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "org_roles",
+            "name": "org_actions"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "project_actions",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "org_roles",
+            "name": "project_actions"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "org_roles",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "org_roles",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "members!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "groups!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 10,
+        "name": "invitations!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 11,
+        "name": "keys!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 12,
+        "name": "project_members!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "c79d039c39de25bb3242e1b350c80ff41e39bc91f5cb409b42d534190026c5dd"
+}

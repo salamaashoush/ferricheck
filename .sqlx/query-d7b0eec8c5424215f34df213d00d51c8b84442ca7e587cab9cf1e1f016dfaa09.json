@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE audit_destinations SET leased_until = NULL, attempts = attempts + 1,\n                failing_since = coalesce(failing_since, now()), last_error = $2,\n                next_attempt_at = now() + least(interval '1 hour', interval '30 seconds' * power(2, least(attempts, 12)))\n         WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d7b0eec8c5424215f34df213d00d51c8b84442ca7e587cab9cf1e1f016dfaa09"
+}

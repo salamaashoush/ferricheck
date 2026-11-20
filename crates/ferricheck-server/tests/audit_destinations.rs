@@ -604,3 +604,91 @@ async fn destinations_follow_the_plan_and_the_egress_rules(pool: PgPool) {
   let second = app.post(&path, &owner, s3("https://s3.example.com")).await;
   assert_eq!(second.status, StatusCode::PAYMENT_REQUIRED, "{}", second.body);
 }
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_destination_is_switched_off_changed_and_removed(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  plan(&app, &org, "enterprise").await;
+  let (_, url) = bucket().await;
+  let mut body = s3(&url);
+  body["enabled"] = json!(false);
+  let id = destination(&app, &owner, &org, body).await;
+  changes(&app, &owner, &org, 2).await;
+  let path = format!("/api/v1/orgs/{org}/audit-destinations/{id}");
+  let shown = app.get(&path, &owner).await;
+  assert_eq!(shown.body["state"], "paused", "{}", shown.body);
+  let changed = app
+    .request(
+      Method::PATCH,
+      &path,
+      Some(&owner),
+      Some(json!({ "name": "Archive", "enabled": true,
+                   "config": { "kind": "s3", "endpoint": url, "region": "eu-west-1", "bucket": "audit",
+                               "prefix": "audit", "pathStyle": true, "accessKeyId": "AKIDEXAMPLE" } })),
+    )
+    .await;
+  assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
+  assert_eq!(changed.body["config"]["prefix"], "audit/");
+  assert_eq!(changed.body["state"], "delivering");
+  let kind = app
+    .request(
+      Method::PATCH,
+      &path,
+      Some(&owner),
+      Some(json!({ "config": { "kind": "splunk", "url": "https://splunk.example.com" } })),
+    )
+    .await;
+  assert_eq!(kind.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", kind.body);
+  let removed = app.request(Method::DELETE, &path, Some(&owner), None).await;
+  assert_eq!(removed.status, StatusCode::NO_CONTENT, "{}", removed.body);
+  assert_eq!(pending(&app).await, 0, "what waited for it went with it");
+  assert_eq!(app.get(&path, &owner).await.status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn changes_to_destinations_never_hold_up_the_entries_they_cause(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  plan(&app, &org, "enterprise").await;
+  let (_, url) = collector().await;
+  let mut ids = Vec::new();
+  for name in ["One", "Two", "Three"] {
+    let mut body = splunk(&url);
+    body["name"] = json!(name);
+    ids.push(destination(&app, &owner, &org, body).await);
+  }
+  // Each change writes an entry queued for every destination, while the
+  // others lock theirs: none waits on another, and none fails.
+  for _ in 0..5 {
+    let paths: Vec<String> = ids
+      .iter()
+      .map(|id| format!("/api/v1/orgs/{org}/audit-destinations/{id}"))
+      .collect();
+    let edits = paths
+      .iter()
+      .map(|path| app.request(Method::PATCH, path, Some(&owner), Some(json!({ "enabled": false }))));
+    for answer in futures::future::join_all(edits).await {
+      assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    }
+  }
+  let first = format!("/api/v1/orgs/{org}/audit-destinations/{}", ids[0]);
+  let organization = format!("/api/v1/orgs/{org}");
+  let (removed, renamed) = tokio::join!(
+    app.request(Method::DELETE, &first, Some(&owner), None),
+    app.request(
+      Method::PATCH,
+      &organization,
+      Some(&owner),
+      Some(json!({ "name": "Acme Inc" })),
+    )
+  );
+  assert_eq!(removed.status, StatusCode::NO_CONTENT, "{}", removed.body);
+  assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.body);
+  let listed = app.get(&format!("/api/v1/orgs/{org}/audit-destinations"), &owner).await;
+  assert_eq!(listed.body["items"].as_array().unwrap().len(), 2, "{}", listed.body);
+  // A removed destination's name is free again at once.
+  let mut again = splunk(&url);
+  again["name"] = json!("One");
+  destination(&app, &owner, &org, again).await;
+}

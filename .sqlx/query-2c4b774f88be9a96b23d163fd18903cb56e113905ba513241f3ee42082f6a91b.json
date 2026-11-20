@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO network_recovery_passes (session_id, org_id, expires_at)\n     VALUES ($1, $2, now() + make_interval(mins => $3))\n     ON CONFLICT (session_id, org_id) DO UPDATE SET expires_at = EXCLUDED.expires_at\n     RETURNING expires_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "expires_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "network_recovery_passes",
+            "name": "expires_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "2c4b774f88be9a96b23d163fd18903cb56e113905ba513241f3ee42082f6a91b"
+}

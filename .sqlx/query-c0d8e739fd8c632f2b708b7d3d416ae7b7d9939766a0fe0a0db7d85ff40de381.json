@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO project_members (org_id, project_id, group_name, role, custom_role_id) VALUES ($1, $2, $3, $4, $5)\n         ON CONFLICT (project_id, group_name) DO UPDATE SET role = EXCLUDED.role, custom_role_id = EXCLUDED.custom_role_id\n         RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "project_members",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "c0d8e739fd8c632f2b708b7d3d416ae7b7d9939766a0fe0a0db7d85ff40de381"
+}

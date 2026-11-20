@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH groups AS (\n         SELECT g AS name FROM sso_identities i, unnest(i.groups) g WHERE i.org_id = $1 AND i.user_id = $2\n         UNION\n         SELECT sg.display_name FROM scim_groups sg JOIN scim_group_members gm ON gm.group_id = sg.id\n         WHERE sg.org_id = $1 AND gm.user_id = $2\n       ), held AS (\n         SELECT r.org_actions, r.project_actions FROM memberships m JOIN org_roles r ON r.id = m.custom_role_id\n         WHERE m.org_id = $1 AND m.user_id = $2 AND m.suspended_at IS NULL\n         UNION ALL\n         SELECT r.org_actions, r.project_actions FROM group_roles gr JOIN org_roles r ON r.id = gr.custom_role_id\n         WHERE gr.org_id = $1 AND gr.group_name IN (SELECT name FROM groups)\n       )\n       SELECT coalesce((SELECT array_agg(DISTINCT a) FROM held, unnest(held.org_actions) a), '{}') AS \"org!\",\n              coalesce((SELECT array_agg(DISTINCT a) FROM held, unnest(held.project_actions) a), '{}') AS \"project!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "org!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "project!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "77b123677fff754575d841ef7718535aa92e353d56e5e581bc020b34bf5e11f7"
+}

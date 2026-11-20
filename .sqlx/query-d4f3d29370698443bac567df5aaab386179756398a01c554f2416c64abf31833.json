@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT o.deletion_requested_at IS NOT NULL AS \"deleting!\" FROM audit_destinations d\n       JOIN organizations o ON o.id = d.org_id WHERE d.id = $1 AND d.deleted_at IS NULL FOR NO KEY UPDATE OF d",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "deleting!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "d4f3d29370698443bac567df5aaab386179756398a01c554f2416c64abf31833"
+}

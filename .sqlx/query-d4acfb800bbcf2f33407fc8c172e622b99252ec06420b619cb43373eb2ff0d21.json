@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE audit_batches SET entries = (SELECT count(*) FROM audit_deliveries WHERE batch_id = $1) WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d4acfb800bbcf2f33407fc8c172e622b99252ec06420b619cb43373eb2ff0d21"
+}
