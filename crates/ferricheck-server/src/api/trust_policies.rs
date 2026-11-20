@@ -325,6 +325,23 @@ fn valid_issuer(state: &AppState, provider: CiProvider, given: Option<&str>) -> 
   Ok(issuer)
 }
 
+/// Refuses making, changing or deleting a policy whose tokens hold `scopes`
+/// unless the caller could hold them all, as roles are refused to someone
+/// who could not have given them.
+fn may_give(access: &ProjectAccess, scopes: Scopes) -> ApiResult<()> {
+  if Scopes::for_role(Role::from(access.role)).contains(scopes) {
+    Ok(())
+  } else {
+    Err(ApiError::Forbidden("a trust policy cannot grant more than you hold"))
+  }
+}
+
+/// A stored policy's scopes; a name no longer known grants nothing.
+fn stored_scopes(names: &[String]) -> Scopes {
+  let scopes: Vec<Scope> = names.iter().filter_map(|name| name.parse().ok()).collect();
+  Scopes::of(&scopes)
+}
+
 async fn validate(state: &AppState, access: &ProjectAccess, input: &TrustPolicyInput) -> ApiResult<Valid> {
   let project = access.project_id;
   let name = required("name", &input.name, 80)?;
@@ -338,10 +355,7 @@ async fn validate(state: &AppState, access: &ProjectAccess, input: &TrustPolicyI
     return Err(ApiError::invalid("scopes", format!("a CI token cannot hold {scope}")));
   }
   let held = Scopes::of(&input.scopes);
-  let role = Role::from(access.role);
-  if !Scopes::for_role(role).contains(held) {
-    return Err(ApiError::Forbidden("a trust policy cannot grant more than you hold"));
-  }
+  may_give(access, held)?;
   let environments: Vec<Uuid> = input
     .environment_ids
     .iter()
@@ -471,6 +485,7 @@ async fn update_trust_policy(
   .fetch_optional(&mut *tx)
   .await?
   .ok_or(ApiError::NotFound("trust policy"))?;
+  may_give(&access, stored_scopes(&before.scopes))?;
   sqlx::query!(
     "UPDATE trust_policies SET name = $2, provider = $3, issuer = $4, audience = $5, conditions = $6, scopes = $7,
                                enabled = $8, updated_at = now()
@@ -537,6 +552,15 @@ async fn delete_trust_policy(
   access.allow(ProjectAction::ProjectEdit)?;
   let project = access.project_id;
   let mut tx = state.db.begin().await?;
+  let scopes = sqlx::query_scalar!(
+    "SELECT scopes FROM trust_policies WHERE id = $1 AND project_id = $2 FOR UPDATE",
+    id,
+    project
+  )
+  .fetch_optional(&mut *tx)
+  .await?
+  .ok_or(ApiError::NotFound("trust policy"))?;
+  may_give(&access, stored_scopes(&scopes))?;
   let revoked = sqlx::query_scalar!(
     r#"WITH revoked AS (
          UPDATE api_keys SET revoked_at = now() WHERE trust_policy_id = $1 AND revoked_at IS NULL RETURNING 1

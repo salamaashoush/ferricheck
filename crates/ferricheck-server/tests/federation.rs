@@ -782,3 +782,48 @@ async fn checks_and_tests_cannot_target_an_environment_the_policy_withholds(pool
     .await;
   assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
 }
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_policy_granting_more_than_the_caller_holds_is_not_theirs_to_change(pool: PgPool) {
+  let place = place(pool).await;
+  let app = &place.app;
+  sqlx::query("UPDATE organizations SET assigned_plan = 'enterprise' WHERE slug = $1")
+    .bind(&place.slug)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  let body = json!({ "name": "deploy", "scopes": ["checks:write", "runs:trigger"],
+                     "conditions": [{ "claim": "sub", "match": "glob", "value": "repo:acme/web:*" }] });
+  let made = place.policy(body.clone()).await;
+  assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+  let policy = format!("{}/{}", place.policies(), made.body["id"].as_str().unwrap());
+  let editor = app
+    .post(
+      &format!("/api/v1/orgs/{}/roles", place.slug),
+      &place.cookie,
+      json!({ "name": "Settings", "base": "viewer", "projectActions": ["project.edit"] }),
+    )
+    .await;
+  assert_eq!(editor.status, StatusCode::CREATED, "{}", editor.body);
+  let (holder, _) = app.signup("editor@example.com", "Editor own").await;
+  sqlx::query(
+    "INSERT INTO memberships (org_id, user_id, role, custom_role_id)
+     SELECT o.id, u.id, 'viewer', $2::uuid FROM organizations o, users u WHERE o.slug = $1 AND u.email = 'editor@example.com'",
+  )
+  .bind(&place.slug)
+  .bind(editor.body["id"].as_str().unwrap())
+  .execute(&app.state.db)
+  .await
+  .unwrap();
+  let mut repointed = body.clone();
+  repointed["provider"] = json!("custom");
+  repointed["issuer"] = json!(place.issuer.url);
+  repointed["audience"] = json!(AUDIENCE);
+  repointed["scopes"] = json!(["checks:read"]);
+  let refused = app.request(Method::PUT, &policy, Some(&holder), Some(repointed)).await;
+  assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+  let refused = app.request(Method::DELETE, &policy, Some(&holder), None).await;
+  assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+  let deleted = app.request(Method::DELETE, &policy, Some(&place.cookie), None).await;
+  assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+}
