@@ -118,7 +118,8 @@ for the platform it is deployed on; the control plane never calls it.
   with none. One replica at a time migrates (`ferricheck_server::migrate`,
   an advisory lock tried in a loop, since a session waiting inside
   `pg_advisory_lock` holds a transaction another's concurrent index build
-  waits out), and it first drops an INVALID index a failed concurrent build
+  waits out; after fifteen minutes it fails naming the holder `pg_locks`
+  shows), and it first drops an INVALID index a failed concurrent build
   left, so that migration runs again; a migration altering a table with
   rows sets a `lock_timeout`.
 - **Recording a result.** One transaction: insert the run, upsert the hourly
@@ -340,7 +341,8 @@ archived". It resolves:
   the first is issued one in the answer, anyone else is refused until an
   owner has taken one. Every path that ends someone's ownership goes
   through `release_owner`, after `ensure_another_owner` and under the
-  organization's row lock, which forgets the leaver's code: the last code
+  organization's row lock (`lock_org`, `FOR NO KEY UPDATE`, taken before
+  any membership's on every path), which forgets the leaver's code: the last code
   holder's own departure is refused, while one by someone else (another
   owner, SCIM, the operator) goes through, is audited
   (`network.recovery_code_lost`), emails every remaining owner, and shows
@@ -417,19 +419,23 @@ verification, so one is both factors at once: signing in with one, or
 answering a password sign-in's challenge with one, presents a second
 factor. Sign-in takes discoverable credentials, so no address is typed, and
 starting one keeps nothing on the server: the library's encoded state goes
-back in an HTTP-only cookie sealed under the operator key
-(`Purpose::PasskeySignIn`) with the relying party and its expiry, so it
-cannot be altered, moved to another site or kept past five minutes. An
+back in an HTTP-only cookie sealed (`Purpose::PasskeySignIn`) under a key
+derived from the operator key with HKDF, so nothing an anonymous caller
+asks for spends the operator key's own nonces, with the relying party and
+its expiry, so it cannot be altered, moved to another site or kept past
+five minutes. An
 organization requiring single sign-on refuses a passkey for its domains
 as it refuses a password. The user handle is the account's id.
 Registering one needs the password (or, without one, a sign-in in the last
 fifteen minutes). Each use stores the signature counter and flags back, so
 a cloned authenticator's stale counter is refused. A ceremony is spent in
-a statement of its own before its answer is checked (for a sign-in, its
-challenge recorded in `passkey_sign_ins_spent` until its expiry), so
-neither a replay nor a second try at a wrong answer passes. Since
-starting a sign-in writes nothing, no number of starts touches another
-sign-in.
+a statement of its own before its answer is checked (for a sign-in with
+a passkey this site holds, its challenge recorded in
+`passkey_sign_ins_spent` until ten minutes past its expiry, since the
+replica judging expiry and the database pruning have clocks of their
+own), so neither a replay nor a second try at a wrong answer passes.
+Since starting a sign-in writes nothing, and an unknown passkey spends
+nothing, nothing anyone else does touches a sign-in.
 Removing a factor, TOTP or passkey, takes a current code, a recovery code
 or a passkey verifying the person (`mfa::prove`), with the user's row
 locked before the factors left are counted, so two removals cannot each
