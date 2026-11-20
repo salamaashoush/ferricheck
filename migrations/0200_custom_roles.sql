@@ -1,5 +1,10 @@
 -- Custom roles ---------------------------------------------------------------
 
+-- Altering tables that hold rows takes ACCESS EXCLUSIVE for a moment; a
+-- transaction holding them open makes this migration fail after five
+-- seconds rather than queue every writer behind it. Run it again later.
+SET LOCAL lock_timeout = '5s';
+
 -- A role an organization defines: a name, a description, the built-in role
 -- it reads as (viewer: every project open to members, guest: only those it
 -- is given) and the organization and project actions it may take beyond

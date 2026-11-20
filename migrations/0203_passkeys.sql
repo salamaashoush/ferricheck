@@ -1,5 +1,10 @@
 -- Passkeys -------------------------------------------------------------------------
 
+-- Altering tables that hold rows takes ACCESS EXCLUSIVE for a moment; a
+-- transaction holding them open makes this migration fail after five
+-- seconds rather than queue every writer behind it. Run it again later.
+SET LOCAL lock_timeout = '5s';
+
 -- WebAuthn credentials, each requiring user verification, so one is both
 -- factors at once: signing in with it, or answering a password sign-in's
 -- challenge with it, presents a second factor. The key (`static_state`)

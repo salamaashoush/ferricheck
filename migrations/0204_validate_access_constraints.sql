@@ -2,6 +2,7 @@
 -- from adding them: validation scans each table under SHARE UPDATE
 -- EXCLUSIVE, which lets reads and writes go on, where adding them valid
 -- would have scanned under ACCESS EXCLUSIVE.
+SET LOCAL lock_timeout = '5s';
 ALTER TABLE memberships VALIDATE CONSTRAINT memberships_custom_role_fkey;
 ALTER TABLE memberships VALIDATE CONSTRAINT memberships_custom_role_base;
 ALTER TABLE group_roles VALIDATE CONSTRAINT group_roles_custom_role_fkey;

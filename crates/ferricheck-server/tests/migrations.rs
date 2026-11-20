@@ -2,8 +2,10 @@
 
 //! Migrations from 0200 on change tables that already hold rows without a
 //! long lock: a key or check is added NOT VALID and validated in a later
-//! migration, and an index is built CONCURRENTLY in a file of its own that
-//! runs outside a transaction.
+//! migration, an index is built CONCURRENTLY in a file of its own that runs
+//! outside a transaction (and a build that failed is cleared so it runs
+//! again), and a migration that alters such a table gives up after a
+//! `lock_timeout` rather than queue every writer behind a long transaction.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -94,6 +96,87 @@ fn constraints_and_indexes_on_tables_with_rows_take_no_long_lock() {
     }
   }
   assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn altering_a_table_with_rows_gives_up_rather_than_queue_writers() {
+  let mut existing = BTreeSet::new();
+  let mut failures = Vec::new();
+  for (number, path) in migrations() {
+    let sql = std::fs::read_to_string(&path).unwrap();
+    let name = path.file_name().unwrap().to_string_lossy().into_owned();
+    let mut bounded = false;
+    for statement in statements(&sql) {
+      if number < FIRST {
+        if statement.starts_with("create table") {
+          existing.extend(after(&statement, "create table "));
+        }
+        continue;
+      }
+      if statement.starts_with("set local lock_timeout") {
+        bounded = true;
+      }
+      let altered = (statement.starts_with("alter table")
+        && after(&statement, "alter table ").is_some_and(|t| existing.contains(&t)))
+        || (statement.starts_with("update ") && after(&statement, "update ").is_some_and(|t| existing.contains(&t)));
+      if altered && !bounded && !sql.starts_with("-- no-transaction") {
+        failures.push(format!(
+          "{name}: alters a table with rows with no lock_timeout set first: {statement}"
+        ));
+      }
+    }
+  }
+  assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A migration altering a table some transaction holds open fails after its
+/// lock timeout instead of waiting, with every writer queued behind it.
+#[sqlx::test(migrations = false)]
+async fn a_migration_waits_for_no_long_transaction(pool: sqlx::PgPool) {
+  ferricheck_server::MIGRATOR.run_to(199, &pool).await.unwrap();
+  let mut reading = pool.begin().await.unwrap();
+  sqlx::query("LOCK TABLE memberships IN ACCESS SHARE MODE")
+    .execute(&mut *reading)
+    .await
+    .unwrap();
+  let ran = tokio::time::timeout(
+    std::time::Duration::from_secs(20),
+    ferricheck_server::MIGRATOR.run_to(200, &pool),
+  )
+  .await
+  .expect("the migration queued behind the open transaction");
+  assert!(ran.is_err(), "the migration should give up on the lock");
+  reading.rollback().await.unwrap();
+  ferricheck_server::MIGRATOR.run_to(200, &pool).await.unwrap();
+}
+
+/// A concurrent index build that failed leaves an INVALID index; the next
+/// migrate clears it and builds it again.
+#[sqlx::test(migrations = false)]
+async fn a_failed_concurrent_index_build_runs_again(pool: sqlx::PgPool) {
+  ferricheck_server::MIGRATOR.run_to(204, &pool).await.unwrap();
+  sqlx::query("CREATE INDEX memberships_custom_role ON memberships (custom_role_id) WHERE custom_role_id IS NOT NULL")
+    .execute(&pool)
+    .await
+    .unwrap();
+  sqlx::query("UPDATE pg_index SET indisvalid = false WHERE indexrelid = 'memberships_custom_role'::regclass")
+    .execute(&pool)
+    .await
+    .unwrap();
+  let plain = ferricheck_server::MIGRATOR.run(&pool).await;
+  assert!(
+    plain
+      .as_ref()
+      .is_err_and(|error| error.to_string().contains("already exists")),
+    "{plain:?}"
+  );
+  ferricheck_server::migrate(&pool).await.unwrap();
+  let valid: bool =
+    sqlx::query_scalar("SELECT indisvalid FROM pg_index WHERE indexrelid = 'memberships_custom_role'::regclass")
+      .fetch_one(&pool)
+      .await
+      .unwrap();
+  assert!(valid);
 }
 
 #[test]

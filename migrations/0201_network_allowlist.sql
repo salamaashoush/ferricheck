@@ -1,5 +1,10 @@
 -- Network allowlist ------------------------------------------------------------
 
+-- Altering tables that hold rows takes ACCESS EXCLUSIVE for a moment; a
+-- transaction holding them open makes this migration fail after five
+-- seconds rather than queue every writer behind it. Run it again later.
+SET LOCAL lock_timeout = '5s';
+
 -- The address ranges members, keys, agents and SCIM may reach an
 -- organization from. No rows: every address. Runners, tunnels, public
 -- status pages and inbound webhooks are not member access and never read it.

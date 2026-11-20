@@ -66,6 +66,7 @@ pub static MIGRATOR: std::sync::LazyLock<sqlx::migrate::Migrator> = std::sync::L
 /// Applies this release's pending migrations, saying so when the database
 /// already has some of a later release.
 pub async fn migrate(pool: &sqlx::PgPool) -> anyhow::Result<()> {
+  drop_failed_builds(pool).await.context("clearing failed index builds")?;
   MIGRATOR.run(pool).await.context("running migrations")?;
   let ours = MIGRATOR.iter().map(|m| m.version).max().unwrap_or_default();
   let newest = sqlx::query_scalar!(r#"SELECT max(version) AS "version!" FROM _sqlx_migrations"#)
@@ -79,6 +80,71 @@ pub async fn migrate(pool: &sqlx::PgPool) -> anyhow::Result<()> {
     );
   }
   Ok(())
+}
+
+/// Drops what a concurrent index build that failed left behind: an INVALID
+/// index named as one a pending `-- no-transaction` migration builds. No
+/// transaction undoes such a build, and Postgres runs a file of several
+/// statements as one implicit transaction, where `CONCURRENTLY` is refused,
+/// so the migration cannot drop the leftover itself; without this its rerun
+/// fails with "already exists".
+pub async fn drop_failed_builds(pool: &sqlx::PgPool) -> anyhow::Result<()> {
+  // A database never migrated has no table to read yet, and no leftovers.
+  let applied: Vec<i64> = sqlx::query_scalar("SELECT version FROM _sqlx_migrations WHERE success")
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+  for migration in MIGRATOR.iter().filter(|m| m.no_tx && !applied.contains(&m.version)) {
+    for name in concurrent_index_names(migration.sql.as_str()) {
+      let invalid = sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+                          JOIN pg_namespace n ON n.oid = c.relnamespace
+                          WHERE c.relname = $1 AND n.nspname = current_schema() AND NOT i.indisvalid) AS "e!""#,
+        name
+      )
+      .fetch_one(pool)
+      .await?;
+      if invalid {
+        tracing::warn!(
+          index = name,
+          "dropping an index a failed concurrent build left, so its migration runs again"
+        );
+        // The name comes from a migration compiled into this binary and is
+        // a plain identifier (checked in `concurrent_index_names`), never
+        // input.
+        sqlx::query(sqlx::AssertSqlSafe(format!("DROP INDEX CONCURRENTLY IF EXISTS {name}")))
+          .execute(pool)
+          .await?;
+      }
+    }
+  }
+  Ok(())
+}
+
+/// The indexes `sql` builds concurrently, by name.
+fn concurrent_index_names(sql: &str) -> Vec<String> {
+  let words: Vec<String> = sql
+    .lines()
+    .map(|line| line.split("--").next().unwrap_or_default())
+    .flat_map(str::split_whitespace)
+    .map(str::to_lowercase)
+    .collect();
+  let mut names = Vec::new();
+  for at in 0..words.len().saturating_sub(2) {
+    if words[at] == "index" && words[at + 1] == "concurrently" {
+      let mut next = at + 2;
+      if words.get(next).map(String::as_str) == Some("if") {
+        next += 3;
+      }
+      if let Some(name) = words.get(next)
+        && !name.is_empty()
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+      {
+        names.push(name.clone());
+      }
+    }
+  }
+  names
 }
 
 /// The API's pool: its statements cancelled after
