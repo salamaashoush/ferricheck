@@ -12,6 +12,7 @@ import { Page } from "#/components/app/page";
 import { Button } from "#/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
+import { SecretReveal } from "#/components/app/secret-reveal";
 import { Spinner } from "#/components/ui/spinner";
 
 export const Route = createFileRoute("/_app/network-recovery")({
@@ -30,6 +31,7 @@ function NetworkRecovery() {
   const [org, setOrg] = useState(given ?? "");
   const [code, setCode] = useState("");
   const [opened, setOpened] = useState<string>();
+  const [replacement, setReplacement] = useState<string>();
   const redeem = useMutation({
     mutationFn: () =>
       unwrap(
@@ -38,7 +40,10 @@ function NetworkRecovery() {
           body: { code: code.trim() },
         }),
       ),
-    onSuccess: (pass) => setOpened(pass.expiresAt),
+    onSuccess: (pass) => {
+      setOpened(pass.expiresAt);
+      setReplacement(pass.recoveryCode);
+    },
   });
   const settings = useQuery({ ...networkQuery(org.trim()), enabled: opened !== undefined });
   if (opened && settings.data) {
@@ -49,6 +54,13 @@ function NetworkRecovery() {
             title={`Network allowlist of ${org.trim()}`}
             description={`Until ${new Date(opened).toLocaleTimeString()}, this session may read and save the list, and nothing else of the organization. Add where you are, and save.`}
           />
+          {replacement && (
+            <SecretReveal
+              title="Your new recovery code"
+              value={replacement}
+              hint="The code you used is spent; this one replaces it. Shown once. Keep it outside the networks listed."
+            />
+          )}
           <NetworkAllowlist org={org.trim()} settings={settings.data} owner />
         </div>
       </Page>

@@ -1,6 +1,18 @@
 import { Link, useMatches, useNavigate } from "@tanstack/react-router";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
-import { BookOpen, Check, ChevronsUpDown, LogOut, Monitor, Moon, Plus, Shield, Sun, User } from "lucide-react";
+import {
+  BookOpen,
+  Check,
+  ChevronsUpDown,
+  LogOut,
+  Monitor,
+  Moon,
+  Plus,
+  Shield,
+  ShieldAlert,
+  Sun,
+  User,
+} from "lucide-react";
 import { Fragment } from "react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
@@ -94,6 +106,17 @@ function OrgSwitcher({ me, org }: { me: Schemas["Me"]; org: string }) {
               <OrgMark name={o.name} size="sm" />
               <span className="flex-1 truncate">{o.name}</span>
               {o.slug === org && <Check aria-label="Current" />}
+            </DropdownMenuItem>
+          ))}
+          {me.refusedOrganizations.map((o) => (
+            <DropdownMenuItem
+              key={o.slug}
+              className="gap-2.5"
+              onSelect={() => navigate({ to: "/$org", params: { org: o.slug } })}
+            >
+              <OrgMark name={o.name} size="sm" />
+              <span className="flex-1 truncate">{o.name}</span>
+              <ShieldAlert aria-label="Outside its allowed networks" className="text-faint" />
             </DropdownMenuItem>
           ))}
         </DropdownMenuGroup>

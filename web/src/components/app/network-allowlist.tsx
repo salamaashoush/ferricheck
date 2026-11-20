@@ -53,7 +53,8 @@ export function NetworkAllowlist({ org, settings, owner }: { org: string; settin
     try {
       await save.mutateAsync(confirm);
     } catch (error) {
-      if (error instanceof ApiError && error.status === 409 && !confirm) setOutside(error.message);
+      if (error instanceof ApiError && error.status === 409 && error.field !== "recoveryCode" && !confirm)
+        setOutside(error.message);
     }
   };
   const update = (at: number, change: Partial<Entry>) =>
@@ -136,6 +137,12 @@ export function NetworkAllowlist({ org, settings, owner }: { org: string; settin
             <InlineAlert tone="warn" title="No recovery code is held.">
               Get one, and keep it outside the networks listed, so an owner can reopen this page if the list shuts
               everyone out.
+            </InlineAlert>
+          )}
+          {!owner && !settings.recoveryCodeIssued && (
+            <InlineAlert tone="info" title="An owner takes a recovery code first.">
+              A list naming any network is saved only while an owner holds the organization's recovery code, so the list
+              can never shut every owner out for good.
             </InlineAlert>
           )}
         </div>

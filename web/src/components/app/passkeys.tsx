@@ -5,12 +5,12 @@ import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { mfaQuery, passkeysQuery, sessionsQuery } from "#/api/queries";
 import { DataTable } from "#/components/app/data-table";
-import { ConfirmDialog, DialogField, FormDialog } from "#/components/app/dialog";
+import { DialogField, FormDialog } from "#/components/app/dialog";
 import { EmptyState } from "#/components/app/empty-state";
 import { SettingsCard } from "#/components/app/settings";
 import { Timestamp } from "#/components/app/time";
 import { useAction } from "#/hooks/use-action";
-import { createPasskey, passkeysSupported } from "#/lib/webauthn";
+import { createPasskey, getPasskey, passkeysSupported } from "#/lib/webauthn";
 import { Button } from "#/components/ui/button";
 import { Field, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
@@ -24,10 +24,7 @@ export function Passkeys({ hasPassword }: { hasPassword: boolean }) {
   const { data: passkeys } = useSuspenseQuery(passkeysQuery);
   const [adding, setAdding] = useState(false);
   const [renaming, setRenaming] = useState<Passkey>();
-  const remove = useAction(
-    (id: string) => unwrap(api.DELETE("/api/v1/me/passkeys/{id}", { params: { path: { id } } })),
-    { success: "Passkey removed", invalidates, inline: true },
-  );
+  const [removing, setRemoving] = useState<Passkey>();
   return (
     <>
       <SettingsCard
@@ -41,8 +38,6 @@ export function Passkeys({ hasPassword }: { hasPassword: boolean }) {
             </Button>
           )
         }
-        error={remove.error}
-        errorTitle="Passkey not removed"
         list={
           <DataTable
             bare
@@ -95,17 +90,14 @@ export function Passkeys({ hasPassword }: { hasPassword: boolean }) {
                     >
                       <Pencil />
                     </Button>
-                    <ConfirmDialog
-                      title={`Remove ${passkey.name}?`}
-                      description="It no longer signs you in. The device keeps it until you delete it there too."
-                      action="Remove passkey"
-                      destructive
-                      onConfirm={() => remove.mutateAsync(passkey.id)}
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={`Remove ${passkey.name}`}
+                      onClick={() => setRemoving(passkey)}
                     >
-                      <Button variant="ghost" size="icon-sm" aria-label={`Remove ${passkey.name}`}>
-                        <Trash2 />
-                      </Button>
-                    </ConfirmDialog>
+                      <Trash2 />
+                    </Button>
                   </span>
                 ),
               },
@@ -115,7 +107,64 @@ export function Passkeys({ hasPassword }: { hasPassword: boolean }) {
       />
       <AddPasskeyDialog open={adding} onOpenChange={setAdding} hasPassword={hasPassword} />
       {renaming && <RenameDialog passkey={renaming} onOpenChange={(open) => !open && setRenaming(undefined)} />}
+      {removing && <RemoveDialog passkey={removing} onOpenChange={(open) => !open && setRemoving(undefined)} />}
     </>
+  );
+}
+
+/**
+ * Removing a passkey takes the proof turning off the authenticator app
+ * does: one of your passkeys verifying you, or a code.
+ */
+function RemoveDialog({ passkey, onOpenChange }: { passkey: Passkey; onOpenChange: (open: boolean) => void }) {
+  const [code, setCode] = useState("");
+  const remove = useAction(
+    async () => {
+      const path = { params: { path: { id: passkey.id } } };
+      if (code.trim()) {
+        return unwrap(api.DELETE("/api/v1/me/passkeys/{id}", { ...path, body: { code: code.trim() } }));
+      }
+      const ceremony = await unwrap(api.POST("/api/v1/me/passkeys/verify/options"));
+      const credential = await getPasskey(ceremony.options);
+      return unwrap(
+        api.DELETE("/api/v1/me/passkeys/{id}", {
+          ...path,
+          body: { ceremonyId: ceremony.ceremonyId ?? "", credential },
+        }),
+      );
+    },
+    { success: "Passkey removed", invalidates, inline: true },
+  );
+  return (
+    <FormDialog
+      open
+      onOpenChange={onOpenChange}
+      title={`Remove ${passkey.name}?`}
+      description="It no longer signs you in; the device keeps it until you delete it there too. Confirm it is you with one of your passkeys, or enter a code instead."
+      submitLabel="Remove passkey"
+      destructive
+      errorTitle="Passkey not removed"
+      onSubmit={() => remove.mutateAsync(undefined)}
+    >
+      <Field>
+        <FieldLabel htmlFor="passkey-remove-code">Code instead (optional)</FieldLabel>
+        <DialogField
+          name="code"
+          description="From your authenticator app, or one of your recovery codes. Leave empty to use a passkey."
+        >
+          {(error) => (
+            <Input
+              id="passkey-remove-code"
+              autoComplete="one-time-code"
+              inputMode="text"
+              aria-invalid={Boolean(error) || undefined}
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+            />
+          )}
+        </DialogField>
+      </Field>
+    </FormDialog>
   );
 }
 

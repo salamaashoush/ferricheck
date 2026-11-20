@@ -23619,7 +23619,7 @@
               ]
             },
             "refused": {
-              "description": "Why an agent holds nothing there now: the organization's two-factor\nor agent policy.",
+              "description": "Why it holds nothing there now: the organization's two-factor or\nagent policy, or its allowlist refusing the address asking, which\nleaves only the organization's name.",
               "type": [
                 "string",
                 "null"

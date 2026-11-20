@@ -59,12 +59,14 @@ test("a passkey signs in without an address, answers the second factor, and stay
   await dialog.getByLabel("Name").fill("Work laptop");
   await dialog.getByRole("button", { name: "Save name" }).click();
   await expect(passkeys.getByText("Work laptop")).toBeVisible();
+  // Removing it takes a passkey verifying the person, which the virtual
+  // authenticator gives; the organization still keeps the last factor.
   await page.getByRole("button", { name: "Remove Work laptop" }).click();
-  const confirm = page.getByRole("alertdialog", { name: "Remove Work laptop?" });
-  await confirm.getByRole("button", { name: "Remove passkey" }).click();
-  await expect(confirm.getByRole("alert")).toContainText(
+  const removing = page.getByRole("dialog", { name: "Remove Work laptop?" });
+  await removing.getByRole("button", { name: "Remove passkey" }).click();
+  await expect(removing.getByRole("alert")).toContainText(
     "requires two-factor authentication, so your last second factor stays",
   );
-  await confirm.getByRole("button", { name: "Cancel" }).click();
+  await removing.getByRole("button", { name: "Cancel" }).click();
   await expect(passkeys.getByText("Work laptop")).toBeVisible();
 });

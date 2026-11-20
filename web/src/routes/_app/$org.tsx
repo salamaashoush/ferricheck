@@ -1,5 +1,6 @@
 import { Outlet, createFileRoute, notFound, useParams } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
+import { ApiError } from "#/api/client";
 import { orgQuery, projectsQuery } from "#/api/queries";
 import { AppShell } from "#/components/app/shell";
 import { findProject } from "#/lib/projects";
@@ -15,6 +16,10 @@ export const Route = createFileRoute("/_app/$org")({
     // not asked about.
     if (!ORG_SLUG.test(params.org)) throw notFound();
     const membership = context.me.organizations.find((o) => o.slug === params.org);
+    // The organization's allowlist refuses where this person is: the API
+    // tells them its name and nothing else, and the page says so.
+    if (!membership && context.me.refusedOrganizations.some((o) => o.slug === params.org))
+      throw new ApiError(403, "forbidden", "this organization admits requests only from its allowed networks");
     if (!membership && !context.me.user.isStaff) throw notFound();
     // The sidebar keeps its collapsed state in a cookie; reading it while
     // rendering on the server keeps a collapsed sidebar from opening and

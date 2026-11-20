@@ -711,7 +711,7 @@ export interface paths {
         post: operations["auth_setup"];
         /**
          * Turn off two-factor authentication
-         * @description Turns the authenticator app off, given a current code or a recovery code. Refused while an organization you belong to requires a second factor and you have no passkey.
+         * @description Turns the authenticator app off, given a current code, a recovery code or a passkey verifying you. Refused while an organization you belong to requires a second factor and you have no passkey.
          */
         delete: operations["auth_disable"];
         options?: never;
@@ -921,6 +921,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/passkeys/verify/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start proving it is you with a passkey
+         * @description For removing a second factor: answers the options for `navigator.credentials.get` naming the account's passkeys, each asked to verify its user. The answer goes with the removal as `credential`, with `ceremonyId`.
+         */
+        post: operations["auth_verify_options"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/passkeys/{id}": {
         parameters: {
             query?: never;
@@ -933,7 +953,7 @@ export interface paths {
         post?: never;
         /**
          * Remove a passkey
-         * @description The last second factor of an account in an organization that requires one stays, as an authenticator app's does.
+         * @description Takes the same proof turning off an authenticator app does: a current code, a recovery code, or one of your passkeys verifying you. The last second factor of an account in an organization that requires one stays.
          */
         delete: operations["auth_remove_passkey"];
         options?: never;
@@ -1022,7 +1042,7 @@ export interface paths {
         };
         /**
          * List your shifts
-         * @description The caller's own shifts over the next 30 days, in every organization.
+         * @description The caller's own shifts over the next 30 days, in every organization whose allowlist admits the address asking.
          */
         get: operations["auth_my_shifts"];
         put?: never;
@@ -1388,14 +1408,14 @@ export interface paths {
         post?: never;
         /**
          * Delete an audit destination
-         * @description Entries waiting for it are dropped with it; what it delivered stays where it is.
+         * @description Entries waiting for it are dropped with it, removed by the server a batch at a time; what it delivered stays where it is.
          */
         delete: operations["audit_delete_destination"];
         options?: never;
         head?: never;
         /**
          * Update an audit destination
-         * @description Its kind stays; what is waiting is delivered under the new settings. Switching it on again retries at once.
+         * @description Its kind stays; what is waiting is delivered under the new settings. Sending it somewhere else needs its secret again, so the one it holds never goes to a host it was not given for. Switching it on again retries at once.
          */
         patch: operations["audit_update_destination"];
         trace?: never;
@@ -2480,7 +2500,7 @@ export interface paths {
         get: operations["organizations_get_network"];
         /**
          * Save the network allowlist
-         * @description Replaces the list. A list that leaves out the caller's own address is refused unless `confirm` is set. An owner saving a list while no recovery code is issued is given one, once, in the answer.
+         * @description Replaces the list. A list that leaves out the caller's own address is refused unless `confirm` is set. A list naming any network is in force only while an owner holds a recovery code: an owner saving it signed in is given one, once, in the answer, if none is held; anyone else, an API key included, is refused until an owner has issued one.
          */
         put: operations["organizations_put_network"];
         post?: never;
@@ -2501,7 +2521,7 @@ export interface paths {
         put?: never;
         /**
          * Redeem a network recovery code
-         * @description For an owner the allowlist shuts out. Takes the owner's own session, which must meet the organization's two-factor policy, and the code; the code is spent, every owner is told by email, and for 15 minutes this session may read and save the allowlist from any address. Nothing else of the organization opens.
+         * @description For an owner the allowlist shuts out. Takes the owner's own session, which must meet the organization's two-factor policy, and the code; the code is spent, every owner is told by email, and for 15 minutes this session may read and save the allowlist from any address. Nothing else of the organization opens. A new code is issued to the owner in the answer.
          */
         post: operations["organizations_recover"];
         delete?: never;
@@ -7818,6 +7838,7 @@ export interface components {
             config: components["schemas"]["DestinationConfig"];
             enabled: boolean;
             state: components["schemas"]["DeliveryState"];
+            pausedReason?: components["schemas"]["PausedReason"] | null;
             /**
              * Format: int64
              * @description Entries waiting to be delivered.
@@ -7832,6 +7853,8 @@ export interface components {
             lastDeliveredAt?: string | null;
             /** @description The last few objects or batches delivered, newest first. */
             recent: components["schemas"]["DeliveredBatch"][];
+            /** @description The last few stretches of the log it did not get, newest first. */
+            gaps: components["schemas"]["DeliveryGap"][];
             /** Format: date-time */
             createdAt: string;
         };
@@ -9565,6 +9588,23 @@ export interface components {
             request?: unknown;
             can: components["schemas"]["OrgAction"][];
         };
+        /** @description A stretch of the log a destination did not get. */
+        DeliveryGap: {
+            /** @description `paused` (switched off by hand), `failing` or `over_cap`. */
+            reason: string;
+            /** Format: date-time */
+            startsAt: string;
+            /**
+             * Format: date-time
+             * @description Absent while it stays off.
+             */
+            endsAt?: string | null;
+            /**
+             * Format: int64
+             * @description Entries that waited for it and were dropped when it was paused.
+             */
+            dropped: number;
+        };
         /**
          * @description Where a destination's delivery stands.
          * @enum {string}
@@ -9738,14 +9778,19 @@ export interface components {
             config: components["schemas"]["DestinationConfig"];
             /** @description The bucket's secret access key, or the collector's HEC token. */
             secret: string;
+            /** @description Off queues nothing for it until it is on. */
             enabled?: boolean;
         };
         DestinationPatch: {
             name?: string | null;
             config?: components["schemas"]["DestinationConfig"] | null;
-            /** @description A new secret; the one it has stays otherwise. */
+            /**
+             * @description A new secret; the one it has stays otherwise. Needed whenever the
+             *     config changes where it is sent: a collector's `url`, a bucket's
+             *     `endpoint`, `region`, `bucket` or `pathStyle`.
+             */
             secret?: string | null;
-            /** @description Off holds entries for it until it is on again. */
+            /** @description Off queues nothing for it until it is on again. */
             enabled?: boolean | null;
         };
         /**
@@ -10122,6 +10167,19 @@ export interface components {
              *     taken.
              */
             secret?: boolean;
+        };
+        /**
+         * @description What removing a second factor takes: a current code or a recovery code,
+         *     or a passkey verifying you (`ceremonyId` from
+         *     `POST /api/v1/me/passkeys/verify/options` and the `credential` it
+         *     answered).
+         */
+        FactorProof: {
+            code?: string | null;
+            /** Format: uuid */
+            ceremonyId?: string | null;
+            /** @description The `PublicKeyCredential` `get` answered, as its `toJSON()`. */
+            credential?: unknown;
         };
         /** @enum {string} */
         FailureCategory: "app_regression" | "check_drift" | "network" | "flaky" | "unknown";
@@ -11540,7 +11598,14 @@ export interface components {
         Match: "exact" | "glob";
         Me: {
             user: components["schemas"]["User"];
+            /** @description The organizations whose allowlist admits the address asking. */
             organizations: components["schemas"]["OrgSummary"][];
+            /**
+             * @description The person's organizations whose allowlist refuses the address
+             *     asking: their name and nothing else, so the app can say so and offer
+             *     an owner the recovery page.
+             */
+            refusedOrganizations: components["schemas"]["RefusedOrg"][];
         };
         Member: {
             /** Format: uuid */
@@ -11939,7 +12004,11 @@ export interface components {
              *     allowlist.
              */
             maxEntries: number;
-            /** @description Whether an owner holds an unused recovery code. */
+            /**
+             * @description Whether an owner holds an unused recovery code. Until one does, only
+             *     an owner signed in may save a list that names any network, and is
+             *     given a code with it.
+             */
             recoveryCodeIssued: boolean;
             /**
              * @description Set once, when saving issued an owner a recovery code: keep it
@@ -12359,6 +12428,7 @@ export interface components {
                 config: components["schemas"]["DestinationConfig"];
                 enabled: boolean;
                 state: components["schemas"]["DeliveryState"];
+                pausedReason?: components["schemas"]["PausedReason"] | null;
                 /**
                  * Format: int64
                  * @description Entries waiting to be delivered.
@@ -12373,6 +12443,8 @@ export interface components {
                 lastDeliveredAt?: string | null;
                 /** @description The last few objects or batches delivered, newest first. */
                 recent: components["schemas"]["DeliveredBatch"][];
+                /** @description The last few stretches of the log it did not get, newest first. */
+                gaps: components["schemas"]["DeliveryGap"][];
                 /** Format: date-time */
                 createdAt: string;
             }[];
@@ -14420,6 +14492,11 @@ export interface components {
             lastUsedAt?: string | null;
         };
         /**
+         * @description Why the server switched a destination off.
+         * @enum {string}
+         */
+        PausedReason: "failing" | "over_cap";
+        /**
          * @description Loads a page in Chromium under a performance trace and judges Core Web
          *     Vitals against budgets.
          */
@@ -15405,6 +15482,11 @@ export interface components {
              *     else of the organization, from any address.
              */
             expiresAt: string;
+            /**
+             * @description The code redeemed is spent; this one replaces it, shown once, so an
+             *     owner always holds one while the list is in force.
+             */
+            recoveryCode: string;
         };
         /** @enum {string} */
         Recurrence: "none" | "daily" | "weekly";
@@ -15417,6 +15499,11 @@ export interface components {
          * @enum {string}
          */
         ReducedMotion: "reduce" | "no-preference";
+        /** @description An organization of the person's that the address asking is outside of. */
+        RefusedOrg: {
+            slug: string;
+            name: string;
+        };
         /** @description An incident attached to another, or the one it is attached to. */
         RelatedIncident: {
             /** Format: uuid */
@@ -19181,8 +19268,9 @@ export interface components {
              */
             projects?: components["schemas"]["ProjectGrant"][] | null;
             /**
-             * @description Why an agent holds nothing there now: the organization's two-factor
-             *     or agent policy.
+             * @description Why it holds nothing there now: the organization's two-factor or
+             *     agent policy, or its allowlist refusing the address asking, which
+             *     leaves only the organization's name.
              */
             refused?: string | null;
         };
@@ -22271,7 +22359,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CodeRequest"];
+                "application/json": components["schemas"]["FactorProof"];
             };
         };
         responses: {
@@ -23332,6 +23420,88 @@ export interface operations {
             };
         };
     };
+    auth_verify_options: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyCeremony"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The change conflicts with the resource as it is now. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     auth_remove_passkey: {
         parameters: {
             query?: never;
@@ -23341,7 +23511,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FactorProof"];
+            };
+        };
         responses: {
             204: {
                 headers: {
@@ -33174,7 +33348,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description The list leaves out the caller's own address and `confirm` is not set */
+            /** @description The list leaves out the caller's own address and `confirm` is not set, or no owner holds a recovery code */
             409: {
                 headers: {
                     [name: string]: unknown;

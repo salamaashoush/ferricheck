@@ -31,18 +31,19 @@ test("a Splunk destination takes a test entry, then the log, and one it cannot r
     .poll(async () => (await events()).map((sent) => sent.event.action))
     .toEqual(["audit_destination.tested"]);
 
-  // Entries written after it was added arrive once each, acknowledged.
+  // Entries written while it is on arrive once each, acknowledged; while
+  // it is off nothing is queued for it, and the page shows the gap.
   await page.getByRole("switch", { name: "Deliver to SIEM" }).click();
   await expect(page.getByText("SIEM paused")).toBeVisible();
   await page.getByRole("switch", { name: "Deliver to SIEM" }).click();
   await expect(page.getByText("SIEM switched on")).toBeVisible();
+  await expect(siem).toContainText("Not delivered from");
   await expect
     .poll(async () => (await events()).map((sent) => sent.event.action).sort(), { timeout: 30000 })
     .toEqual([
       "audit_destination.created",
       "audit_destination.tested",
       "audit_destination.tested",
-      "audit_destination.updated",
       "audit_destination.updated",
     ]);
   await open(page, `/${org}/settings/audit-destinations`);

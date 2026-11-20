@@ -62,6 +62,7 @@ export function stale(org: string, type: EventKind, data: Payload): QueryKey[] {
       return [[...keys.org(org), "observability"]];
     case "config.updated":
       return [
+        [...keys.org(org), "audit-destinations"],
         [...keys.org(org), "variables"],
         [...keys.org(org), "environments"],
         [...keys.org(org), "trust-policies"],

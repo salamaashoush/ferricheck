@@ -3593,13 +3593,13 @@
           "auth"
         ],
         "summary": "Turn off two-factor authentication",
-        "description": "Turns the authenticator app off, given a current code or a recovery code. Refused while an organization you belong to requires a second factor and you have no passkey.",
+        "description": "Turns the authenticator app off, given a current code, a recovery code or a passkey verifying you. Refused while an organization you belong to requires a second factor and you have no passkey.",
         "operationId": "auth_disable",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CodeRequest"
+                "$ref": "#/components/schemas/FactorProof"
               }
             }
           },
@@ -4812,13 +4812,105 @@
         "x-ferricheck-internal": true
       }
     },
+    "/api/v1/me/passkeys/verify/options": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Start proving it is you with a passkey",
+        "description": "For removing a second factor: answers the options for `navigator.credentials.get` naming the account's passkeys, each asked to verify its user. The answer goes with the removal as `credential`, with `ceremonyId`.",
+        "operationId": "auth_verify_options",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyCeremony"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "x-ferricheck-internal": true
+      }
+    },
     "/api/v1/me/passkeys/{id}": {
       "delete": {
         "tags": [
           "auth"
         ],
         "summary": "Remove a passkey",
-        "description": "The last second factor of an account in an organization that requires one stays, as an authenticator app's does.",
+        "description": "Takes the same proof turning off an authenticator app does: a current code, a recovery code, or one of your passkeys verifying you. The last second factor of an account in an organization that requires one stays.",
         "operationId": "auth_remove_passkey",
         "parameters": [
           {
@@ -4831,6 +4923,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FactorProof"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "204": {},
           "400": {
@@ -5416,7 +5518,7 @@
           "auth"
         ],
         "summary": "List your shifts",
-        "description": "The caller's own shifts over the next 30 days, in every organization.",
+        "description": "The caller's own shifts over the next 30 days, in every organization whose allowlist admits the address asking.",
         "operationId": "auth_my_shifts",
         "responses": {
           "200": {
@@ -8852,7 +8954,7 @@
           "audit"
         ],
         "summary": "Delete an audit destination",
-        "description": "Entries waiting for it are dropped with it; what it delivered stays where it is.",
+        "description": "Entries waiting for it are dropped with it, removed by the server a batch at a time; what it delivered stays where it is.",
         "operationId": "audit_delete_destination",
         "parameters": [
           {
@@ -8972,7 +9074,7 @@
           "audit"
         ],
         "summary": "Update an audit destination",
-        "description": "Its kind stays; what is waiting is delivered under the new settings. Switching it on again retries at once.",
+        "description": "Its kind stays; what is waiting is delivered under the new settings. Sending it somewhere else needs its secret again, so the one it holds never goes to a host it was not given for. Switching it on again retries at once.",
         "operationId": "audit_update_destination",
         "parameters": [
           {
@@ -18331,7 +18433,7 @@
           "organizations"
         ],
         "summary": "Save the network allowlist",
-        "description": "Replaces the list. A list that leaves out the caller's own address is refused unless `confirm` is set. An owner saving a list while no recovery code is issued is given one, once, in the answer.",
+        "description": "Replaces the list. A list that leaves out the caller's own address is refused unless `confirm` is set. A list naming any network is in force only while an owner holds a recovery code: an owner saving it signed in is given one, once, in the answer, if none is held; anyone else, an API key included, is refused until an owner has issued one.",
         "operationId": "organizations_put_network",
         "parameters": [
           {
@@ -18404,7 +18506,7 @@
             }
           },
           "409": {
-            "description": "The list leaves out the caller's own address and `confirm` is not set",
+            "description": "The list leaves out the caller's own address and `confirm` is not set, or no owner holds a recovery code",
             "content": {
               "application/json": {
                 "schema": {
@@ -18462,7 +18564,7 @@
           "organizations"
         ],
         "summary": "Redeem a network recovery code",
-        "description": "For an owner the allowlist shuts out. Takes the owner's own session, which must meet the organization's two-factor policy, and the code; the code is spent, every owner is told by email, and for 15 minutes this session may read and save the allowlist from any address. Nothing else of the organization opens.",
+        "description": "For an owner the allowlist shuts out. Takes the owner's own session, which must meet the organization's two-factor policy, and the code; the code is spent, every owner is told by email, and for 15 minutes this session may read and save the allowlist from any address. Nothing else of the organization opens. A new code is issued to the owner in the answer.",
         "operationId": "organizations_recover",
         "parameters": [
           {
@@ -60515,6 +60617,7 @@
           "pending",
           "nextAttemptAt",
           "recent",
+          "gaps",
           "createdAt"
         ],
         "properties": {
@@ -60534,6 +60637,17 @@
           },
           "state": {
             "$ref": "#/components/schemas/DeliveryState"
+          },
+          "pausedReason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PausedReason",
+                "description": "Set when the server switched it off."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "pending": {
             "type": "integer",
@@ -60570,6 +60684,13 @@
               "$ref": "#/components/schemas/DeliveredBatch"
             },
             "description": "The last few objects or batches delivered, newest first."
+          },
+          "gaps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeliveryGap"
+            },
+            "description": "The last few stretches of the log it did not get, newest first."
           },
           "createdAt": {
             "type": "string",
@@ -65585,6 +65706,38 @@
           }
         ]
       },
+      "DeliveryGap": {
+        "type": "object",
+        "description": "A stretch of the log a destination did not get.",
+        "required": [
+          "reason",
+          "startsAt",
+          "dropped"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "`paused` (switched off by hand), `failing` or `over_cap`."
+          },
+          "startsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "endsAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Absent while it stays off."
+          },
+          "dropped": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Entries that waited for it and were dropped when it was paused."
+          }
+        }
+      },
       "DeliveryState": {
         "type": "string",
         "description": "Where a destination's delivery stands.",
@@ -66069,7 +66222,8 @@
             "description": "The bucket's secret access key, or the collector's HEC token."
           },
           "enabled": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Off queues nothing for it until it is on."
           }
         },
         "additionalProperties": false
@@ -66098,14 +66252,14 @@
               "string",
               "null"
             ],
-            "description": "A new secret; the one it has stays otherwise."
+            "description": "A new secret; the one it has stays otherwise. Needed whenever the\nconfig changes where it is sent: a collector's `url`, a bucket's\n`endpoint`, `region`, `bucket` or `pathStyle`."
           },
           "enabled": {
             "type": [
               "boolean",
               "null"
             ],
-            "description": "Off holds entries for it until it is on again."
+            "description": "Off queues nothing for it until it is on again."
           }
         },
         "additionalProperties": false
@@ -67027,6 +67181,29 @@
             "description": "Redacted from the run's results like a secret: what a sign-in step\nhands on, such as a token. `false` for an id or a slug, shown as\ntaken."
           }
         }
+      },
+      "FactorProof": {
+        "type": "object",
+        "description": "What removing a second factor takes: a current code or a recovery code,\nor a passkey verifying you (`ceremonyId` from\n`POST /api/v1/me/passkeys/verify/options` and the `credential` it\nanswered).",
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ceremonyId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "credential": {
+            "description": "The `PublicKeyCredential` `get` answered, as its `toJSON()`."
+          }
+        },
+        "additionalProperties": false
       },
       "FailureCategory": {
         "type": "string",
@@ -70527,7 +70704,8 @@
         "type": "object",
         "required": [
           "user",
-          "organizations"
+          "organizations",
+          "refusedOrganizations"
         ],
         "properties": {
           "user": {
@@ -70537,7 +70715,15 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/OrgSummary"
-            }
+            },
+            "description": "The organizations whose allowlist admits the address asking."
+          },
+          "refusedOrganizations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RefusedOrg"
+            },
+            "description": "The person's organizations whose allowlist refuses the address\nasking: their name and nothing else, so the app can say so and offer\nan owner the recovery page."
           }
         }
       },
@@ -71588,7 +71774,7 @@
           },
           "recoveryCodeIssued": {
             "type": "boolean",
-            "description": "Whether an owner holds an unused recovery code."
+            "description": "Whether an owner holds an unused recovery code. Until one does, only\nan owner signed in may save a list that names any network, and is\ngiven a code with it."
           },
           "recoveryCode": {
             "type": [
@@ -72812,6 +72998,7 @@
                 "pending",
                 "nextAttemptAt",
                 "recent",
+                "gaps",
                 "createdAt"
               ],
               "properties": {
@@ -72831,6 +73018,17 @@
                 },
                 "state": {
                   "$ref": "#/components/schemas/DeliveryState"
+                },
+                "pausedReason": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/PausedReason",
+                      "description": "Set when the server switched it off."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "pending": {
                   "type": "integer",
@@ -72867,6 +73065,13 @@
                     "$ref": "#/components/schemas/DeliveredBatch"
                   },
                   "description": "The last few objects or batches delivered, newest first."
+                },
+                "gaps": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DeliveryGap"
+                  },
+                  "description": "The last few stretches of the log it did not get, newest first."
                 },
                 "createdAt": {
                   "type": "string",
@@ -78378,6 +78583,14 @@
           }
         }
       },
+      "PausedReason": {
+        "type": "string",
+        "description": "Why the server switched a destination off.",
+        "enum": [
+          "failing",
+          "over_cap"
+        ]
+      },
       "PerformanceConfig": {
         "type": "object",
         "description": "Loads a page in Chromium under a performance trace and judges Core Web\nVitals against budgets.",
@@ -81063,13 +81276,18 @@
       "RecoveryPass": {
         "type": "object",
         "required": [
-          "expiresAt"
+          "expiresAt",
+          "recoveryCode"
         ],
         "properties": {
           "expiresAt": {
             "type": "string",
             "format": "date-time",
             "description": "Until then this session may read and save the allowlist, and nothing\nelse of the organization, from any address."
+          },
+          "recoveryCode": {
+            "type": "string",
+            "description": "The code redeemed is spent; this one replaces it, shown once, so an\nowner always holds one while the list is in force."
           }
         }
       },
@@ -81100,6 +81318,22 @@
           "reduce",
           "no-preference"
         ]
+      },
+      "RefusedOrg": {
+        "type": "object",
+        "description": "An organization of the person's that the address asking is outside of.",
+        "required": [
+          "slug",
+          "name"
+        ],
+        "properties": {
+          "slug": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
       },
       "RelatedIncident": {
         "type": "object",
@@ -91163,7 +91397,7 @@
               "string",
               "null"
             ],
-            "description": "Why an agent holds nothing there now: the organization's two-factor\nor agent policy."
+            "description": "Why it holds nothing there now: the organization's two-factor or\nagent policy, or its allowlist refusing the address asking, which\nleaves only the organization's name."
           }
         }
       },

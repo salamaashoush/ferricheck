@@ -90,9 +90,21 @@ function AuditDestinations() {
       />
       {failing.map((destination) => (
         <InlineAlert key={destination.id} tone="bad" title={`${destination.name} is failing.`}>
-          {destination.lastError} Its {destination.pending} waiting entries are kept and retried.
+          {destination.lastError} Its {destination.pending} waiting entries are kept and retried; after three days of
+          failing it is paused and they are dropped.
         </InlineAlert>
       ))}
+      {destinations
+        .filter((destination) => destination.pausedReason)
+        .map((destination) => (
+          <InlineAlert key={destination.id} tone="warn" title={`${destination.name} was paused.`}>
+            {destination.pausedReason === "failing"
+              ? "It failed for three days on end."
+              : "More entries waited for it than a destination may hold."}{" "}
+            What waited was dropped, and the gap is listed below; every entry stays in the audit log to export. Switch
+            it on to deliver again.
+          </InlineAlert>
+        ))}
       <SettingsCard
         id="destinations"
         title="Destinations"
@@ -134,6 +146,20 @@ function AuditDestinations() {
                     <Truncate className="font-mono type-meta text-muted-foreground">
                       {target(destination.config)}
                     </Truncate>
+                    {destination.gaps[0] && (
+                      <span className="type-meta text-muted-foreground">
+                        Not delivered from <Timestamp iso={destination.gaps[0].startsAt} />
+                        {destination.gaps[0].endsAt ? (
+                          <>
+                            {" "}
+                            to <Timestamp iso={destination.gaps[0].endsAt} />
+                          </>
+                        ) : (
+                          " on"
+                        )}
+                        {destination.gaps[0].dropped > 0 && `, ${destination.gaps[0].dropped} dropped`}
+                      </span>
+                    )}
                   </span>
                 ),
               },
@@ -495,7 +521,11 @@ function DestinationDialog({
             value={draft.secret}
             onChange={set("secret")}
             secret
-            description={destination ? "Leave empty to keep the one it has." : "Sealed, and never shown again."}
+            description={
+              destination
+                ? "Leave empty to keep the one it has; give it again to change the endpoint, region, bucket or addressing."
+                : "Sealed, and never shown again."
+            }
           />
         </>
       ) : (
@@ -525,7 +555,11 @@ function DestinationDialog({
             value={draft.secret}
             onChange={set("secret")}
             secret
-            description={destination ? "Leave empty to keep the one it has." : "Sealed, and never shown again."}
+            description={
+              destination
+                ? "Leave empty to keep the one it has; give it again to change the collector URL."
+                : "Sealed, and never shown again."
+            }
           />
         </>
       )}
