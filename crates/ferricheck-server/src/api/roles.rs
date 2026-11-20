@@ -174,13 +174,14 @@ fn shape(base: Role, org: &[OrgAction], project: &[ProjectAction]) -> ApiResult<
   Ok((OrgActions::of(org), ProjectActions::of(project)))
 }
 
-/// Refuses a role allowing what the caller could not do themselves.
-fn within_caller(access: &OrgAccess, org: OrgActions, project: ProjectActions) -> ApiResult<()> {
+/// Refuses a role reading as more, or allowing more, than the caller
+/// could hold themselves.
+fn within_caller(access: &OrgAccess, base: Role, org: OrgActions, project: ProjectActions) -> ApiResult<()> {
   access.may_grant(
-    Role::Viewer,
+    base,
     Some(&CustomRole {
       id: Uuid::nil(),
-      base: Role::Viewer,
+      base,
       org,
       project,
     }),
@@ -210,7 +211,7 @@ async fn create_role(
   let name = required("name", &input.name, 80)?;
   let description = description(&input.description)?;
   let (org, project) = shape(input.base, &input.org_actions, &input.project_actions)?;
-  within_caller(&access, org, project)?;
+  within_caller(&access, input.base, org, project)?;
   let mut tx = state.db.begin().await?;
   sqlx::query!("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", access.org_id)
     .fetch_one(&mut *tx)
@@ -252,6 +253,14 @@ async fn create_role(
     "role.created",
     id,
     json!({ "name": name, "base": input.base, "orgActions": org.names(), "projectActions": project.names() }),
+  )
+  .await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    None,
+    EventKind::AccessUpdated,
+    json!({ "roleId": id }),
   )
   .await?;
   let view = views(&mut tx, access.org_id, Some(id))
@@ -297,6 +306,15 @@ async fn update_role(
   .fetch_optional(&mut *tx)
   .await?
   .ok_or(ApiError::NotFound("role"))?;
+  // A role allowing more than the editor holds is not theirs to change,
+  // even to narrow it.
+  let held_base: Role = before.base.parse()?;
+  within_caller(
+    &access,
+    held_base,
+    OrgActions::parse(&before.org_actions),
+    ProjectActions::parse(&before.project_actions),
+  )?;
   let name = edit
     .name
     .as_deref()
@@ -309,10 +327,7 @@ async fn update_role(
     .map(description)
     .transpose()?
     .unwrap_or_else(|| before.description.clone());
-  let base: Role = match edit.base {
-    Some(base) => base,
-    None => before.base.parse()?,
-  };
+  let base: Role = edit.base.unwrap_or(held_base);
   let org_list = edit
     .org_actions
     .unwrap_or_else(|| OrgActions::parse(&before.org_actions).list());
@@ -320,7 +335,7 @@ async fn update_role(
     .project_actions
     .unwrap_or_else(|| ProjectActions::parse(&before.project_actions).list());
   let (org, project) = shape(base, &org_list, &project_list)?;
-  within_caller(&access, org, project)?;
+  within_caller(&access, base, org, project)?;
   sqlx::query!(
     "UPDATE org_roles SET name = $3, description = $4, base = $5, org_actions = $6, project_actions = $7,
                           updated_at = now()
@@ -412,14 +427,23 @@ async fn delete_role(
   let id = path.1;
   access.require(OrgAction::MembersManage)?;
   let mut tx = state.db.begin().await?;
-  let name = sqlx::query_scalar!(
-    "SELECT name FROM org_roles WHERE org_id = $1 AND id = $2 FOR UPDATE",
+  let doomed = sqlx::query!(
+    "SELECT name, base, org_actions, project_actions FROM org_roles WHERE org_id = $1 AND id = $2 FOR UPDATE",
     access.org_id,
     id
   )
   .fetch_optional(&mut *tx)
   .await?
   .ok_or(ApiError::NotFound("role"))?;
+  // Its holders move to the replacement: one allowing more than the caller
+  // holds is not theirs to take away.
+  within_caller(
+    &access,
+    doomed.base.parse()?,
+    OrgActions::parse(&doomed.org_actions),
+    ProjectActions::parse(&doomed.project_actions),
+  )?;
+  let name = doomed.name;
   let holders = views(&mut tx, access.org_id, Some(id))
     .await?
     .pop()
@@ -438,6 +462,7 @@ async fn delete_role(
   if let Some(replacement) = &replacement {
     move_holders(&mut tx, id, replacement).await?;
   }
+  forget_past_holders(&mut tx, id).await?;
   sqlx::query!("DELETE FROM org_roles WHERE org_id = $1 AND id = $2", access.org_id, id)
     .execute(&mut *tx)
     .await?;
@@ -459,6 +484,31 @@ async fn delete_role(
   .await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
+}
+
+/// Revoked keys and accepted invitations still name the role and hold
+/// nothing by it; they let go of it so it can be deleted.
+async fn forget_past_holders(conn: &mut PgConnection, role: Uuid) -> sqlx::Result<()> {
+  sqlx::query!(
+    "UPDATE api_keys SET custom_role_id = NULL WHERE custom_role_id = $1 AND revoked_at IS NOT NULL",
+    role
+  )
+  .execute(&mut *conn)
+  .await?;
+  sqlx::query!(
+    "UPDATE invitation_projects ip SET custom_role_id = NULL FROM invitations i
+     WHERE i.id = ip.invitation_id AND ip.custom_role_id = $1 AND i.accepted_at IS NOT NULL",
+    role
+  )
+  .execute(&mut *conn)
+  .await?;
+  sqlx::query!(
+    "UPDATE invitations SET custom_role_id = NULL WHERE custom_role_id = $1 AND accepted_at IS NOT NULL",
+    role
+  )
+  .execute(&mut *conn)
+  .await?;
+  Ok(())
 }
 
 /// What a deleted role's holders move to.
@@ -576,6 +626,41 @@ pub(crate) async fn org_role(
     },
     (None, None) => Err(ApiError::invalid("role", "name a role or a custom role")),
   }
+}
+
+/// Refuses changing or ending what someone holds in the organization when
+/// the caller could not have given it: a role above their own, or a custom
+/// role allowing more than they can do.
+pub(crate) async fn may_replace(
+  conn: &mut PgConnection,
+  access: &OrgAccess,
+  role: Role,
+  custom_role_id: Option<Uuid>,
+) -> ApiResult<()> {
+  match custom_role_id {
+    Some(id) => match access::custom_role(&mut *conn, access.org_id, id).await? {
+      Some(custom) => access.may_grant(custom.base, Some(&custom)),
+      None => access.may_grant(role, None),
+    },
+    None if role == Role::Owner => access.require(OrgAction::OwnersManage),
+    None => access.may_grant(role, None),
+  }
+}
+
+/// Refuses changing or ending a membership of `project` the caller could
+/// not have given there.
+pub(crate) async fn may_replace_in(
+  conn: &mut PgConnection,
+  access: &OrgAccess,
+  project: Uuid,
+  role: ProjectRole,
+  custom_role_id: Option<Uuid>,
+) -> ApiResult<()> {
+  let custom = match custom_role_id {
+    Some(id) => access::custom_role(&mut *conn, access.org_id, id).await?,
+    None => None,
+  };
+  access.may_grant_in(project, role, custom.as_ref())
 }
 
 /// A role in `project` as a request names it, checked as [`org_role`] is,

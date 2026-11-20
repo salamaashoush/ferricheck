@@ -555,3 +555,326 @@ async fn custom_roles_come_with_the_enterprise_plan(pool: PgPool) {
     .unwrap();
   assert_eq!(enterprise["limits"]["maxCustomRoles"], 50, "{}", catalogue.body);
 }
+
+/// Makes `user` a guest of `org` holding custom role `role`.
+async fn hold_as_guest(app: &TestApp, org: &str, user: Uuid, role: &str) {
+  sqlx::query(
+    "UPDATE memberships m SET role = 'guest', custom_role_id = $3::uuid
+     FROM organizations o WHERE o.id = m.org_id AND o.slug = $1 AND m.user_id = $2",
+  )
+  .bind(org)
+  .bind(user)
+  .bind(role)
+  .execute(&app.state.db)
+  .await
+  .unwrap();
+}
+
+async fn held(app: &TestApp, org: &str, user: Uuid) -> (String, Option<Uuid>) {
+  sqlx::query_as(
+    "SELECT m.role, m.custom_role_id FROM memberships m JOIN organizations o ON o.id = m.org_id
+     WHERE o.slug = $1 AND m.user_id = $2",
+  )
+  .bind(org)
+  .bind(user)
+  .fetch_one(&app.state.db)
+  .await
+  .unwrap()
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_guest_based_holder_lifts_nobody_to_a_viewer(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  enterprise(&app, &org).await;
+  let delegate = role(
+    &app,
+    &owner,
+    &org,
+    json!({ "name": "Delegate", "base": "guest", "orgActions": ["members.manage", "keys.manage", "sso.manage"] }),
+  )
+  .await;
+  let reader = role(&app, &owner, &org, json!({ "name": "Reader", "base": "viewer" })).await;
+  let spare = role(&app, &owner, &org, json!({ "name": "Spare", "base": "guest" })).await;
+  let (holder, me) = join(&app, &org, "delegate@example.com").await;
+  hold_as_guest(&app, &org, me, &delegate).await;
+  let (_, other) = join(&app, &org, "other@example.com").await;
+  hold_as_guest(&app, &org, other, &spare).await;
+
+  // Rebasing the role they hold, or making a viewer's.
+  let rebased = app
+    .request(
+      Method::PATCH,
+      &format!("/api/v1/orgs/{org}/roles/{delegate}"),
+      Some(&holder),
+      Some(json!({ "base": "viewer" })),
+    )
+    .await;
+  assert_eq!(rebased.status, StatusCode::FORBIDDEN, "{}", rebased.body);
+  let made = app
+    .post(
+      &format!("/api/v1/orgs/{org}/roles"),
+      &holder,
+      json!({ "name": "Lift", "base": "viewer" }),
+    )
+    .await;
+  assert_eq!(made.status, StatusCode::FORBIDDEN, "{}", made.body);
+
+  // Handing a viewer-based role to themselves, another member, an
+  // invitation, a key or a group.
+  for user in [me, other] {
+    assert_eq!(assign(&app, &holder, &org, user, &reader).await, StatusCode::FORBIDDEN);
+  }
+  let invited = app
+    .post(
+      &format!("/api/v1/orgs/{org}/invitations"),
+      &holder,
+      json!({ "email": "new@example.com", "customRoleId": reader }),
+    )
+    .await;
+  assert_eq!(invited.status, StatusCode::FORBIDDEN, "{}", invited.body);
+  let key = app
+    .post(
+      &format!("/api/v1/orgs/{org}/api-keys"),
+      &holder,
+      json!({ "name": "lift", "customRoleId": reader }),
+    )
+    .await;
+  assert_eq!(key.status, StatusCode::FORBIDDEN, "{}", key.body);
+  let group = app
+    .post(
+      &format!("/api/v1/orgs/{org}/group-roles"),
+      &holder,
+      json!({ "groupName": "everyone", "customRoleId": reader }),
+    )
+    .await;
+  assert_eq!(group.status, StatusCode::FORBIDDEN, "{}", group.body);
+
+  // Or moving a deleted role's holders onto one.
+  let deleted = app
+    .request(
+      Method::DELETE,
+      &format!("/api/v1/orgs/{org}/roles/{spare}?replacement={reader}"),
+      Some(&holder),
+      None,
+    )
+    .await;
+  assert_eq!(deleted.status, StatusCode::FORBIDDEN, "{}", deleted.body);
+
+  assert_eq!(
+    held(&app, &org, me).await,
+    ("guest".to_owned(), Some(delegate.parse().unwrap()))
+  );
+  assert_eq!(
+    held(&app, &org, other).await,
+    ("guest".to_owned(), Some(spare.parse().unwrap()))
+  );
+  let lifted: i64 = sqlx::query_scalar(
+    "SELECT (SELECT count(*) FROM invitations WHERE custom_role_id = $1::uuid)
+          + (SELECT count(*) FROM api_keys WHERE custom_role_id = $1::uuid)
+          + (SELECT count(*) FROM group_roles WHERE custom_role_id = $1::uuid)",
+  )
+  .bind(&reader)
+  .fetch_one(&app.state.db)
+  .await
+  .unwrap();
+  assert_eq!(lifted, 0);
+
+  // What a guest could hold is still theirs to hand out.
+  assert_eq!(
+    assign(&app, &holder, &org, other, &delegate).await,
+    StatusCode::NO_CONTENT
+  );
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn delegated_access_edits_leave_alone_what_the_editor_could_not_give(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  enterprise(&app, &org).await;
+  let editor_role = role(
+    &app,
+    &owner,
+    &org,
+    json!({ "name": "Access editor", "base": "viewer", "projectActions": ["access.edit"] }),
+  )
+  .await;
+  let (editor, editor_id) = join(&app, &org, "editor@example.com").await;
+  assert_eq!(
+    assign(&app, &owner, &org, editor_id, &editor_role).await,
+    StatusCode::NO_CONTENT
+  );
+  let (_, admin) = join(&app, &org, "admin@example.com").await;
+  let (_, reader) = join(&app, &org, "reader@example.com").await;
+  let key = app
+    .post(
+      &format!("/api/v1/orgs/{org}/api-keys"),
+      &owner,
+      json!({ "name": "deploy", "role": "guest", "projects": [{ "projectId": app.project(&owner, &org).await, "role": "admin" }] }),
+    )
+    .await;
+  assert_eq!(key.status, StatusCode::CREATED, "{}", key.body);
+  let key_id = key.body["key"]["id"].as_str().unwrap().to_owned();
+  let members = format!("/api/v1/orgs/{org}/projects/web/members");
+  for body in [
+    json!({ "userId": admin, "role": "admin" }),
+    json!({ "groupName": "sre", "role": "admin" }),
+    json!({ "userId": reader, "role": "viewer" }),
+  ] {
+    let set = app
+      .request(Method::PUT, &members, Some(&owner), Some(body.clone()))
+      .await;
+    assert_eq!(set.status, StatusCode::NO_CONTENT, "{body}: {}", set.body);
+  }
+
+  // Each admin membership, a person's, a group's and a key's, stays as it
+  // is: the editor could not have given it.
+  for body in [
+    json!({ "userId": admin, "role": "viewer" }),
+    json!({ "groupName": "sre", "role": "viewer" }),
+    json!({ "keyId": key_id, "role": "viewer" }),
+  ] {
+    let set = app
+      .request(Method::PUT, &members, Some(&editor), Some(body.clone()))
+      .await;
+    assert_eq!(set.status, StatusCode::FORBIDDEN, "{body}: {}", set.body);
+  }
+  let listed: Vec<(Uuid, String)> = sqlx::query_as(
+    "SELECT pm.id, pm.role FROM project_members pm JOIN projects p ON p.id = pm.project_id
+     JOIN organizations o ON o.id = p.org_id WHERE o.slug = $1 AND p.slug = 'web' AND pm.role = 'admin'",
+  )
+  .bind(&org)
+  .fetch_all(&app.state.db)
+  .await
+  .unwrap();
+  // The owner's own, the person's, the group's and the key's.
+  assert_eq!(listed.len(), 4);
+  for (membership, _) in &listed {
+    let removed = app
+      .request(Method::DELETE, &format!("{members}/{membership}"), Some(&editor), None)
+      .await;
+    assert_eq!(removed.status, StatusCode::FORBIDDEN, "{}", removed.body);
+  }
+  // A viewer's membership is within what they give.
+  let set = app
+    .request(
+      Method::PUT,
+      &members,
+      Some(&editor),
+      Some(json!({ "userId": reader, "role": "viewer" })),
+    )
+    .await;
+  assert_eq!(set.status, StatusCode::NO_CONTENT, "{}", set.body);
+
+  // In the organization, a member holding a role wider than the remover's
+  // is not theirs to remove.
+  let wide = role(
+    &app,
+    &owner,
+    &org,
+    json!({ "name": "Wide", "base": "viewer", "orgActions": ["members.manage", "billing.manage"] }),
+  )
+  .await;
+  let narrow = role(
+    &app,
+    &owner,
+    &org,
+    json!({ "name": "Narrow", "base": "viewer", "orgActions": ["members.manage"] }),
+  )
+  .await;
+  let (_, strong) = join(&app, &org, "strong@example.com").await;
+  assert_eq!(assign(&app, &owner, &org, strong, &wide).await, StatusCode::NO_CONTENT);
+  let (remover, remover_id) = join(&app, &org, "remover@example.com").await;
+  assert_eq!(
+    assign(&app, &owner, &org, remover_id, &narrow).await,
+    StatusCode::NO_CONTENT
+  );
+  let removed = app
+    .request(
+      Method::DELETE,
+      &format!("/api/v1/orgs/{org}/members/{strong}"),
+      Some(&remover),
+      None,
+    )
+    .await;
+  assert_eq!(removed.status, StatusCode::FORBIDDEN, "{}", removed.body);
+  assert_eq!(held(&app, &org, strong).await.1, Some(wide.parse().unwrap()));
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_role_only_revoked_keys_and_accepted_invitations_name_is_deleted_at_once(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  enterprise(&app, &org).await;
+  let id = role(&app, &owner, &org, json!({ "name": "Former", "base": "viewer" })).await;
+  let key = app
+    .post(
+      &format!("/api/v1/orgs/{org}/api-keys"),
+      &owner,
+      json!({ "name": "old", "customRoleId": id }),
+    )
+    .await;
+  assert_eq!(key.status, StatusCode::CREATED, "{}", key.body);
+  let revoked = app
+    .request(
+      Method::DELETE,
+      &format!(
+        "/api/v1/orgs/{org}/api-keys/{}",
+        key.body["key"]["id"].as_str().unwrap()
+      ),
+      Some(&owner),
+      None,
+    )
+    .await;
+  assert!(revoked.status.is_success(), "{}", revoked.body);
+  let invited = app
+    .post(
+      &format!("/api/v1/orgs/{org}/invitations"),
+      &owner,
+      json!({ "email": "joined@example.com", "customRoleId": id,
+              "projects": [{ "projectId": app.project(&owner, &org).await, "role": "viewer", "customRoleId": id }] }),
+    )
+    .await;
+  assert_eq!(invited.status, StatusCode::CREATED, "{}", invited.body);
+  sqlx::query("UPDATE invitations SET accepted_at = now() WHERE custom_role_id = $1::uuid")
+    .bind(&id)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  let shown = app.get(&format!("/api/v1/orgs/{org}/roles/{id}"), &owner).await;
+  assert_eq!(shown.body["holders"]["keys"], 0, "{}", shown.body);
+  assert_eq!(shown.body["holders"]["invitations"], 0, "{}", shown.body);
+  let deleted = app
+    .request(
+      Method::DELETE,
+      &format!("/api/v1/orgs/{org}/roles/{id}"),
+      Some(&owner),
+      None,
+    )
+    .await;
+  assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn making_a_role_tells_every_replica(pool: PgPool) {
+  let app = TestApp::new(pool.clone());
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  enterprise(&app, &org).await;
+  let mut listener = sqlx::postgres::PgListener::connect_with(&pool).await.unwrap();
+  listener
+    .listen(ferricheck_server::events::EVENTS_CHANNEL)
+    .await
+    .unwrap();
+  let id = role(&app, &owner, &org, json!({ "name": "Announced", "base": "viewer" })).await;
+  let heard = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+    loop {
+      let note = listener.recv().await.unwrap();
+      if note.payload().contains(&id) {
+        return note.payload().to_owned();
+      }
+    }
+  })
+  .await
+  .expect("an event names the new role");
+  assert!(heard.contains("access.updated"), "{heard}");
+}

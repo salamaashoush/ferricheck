@@ -883,14 +883,22 @@ async fn remove_group_role(
   let (_, id) = path;
   access.require(OrgAction::SsoManage)?;
   let mut tx = state.db.begin().await?;
-  let group = sqlx::query_scalar!(
-    "DELETE FROM group_roles WHERE id = $1 AND org_id = $2 RETURNING group_name",
+  let held = sqlx::query!(
+    "SELECT role, custom_role_id FROM group_roles WHERE id = $1 AND org_id = $2 FOR UPDATE",
     id,
     access.org_id
   )
   .fetch_optional(&mut *tx)
   .await?
   .ok_or(ApiError::NotFound("group role"))?;
+  crate::api::roles::may_replace(&mut tx, &access, held.role.parse()?, held.custom_role_id).await?;
+  let group = sqlx::query_scalar!(
+    "DELETE FROM group_roles WHERE id = $1 AND org_id = $2 RETURNING group_name",
+    id,
+    access.org_id
+  )
+  .fetch_one(&mut *tx)
+  .await?;
   audit::record(&mut *tx, &access, "group_role.removed", &group, json!({})).await?;
   crate::events::publish(&mut *tx, access.org_id, None, EventKind::AccessUpdated, json!({})).await?;
   tx.commit().await?;

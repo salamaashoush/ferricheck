@@ -1317,6 +1317,11 @@ async fn put_member(
     Principal::Group(_) => {},
   }
   let (role, custom) = crate::api::roles::project_role(&mut tx, &access, id, body.role, body.custom_role_id).await?;
+  // What it replaces must have been the caller's to give, or delegated
+  // access could take a project admin down.
+  if let Some((held, custom_role_id)) = held_in(&mut tx, id, principal).await? {
+    crate::api::roles::may_replace_in(&mut tx, &access, id, held.parse()?, custom_role_id).await?;
+  }
   let membership = grant(
     &mut tx,
     access.org_id,
@@ -1342,6 +1347,41 @@ async fn put_member(
   Ok(StatusCode::NO_CONTENT)
 }
 
+/// What `principal` holds in `project` now, locked: its role and custom
+/// role.
+async fn held_in(
+  tx: &mut Transaction<'_, Postgres>,
+  project: Uuid,
+  principal: Principal<'_>,
+) -> sqlx::Result<Option<(String, Option<Uuid>)>> {
+  Ok(match principal {
+    Principal::User(user) => sqlx::query!(
+      "SELECT role, custom_role_id FROM project_members WHERE project_id = $1 AND user_id = $2 FOR UPDATE",
+      project,
+      user
+    )
+    .fetch_optional(&mut **tx)
+    .await?
+    .map(|row| (row.role, row.custom_role_id)),
+    Principal::Group(name) => sqlx::query!(
+      "SELECT role, custom_role_id FROM project_members WHERE project_id = $1 AND group_name = $2 FOR UPDATE",
+      project,
+      name
+    )
+    .fetch_optional(&mut **tx)
+    .await?
+    .map(|row| (row.role, row.custom_role_id)),
+    Principal::Key(key) => sqlx::query!(
+      "SELECT role, custom_role_id FROM project_members WHERE project_id = $1 AND key_id = $2 FOR UPDATE",
+      project,
+      key
+    )
+    .fetch_optional(&mut **tx)
+    .await?
+    .map(|row| (row.role, row.custom_role_id)),
+  })
+}
+
 /// Remove a project member.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/projects/{project}/members/{member}", tag = "projects",
   params(("org" = String, Path), ("project" = String, Path),
@@ -1356,15 +1396,23 @@ async fn remove_member(
   access.allow(ProjectAction::AccessEdit)?;
   let id = access.project_id;
   let mut tx = state.db.begin().await?;
-  let removed = sqlx::query!(
-    "DELETE FROM project_members WHERE id = $1 AND project_id = $2
-     RETURNING user_id, group_name, key_id, role, custom_role_id",
+  let held = sqlx::query!(
+    "SELECT role, custom_role_id FROM project_members WHERE id = $1 AND project_id = $2 FOR UPDATE",
     member,
     id,
   )
   .fetch_optional(&mut *tx)
   .await?
   .ok_or(ApiError::NotFound("membership"))?;
+  crate::api::roles::may_replace_in(&mut tx, &access, id, held.role.parse()?, held.custom_role_id).await?;
+  let removed = sqlx::query!(
+    "DELETE FROM project_members WHERE id = $1 AND project_id = $2
+     RETURNING user_id, group_name, key_id, role, custom_role_id",
+    member,
+    id,
+  )
+  .fetch_one(&mut *tx)
+  .await?;
   audit::record(
     &mut *tx,
     &access,
