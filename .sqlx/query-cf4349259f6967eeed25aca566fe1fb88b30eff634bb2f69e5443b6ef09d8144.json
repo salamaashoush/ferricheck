@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT slug, name FROM organizations WHERE id = $1",
+  "query": "SELECT slug, name, org_network_admits(id, $2::text::inet) AS \"admits!\" FROM organizations WHERE id = $1",
   "describe": {
     "columns": [
       {
@@ -24,17 +24,25 @@
             "name": "name"
           }
         }
+      },
+      {
+        "ordinal": 2,
+        "name": "admits!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
       "Left": [
-        "Uuid"
+        "Uuid",
+        "Text"
       ]
     },
     "nullable": [
       false,
-      false
+      false,
+      null
     ]
   },
-  "hash": "c49a668ac9c3b57715463270b2c5403a296b5fb56794147f26b499de3708854a"
+  "hash": "cf4349259f6967eeed25aca566fe1fb88b30eff634bb2f69e5443b6ef09d8144"
 }

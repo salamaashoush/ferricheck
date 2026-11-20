@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE audit_batches SET sent_at = NULL, ack_channel = NULL, ack_id = NULL, resends = resends + 1\n       WHERE id = $1 AND sent_at = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "737c8d343618d2daef9fc174149b76871902bcd94eab7ff511d5ce85c4adbc13"
+}

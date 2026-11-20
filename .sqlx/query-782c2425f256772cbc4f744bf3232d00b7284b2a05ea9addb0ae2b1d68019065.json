@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM network_recovery_codes c\n                      JOIN memberships m ON m.org_id = c.org_id AND m.user_id = c.issued_to\n                      WHERE c.org_id = $1 AND m.role = 'owner' AND m.suspended_at IS NULL) AS \"e!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "e!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "782c2425f256772cbc4f744bf3232d00b7284b2a05ea9addb0ae2b1d68019065"
+}

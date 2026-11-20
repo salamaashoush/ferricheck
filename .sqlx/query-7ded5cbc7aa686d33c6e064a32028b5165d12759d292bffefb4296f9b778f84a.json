@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT o.id, o.slug, o.name, o.plan, m.role FROM memberships m JOIN organizations o ON o.id = m.org_id\n       WHERE m.user_id = $1 AND o.deletion_requested_at IS NULL AND m.suspended_at IS NULL ORDER BY o.name",
+  "query": "SELECT o.id, o.slug, o.name, o.plan, m.role, org_network_admits(o.id, $2::text::inet) AS \"admits!\"\n       FROM memberships m JOIN organizations o ON o.id = m.org_id\n       WHERE m.user_id = $1 AND o.deletion_requested_at IS NULL AND m.suspended_at IS NULL ORDER BY o.name",
   "describe": {
     "columns": [
       {
@@ -57,11 +57,18 @@
             "name": "role"
           }
         }
+      },
+      {
+        "ordinal": 5,
+        "name": "admits!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
       "Left": [
-        "Uuid"
+        "Uuid",
+        "Text"
       ]
     },
     "nullable": [
@@ -69,8 +76,9 @@
       false,
       false,
       false,
-      false
+      false,
+      null
     ]
   },
-  "hash": "32e3e08f55d3ff4f4d2afa2ac47f47185649cb47feae06112ecbb8f6778efa7e"
+  "hash": "7ded5cbc7aa686d33c6e064a32028b5165d12759d292bffefb4296f9b778f84a"
 }

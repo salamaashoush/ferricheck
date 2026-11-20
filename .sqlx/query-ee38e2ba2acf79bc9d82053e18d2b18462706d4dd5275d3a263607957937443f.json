@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT role, custom_role_id FROM project_members WHERE project_id = $1 AND key_id = $2 FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "role",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "project_members",
+            "name": "role"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "custom_role_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "project_members",
+            "name": "custom_role_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "ee38e2ba2acf79bc9d82053e18d2b18462706d4dd5275d3a263607957937443f"
+}

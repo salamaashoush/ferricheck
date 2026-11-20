@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO audit_destination_gaps (destination_id, reason, starts_at, dropped)\n     VALUES ($1, $2, coalesce($3, now()), $4)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "12a96bc098b7c051995e4e6803385fd5a0eec6b862a9dff053e527a90b3403ec"
+}

@@ -169,6 +169,20 @@ pub struct TestApp {
   pub router: Router,
 }
 
+/// Sends a JSON request with a session cookie through `router`, from its own
+/// task, answering only the status.
+pub async fn send_json(router: Router, method: Method, path: &str, cookie: &str, body: Value) -> StatusCode {
+  let request = Request::builder()
+    .method(method)
+    .uri(path)
+    .header(header::ORIGIN, ORIGIN)
+    .header(header::COOKIE, cookie)
+    .header(header::CONTENT_TYPE, "application/json")
+    .body(Body::from(body.to_string()))
+    .unwrap();
+  router.oneshot(request).await.unwrap().status()
+}
+
 pub struct Response {
   pub status: StatusCode,
   pub body: Value,

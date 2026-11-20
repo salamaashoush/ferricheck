@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM audit_deliveries x USING (\n       SELECT x.destination_id, x.entry_id FROM audit_deliveries x JOIN audit_destinations d ON d.id = x.destination_id\n       WHERE d.deleted_at IS NOT NULL OR x.entry_id <= d.dropped_through\n       LIMIT $1) doomed\n     WHERE x.destination_id = doomed.destination_id AND x.entry_id = doomed.entry_id",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "faab2b667fa50ff8db344313a34525e06bd2f267e5d04e6e995bb145e0f7af2f"
+}

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT d.id, d.name, d.config, d.enabled, d.last_error, d.failing_since, d.next_attempt_at,\n              d.last_delivered_at, d.created_at,\n              (SELECT count(*) FROM audit_deliveries x WHERE x.destination_id = d.id) AS \"pending!\"\n       FROM audit_destinations d WHERE d.org_id = $1 AND d.deleted_at IS NULL AND ($2::uuid IS NULL OR d.id = $2)\n       ORDER BY lower(d.name)",
+  "query": "SELECT d.id, d.name, d.config, d.enabled, d.last_error, d.failing_since, d.next_attempt_at,\n              d.last_delivered_at, d.created_at, d.paused_reason,\n              (SELECT count(*) FROM audit_deliveries x WHERE x.destination_id = d.id\n                 AND (d.dropped_through IS NULL OR x.entry_id > d.dropped_through)) AS \"pending!\"\n       FROM audit_destinations d WHERE d.org_id = $1 AND d.deleted_at IS NULL AND ($2::uuid IS NULL OR d.id = $2)\n       ORDER BY lower(d.name)",
   "describe": {
     "columns": [
       {
@@ -104,6 +104,17 @@
       },
       {
         "ordinal": 9,
+        "name": "paused_reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "audit_destinations",
+            "name": "paused_reason"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
         "name": "pending!",
         "type_info": "Int8",
         "origin": "Expression"
@@ -125,8 +136,9 @@
       false,
       true,
       false,
+      true,
       null
     ]
   },
-  "hash": "e6d77b5344c3dc4b0b893fb53add452315e7f579b97104cb1cc2d7f0f0d23413"
+  "hash": "d2bb15544f0f8b3f0ea13a9976a3deb573acc4860eb7085c9cc2577054ec79ff"
 }

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE audit_batches SET confirmed_at = now() WHERE id = $1 AND ack_channel = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f5aab7047c810fffdff0d73a2bbf91654d790911c2338aa713e749ba3c201539"
+}

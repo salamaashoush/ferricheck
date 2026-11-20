@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE audit_destinations SET name = $3, config = $4, secret = coalesce($5, secret), enabled = $6,\n            updated_at = now(), next_attempt_at = CASE WHEN $6 AND NOT enabled THEN now() ELSE next_attempt_at END,\n            paused_reason = CASE WHEN $6 THEN NULL ELSE paused_reason END,\n            attempts = CASE WHEN $6 AND NOT enabled THEN 0 ELSE attempts END,\n            failing_since = CASE WHEN $6 AND NOT enabled THEN NULL ELSE failing_since END\n     WHERE org_id = $1 AND id = $2 AND deleted_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Jsonb",
+        "Bytea",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e0ca30721dfb63976977c32f138abf6210a763c3bdb9999744a4353f3c0ea4b1"
+}

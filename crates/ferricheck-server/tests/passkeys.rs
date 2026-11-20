@@ -266,6 +266,28 @@ async fn sign_in(app: &TestApp, authenticator: &mut Authenticator) -> Result<Str
   }
 }
 
+/// The proof removing a factor takes, from one of the account's passkeys
+/// verifying its user.
+async fn proof(app: &TestApp, session: &str, authenticator: &mut Authenticator) -> Value {
+  let options = app.post("/api/v1/me/passkeys/verify/options", session, json!({})).await;
+  assert_eq!(options.status, StatusCode::OK, "{}", options.body);
+  assert_eq!(public_key(&options.body["options"])["userVerification"], "required");
+  let credential = authenticator.get(&options.body["options"]);
+  json!({ "ceremonyId": options.body["ceremonyId"], "credential": credential })
+}
+
+async fn remove(app: &TestApp, session: &str, id: &Value, proof: Value) -> (StatusCode, Value) {
+  let answer = app
+    .request(
+      Method::DELETE,
+      &format!("/api/v1/me/passkeys/{}", id.as_str().unwrap()),
+      Some(session),
+      Some(proof),
+    )
+    .await;
+  (answer.status, answer.body)
+}
+
 async fn require_mfa(app: &TestApp, org: &str) {
   sqlx::query("UPDATE organizations SET require_mfa = true WHERE slug = $1")
     .bind(org)
@@ -420,20 +442,27 @@ async fn the_last_second_factor_stays_where_it_is_required(pool: PgPool) {
     )
     .await;
   assert_eq!(renamed.body["name"], "Work phone", "{}", renamed.body);
-  let remove = |id: &Value| {
-    let path = format!("/api/v1/me/passkeys/{}", id.as_str().unwrap());
-    let app = &app;
-    let session = session.clone();
-    async move { app.request(Method::DELETE, &path, Some(&session), None).await.status }
-  };
-  assert_eq!(remove(&first["id"]).await, StatusCode::NO_CONTENT);
-  assert_eq!(remove(&second["id"]).await, StatusCode::CONFLICT, "the last one stays");
+  let shown = proof(&app, &session, &mut authenticator).await;
+  assert_eq!(
+    remove(&app, &session, &first["id"], shown).await.0,
+    StatusCode::NO_CONTENT
+  );
+  let shown = proof(&app, &session, &mut authenticator).await;
+  assert_eq!(
+    remove(&app, &session, &second["id"], shown).await.0,
+    StatusCode::CONFLICT,
+    "the last one stays"
+  );
   sqlx::query("UPDATE organizations SET require_mfa = false WHERE slug = $1")
     .bind(&org)
     .execute(&app.state.db)
     .await
     .unwrap();
-  assert_eq!(remove(&second["id"]).await, StatusCode::NO_CONTENT);
+  let shown = proof(&app, &session, &mut authenticator).await;
+  assert_eq!(
+    remove(&app, &session, &second["id"], shown).await.0,
+    StatusCode::NO_CONTENT
+  );
   // With no factor left, the session's presented factor is forgotten.
   let factor: bool = sqlx::query_scalar("SELECT bool_or(second_factor) FROM sessions")
     .fetch_one(&app.state.db)
@@ -484,4 +513,184 @@ async fn an_organization_requiring_single_sign_on_refuses_a_passkey(pool: PgPool
   assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
   assert!(body.to_string().contains("SSO"), "{body}");
   let _ = owner;
+}
+
+fn current_code(secret: &str) -> String {
+  let secret = data_encoding::BASE32_NOPAD.decode(secret.as_bytes()).unwrap();
+  ferricheck_server::totp::code(
+    &secret,
+    ferricheck_server::totp::step_at(chrono::Utc::now().timestamp()),
+  )
+}
+
+/// Turns on an authenticator app for the account behind `session`,
+/// answering its secret and its recovery codes.
+async fn enroll(app: &TestApp, session: &str) -> (String, Vec<String>) {
+  let setup = app
+    .post(
+      "/api/v1/me/mfa/totp",
+      session,
+      json!({ "password": "correct horse battery" }),
+    )
+    .await;
+  assert_eq!(setup.status, StatusCode::OK, "{}", setup.body);
+  let secret = setup.body["secret"].as_str().unwrap().to_owned();
+  let confirmed = app
+    .post(
+      "/api/v1/me/mfa/totp/confirm",
+      session,
+      json!({ "code": current_code(&secret) }),
+    )
+    .await;
+  assert_eq!(confirmed.status, StatusCode::OK, "{}", confirmed.body);
+  let codes = confirmed.body["recoveryCodes"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|code| code.as_str().unwrap().to_owned())
+    .collect();
+  (secret, codes)
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn removing_a_passkey_takes_the_proof_turning_off_the_app_does(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (session, _) = app.signup("salama@example.com", "Acme").await;
+  let mut authenticator = Authenticator::new();
+  let laptop = register(&app, &session, &mut authenticator, "Laptop").await;
+  let phone = register(&app, &session, &mut authenticator, "Phone").await;
+
+  // The session alone is not enough.
+  let (status, body) = remove(&app, &session, &laptop["id"], json!({})).await;
+  assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+  let (status, _) = remove(&app, &session, &laptop["id"], json!({ "code": "123456" })).await;
+  assert!(status.is_client_error(), "{status}");
+
+  // One of the account's passkeys verifying the person is, once.
+  let shown = proof(&app, &session, &mut authenticator).await;
+  assert_eq!(
+    remove(&app, &session, &laptop["id"], shown.clone()).await.0,
+    StatusCode::NO_CONTENT
+  );
+  let (status, body) = remove(&app, &session, &phone["id"], shown).await;
+  assert_eq!(status, StatusCode::BAD_REQUEST, "a proof is spent: {body}");
+
+  // So is a recovery code, as for turning off the app.
+  let (_, codes) = enroll(&app, &session).await;
+  let (status, body) = remove(&app, &session, &phone["id"], json!({ "code": codes[0] })).await;
+  assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+  let shown_without = app
+    .request(Method::DELETE, "/api/v1/me/mfa/totp", Some(&session), Some(json!({})))
+    .await;
+  assert_eq!(
+    shown_without.status,
+    StatusCode::UNPROCESSABLE_ENTITY,
+    "{}",
+    shown_without.body
+  );
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn turning_off_the_app_and_removing_a_passkey_at_once_leave_a_factor(pool: PgPool) {
+  let app = TestApp::new(pool.clone());
+  let (session, org) = app.signup("salama@example.com", "Acme").await;
+  let mut authenticator = Authenticator::new();
+  let laptop = register(&app, &session, &mut authenticator, "Laptop").await;
+  let (_, codes) = enroll(&app, &session).await;
+  require_mfa(&app, &org).await;
+  let user: uuid::Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'salama@example.com'")
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+  let shown = proof(&app, &session, &mut authenticator).await;
+
+  // Both wait on the account's row; the passkey's removal is first in line.
+  let mut holding = pool.begin().await.unwrap();
+  sqlx::query("SELECT 1 FROM users WHERE id = $1 FOR UPDATE")
+    .bind(user)
+    .execute(&mut *holding)
+    .await
+    .unwrap();
+  let removing = {
+    let (app, session, id) = (app.router.clone(), session.clone(), laptop["id"].clone());
+    let path = format!("/api/v1/me/passkeys/{}", id.as_str().unwrap());
+    tokio::spawn(async move { common::send_json(app, Method::DELETE, &path, &session, shown).await })
+  };
+  tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+  let disabling = {
+    let (app, session) = (app.router.clone(), session.clone());
+    let body = json!({ "code": codes[0] });
+    tokio::spawn(async move { common::send_json(app, Method::DELETE, "/api/v1/me/mfa/totp", &session, body).await })
+  };
+  tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+  holding.rollback().await.unwrap();
+  let (removed, disabled) = (removing.await.unwrap(), disabling.await.unwrap());
+  assert!(
+    !(removed.is_success() && disabled.is_success()),
+    "both went through: {removed} and {disabled}"
+  );
+  let left: bool = sqlx::query_scalar(
+    "SELECT totp_enabled_at IS NOT NULL OR EXISTS (SELECT 1 FROM passkeys WHERE user_id = $1) FROM users WHERE id = $1",
+  )
+  .bind(user)
+  .fetch_one(&pool)
+  .await
+  .unwrap();
+  assert!(left, "the account was left with no second factor while one is required");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_failed_answer_spends_the_challenge_and_starting_a_sign_in_is_rate_limited(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (session, _) = app.signup("salama@example.com", "Acme").await;
+  let mut authenticator = Authenticator::new();
+  register(&app, &session, &mut authenticator, "Laptop").await;
+  let options = app
+    .request(Method::POST, "/api/v1/auth/passkey/options", None, None)
+    .await;
+  let ceremony = cookie(&options.headers, "fc_passkey").unwrap();
+  let good = authenticator.get(&options.body["options"]);
+  let mut forged = good.clone();
+  forged["response"]["signature"] = json!(b64(&[0x30, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x01]));
+  let refused = app
+    .request(
+      Method::POST,
+      "/api/v1/auth/passkey",
+      Some(&ceremony),
+      Some(json!({ "credential": forged })),
+    )
+    .await;
+  assert!(refused.status.is_client_error(), "{}", refused.body);
+  let retried = app
+    .request(
+      Method::POST,
+      "/api/v1/auth/passkey",
+      Some(&ceremony),
+      Some(json!({ "credential": good })),
+    )
+    .await;
+  assert_eq!(
+    retried.status,
+    StatusCode::BAD_REQUEST,
+    "the challenge answered wrongly once is spent: {}",
+    retried.body
+  );
+
+  let mut limited = None;
+  for at in 0..30 {
+    let started = app
+      .request(Method::POST, "/api/v1/auth/passkey/options", None, None)
+      .await;
+    if started.status == StatusCode::TOO_MANY_REQUESTS {
+      limited = Some(at);
+      break;
+    }
+    assert_eq!(started.status, StatusCode::OK, "{}", started.body);
+  }
+  assert!(limited.is_some(), "starting sign-ins from one address is never limited");
+  let waiting: i64 = sqlx::query_scalar("SELECT count(*) FROM passkey_ceremonies WHERE kind = 'sign_in'")
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  assert!(waiting <= 20, "{waiting} sign-ins wait");
 }

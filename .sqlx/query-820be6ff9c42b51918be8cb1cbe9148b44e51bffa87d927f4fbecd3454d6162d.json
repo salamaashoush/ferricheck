@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE audit_batches SET dropped_at = now() WHERE destination_id = $1 AND delivered_at IS NULL AND dropped_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "820be6ff9c42b51918be8cb1cbe9148b44e51bffa87d927f4fbecd3454d6162d"
+}

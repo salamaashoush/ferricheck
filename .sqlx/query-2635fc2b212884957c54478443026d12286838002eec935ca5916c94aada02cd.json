@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO network_refusals_suppressed (org_id, hour, refusals) VALUES ($1, date_trunc('hour', now()), 1)\n       ON CONFLICT (org_id, hour) DO UPDATE SET refusals = network_refusals_suppressed.refusals + 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2635fc2b212884957c54478443026d12286838002eec935ca5916c94aada02cd"
+}

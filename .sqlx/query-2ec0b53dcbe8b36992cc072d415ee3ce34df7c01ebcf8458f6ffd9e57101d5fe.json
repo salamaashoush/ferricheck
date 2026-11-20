@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE audit_destinations SET enabled = false, paused_reason = $2, leased_until = NULL,\n            dropped_through = coalesce($3, dropped_through), updated_at = now()\n     WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2ec0b53dcbe8b36992cc072d415ee3ce34df7c01ebcf8458f6ffd9e57101d5fe"
+}

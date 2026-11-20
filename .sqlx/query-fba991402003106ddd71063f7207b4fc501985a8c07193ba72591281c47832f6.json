@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM audit_batches b WHERE b.dropped_at IS NOT NULL\n       AND NOT EXISTS (SELECT 1 FROM audit_deliveries x WHERE x.batch_id = b.id)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "fba991402003106ddd71063f7207b4fc501985a8c07193ba72591281c47832f6"
+}

@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE audit_deliveries SET batch_id = $3 WHERE destination_id = $1 AND entry_id IN (\n       SELECT entry_id FROM audit_deliveries WHERE destination_id = $1 AND hour = $2 AND batch_id IS NULL\n         AND entry_id > $5\n       ORDER BY entry_id LIMIT $4)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Uuid",
+        "Int8",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "344f49cc5966a6e293546397f41596c46f4a63790efb08ec09e76ff2a5e63666"
+}

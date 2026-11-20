@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, object_key, ack_channel, sent_at, ack_id FROM audit_batches\n     WHERE destination_id = $1 AND delivered_at IS NULL ORDER BY id LIMIT 1",
+  "query": "SELECT id, object_key, ack_channel, sent_at, ack_id, confirmed_at, resends FROM audit_batches\n     WHERE destination_id = $1 AND delivered_at IS NULL AND dropped_at IS NULL ORDER BY id LIMIT 1",
   "describe": {
     "columns": [
       {
@@ -57,6 +57,28 @@
             "name": "ack_id"
           }
         }
+      },
+      {
+        "ordinal": 5,
+        "name": "confirmed_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "audit_batches",
+            "name": "confirmed_at"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "resends",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "audit_batches",
+            "name": "resends"
+          }
+        }
       }
     ],
     "parameters": {
@@ -69,8 +91,10 @@
       true,
       true,
       true,
-      true
+      true,
+      true,
+      false
     ]
   },
-  "hash": "c8e8fe877c118d6d127efad3366ea7a14ba744996bc75d270fcd01add4a1307f"
+  "hash": "4d1c2876b54a264d00738304166404bae19db23eb56768f15491ea8c37ae9609"
 }

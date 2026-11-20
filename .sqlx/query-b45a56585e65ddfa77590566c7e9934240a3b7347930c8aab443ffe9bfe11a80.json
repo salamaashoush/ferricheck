@@ -1,0 +1,27 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH orgs AS (\n         SELECT $1::uuid AS id WHERE $1::uuid IS NOT NULL\n         UNION\n         SELECT m.org_id FROM memberships m JOIN organizations o ON o.id = m.org_id\n         WHERE m.user_id = $2 AND o.deletion_requested_at IS NULL\n       ), entry AS (\n         INSERT INTO audit_log (org_id, actor_user, actor_key, actor_name, actor_email, actor_key_name, auth_method,\n                                mcp_client, user_agent, action, target, data, ip, project_id, agent_run_id)\n         SELECT orgs.id, $3, $4, u.name, u.email::text, k.name, $5, $6, $7, $8, $9, $10, $11::text::inet, $14,\n                k.agent_run_id\n         FROM orgs LEFT JOIN users u ON u.id = $3 LEFT JOIN api_keys k ON k.id = $4\n         RETURNING id, org_id, target, data, created_at, audit_entry_json(audit_log) AS entry\n       ), streamed AS (\n         INSERT INTO audit_deliveries (destination_id, entry_id, hour, entry)\n         SELECT d.id, e.id, date_trunc('hour', e.created_at), e.entry\n         FROM entry e JOIN audit_destinations d ON d.org_id = e.org_id AND d.deleted_at IS NULL AND d.enabled\n       )\n       INSERT INTO notifications (org_id, channel_id, event, payload)\n       SELECT e.org_id, ch.id, ev.kind,\n              jsonb_build_object('type', ev.kind, 'timestamp', e.created_at, 'data',\n                CASE WHEN ev.kind = 'audit.recorded' THEN e.entry\n                     ELSE e.data || jsonb_build_object($13::text, e.target, 'actor', e.entry->'actor') END)\n       FROM entry e\n       CROSS JOIN LATERAL (VALUES ('audit.recorded'), ($12::text)) AS ev(kind)\n       JOIN alert_channels ch ON ch.org_id = e.org_id AND ch.enabled AND ch.deleted_at IS NULL AND ch.kind = 'webhook'\n                             AND ev.kind = ANY(ch.events)\n       WHERE ev.kind IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Jsonb",
+        "Text",
+        "Text",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b45a56585e65ddfa77590566c7e9934240a3b7347930c8aab443ffe9bfe11a80"
+}

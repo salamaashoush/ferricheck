@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE api_keys SET custom_role_id = NULL WHERE custom_role_id = $1 AND revoked_at IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4e4bb567373db6761316fda0d6b21cb1e008aad596609f01d3b1aab7f18dc27c"
+}

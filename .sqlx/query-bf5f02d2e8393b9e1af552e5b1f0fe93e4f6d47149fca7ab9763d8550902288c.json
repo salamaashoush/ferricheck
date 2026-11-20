@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE invitation_projects ip SET custom_role_id = NULL FROM invitations i\n     WHERE i.id = ip.invitation_id AND ip.custom_role_id = $1 AND i.accepted_at IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bf5f02d2e8393b9e1af552e5b1f0fe93e4f6d47149fca7ab9763d8550902288c"
+}

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE invitations SET custom_role_id = NULL WHERE custom_role_id = $1 AND accepted_at IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "71e904b8a63aae83219785a850e8c817d59c9534acfff644b6a69caf7cf12643"
+}

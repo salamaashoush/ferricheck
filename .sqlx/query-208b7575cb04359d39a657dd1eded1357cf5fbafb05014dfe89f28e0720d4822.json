@@ -1,0 +1,50 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM network_refusals_suppressed WHERE (org_id, hour) IN (\n       SELECT org_id, hour FROM network_refusals_suppressed WHERE hour < date_trunc('hour', now())\n       LIMIT 500 FOR UPDATE SKIP LOCKED)\n     RETURNING org_id, hour, refusals",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "org_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "network_refusals_suppressed",
+            "name": "org_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "hour",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "network_refusals_suppressed",
+            "name": "hour"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "refusals",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "network_refusals_suppressed",
+            "name": "refusals"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "208b7575cb04359d39a657dd1eded1357cf5fbafb05014dfe89f28e0720d4822"
+}

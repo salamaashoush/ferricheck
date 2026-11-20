@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE audit_destination_gaps SET ends_at = now() WHERE destination_id = $1 AND ends_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3eb7304250549078f374c85d112e8f2b07387dac97ce88ec614707e88b97cf78"
+}

@@ -9,8 +9,11 @@
 //!
 //! The library's ceremony state stays on the server (`passkey_ceremonies`),
 //! single use and five minutes long, named by an HTTP-only cookie for a
-//! sign-in: a state the client held could be replayed. The user handle is
-//! the account's id.
+//! sign-in: a state the client held could be replayed. A ceremony is spent
+//! in a statement of its own, committed before its answer is checked, so a
+//! failed answer cannot be tried again on the same challenge. Starting a
+//! sign-in needs no account, so it is rate-limited per address and in all,
+//! which bounds the rows it leaves. The user handle is the account's id.
 
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -60,6 +63,12 @@ const SIGN_IN_COOKIE: &str = "fc_passkey";
 const COOKIE_PATH: &str = "/api/v1/auth";
 const CEREMONY_SECONDS: i32 = 300;
 
+/// Sign-ins one address may start a minute.
+const SIGN_INS_PER_ADDRESS: limiter::Quota = limiter::Quota::per_minute("passkey-sign-in", 20);
+/// Sign-ins the whole server starts a minute: with five-minute ceremonies,
+/// at most five times this many wait at once.
+const SIGN_INS: limiter::Quota = limiter::Quota::per_minute("passkey-sign-ins", 600);
+
 /// A stored key, as the library reads it back.
 type Key = CompressedPubKey<[u8; 32], [u8; 32], [u8; 48], Vec<u8>>;
 
@@ -68,6 +77,7 @@ pub fn router() -> OpenApiRouter<AppState> {
     .routes(routes!(list_passkeys, finish_registration))
     .routes(routes!(start_registration))
     .routes(routes!(rename_passkey, remove_passkey))
+    .routes(routes!(verify_options))
     .routes(routes!(sign_in_options))
     .routes(routes!(sign_in))
     .routes(routes!(second_factor_options))
@@ -295,16 +305,16 @@ async fn finish_registration(
   let response = serde_json::from_value::<RegistrationRelaxed>(body.credential)
     .map_err(refused)?
     .0;
-  let mut tx = state.db.begin().await?;
   let saved = sqlx::query_scalar!(
     "DELETE FROM passkey_ceremonies WHERE id = $1 AND kind = 'register' AND user_id = $2 AND expires_at > now()
      RETURNING state",
     body.ceremony_id,
     user,
   )
-  .fetch_optional(&mut *tx)
+  .fetch_optional(&state.db)
   .await?
   .ok_or_else(|| ApiError::BadRequest("the registration expired; start again".to_owned()))?;
+  let mut tx = state.db.begin().await?;
   let server = RegistrationServerState::<16>::decode(&saved).map_err(internal)?;
   let party = Party::of(&state)?;
   let registered = server
@@ -375,23 +385,107 @@ async fn rename_passkey(
   .ok_or(ApiError::NotFound("passkey"))
 }
 
+/// Start proving it is you with a passkey.
+///
+/// For removing a second factor: answers the options for
+/// `navigator.credentials.get` naming the account's passkeys, each asked
+/// to verify its user. The answer goes with the removal as `credential`,
+/// with `ceremonyId`.
+#[utoipa::path(post, path = "/api/v1/me/passkeys/verify/options", tag = "auth",
+  responses((status = 200, body = PasskeyCeremony)))]
+async fn verify_options(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<PasskeyCeremony>> {
+  let user = auth.user()?;
+  let held = sqlx::query!(
+    "SELECT credential_id, transports FROM passkeys WHERE user_id = $1",
+    user
+  )
+  .fetch_all(&state.db)
+  .await?;
+  let mut allowed = AllowedCredentials::with_capacity(held.len());
+  for key in held {
+    allowed.push(AllowedCredential::from(PublicKeyCredentialDescriptor {
+      id: CredentialId::<Vec<u8>>::decode(key.credential_id).map_err(internal)?,
+      transports: AuthTransports::decode(u8::try_from(key.transports).map_err(internal)?).map_err(internal)?,
+    }));
+  }
+  let party = Party::of(&state)?;
+  let mut options = NonDiscoverableCredentialRequestOptions::second_factor(&party.id, allowed)
+    .map_err(|_| ApiError::Conflict("this account has no passkey; use a code".to_owned()))?;
+  options.options().user_verification = UserVerificationRequirement::Required;
+  let (server, client) = options.start_ceremony().map_err(internal)?;
+  let ceremony = sqlx::query_scalar!(
+    "INSERT INTO passkey_ceremonies (kind, user_id, state, expires_at)
+     VALUES ('verify', $1, $2, now() + make_interval(secs => $3)) RETURNING id",
+    user,
+    server.encode().map_err(internal)?,
+    f64::from(CEREMONY_SECONDS),
+  )
+  .fetch_one(&state.db)
+  .await?;
+  Ok(Json(PasskeyCeremony {
+    ceremony_id: Some(ceremony),
+    options: serde_json::to_value(&client).map_err(internal)?,
+  }))
+}
+
+/// Checks `credential`, the answer to verification `ceremony` that
+/// [`verify_options`] started for `user`: one of their passkeys, verifying
+/// them. The ceremony is spent first, whatever the answer.
+pub(crate) async fn verified(
+  state: &AppState,
+  conn: &mut PgConnection,
+  user: Uuid,
+  ceremony: Uuid,
+  credential: Value,
+) -> ApiResult<()> {
+  let saved = sqlx::query_scalar!(
+    "DELETE FROM passkey_ceremonies WHERE id = $1 AND kind = 'verify' AND user_id = $2 AND expires_at > now()
+     RETURNING state",
+    ceremony,
+    user,
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .ok_or_else(|| ApiError::BadRequest("the passkey check expired; start again".to_owned()))?;
+  let response = serde_json::from_value::<NonDiscoverableAuthenticationRelaxed16>(credential)
+    .map_err(refused)?
+    .0;
+  let server = NonDiscoverableAuthenticationServerState::decode(&saved).map_err(internal)?;
+  let key = stored(&mut *conn, response.raw_id().as_ref()).await?;
+  if key.user_id != user {
+    return Err(refused("it is another account's"));
+  }
+  let party = Party::of(state)?;
+  key
+    .check(&mut *conn, |credential| {
+      server
+        .verify(&party.id, &response, credential, &party.authentication())
+        .map_err(refused)
+    })
+    .await
+}
+
 /// Remove a passkey.
 ///
-/// The last second factor of an account in an organization that requires
-/// one stays, as an authenticator app's does.
+/// Takes the same proof turning off an authenticator app does: a current
+/// code, a recovery code, or one of your passkeys verifying you. The last
+/// second factor of an account in an organization that requires one stays.
 #[utoipa::path(delete, path = "/api/v1/me/passkeys/{id}", tag = "auth", params(("id" = Uuid, Path)),
+  request_body = crate::api::mfa::FactorProof,
   responses((status = 204), (status = 409, description = "It is the last second factor an organization requires")))]
 async fn remove_passkey(
   State(state): State<AppState>,
   auth: Auth,
   client: Client,
   Path(id): Path<Uuid>,
+  Json(proof): Json<crate::api::mfa::FactorProof>,
 ) -> ApiResult<StatusCode> {
   let user = auth.user()?;
   let mut tx = state.db.begin().await?;
   sqlx::query!("SELECT id FROM users WHERE id = $1 FOR UPDATE", user)
     .fetch_one(&mut *tx)
     .await?;
+  crate::api::mfa::prove(&mut tx, &state, user, proof).await?;
   let name = sqlx::query_scalar!(
     "DELETE FROM passkeys WHERE id = $1 AND user_id = $2 RETURNING name",
     id,
@@ -441,14 +535,15 @@ async fn park(
   Ok(())
 }
 
-/// Takes the state kept under `token`, once.
-async fn take(conn: &mut PgConnection, kind: &str, token: &str) -> ApiResult<(Option<Uuid>, Vec<u8>)> {
+/// Takes the state kept under `token`, once, committed before anything
+/// checks the answer it is for.
+async fn take(db: &sqlx::PgPool, kind: &str, token: &str) -> ApiResult<(Option<Uuid>, Vec<u8>)> {
   let row = sqlx::query!(
     "DELETE FROM passkey_ceremonies WHERE token_hash = $1 AND kind = $2 AND expires_at > now() RETURNING user_id, state",
     hash_token(token),
     kind,
   )
-  .fetch_optional(conn)
+  .fetch_optional(db)
   .await?
   .ok_or_else(|| ApiError::BadRequest("the sign-in expired; start again".to_owned()))?;
   Ok((row.user_id, row.state))
@@ -461,8 +556,23 @@ async fn take(conn: &mut PgConnection, kind: &str, token: &str) -> ApiResult<(Op
 #[utoipa::path(post, path = "/api/v1/auth/passkey/options", tag = "auth", responses((status = 200, body = PasskeyCeremony)))]
 async fn sign_in_options(
   State(state): State<AppState>,
+  ip: ClientIp,
   jar: CookieJar,
 ) -> ApiResult<(CookieJar, Json<PasskeyCeremony>)> {
+  let decision = limiter::take(
+    &state.db,
+    &[
+      (
+        format!("passkey-sign-in:{}", limiter::address(ip.0)),
+        SIGN_INS_PER_ADDRESS,
+      ),
+      ("passkey-sign-ins".to_owned(), SIGN_INS),
+    ],
+  )
+  .await?;
+  if !decision.allowed {
+    return Err(ApiError::RateLimited(decision.retry_after));
+  }
   let party = Party::of(&state)?;
   let (server, client) = DiscoverableCredentialRequestOptions::passkey(&party.id)
     .start_ceremony()
@@ -519,8 +629,8 @@ async fn sign_in(
   let response = serde_json::from_value::<DiscoverableAuthenticationRelaxed16>(body.credential)
     .map_err(refused)?
     .0;
+  let (_, saved) = take(&state.db, "sign_in", &token).await?;
   let mut tx = state.db.begin().await?;
-  let (_, saved) = take(&mut tx, "sign_in", &token).await?;
   let server = DiscoverableAuthenticationServerState::decode(&saved).map_err(internal)?;
   let key = stored(&mut tx, response.raw_id().as_ref()).await?;
   if response.response().user_handle().as_ref() != key.user_id.as_bytes() {
@@ -562,7 +672,7 @@ async fn sign_in(
   let jar = jar
     .remove(Cookie::build(SIGN_IN_COOKIE).path(COOKIE_PATH))
     .add(session_cookie(&state, session));
-  Ok((jar, Json(load_me(&state, user).await?)))
+  Ok((jar, Json(load_me(&state, user, client.ip).await?)))
 }
 
 /// Start answering a sign-in's challenge with a passkey.
@@ -638,8 +748,8 @@ async fn second_factor(
   let response = serde_json::from_value::<NonDiscoverableAuthenticationRelaxed16>(body.credential)
     .map_err(refused)?
     .0;
+  let (user, saved) = take(&state.db, "second_factor", &token).await?;
   let mut tx = state.db.begin().await?;
-  let (user, saved) = take(&mut tx, "second_factor", &token).await?;
   let user = user.ok_or_else(expired)?;
   let server = NonDiscoverableAuthenticationServerState::decode(&saved).map_err(internal)?;
   let key = stored(&mut tx, response.raw_id().as_ref()).await?;

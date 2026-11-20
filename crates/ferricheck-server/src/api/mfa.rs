@@ -213,16 +213,57 @@ async fn confirm(
   Ok(Json(RecoveryCodes { recovery_codes: codes }))
 }
 
+/// What removing a second factor takes: a current code or a recovery code,
+/// or a passkey verifying you (`ceremonyId` from
+/// `POST /api/v1/me/passkeys/verify/options` and the `credential` it
+/// answered).
+#[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FactorProof {
+  pub code: Option<String>,
+  pub ceremony_id: Option<Uuid>,
+  /// The `PublicKeyCredential` `get` answered, as its `toJSON()`.
+  pub credential: Option<serde_json::Value>,
+}
+
+/// Refuses unless `proof` shows it is `user`, inside `tx`, which holds the
+/// user's row.
+pub(crate) async fn prove(tx: &mut PgConnection, state: &AppState, user: Uuid, proof: FactorProof) -> ApiResult<()> {
+  match proof {
+    FactorProof {
+      ceremony_id: Some(ceremony),
+      credential: Some(credential),
+      ..
+    } => crate::api::passkeys::verified(state, tx, user, ceremony, credential).await,
+    FactorProof { code: Some(code), .. } => {
+      if check_code(tx, state, user, &code).await? {
+        Ok(())
+      } else {
+        Err(wrong_code("use a current code or a recovery code"))
+      }
+    },
+    _ => Err(ApiError::invalid(
+      "code",
+      "prove it is you: a current code, a recovery code or one of your passkeys",
+    )),
+  }
+}
+
 /// Turn off two-factor authentication.
 ///
-/// Turns the authenticator app off, given a current code or a recovery
-/// code. Refused while an organization you belong to requires a second
-/// factor and you have no passkey.
-#[utoipa::path(delete, path = "/api/v1/me/mfa/totp", tag = "auth", request_body = CodeRequest,
+/// Turns the authenticator app off, given a current code, a recovery code
+/// or a passkey verifying you. Refused while an organization you belong to
+/// requires a second factor and you have no passkey.
+#[utoipa::path(delete, path = "/api/v1/me/mfa/totp", tag = "auth", request_body = FactorProof,
   responses((status = 204), (status = 409, description = "An organization requires it")))]
-async fn disable(State(state): State<AppState>, auth: Auth, Json(body): Json<CodeRequest>) -> ApiResult<StatusCode> {
+async fn disable(State(state): State<AppState>, auth: Auth, Json(proof): Json<FactorProof>) -> ApiResult<StatusCode> {
   let user = auth.user()?;
   let mut tx = state.db.begin().await?;
+  // The user's row first, as removing a passkey takes it, so the two
+  // cannot each count the other's factor and leave the account none.
+  sqlx::query!("SELECT id FROM users WHERE id = $1 FOR UPDATE", user)
+    .fetch_one(&mut *tx)
+    .await?;
   let passkeys = sqlx::query_scalar!(
     r#"SELECT EXISTS (SELECT 1 FROM passkeys WHERE user_id = $1) AS "e!""#,
     user
@@ -232,9 +273,7 @@ async fn disable(State(state): State<AppState>, auth: Auth, Json(body): Json<Cod
   if !passkeys {
     refuse_if_required(&mut tx, user).await?;
   }
-  if !check_code(&mut tx, &state, user, &body.code).await? {
-    return Err(wrong_code("use a current code or a recovery code"));
-  }
+  prove(&mut tx, &state, user, proof).await?;
   sqlx::query!(
     "UPDATE users SET totp_secret = NULL, totp_enabled_at = NULL, totp_last_step = NULL WHERE id = $1",
     user

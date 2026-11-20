@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT hour FROM audit_deliveries WHERE destination_id = $1 AND batch_id IS NULL\n       AND (hour <= now() - make_interval(hours => 1, mins => $2) OR $3)\n     ORDER BY hour LIMIT 1",
+  "query": "SELECT hour FROM audit_deliveries WHERE destination_id = $1 AND batch_id IS NULL AND entry_id > $4\n       AND (hour <= now() - make_interval(hours => 1, mins => $2) OR $3)\n     ORDER BY hour LIMIT 1",
   "describe": {
     "columns": [
       {
@@ -19,12 +19,13 @@
       "Left": [
         "Uuid",
         "Int4",
-        "Bool"
+        "Bool",
+        "Uuid"
       ]
     },
     "nullable": [
       false
     ]
   },
-  "hash": "812b0e483d5608ddd772a5f3e8c9a3e2d66c50d196748aab5ae6b083709a0029"
+  "hash": "c1a2122364e07346f5a31880aab66fa99d7c4208fa220574753de22cb38c9061"
 }
