@@ -857,14 +857,16 @@ async fn register(
     60,
   )?;
   let mut tx = state.db.begin().await?;
-  // Shared, so a revocation waits for this registration and then reaches
-  // the runner it made.
+  // Locked, so a revocation waits for this registration and then reaches
+  // the runner it made. Not shared: this transaction updates the key's last
+  // use, and two registrations holding it shared would each wait for the
+  // other to let go before updating it.
   let key = sqlx::query!(
     r#"SELECT k.id, k.location_id, l.org_id, k.revoked_at IS NOT NULL AS "revoked!",
               coalesce(k.expires_at <= now(), false) AS "expired!", l.deleted_at IS NOT NULL AS "location_deleted!"
        FROM location_keys k JOIN locations l ON l.id = k.location_id
        WHERE k.token_hash = $1
-       FOR SHARE OF k"#,
+       FOR NO KEY UPDATE OF k"#,
     hash_token(token),
   )
   .fetch_optional(&mut *tx)

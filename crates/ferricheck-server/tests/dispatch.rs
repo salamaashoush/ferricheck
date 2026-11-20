@@ -551,3 +551,18 @@ async fn a_claim_answer_counts_no_further_than_it_shows(pool: PgPool) {
     "late work is not counted, the rest up to 1,000"
   );
 }
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn runners_joining_at_once_with_one_key_all_register(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (cookie, slug) = app.signup("salama@example.com", "Acme").await;
+  let (location, key) = app.location_with_key(&cookie, &slug).await;
+  let names: Vec<String> = (0..16).map(|n| format!("runner-{n}")).collect();
+  futures::future::join_all(names.iter().map(|name| app.register(&key, name))).await;
+  let registered: i64 = sqlx::query_scalar("SELECT count(*) FROM runners WHERE location_id = $1::uuid")
+    .bind(&location)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  assert_eq!(registered, 16);
+}

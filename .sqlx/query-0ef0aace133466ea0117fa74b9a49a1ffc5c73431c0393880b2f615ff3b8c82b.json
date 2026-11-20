@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT k.id, k.location_id, l.org_id, k.revoked_at IS NOT NULL AS \"revoked!\",\n              coalesce(k.expires_at <= now(), false) AS \"expired!\", l.deleted_at IS NOT NULL AS \"location_deleted!\"\n       FROM location_keys k JOIN locations l ON l.id = k.location_id\n       WHERE k.token_hash = $1\n       FOR SHARE OF k",
+  "query": "SELECT k.id, k.location_id, l.org_id, k.revoked_at IS NOT NULL AS \"revoked!\",\n              coalesce(k.expires_at <= now(), false) AS \"expired!\", l.deleted_at IS NOT NULL AS \"location_deleted!\"\n       FROM location_keys k JOIN locations l ON l.id = k.location_id\n       WHERE k.token_hash = $1\n       FOR NO KEY UPDATE OF k",
   "describe": {
     "columns": [
       {
@@ -69,5 +69,5 @@
       null
     ]
   },
-  "hash": "f8104825d98f9961b1ae1626781b78f61dbdfd6130101272012556cfcaa4e25d"
+  "hash": "0ef0aace133466ea0117fa74b9a49a1ffc5c73431c0393880b2f615ff3b8c82b"
 }
