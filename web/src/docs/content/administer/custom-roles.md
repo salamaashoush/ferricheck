@@ -75,8 +75,10 @@ them receives more than the role reaches: a private location's keys (its
 runners are handed the secrets of every check run there, in every
 project), with `locations.manage`, and a tunnel's keys (its agents see
 every request the project's checks send through it), with `tunnels.edit`.
-Making a tunnel answers its first key, so it is an admin's too; a run's
-own tunnel, which `ferricheck run --tunnel` opens, is not. A custom role
+Making a tunnel answers its first key, and renaming one changes what later
+runs and deploys that name it reach, so both are an admin's too. A run's
+own tunnel, which `ferricheck run --tunnel` opens, is not: it keeps the
+name it was opened with, and only the run that opened it reaches it. A custom role
 still manages the location or the tunnel itself, and deletes one.
 
 A CI trust policy is changed or deleted only by someone who could hold

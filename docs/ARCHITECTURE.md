@@ -420,9 +420,10 @@ answering a password sign-in's challenge with one, presents a second
 factor. Sign-in takes discoverable credentials, so no address is typed, and
 starting one keeps nothing on the server: the library's encoded state goes
 back in an HTTP-only cookie sealed (`Purpose::PasskeySignIn`) under a key
-derived from the operator key with HKDF, so nothing an anonymous caller
-asks for spends the operator key's own nonces, with the relying party and
-its expiry, so it cannot be altered, moved to another site or kept past
+derived from the operator key with HKDF for that purpose alone, as a
+GitHub or Google sign-in's state is (`Purpose::OauthState`), so nothing an
+anonymous caller asks for spends the operator key's own nonces, which
+stay for secrets at rest; it carries the relying party and its expiry, so it cannot be altered, moved to another site or kept past
 five minutes. An
 organization requiring single sign-on refuses a passkey for its domains
 as it refuses a password. The user handle is the account's id.
@@ -2135,7 +2136,11 @@ servers start there unless one already answers, and the run's units are
 told to start none (`FERRIDRIVER_TEST__WEB_SERVER=[]`). The run ends by
 closing it: its key revoked, agents dropped, records kept until they age
 out. One whose CLI died is closed after an hour without an agent. A run
-tunnel never alerts.
+tunnel never alerts. Later runs, deploys and sessions trust a tunnel's
+name to mean one an admin made and keyed, so a run tunnel is never
+reached by name (`tunnels::resolve`), only by its id and only by the
+person or key that opened it, and it cannot be renamed; naming a tunnel
+takes an admin, as keying one does (`keys_need_admin`).
 
 ## Provenance and tracing
 
