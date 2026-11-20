@@ -240,11 +240,7 @@ pub(crate) async fn load(state: &AppState, access: &ProjectAccess, id: Uuid) -> 
        FROM jobs j
        JOIN checks c ON c.id = j.check_id
        JOIN locations l ON l.id = j.location_id
-       LEFT JOIN LATERAL (
-         SELECT r.id, r.status, r.duration_ms, r.error FROM runs r
-         WHERE r.check_id = j.check_id AND r.id > j.id AND r.job_id = j.id
-         ORDER BY r.id LIMIT 1
-       ) r ON true
+       LEFT JOIN runs r ON r.id = j.run_id
        WHERE j.batch_id = $1 AND j.org_id = $2 AND c.project_id = $3
        ORDER BY c.name, l.slug, j.id"#,
     id,

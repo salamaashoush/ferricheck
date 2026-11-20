@@ -91,8 +91,7 @@ async fn load(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<J
     // No joins: through left joins sqlx infers nullability from the query
     // plan, which changes with the data, and so does what it prepares.
     r#"SELECT j.id, j.kind, j.status, j.location_id, j.scheduled_at, j.leased_at, j.result, j.progress,
-              (SELECT r.id FROM runs r WHERE r.check_id = j.check_id AND r.id > j.id AND r.job_id = j.id
-               ORDER BY r.id LIMIT 1) AS run_id
+              j.run_id
        FROM jobs j
        WHERE j.id = $1 AND j.org_id = $2 AND j.project_id = $3"#,
     id,

@@ -1,0 +1,111 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH picked AS (\n         SELECT j.id, j.check_id, uuidv7() AS run_id FROM jobs j\n         WHERE j.status = 'queued' AND j.deadline <= now() AND j.kind = 'run' AND j.check_id IS NOT NULL\n         ORDER BY j.deadline LIMIT $1\n         FOR UPDATE OF j SKIP LOCKED\n       ),\n       held AS (\n         SELECT c.id FROM checks c WHERE c.id IN (SELECT check_id FROM picked)\n         FOR SHARE OF c SKIP LOCKED\n       ),\n       settled AS (\n         UPDATE jobs j SET status = 'done', lease_until = NULL, platform_error = true, run_id = p.run_id\n         FROM picked p JOIN held h ON h.id = p.check_id\n         WHERE j.id = p.id\n         RETURNING j.run_id, j.id, j.org_id, j.check_id, j.location_id, j.runner_id, j.trigger, j.attempt,\n                   j.retry_of, j.tunnel_id, j.readings\n       ),\n       recorded AS (\n         INSERT INTO runs (id, org_id, check_id, location_id, job_id, trigger, status, attempt, started_at, duration_ms,\n                           error, detail, artifacts, in_maintenance, retry_of, check_version, error_cause, flaky,\n                           runner_id, runner_name, runner_version, ferridriver_version, tunnel_id, tunnel_name,\n                           readings)\n         SELECT s.run_id, s.org_id, s.check_id, s.location_id, s.id, s.trigger, 'error', s.attempt, $2, 0, $3, $4, $5,\n                EXISTS (SELECT 1 FROM maintenance_windows w\n                        WHERE w.org_id = s.org_id AND w.starts_at <= now() AND maintenance_active(w, now())\n                          AND maintenance_covers(w, c.project_id, c.id, c.tags)),\n                s.retry_of, c.version, 'platform', false, s.runner_id, rn.name, rn.version, rn.ferridriver_version,\n                t.id, t.name, s.readings\n         FROM settled s JOIN checks c ON c.id = s.check_id\n         LEFT JOIN runners rn ON rn.id = s.runner_id LEFT JOIN tunnels t ON t.id = s.tunnel_id\n         RETURNING id, org_id, check_id, location_id, job_id, attempt\n       ),\n       rolled AS (\n         INSERT INTO check_unjudged_hourly (check_id, location_id, hour, runs, duration_sum)\n         SELECT check_id, location_id, date_trunc('hour', $2::timestamptz), count(*)::integer, 0 FROM recorded\n         GROUP BY check_id, location_id\n         ON CONFLICT (check_id, hour, location_id) DO UPDATE SET\n           runs = check_unjudged_hourly.runs + EXCLUDED.runs,\n           duration_sum = check_unjudged_hourly.duration_sum + EXCLUDED.duration_sum\n       )\n       SELECT r.id, r.org_id, r.check_id, r.location_id AS \"location_id!\", r.job_id AS \"job_id!\", r.attempt, c.project_id,\n              (SELECT count(*) FROM picked) AS \"taken!\"\n       FROM recorded r JOIN checks c ON c.id = r.check_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "org_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "org_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "check_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "check_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "location_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "location_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "job_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "job_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "attempt",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "attempt"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "project_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "taken!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Timestamptz",
+        "Text",
+        "Jsonb",
+        "Jsonb"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "f43558f5893c1d2d9ddcab1df296b1d936059836386f3dab60c2ba4c4a1cc938"
+}

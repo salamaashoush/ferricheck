@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT c.config, o.name AS org_name FROM alert_channels c JOIN organizations o ON o.id = c.org_id\n     WHERE c.id = $1 AND c.org_id = $2 AND c.deleted_at IS NULL",
+  "query": "SELECT c.config, o.name AS org_name, uuidv7() AS \"delivery!\"\n       FROM alert_channels c JOIN organizations o ON o.id = c.org_id\n       WHERE c.id = $1 AND c.org_id = $2 AND c.deleted_at IS NULL",
   "describe": {
     "columns": [
       {
@@ -24,6 +24,12 @@
             "name": "name"
           }
         }
+      },
+      {
+        "ordinal": 2,
+        "name": "delivery!",
+        "type_info": "Uuid",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -34,8 +40,9 @@
     },
     "nullable": [
       false,
-      false
+      false,
+      null
     ]
   },
-  "hash": "719bcf1f7ce86b0d82534c7b52a2dfe059ab6ff3948c99ca704b6be0991a884d"
+  "hash": "ee932b7dd316564a92db4aa626f5ae331e376ddee36ab7f758ff2527c4d18438"
 }

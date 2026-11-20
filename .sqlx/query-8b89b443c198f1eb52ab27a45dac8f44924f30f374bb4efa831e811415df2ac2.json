@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT c.name, c.kind, c.project_id, c.retries, c.degraded_ms, c.failure_threshold, c.recovery_threshold,\n              c.retry_delay_seconds, c.retry_backoff, c.retry_elsewhere, c.location_quorum, c.muted_until,\n              c.version, c.severity, o.plan, o.slug AS org_slug, p.name AS project, p.slug AS project_slug,\n              o.artifact_retention_days,\n              o.video_retention_days,\n              EXISTS (SELECT 1 FROM org_observability ob WHERE ob.org_id = c.org_id AND ob.otlp_endpoint IS NOT NULL)\n                AS \"otlp!\"\n       FROM checks c JOIN organizations o ON o.id = c.org_id JOIN projects p ON p.id = c.project_id\n       WHERE c.id = $1 AND c.org_id = $2 FOR SHARE OF c",
+  "query": "SELECT c.name, c.kind, c.project_id, c.retries, c.degraded_ms, c.failure_threshold, c.recovery_threshold,\n              c.retry_delay_seconds, c.retry_backoff, c.retry_elsewhere, c.location_quorum, c.muted_until,\n              c.version, c.severity, o.plan, o.slug AS org_slug, p.name AS project, p.slug AS project_slug,\n              o.artifact_retention_days,\n              o.video_retention_days,\n              EXISTS (SELECT 1 FROM org_observability ob WHERE ob.org_id = c.org_id AND ob.otlp_endpoint IS NOT NULL)\n                AS \"otlp!\",\n              uuidv7() AS \"run_id!\"\n       FROM checks c JOIN organizations o ON o.id = c.org_id JOIN projects p ON p.id = c.project_id\n       WHERE c.id = $1 AND c.org_id = $2 FOR SHARE OF c",
   "describe": {
     "columns": [
       {
@@ -228,6 +228,12 @@
         "name": "otlp!",
         "type_info": "Bool",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 21,
+        "name": "run_id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -257,8 +263,9 @@
       false,
       true,
       true,
+      null,
       null
     ]
   },
-  "hash": "d979922d0551af7cc61ff3b64acf4c0f360ef7778efe922da804e3a5819c4059"
+  "hash": "8b89b443c198f1eb52ab27a45dac8f44924f30f374bb4efa831e811415df2ac2"
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE jobs SET status = $2, lease_until = NULL, platform_error = $3\n     WHERE id = $1 AND CASE WHEN $4::bytea IS NULL THEN status IN ('queued', 'offered', 'leased')\n                            ELSE status = 'leased' AND token_hash = $4 END\n     RETURNING id",
+  "query": "UPDATE jobs SET status = $2, lease_until = NULL, platform_error = $3, run_id = $5\n     WHERE id = $1 AND CASE WHEN $4::bytea IS NULL THEN status IN ('queued', 'offered', 'leased')\n                            ELSE status = 'leased' AND token_hash = $4 END\n     RETURNING id",
   "describe": {
     "columns": [
       {
@@ -20,12 +20,13 @@
         "Uuid",
         "Text",
         "Bool",
-        "Bytea"
+        "Bytea",
+        "Uuid"
       ]
     },
     "nullable": [
       false
     ]
   },
-  "hash": "166b0ff71befae0eaea4ce32c0f23de58de62dfe3f462c21e87c72e4392275dd"
+  "hash": "d93c0ac40adeb9c398737ef810e12119fb70a3d379857852dcef0b5b85ea5417"
 }

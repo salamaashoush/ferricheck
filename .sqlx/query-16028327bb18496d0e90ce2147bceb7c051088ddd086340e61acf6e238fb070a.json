@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT j.id, j.check_id AS \"check_id!\", c.name AS check_name, j.location_id, l.slug AS location,\n              j.status, j.result->>'error' AS job_error,\n              r.id AS \"run_id?\", r.status AS \"run_status?\", r.duration_ms AS \"duration_ms?\", r.error AS run_error\n       FROM jobs j\n       JOIN checks c ON c.id = j.check_id\n       JOIN locations l ON l.id = j.location_id\n       LEFT JOIN LATERAL (\n         SELECT r.id, r.status, r.duration_ms, r.error FROM runs r\n         WHERE r.check_id = j.check_id AND r.id > j.id AND r.job_id = j.id\n         ORDER BY r.id LIMIT 1\n       ) r ON true\n       WHERE j.batch_id = $1 AND j.org_id = $2 AND c.project_id = $3\n       ORDER BY c.name, l.slug, j.id",
+  "query": "SELECT j.id, j.check_id AS \"check_id!\", c.name AS check_name, j.location_id, l.slug AS location,\n              j.status, j.result->>'error' AS job_error,\n              r.id AS \"run_id?\", r.status AS \"run_status?\", r.duration_ms AS \"duration_ms?\", r.error AS run_error\n       FROM jobs j\n       JOIN checks c ON c.id = j.check_id\n       JOIN locations l ON l.id = j.location_id\n       LEFT JOIN runs r ON r.id = j.run_id\n       WHERE j.batch_id = $1 AND j.org_id = $2 AND c.project_id = $3\n       ORDER BY c.name, l.slug, j.id",
   "describe": {
     "columns": [
       {
@@ -141,5 +141,5 @@
       true
     ]
   },
-  "hash": "efa069b148f2bcaa80c9b7ec48e47098a468682361662df3f92d2b67be4b450b"
+  "hash": "16028327bb18496d0e90ce2147bceb7c051088ddd086340e61acf6e238fb070a"
 }

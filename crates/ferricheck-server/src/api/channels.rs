@@ -777,9 +777,12 @@ async fn test(
 ) -> ApiResult<StatusCode> {
   let (slug, id) = path;
   access.require(OrgAction::ChannelsEdit)?;
+  // The delivery's id comes from the database, as every other delivery's
+  // does, so the log orders it among them on one clock.
   let row = sqlx::query!(
-    "SELECT c.config, o.name AS org_name FROM alert_channels c JOIN organizations o ON o.id = c.org_id
-     WHERE c.id = $1 AND c.org_id = $2 AND c.deleted_at IS NULL",
+    r#"SELECT c.config, o.name AS org_name, uuidv7() AS "delivery!"
+       FROM alert_channels c JOIN organizations o ON o.id = c.org_id
+       WHERE c.id = $1 AND c.org_id = $2 AND c.deleted_at IS NULL"#,
     id,
     access.org_id
   )
@@ -812,7 +815,7 @@ async fn test(
   };
   let record = serde_json::to_value(&message).map_err(anyhow::Error::from)?;
   let envelope = Envelope {
-    id: Uuid::now_v7(),
+    id: row.delivery,
     payload: Payload::Incident(Box::new(message)),
     link: None,
   };

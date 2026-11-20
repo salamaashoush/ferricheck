@@ -144,6 +144,7 @@ struct CheckFacts {
   otlp: bool,
   artifact_retention_days: Option<i32>,
   video_retention_days: Option<i32>,
+  run_id: Uuid,
 }
 
 impl CheckFacts {
@@ -179,13 +180,14 @@ async fn settle_job(
   job: &RunJob,
   status: &str,
   platform: bool,
+  run: Option<Uuid>,
 ) -> sqlx::Result<bool> {
   let token = match &job.holder {
     JobHolder::Token(hash) => Some(hash.as_slice()),
     JobHolder::Platform => None,
   };
   let settled = sqlx::query_scalar!(
-    "UPDATE jobs SET status = $2, lease_until = NULL, platform_error = $3
+    "UPDATE jobs SET status = $2, lease_until = NULL, platform_error = $3, run_id = $5
      WHERE id = $1 AND CASE WHEN $4::bytea IS NULL THEN status IN ('queued', 'offered', 'leased')
                             ELSE status = 'leased' AND token_hash = $4 END
      RETURNING id",
@@ -193,6 +195,7 @@ async fn settle_job(
     status,
     platform,
     token,
+    run,
   )
   .fetch_optional(&mut **tx)
   .await?;
@@ -222,7 +225,8 @@ pub async fn record_in(
               o.artifact_retention_days,
               o.video_retention_days,
               EXISTS (SELECT 1 FROM org_observability ob WHERE ob.org_id = c.org_id AND ob.otlp_endpoint IS NOT NULL)
-                AS "otlp!"
+                AS "otlp!",
+              uuidv7() AS "run_id!"
        FROM checks c JOIN organizations o ON o.id = c.org_id JOIN projects p ON p.id = c.project_id
        WHERE c.id = $1 AND c.org_id = $2 FOR SHARE OF c"#,
     input.check_id,
@@ -233,14 +237,17 @@ pub async fn record_in(
   else {
     // Deleted while the run was in flight.
     let superseded = match &input.job {
-      Some(job) => !settle_job(tx, job, "cancelled", false).await?,
+      Some(job) => !settle_job(tx, job, "cancelled", false, None).await?,
       None => false,
     };
     return Ok(Outcome::nothing(superseded));
   };
   let platform = input.report.is_platform_error();
+  // Minted by the database, as job ids are, so runs order against each
+  // other on one clock whichever replica records them.
+  let run_id = check.run_id;
   if let Some(job) = &input.job
-    && !settle_job(tx, job, "done", platform).await?
+    && !settle_job(tx, job, "done", platform, Some(run_id)).await?
   {
     return Ok(Outcome::nothing(true));
   }
@@ -255,7 +262,6 @@ pub async fn record_in(
   }
   let status = input.report.status;
 
-  let run_id = Uuid::now_v7();
   let duration = i32::try_from(input.report.duration_ms).unwrap_or(i32::MAX);
   let manual = matches!(input.trigger, Trigger::Manual | Trigger::Api);
   let retry_left = !platform && status.is_failure() && i32::from(input.attempt) < i32::from(check.retries) && !manual;
@@ -805,7 +811,7 @@ pub async fn record_late(state: &AppState, limit: i64, error: &str) -> anyhow::R
   let mut tx = state.db.begin().await?;
   let runs = sqlx::query!(
     r#"WITH picked AS (
-         SELECT j.id, j.check_id FROM jobs j
+         SELECT j.id, j.check_id, uuidv7() AS run_id FROM jobs j
          WHERE j.status = 'queued' AND j.deadline <= now() AND j.kind = 'run' AND j.check_id IS NOT NULL
          ORDER BY j.deadline LIMIT $1
          FOR UPDATE OF j SKIP LOCKED
@@ -815,10 +821,10 @@ pub async fn record_late(state: &AppState, limit: i64, error: &str) -> anyhow::R
          FOR SHARE OF c SKIP LOCKED
        ),
        settled AS (
-         UPDATE jobs j SET status = 'done', lease_until = NULL, platform_error = true
+         UPDATE jobs j SET status = 'done', lease_until = NULL, platform_error = true, run_id = p.run_id
          FROM picked p JOIN held h ON h.id = p.check_id
          WHERE j.id = p.id
-         RETURNING j.id, j.org_id, j.check_id, j.location_id, j.runner_id, j.trigger, j.attempt,
+         RETURNING j.run_id, j.id, j.org_id, j.check_id, j.location_id, j.runner_id, j.trigger, j.attempt,
                    j.retry_of, j.tunnel_id, j.readings
        ),
        recorded AS (
@@ -826,7 +832,7 @@ pub async fn record_late(state: &AppState, limit: i64, error: &str) -> anyhow::R
                            error, detail, artifacts, in_maintenance, retry_of, check_version, error_cause, flaky,
                            runner_id, runner_name, runner_version, ferridriver_version, tunnel_id, tunnel_name,
                            readings)
-         SELECT uuidv7(), s.org_id, s.check_id, s.location_id, s.id, s.trigger, 'error', s.attempt, $2, 0, $3, $4, $5,
+         SELECT s.run_id, s.org_id, s.check_id, s.location_id, s.id, s.trigger, 'error', s.attempt, $2, 0, $3, $4, $5,
                 EXISTS (SELECT 1 FROM maintenance_windows w
                         WHERE w.org_id = s.org_id AND w.starts_at <= now() AND maintenance_active(w, now())
                           AND maintenance_covers(w, c.project_id, c.id, c.tags)),

@@ -2425,6 +2425,61 @@ async fn an_agent_run_s_key_reaches_its_project_s_tools_alone(pool: PgPool) {
   assert_eq!(whoami.status, StatusCode::UNAUTHORIZED);
 }
 
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_job_finds_its_run_whichever_clock_minted_the_job(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let (location, runner) = app.location(&cookie, &org).await;
+  let token = api_key(&app, &cookie, &org, "member").await;
+  let created = app
+    .post(
+      &format!("/api/v1/orgs/{org}/projects/web/checks"),
+      &cookie,
+      json!({ "name": "Home", "kind": "http", "config": { "url": "https://example.com" },
+              "intervalSeconds": 300, "locations": [location] }),
+    )
+    .await;
+  assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+  let batches = format!("/api/v1/orgs/{org}/projects/web/batches");
+  let queued = app
+    .post(&batches, &token, json!({ "checks": [created.body["id"]] }))
+    .await;
+  assert_eq!(queued.status, StatusCode::ACCEPTED, "{}", queued.body);
+  let batch = queued.body["id"].as_str().unwrap().to_owned();
+  // As a job minted by a clock an hour ahead of the one its run is minted by.
+  let job: uuid::Uuid =
+    sqlx::query_scalar("UPDATE jobs SET id = uuidv7(interval '1 hour') WHERE id = $1::uuid RETURNING id")
+      .bind(queued.body["runs"][0]["jobId"].as_str().unwrap())
+      .fetch_one(&app.state.db)
+      .await
+      .unwrap();
+
+  let started = app.start_jobs(&runner, 1).await;
+  assert_eq!(started[0].id, job.to_string());
+  let reported = app
+    .post(
+      &format!("/runner/v1/jobs/{job}/report"),
+      &started[0].token,
+      json!({ "status": "passed", "startedAt": "2026-10-22T10:00:00Z", "durationMs": 80 }),
+    )
+    .await;
+  assert_eq!(reported.status, StatusCode::NO_CONTENT, "{}", reported.body);
+  let run: uuid::Uuid = sqlx::query_scalar("SELECT id FROM runs WHERE job_id = $1")
+    .bind(job)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  assert!(run < job, "the run's id is the older of the two");
+
+  let view = app
+    .get(&format!("/api/v1/orgs/{org}/projects/web/jobs/{job}"), &token)
+    .await;
+  assert_eq!(view.body["runId"], run.to_string(), "{}", view.body);
+  let settled = app.get(&format!("{batches}/{batch}"), &token).await;
+  assert_eq!(settled.body["status"], "passed", "{}", settled.body);
+  assert_eq!(settled.body["runs"][0]["runId"], run.to_string(), "{}", settled.body);
+}
+
 async fn api_key(app: &TestApp, cookie: &str, org: &str, role: &str) -> String {
   let key = app
     .post(
