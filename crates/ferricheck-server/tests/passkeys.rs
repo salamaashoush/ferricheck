@@ -11,6 +11,8 @@ use axum::http::{HeaderMap, Method, StatusCode, header};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::{ORIGIN, TestApp};
+use ferricheck_server::api::passkeys::SealedSignIn;
+use ferricheck_server::crypto::Purpose;
 use p256::ecdsa::signature::Signer;
 use p256::ecdsa::{Signature, SigningKey};
 use rand::RngExt;
@@ -640,7 +642,7 @@ async fn turning_off_the_app_and_removing_a_passkey_at_once_leave_a_factor(pool:
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
-async fn a_failed_answer_spends_the_challenge_and_starting_a_sign_in_is_rate_limited(pool: PgPool) {
+async fn a_failed_answer_spends_the_challenge_and_starting_a_sign_in_keeps_nothing(pool: PgPool) {
   let app = TestApp::new(pool);
   let (session, _) = app.signup("salama@example.com", "Acme").await;
   let mut authenticator = Authenticator::new();
@@ -676,74 +678,131 @@ async fn a_failed_answer_spends_the_challenge_and_starting_a_sign_in_is_rate_lim
     retried.body
   );
 
-  let mut limited = None;
-  for at in 0..30 {
+  // Starting a sign-in writes nothing: no ceremony, no limiter's row.
+  for _ in 0..30 {
     let started = app
       .request(Method::POST, "/api/v1/auth/passkey/options", None, None)
       .await;
-    if started.status == StatusCode::TOO_MANY_REQUESTS {
-      limited = Some(at);
-      break;
-    }
     assert_eq!(started.status, StatusCode::OK, "{}", started.body);
   }
-  assert!(limited.is_some(), "starting sign-ins from one address is never limited");
-  let waiting: i64 = sqlx::query_scalar("SELECT count(*) FROM passkey_ceremonies WHERE kind = 'sign_in'")
-    .fetch_one(&app.state.db)
-    .await
-    .unwrap();
-  assert!(waiting <= 20, "{waiting} sign-ins wait");
+  let (waiting, limited, spent): (i64, i64, i64) = sqlx::query_as(
+    "SELECT (SELECT count(*) FROM passkey_ceremonies WHERE kind = 'sign_in'),
+            (SELECT count(*) FROM rate_limits WHERE key LIKE 'passkey-sign-in%'),
+            (SELECT count(*) FROM passkey_sign_ins_spent)",
+  )
+  .fetch_one(&app.state.db)
+  .await
+  .unwrap();
+  assert_eq!((waiting, limited), (0, 0), "starting a sign-in wrote rows");
+  assert_eq!(spent, 1, "only the answered sign-in is recorded, as spent");
+}
+
+/// The sealed state of a sign-in started now, as its cookie carries it.
+async fn started(app: &TestApp) -> (String, Value) {
+  let options = app
+    .request(Method::POST, "/api/v1/auth/passkey/options", None, None)
+    .await;
+  assert_eq!(options.status, StatusCode::OK, "{}", options.body);
+  (
+    cookie(&options.headers, "fc_passkey").unwrap(),
+    options.body["options"].clone(),
+  )
+}
+
+async fn finish(app: &TestApp, ceremony: &str, credential: Value) -> (StatusCode, Value) {
+  let signed = app
+    .request(
+      Method::POST,
+      "/api/v1/auth/passkey",
+      Some(ceremony),
+      Some(json!({ "credential": credential })),
+    )
+    .await;
+  (signed.status, signed.body)
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
-async fn many_addresses_starting_sign_ins_block_no_one_and_the_oldest_give_way(pool: PgPool) {
+async fn ten_thousand_sign_ins_started_after_one_leave_it_to_finish(pool: PgPool) {
   let app = TestApp::with(pool, |config| config.trust_proxy = true);
-  let start = |address: String| {
-    let app = &app;
-    async move {
-      app
-        .request_with(
-          Method::POST,
-          "/api/v1/auth/passkey/options",
-          None,
-          None,
-          &[("x-forwarded-for", address.as_str())],
-        )
-        .await
-        .status
-    }
-  };
-  // Fifty addresses each start all the sign-ins they may, well past what
-  // a server-wide limit would allow; one more address still starts one.
-  for at in 1..=50 {
-    for _ in 0..20 {
-      assert_eq!(start(format!("198.51.100.{at}")).await, StatusCode::OK);
-    }
+  let (session, _) = app.signup("salama@example.com", "Acme").await;
+  let mut authenticator = Authenticator::new();
+  register(&app, &session, &mut authenticator, "Laptop").await;
+  let (ceremony, options) = started(&app).await;
+  for at in 0..10_001_u32 {
+    let address = format!("2001:db8:{:x}:{:x}::1", at / 256, at % 256);
+    let flood = app
+      .request_with(
+        Method::POST,
+        "/api/v1/auth/passkey/options",
+        None,
+        None,
+        &[("x-forwarded-for", address.as_str())],
+      )
+      .await;
+    assert_eq!(flood.status, StatusCode::OK, "{}", flood.body);
   }
-  assert_eq!(start("198.51.100.51".to_owned()).await, StatusCode::OK);
+  let (status, body) = finish(&app, &ceremony, authenticator.get(&options)).await;
+  assert_eq!(status, StatusCode::OK, "the sign-in started first was ended: {body}");
+}
 
-  // With the cap reached, a new sign-in drops the oldest waiting.
-  sqlx::query(
-    "INSERT INTO passkey_ceremonies (kind, token_hash, state, expires_at)
-     SELECT 'sign_in', decode(md5('filler' || i), 'hex'), decode('00', 'hex'), now() + interval '5 minutes'
-     FROM generate_series(1, $1) i",
-  )
-  .bind(i32::try_from(ferricheck_server::api::passkeys::OPEN_SIGN_INS).unwrap())
-  .execute(&app.state.db)
-  .await
-  .unwrap();
-  let oldest: uuid::Uuid =
-    sqlx::query_scalar("SELECT id FROM passkey_ceremonies WHERE kind = 'sign_in' ORDER BY id LIMIT 1")
-      .fetch_one(&app.state.db)
-      .await
-      .unwrap();
-  assert_eq!(start("198.51.100.52".to_owned()).await, StatusCode::OK);
-  let (waiting, still): (i64, bool) =
-    sqlx::query_as("SELECT count(*), bool_or(id = $1) FROM passkey_ceremonies WHERE kind = 'sign_in'")
-      .bind(oldest)
-      .fetch_one(&app.state.db)
-      .await
-      .unwrap();
-  assert_eq!(waiting, ferricheck_server::api::passkeys::OPEN_SIGN_INS);
-  assert!(!still, "the oldest waiting sign-in gave way");
+/// Opens a sign-in's sealed cookie with the server's key, changes it with
+/// `change`, and seals it again: what only someone holding the key could do.
+fn resealed(app: &TestApp, ceremony: &str, change: impl FnOnce(&mut SealedSignIn)) -> String {
+  let (name, value) = ceremony.split_once('=').unwrap();
+  let sealed = URL_SAFE_NO_PAD.decode(value).unwrap();
+  let mut opened: SealedSignIn = app.state.crypto.open_json(Purpose::PasskeySignIn, &sealed).unwrap();
+  change(&mut opened);
+  let sealed = app.state.crypto.seal_json(Purpose::PasskeySignIn, &opened).unwrap();
+  format!("{name}={}", URL_SAFE_NO_PAD.encode(sealed))
+}
+
+#[track_caller]
+fn expired(status: StatusCode, body: &Value) {
+  assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+  assert!(body.to_string().contains("expired"), "{body}");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_sealed_sign_in_is_used_once_unaltered_in_time_and_where_it_was_made(pool: PgPool) {
+  let app = TestApp::new(pool.clone());
+  let (session, _) = app.signup("salama@example.com", "Acme").await;
+  let mut authenticator = Authenticator::new();
+  register(&app, &session, &mut authenticator, "Laptop").await;
+  // Used once: the same state answered again, even rightly, is refused.
+  let (ceremony, options) = started(&app).await;
+  let (status, body) = finish(&app, &ceremony, authenticator.get(&options)).await;
+  assert_eq!(status, StatusCode::OK, "{body}");
+  let (status, body) = finish(&app, &ceremony, authenticator.get(&options)).await;
+  expired(status, &body);
+
+  // Altered: one character changed opens nothing, and spends nothing.
+  let (ceremony, options) = started(&app).await;
+  let (name, value) = ceremony.split_once('=').unwrap();
+  let mut altered: Vec<char> = value.chars().collect();
+  let at = altered.len() / 2;
+  altered[at] = if altered[at] == 'A' { 'B' } else { 'A' };
+  let altered = format!("{name}={}", altered.into_iter().collect::<String>());
+  let (status, body) = finish(&app, &altered, authenticator.get(&options)).await;
+  expired(status, &body);
+  let (status, body) = finish(&app, &ceremony, authenticator.get(&options)).await;
+  assert_eq!(status, StatusCode::OK, "{body}");
+
+  // Past its time, or for another site, it is refused even sealed rightly.
+  let (ceremony, options) = started(&app).await;
+  let late = resealed(&app, &ceremony, |state| {
+    state.expires_at = chrono::Utc::now() - chrono::Duration::seconds(1);
+  });
+  let (status, body) = finish(&app, &late, authenticator.get(&options)).await;
+  expired(status, &body);
+  let elsewhere = resealed(&app, &ceremony, |state| state.rp = "evil.example".to_owned());
+  let (status, body) = finish(&app, &elsewhere, authenticator.get(&options)).await;
+  expired(status, &body);
+
+  // A replica holding another key opens nothing it did not seal.
+  let other = TestApp::with(pool, |config| {
+    config.secret_key = "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=".to_owned();
+  });
+  let (ceremony, options) = started(&app).await;
+  let (status, body) = finish(&other, &ceremony, authenticator.get(&options)).await;
+  expired(status, &body);
 }

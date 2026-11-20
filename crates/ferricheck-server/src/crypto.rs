@@ -68,6 +68,7 @@ pub enum Purpose {
   SamlSpKey,
   AnthropicKey,
   AuditDestination,
+  PasskeySignIn,
 }
 
 impl Purpose {
@@ -96,6 +97,7 @@ impl Purpose {
       Self::SamlSpKey => "saml_sp_key",
       Self::AnthropicKey => "anthropic_key",
       Self::AuditDestination => "audit_destination",
+      Self::PasskeySignIn => "passkey_sign_in",
     }
   }
 }

@@ -7,15 +7,16 @@
 //! require single sign-on still refuse it for their domains, as they refuse
 //! a password.
 //!
-//! The library's ceremony state stays on the server (`passkey_ceremonies`),
-//! single use and five minutes long, named by an HTTP-only cookie for a
-//! sign-in: a state the client held could be replayed. A ceremony is spent
-//! in a statement of its own, committed before its answer is checked, so a
-//! failed answer cannot be tried again on the same challenge. Starting a
-//! sign-in needs no account, so it is rate-limited per address, and the
-//! sign-ins waiting are capped: the oldest give way to new ones, so a flood
-//! from many addresses delays nobody's sign-in by more than a retry. The
-//! user handle is the account's id.
+//! For someone signed in, the library's ceremony state stays on the server
+//! (`passkey_ceremonies`), single use and five minutes long. Starting a
+//! sign-in needs no account, so it keeps nothing: the state goes back in an
+//! HTTP-only cookie sealed under the operator key, naming the relying party
+//! and its expiry, so it cannot be altered, moved to another site, or kept.
+//! Finishing records its challenge as spent (`passkey_sign_ins_spent`, until
+//! the expiry) before the answer is checked, so neither a replay nor a
+//! second try at a failed answer passes. Nothing anyone starts can then
+//! touch another sign-in or write a row. The user handle is the account's
+//! id.
 
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -23,6 +24,8 @@ use axum_extra::TypedHeader;
 use axum_extra::extract::CookieJar;
 use axum_extra::extract::cookie::{Cookie, SameSite};
 use axum_extra::headers::UserAgent;
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -36,7 +39,7 @@ use webauthn_rp::request::register::{
   Nickname, PublicKeyCredentialUserEntity, RegistrationVerificationOptions, UserHandle16, Username,
 };
 use webauthn_rp::request::{
-  AsciiDomain, Credentials, PublicKeyCredentialDescriptor, RpId, UserVerificationRequirement,
+  AsciiDomain, Credentials, PublicKeyCredentialDescriptor, RpId, TimedCeremony, UserVerificationRequirement,
 };
 use webauthn_rp::response::auth::ser_relaxed::{
   DiscoverableAuthenticationRelaxed16, NonDiscoverableAuthenticationRelaxed16,
@@ -55,7 +58,7 @@ use crate::api::auth::{load_me, person, session_cookie, start_session};
 use crate::api::mfa::CHALLENGE_COOKIE;
 use crate::api::types::{Page, required};
 use crate::auth::{Actor, Auth, Client, ClientIp, SessionMethod};
-use crate::crypto::{hash_token, new_token};
+use crate::crypto::{Purpose, hash_token};
 use crate::error::{ApiError, ApiResult};
 use crate::extract::{Json, Path};
 use crate::limiter;
@@ -65,10 +68,16 @@ const SIGN_IN_COOKIE: &str = "fc_passkey";
 const COOKIE_PATH: &str = "/api/v1/auth";
 const CEREMONY_SECONDS: i32 = 300;
 
-/// Sign-ins one address may start a minute.
-const SIGN_INS_PER_ADDRESS: limiter::Quota = limiter::Quota::per_minute("passkey-sign-in", 20);
-/// Sign-ins waiting at once; starting one past it drops the oldest.
-pub const OPEN_SIGN_INS: i64 = 10_000;
+/// A sign-in's ceremony as the client carries it, sealed under the
+/// operator key with [`Purpose::PasskeySignIn`].
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SealedSignIn {
+  /// The relying party it was started for.
+  pub rp: String,
+  pub expires_at: DateTime<Utc>,
+  /// The library's encoded state, base64.
+  pub state: String,
+}
 
 /// A stored key, as the library reads it back.
 type Key = CompressedPubKey<[u8; 32], [u8; 32], [u8; 48], Vec<u8>>;
@@ -557,35 +566,24 @@ async fn take(db: &sqlx::PgPool, kind: &str, token: &str) -> ApiResult<(Option<U
 #[utoipa::path(post, path = "/api/v1/auth/passkey/options", tag = "auth", responses((status = 200, body = PasskeyCeremony)))]
 async fn sign_in_options(
   State(state): State<AppState>,
-  ip: ClientIp,
   jar: CookieJar,
 ) -> ApiResult<(CookieJar, Json<PasskeyCeremony>)> {
-  let decision = limiter::take(
-    &state.db,
-    &[(
-      format!("passkey-sign-in:{}", limiter::address(ip.0)),
-      SIGN_INS_PER_ADDRESS,
-    )],
-  )
-  .await?;
-  if !decision.allowed {
-    return Err(ApiError::RateLimited(decision.retry_after));
-  }
   let party = Party::of(&state)?;
   let (server, client) = DiscoverableCredentialRequestOptions::passkey(&party.id)
     .start_ceremony()
     .map_err(internal)?;
-  let token = new_token("fcp");
-  let mut conn = state.db.acquire().await?;
-  park(&mut conn, "sign_in", None, &token, server.encode().map_err(internal)?).await?;
-  sqlx::query!(
-    "DELETE FROM passkey_ceremonies WHERE id IN (
-       SELECT id FROM passkey_ceremonies WHERE kind = 'sign_in' ORDER BY id DESC OFFSET $1)",
-    OPEN_SIGN_INS,
-  )
-  .execute(&mut *conn)
-  .await?;
-  let cookie = Cookie::build((SIGN_IN_COOKIE, token))
+  let sealed = state
+    .crypto
+    .seal_json(
+      Purpose::PasskeySignIn,
+      &SealedSignIn {
+        rp: party.id.as_ref().to_owned(),
+        expires_at: Utc::now() + chrono::Duration::seconds(i64::from(CEREMONY_SECONDS)),
+        state: URL_SAFE_NO_PAD.encode(server.encode().map_err(internal)?),
+      },
+    )
+    .map_err(internal)?;
+  let cookie = Cookie::build((SIGN_IN_COOKIE, URL_SAFE_NO_PAD.encode(sealed)))
     .http_only(true)
     .secure(state.config.cookie_secure())
     .same_site(SameSite::Strict)
@@ -627,21 +625,45 @@ async fn sign_in(
     "too many attempts, try again in a few minutes",
   )
   .await?;
-  let token = jar
+  let expired = || ApiError::BadRequest("the sign-in expired; start again".to_owned());
+  let sealed = jar
     .get(SIGN_IN_COOKIE)
-    .map(|cookie| cookie.value().to_owned())
-    .ok_or_else(|| ApiError::BadRequest("the sign-in expired; start again".to_owned()))?;
+    .and_then(|cookie| URL_SAFE_NO_PAD.decode(cookie.value()).ok())
+    .ok_or_else(expired)?;
   let response = serde_json::from_value::<DiscoverableAuthenticationRelaxed16>(body.credential)
     .map_err(refused)?
     .0;
-  let (_, saved) = take(&state.db, "sign_in", &token).await?;
+  let party = Party::of(&state)?;
+  // Sealed under a key this server does not hold, altered, for another
+  // site or past its time: the same answer as a sign-in that ran out.
+  let opened: SealedSignIn = state
+    .crypto
+    .open_json(Purpose::PasskeySignIn, &sealed)
+    .map_err(|_| expired())?;
+  if opened.rp != party.id.as_ref() || opened.expires_at <= Utc::now() {
+    return Err(expired());
+  }
+  let server = URL_SAFE_NO_PAD
+    .decode(&opened.state)
+    .ok()
+    .and_then(|saved| DiscoverableAuthenticationServerState::decode(&saved).ok())
+    .ok_or_else(expired)?;
+  let challenge = server.sent_challenge().0.to_be_bytes();
+  let spent = sqlx::query!(
+    "INSERT INTO passkey_sign_ins_spent (challenge, expires_at) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+    challenge.as_slice(),
+    opened.expires_at,
+  )
+  .execute(&state.db)
+  .await?;
+  if spent.rows_affected() == 0 {
+    return Err(expired());
+  }
   let mut tx = state.db.begin().await?;
-  let server = DiscoverableAuthenticationServerState::decode(&saved).map_err(internal)?;
   let key = stored(&mut tx, response.raw_id().as_ref()).await?;
   if response.response().user_handle().as_ref() != key.user_id.as_bytes() {
     return Err(refused("it names another account"));
   }
-  let party = Party::of(&state)?;
   key
     .check(&mut tx, |credential| {
       server
