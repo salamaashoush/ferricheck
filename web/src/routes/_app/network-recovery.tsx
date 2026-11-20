@@ -32,6 +32,7 @@ function NetworkRecovery() {
   const [code, setCode] = useState("");
   const [opened, setOpened] = useState<string>();
   const [replacement, setReplacement] = useState<string>();
+  const [saved, setSaved] = useState(false);
   const redeem = useMutation({
     mutationFn: () =>
       unwrap(
@@ -46,7 +47,7 @@ function NetworkRecovery() {
     },
   });
   const settings = useQuery({ ...networkQuery(org.trim()), enabled: opened !== undefined });
-  if (opened && settings.data) {
+  if (opened) {
     return (
       <Page>
         <div className="mx-auto flex max-w-3xl flex-col gap-6">
@@ -54,14 +55,31 @@ function NetworkRecovery() {
             title={`Network allowlist of ${org.trim()}`}
             description={`Until ${new Date(opened).toLocaleTimeString()}, this session may read and save the list, and nothing else of the organization. Add where you are, and save.`}
           />
-          {replacement && (
-            <SecretReveal
-              title="Your new recovery code"
-              value={replacement}
-              hint="The code you used is spent; this one replaces it. Shown once. Keep it outside the networks listed."
-            />
+          {/* The spent code's replacement shows the moment it is issued, and stays
+              until the owner says it is kept: it is shown this once. */}
+          {replacement && !saved && (
+            <div className="flex flex-col gap-3">
+              <SecretReveal
+                title="Your new recovery code"
+                value={replacement}
+                hint="The code you used is spent; this one replaces it. Shown once. Keep it outside the networks listed."
+              />
+              <div>
+                <Button variant="outline" onClick={() => setSaved(true)}>
+                  I have saved it
+                </Button>
+              </div>
+            </div>
           )}
-          <NetworkAllowlist org={org.trim()} settings={settings.data} owner />
+          {settings.data ? (
+            <NetworkAllowlist org={org.trim()} settings={settings.data} owner />
+          ) : settings.error ? (
+            <InlineAlert tone="bad" title="The allowlist did not load">
+              {errorMessage(settings.error)}
+            </InlineAlert>
+          ) : (
+            <Spinner />
+          )}
         </div>
       </Page>
     );
@@ -83,11 +101,6 @@ function NetworkRecovery() {
         {redeem.error && !onCode && (
           <InlineAlert tone="bad" title="Not reopened">
             {errorMessage(redeem.error)}
-          </InlineAlert>
-        )}
-        {opened && settings.error && (
-          <InlineAlert tone="bad" title="The allowlist did not load">
-            {errorMessage(settings.error)}
           </InlineAlert>
         )}
         <Field>

@@ -83,7 +83,7 @@ export function NetworkAllowlist({ org, settings, owner }: { org: string; settin
               onClick={() => issue.mutate(undefined)}
               disabled={issue.isPending}
             >
-              {settings.recoveryCodeIssued ? "Replace recovery code" : "Get a recovery code"}
+              {settings.youHoldRecoveryCode ? "Replace your recovery code" : "Get a recovery code"}
             </Button>
           )
         }
@@ -141,8 +141,8 @@ export function NetworkAllowlist({ org, settings, owner }: { org: string; settin
           )}
           {!owner && !settings.recoveryCodeIssued && (
             <InlineAlert tone="info" title="An owner takes a recovery code first.">
-              A list naming any network is saved only while an owner holds the organization's recovery code, so the list
-              can never shut every owner out for good.
+              A list naming any network is saved only while an owner holds a recovery code, so the list can never shut
+              every owner out for good.
             </InlineAlert>
           )}
         </div>

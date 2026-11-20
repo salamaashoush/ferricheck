@@ -649,7 +649,7 @@ export interface paths {
         put?: never;
         /**
          * Make a calendar feed of your shifts
-         * @description Makes the caller a new calendar feed URL of their shifts, replacing any before it.
+         * @description Makes the caller a new calendar feed URL of their shifts, replacing any before it. The feed carries an organization with a network allowlist only if the list admits the address the URL is made from.
          */
         post: operations["auth_calendar_token"];
         delete?: never;
@@ -2541,7 +2541,7 @@ export interface paths {
         put?: never;
         /**
          * Issue a network recovery code
-         * @description An owner's way back in if the allowlist ever shuts them out: redeemed with their own signed-in session from any address, it opens the allowlist and nothing else for 15 minutes. Issuing one replaces the one before.
+         * @description An owner's way back in if the allowlist ever shuts them out: redeemed with their own signed-in session from any address, it opens the allowlist and nothing else for 15 minutes. Each owner holds their own; issuing one replaces only the caller's.
          */
         post: operations["organizations_issue_recovery_code"];
         delete?: never;
@@ -12005,11 +12005,16 @@ export interface components {
              */
             maxEntries: number;
             /**
-             * @description Whether an owner holds an unused recovery code. Until one does, only
-             *     an owner signed in may save a list that names any network, and is
+             * @description Whether a current owner holds an unused recovery code. Until one does,
+             *     only an owner signed in may save a list that names any network, and is
              *     given a code with it.
              */
             recoveryCodeIssued: boolean;
+            /**
+             * @description Whether the caller, an owner, holds a recovery code of their own. Each
+             *     owner may; one replaces only the caller's own.
+             */
+            youHoldRecoveryCode: boolean;
             /**
              * @description Set once, when saving issued an owner a recovery code: keep it
              *     somewhere outside the networks the list names.

@@ -142,7 +142,6 @@ export const ORG_ACTIONS: { value: OrgAction; text: string; description: string 
   },
   { value: "keys.manage", text: "API keys", description: "Make and revoke the organization's API keys." },
   { value: "agents.manage", text: "Connected agents", description: "Every member's agents and the agent policy." },
-  { value: "sso.manage", text: "Single sign-on", description: "Identity provider, domains, group roles and SCIM." },
   {
     value: "network.manage",
     text: "Network allowlist",

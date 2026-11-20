@@ -39,8 +39,30 @@ test("an allowlist that shuts its owner out is reopened with the recovery code, 
   await page.getByRole("button", { name: "Reopen the allowlist" }).click();
   await expect(page.getByLabel("Recovery code")).toHaveAttribute("aria-invalid", "true");
   await page.getByLabel("Recovery code").fill(code);
+  // The allowlist answers late: the replacement code shows at once anyway,
+  // and stays once the list is there, until the owner says it is saved.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(
+    /\/api\/v1\/orgs\/[^/]+\/network$/,
+    async (route) => {
+      await held;
+      await route.continue();
+    },
+    { times: 1 },
+  );
   await page.getByRole("button", { name: "Reopen the allowlist" }).click();
   await expect(page.getByRole("heading", { name: `Network allowlist of ${org}` })).toBeVisible();
+  const replacement = page.getByText(/^fcn_/);
+  await expect(replacement).toBeVisible();
+  expect((await replacement.innerText()).trim()).not.toBe(code);
+  release();
+  await expect(page.getByRole("button", { name: "Add network" })).toBeVisible();
+  await expect(replacement).toBeVisible();
+  await page.getByRole("button", { name: "I have saved it" }).click();
+  await expect(replacement).toHaveCount(0);
 
   // The pass opens the allowlist and nothing else.
   const checks = await page.request.get(`/api/v1/orgs/${org}/projects/web/checks`);
