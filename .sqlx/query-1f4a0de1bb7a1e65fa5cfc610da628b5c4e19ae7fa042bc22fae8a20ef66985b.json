@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT s.status = ANY($2) AS \"open!\", s.recorder, s.created_by, s.api_key_id, p.slug,\n                  p.archived_at IS NOT NULL AS \"archived!\"\n           FROM browser_sessions s JOIN projects p ON p.id = s.project_id WHERE s.id = $1",
+  "query": "SELECT s.status = ANY($2) AS \"open!\", s.recorder, s.created_by, s.api_key_id, p.slug,\n                  (SELECT k.ci_job FROM api_keys k WHERE k.id = s.api_key_id) AS api_key_job,\n                  p.archived_at IS NOT NULL AS \"archived!\"\n           FROM browser_sessions s JOIN projects p ON p.id = s.project_id WHERE s.id = $1",
   "describe": {
     "columns": [
       {
@@ -55,6 +55,12 @@
       },
       {
         "ordinal": 5,
+        "name": "api_key_job",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
         "name": "archived!",
         "type_info": "Bool",
         "origin": "Expression"
@@ -72,8 +78,9 @@
       true,
       true,
       false,
+      null,
       null
     ]
   },
-  "hash": "a6d243224f053a5b1754072aba63d9d53b790cb73ba05c900aef6e10eff8b6fe"
+  "hash": "1f4a0de1bb7a1e65fa5cfc610da628b5c4e19ae7fa042bc22fae8a20ef66985b"
 }

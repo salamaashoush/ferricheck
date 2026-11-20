@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT EXISTS (SELECT 1 FROM tunnels WHERE id = $1 AND project_id = $2 AND closed_at IS NULL\n                        AND (NOT ephemeral OR created_by = $3 OR api_key_id = $4)) AS \"e!\"",
+  "query": "SELECT EXISTS (SELECT 1 FROM tunnels WHERE id = $1 AND project_id = $2 AND closed_at IS NULL) AS \"e!\"",
   "describe": {
     "columns": [
       {
@@ -13,8 +13,6 @@
     "parameters": {
       "Left": [
         "Uuid",
-        "Uuid",
-        "Uuid",
         "Uuid"
       ]
     },
@@ -22,5 +20,5 @@
       null
     ]
   },
-  "hash": "c904e1077920030860fbc0b8695de1c241bc7ac9477ccdf3803568c278077798"
+  "hash": "0c375c6b19dbc96ee2507bad111e1cc8c9c98d2db5bb46604df853aebbe1b1f5"
 }

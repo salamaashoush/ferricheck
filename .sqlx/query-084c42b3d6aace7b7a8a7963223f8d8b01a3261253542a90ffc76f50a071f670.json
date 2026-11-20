@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id FROM browser_sessions\n     WHERE project_id = $1 AND status = ANY($2) AND labels @> $3\n       AND (($4::uuid IS NOT NULL AND created_by = $4) OR ($5::uuid IS NOT NULL AND api_key_id = $5))\n     ORDER BY id",
+  "query": "SELECT id FROM browser_sessions\n     WHERE project_id = $1 AND status = ANY($2) AND labels @> $3\n     ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -19,14 +19,12 @@
       "Left": [
         "Uuid",
         "TextArray",
-        "Jsonb",
-        "Uuid",
-        "Uuid"
+        "Jsonb"
       ]
     },
     "nullable": [
       false
     ]
   },
-  "hash": "ddc6209f96cbfc89bdd9199c3ba720bf062ba9d7a206d3dc092929ad7d3f1788"
+  "hash": "084c42b3d6aace7b7a8a7963223f8d8b01a3261253542a90ffc76f50a071f670"
 }

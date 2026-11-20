@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT s.id, s.project_id, p.slug AS project_slug, s.location_id, l.name AS location_name, s.tunnel_id,\n              t.name AS \"tunnel_name?\", t.ephemeral AS \"tunnel_ephemeral?\", s.kind, s.recorder, s.name, s.url,\n              s.device, s.viewport, s.status, s.ended_reason, s.error, s.stopped_by, s.max_seconds, s.idle_seconds,\n              s.stop_requested_at, s.created_by, (SELECT u.name FROM users u WHERE u.id = s.created_by) AS user_name,\n              s.api_key_id, (SELECT k.name FROM api_keys k WHERE k.id = s.api_key_id) AS api_key_name,\n              s.started_via, s.client, s.created_at, s.started_at, s.ended_at, s.touched_at, s.idle_at, s.labels,\n              s.record, s.browser_file_name, s.profile_name, s.profile_write, s.proxy, s.driver_id,\n              (SELECT u.name FROM users u WHERE u.id = s.driver_id) AS driver_name, s.driver_since, s.clients,\n              s.human_request, s.evidence, s.spec, s.actions,\n              (SELECT coalesce(jsonb_agg(jsonb_build_object('name', k.name, 'field', k.field, 'host', k.host)\n                                         ORDER BY k.created_at, k.name), '[]')\n               FROM browser_session_secrets k WHERE k.session_id = s.id) AS \"secrets!\",\n              s.script_style, s.browser,\n              r.id AS \"agent_run_id?\", r.kind AS \"agent_run_kind?\", r.goal AS \"agent_run_goal?\"\n       FROM browser_sessions s JOIN projects p ON p.id = s.project_id JOIN locations l ON l.id = s.location_id\n       LEFT JOIN tunnels t ON t.id = s.tunnel_id LEFT JOIN agent_runs r ON r.id = s.agent_run_id\n       WHERE ($1::uuid[] IS NULL OR s.project_id = ANY($1)) AND s.id < $2\n         AND ($10::uuid IS NULL OR p.org_id = $10) AND p.deleted_at IS NULL\n         AND (cardinality($4::text[]) = 0 OR s.kind = ANY($4))\n         AND ($5::boolean IS NULL OR s.recorder = $5)\n         AND (cardinality($6::uuid[]) = 0 OR s.location_id = ANY($6))\n         AND ($7::uuid IS NULL OR s.created_by = $7 OR s.api_key_id = $7)\n         AND s.labels @> $8\n         AND CASE $9::text WHEN 'live' THEN s.status IN ('queued', 'starting', 'active')\n                           WHEN 'ended' THEN s.status IN ('finished', 'cancelled')\n                           WHEN 'failed' THEN s.status = 'failed'\n                           ELSE true END\n       ORDER BY s.id DESC LIMIT $3",
+  "query": "SELECT s.id, s.project_id, p.slug AS project_slug, s.location_id, l.name AS location_name, s.tunnel_id,\n              t.name AS \"tunnel_name?\", t.ephemeral AS \"tunnel_ephemeral?\", s.kind, s.recorder, s.name, s.url,\n              s.device, s.viewport, s.status, s.ended_reason, s.error, s.stopped_by, s.max_seconds, s.idle_seconds,\n              s.stop_requested_at, s.created_by, (SELECT u.name FROM users u WHERE u.id = s.created_by) AS user_name,\n              s.api_key_id, (SELECT k.name FROM api_keys k WHERE k.id = s.api_key_id) AS api_key_name,\n              (SELECT k.ci_job FROM api_keys k WHERE k.id = s.api_key_id) AS api_key_job,\n              s.started_via, s.client, s.created_at, s.started_at, s.ended_at, s.touched_at, s.idle_at, s.labels,\n              s.record, s.browser_file_name, s.profile_name, s.profile_write, s.proxy, s.driver_id,\n              (SELECT u.name FROM users u WHERE u.id = s.driver_id) AS driver_name, s.driver_since, s.clients,\n              s.human_request, s.evidence, s.spec, s.actions,\n              (SELECT coalesce(jsonb_agg(jsonb_build_object('name', k.name, 'field', k.field, 'host', k.host)\n                                         ORDER BY k.created_at, k.name), '[]')\n               FROM browser_session_secrets k WHERE k.session_id = s.id) AS \"secrets!\",\n              s.script_style, s.browser,\n              r.id AS \"agent_run_id?\", r.kind AS \"agent_run_kind?\", r.goal AS \"agent_run_goal?\"\n       FROM browser_sessions s JOIN projects p ON p.id = s.project_id JOIN locations l ON l.id = s.location_id\n       LEFT JOIN tunnels t ON t.id = s.tunnel_id LEFT JOIN agent_runs r ON r.id = s.agent_run_id\n       WHERE s.id = $1 AND s.project_id = $2",
   "describe": {
     "columns": [
       {
@@ -270,6 +270,12 @@
       },
       {
         "ordinal": 25,
+        "name": "api_key_job",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 26,
         "name": "started_via",
         "type_info": "Text",
         "origin": {
@@ -280,7 +286,7 @@
         }
       },
       {
-        "ordinal": 26,
+        "ordinal": 27,
         "name": "client",
         "type_info": "Text",
         "origin": {
@@ -291,7 +297,7 @@
         }
       },
       {
-        "ordinal": 27,
+        "ordinal": 28,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -302,7 +308,7 @@
         }
       },
       {
-        "ordinal": 28,
+        "ordinal": 29,
         "name": "started_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -313,7 +319,7 @@
         }
       },
       {
-        "ordinal": 29,
+        "ordinal": 30,
         "name": "ended_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -324,7 +330,7 @@
         }
       },
       {
-        "ordinal": 30,
+        "ordinal": 31,
         "name": "touched_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -335,7 +341,7 @@
         }
       },
       {
-        "ordinal": 31,
+        "ordinal": 32,
         "name": "idle_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -346,7 +352,7 @@
         }
       },
       {
-        "ordinal": 32,
+        "ordinal": 33,
         "name": "labels",
         "type_info": "Jsonb",
         "origin": {
@@ -357,7 +363,7 @@
         }
       },
       {
-        "ordinal": 33,
+        "ordinal": 34,
         "name": "record",
         "type_info": "Bool",
         "origin": {
@@ -368,7 +374,7 @@
         }
       },
       {
-        "ordinal": 34,
+        "ordinal": 35,
         "name": "browser_file_name",
         "type_info": "Text",
         "origin": {
@@ -379,7 +385,7 @@
         }
       },
       {
-        "ordinal": 35,
+        "ordinal": 36,
         "name": "profile_name",
         "type_info": "Text",
         "origin": {
@@ -390,7 +396,7 @@
         }
       },
       {
-        "ordinal": 36,
+        "ordinal": 37,
         "name": "profile_write",
         "type_info": "Bool",
         "origin": {
@@ -401,7 +407,7 @@
         }
       },
       {
-        "ordinal": 37,
+        "ordinal": 38,
         "name": "proxy",
         "type_info": "Jsonb",
         "origin": {
@@ -412,7 +418,7 @@
         }
       },
       {
-        "ordinal": 38,
+        "ordinal": 39,
         "name": "driver_id",
         "type_info": "Uuid",
         "origin": {
@@ -423,13 +429,13 @@
         }
       },
       {
-        "ordinal": 39,
+        "ordinal": 40,
         "name": "driver_name",
         "type_info": "Text",
         "origin": "Expression"
       },
       {
-        "ordinal": 40,
+        "ordinal": 41,
         "name": "driver_since",
         "type_info": "Timestamptz",
         "origin": {
@@ -440,7 +446,7 @@
         }
       },
       {
-        "ordinal": 41,
+        "ordinal": 42,
         "name": "clients",
         "type_info": "Jsonb",
         "origin": {
@@ -451,7 +457,7 @@
         }
       },
       {
-        "ordinal": 42,
+        "ordinal": 43,
         "name": "human_request",
         "type_info": "Jsonb",
         "origin": {
@@ -462,7 +468,7 @@
         }
       },
       {
-        "ordinal": 43,
+        "ordinal": 44,
         "name": "evidence",
         "type_info": "Jsonb",
         "origin": {
@@ -473,7 +479,7 @@
         }
       },
       {
-        "ordinal": 44,
+        "ordinal": 45,
         "name": "spec",
         "type_info": "Text",
         "origin": {
@@ -484,7 +490,7 @@
         }
       },
       {
-        "ordinal": 45,
+        "ordinal": 46,
         "name": "actions",
         "type_info": "Jsonb",
         "origin": {
@@ -495,13 +501,13 @@
         }
       },
       {
-        "ordinal": 46,
+        "ordinal": 47,
         "name": "secrets!",
         "type_info": "Jsonb",
         "origin": "Expression"
       },
       {
-        "ordinal": 47,
+        "ordinal": 48,
         "name": "script_style",
         "type_info": "Text",
         "origin": {
@@ -512,7 +518,7 @@
         }
       },
       {
-        "ordinal": 48,
+        "ordinal": 49,
         "name": "browser",
         "type_info": "Text",
         "origin": {
@@ -523,7 +529,7 @@
         }
       },
       {
-        "ordinal": 49,
+        "ordinal": 50,
         "name": "agent_run_id?",
         "type_info": "Uuid",
         "origin": {
@@ -534,7 +540,7 @@
         }
       },
       {
-        "ordinal": 50,
+        "ordinal": 51,
         "name": "agent_run_kind?",
         "type_info": "Text",
         "origin": {
@@ -545,7 +551,7 @@
         }
       },
       {
-        "ordinal": 51,
+        "ordinal": 52,
         "name": "agent_run_goal?",
         "type_info": "Text",
         "origin": {
@@ -558,15 +564,7 @@
     ],
     "parameters": {
       "Left": [
-        "UuidArray",
         "Uuid",
-        "Int8",
-        "TextArray",
-        "Bool",
-        "UuidArray",
-        "Uuid",
-        "Jsonb",
-        "Text",
         "Uuid"
       ]
     },
@@ -577,41 +575,42 @@
       false,
       false,
       true,
-      false,
-      false,
-      false,
-      false,
-      true,
-      true,
-      true,
-      true,
-      false,
-      true,
       true,
       true,
       false,
       false,
       true,
       true,
-      null,
       true,
-      null,
-      false,
       true,
       false,
-      true,
       true,
       true,
       true,
       false,
-      false,
-      true,
-      true,
       false,
       true,
       true,
       null,
       true,
+      null,
+      null,
+      false,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      true,
+      true,
+      false,
+      true,
+      true,
+      null,
+      true,
       false,
       true,
       true,
@@ -620,10 +619,10 @@
       null,
       false,
       false,
-      false,
-      false,
+      true,
+      true,
       true
     ]
   },
-  "hash": "6f69a567d2957ca453f13f5cbea58ae8d2923ab131eb54daae540a3149862fe1"
+  "hash": "e3241abdd4fb2a191cc43e134d3e2f443137328f53ff213eb1d8c302ace7a2ab"
 }
