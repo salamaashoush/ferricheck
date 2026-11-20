@@ -541,9 +541,11 @@ async fn due_work_left(state: &AppState, runner: RunnerAuth) -> ApiResult<bool> 
   Ok(
     sqlx::query_scalar!(
       r#"SELECT EXISTS (SELECT 1 FROM jobs
-                        WHERE location_id = $1 AND status = 'queued' AND scheduled_at <= now()
-                          AND (deadline IS NULL OR deadline > now())
-                          AND ($2::uuid IS NULL OR org_id = $2)) AS "left!""#,
+                        WHERE location_id = $1 AND queue_open_at(status, deadline, scheduled_at) <= now()
+                          AND ($2::uuid IS NULL OR org_id = $2))
+                OR EXISTS (SELECT 1 FROM jobs
+                           WHERE location_id = $1 AND queue_deadline(status, deadline) > now()
+                             AND scheduled_at <= now() AND ($2::uuid IS NULL OR org_id = $2)) AS "left!""#,
       runner.location,
       runner.org,
     )
@@ -649,7 +651,7 @@ async fn take(state: &AppState, runner: RunnerAuth, capabilities: &Capabilities,
          GROUP BY org_id
        ),
        candidates AS (
-         SELECT c.* FROM claim_candidates($1, $2, $4, $9, $10, $11, $12, $6, $13, $14) c
+         SELECT c.* FROM claim_candidates($1, $2, $4, $9, $10, $11, $12, $6, $5, $13, $14) c
          -- A paused location or runner, or a draining one, is offered nothing;
          -- the runner stays parked on the location's wakeups until resumed.
          WHERE NOT EXISTS (SELECT 1 FROM locations l WHERE l.id = $1

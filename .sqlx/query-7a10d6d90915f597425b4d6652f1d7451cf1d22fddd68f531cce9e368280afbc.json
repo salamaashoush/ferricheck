@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM jobs\n                        WHERE location_id = $1 AND queue_open_at(status, deadline, scheduled_at) <= now()\n                          AND ($2::uuid IS NULL OR org_id = $2))\n                OR EXISTS (SELECT 1 FROM jobs\n                           WHERE location_id = $1 AND queue_deadline(status, deadline) > now()\n                             AND scheduled_at <= now() AND ($2::uuid IS NULL OR org_id = $2)) AS \"left!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "left!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "7a10d6d90915f597425b4d6652f1d7451cf1d22fddd68f531cce9e368280afbc"
+}
