@@ -139,6 +139,10 @@ struct Collector {
   /// Answer without an ack id, as a token without indexer
   /// acknowledgement does.
   no_ack: AtomicBool,
+  /// Answer events with a body far larger than any answer, counting what
+  /// was sent: the collector is the customer's and can answer anything.
+  endless: AtomicBool,
+  served: Arc<std::sync::atomic::AtomicUsize>,
   /// Acknowledgements answered true, which Splunk forgets once it has
   /// said so: asked again, it answers false.
   answered: Mutex<BTreeSet<(String, i64)>>,
@@ -164,6 +168,18 @@ async fn collect(State(collector): State<Arc<Collector>>, headers: HeaderMap, bo
     .and_then(|value| value.to_str().ok())
     .unwrap_or_default();
   collector.tokens.lock().unwrap().push(token.to_owned());
+  if collector.endless.load(Ordering::SeqCst) {
+    const CHUNK: usize = 64 * 1024;
+    let served = collector.served.clone();
+    let chunks = futures::StreamExt::take(
+      futures::stream::repeat_with(move || {
+        served.fetch_add(CHUNK, Ordering::SeqCst);
+        Ok::<_, std::io::Error>(Bytes::from(vec![b' '; CHUNK]))
+      }),
+      ENDLESS / CHUNK,
+    );
+    return axum::body::Body::from_stream(chunks).into_response();
+  }
   if !token.starts_with("Splunk hec-") {
     return (StatusCode::UNAUTHORIZED, "{\"text\":\"Invalid token\",\"code\":4}").into_response();
   }
@@ -1196,4 +1212,31 @@ async fn an_object_there_is_read_no_further_than_the_batch(pool: PgPool) {
     .filter(|other| **other != key)
     .count();
   assert_eq!(beside, 1, "the batch went beside the object it could not match");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_collector_s_answer_is_read_no_further_than_an_answer_needs(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  plan(&app, &org, "enterprise").await;
+  let (collector, url) = collector().await;
+  let siem = destination(&app, &owner, &org, splunk(&url)).await;
+  changes(&app, &owner, &org, 2).await;
+  collector.endless.store(true, Ordering::SeqCst);
+  tokio::time::timeout(
+    Duration::from_secs(60),
+    ferricheck_server::audit_stream::deliver_due(&app.state),
+  )
+  .await
+  .expect("the answer was read to its end")
+  .unwrap();
+  let served = collector.served.load(Ordering::SeqCst);
+  assert!(
+    served < 4 * 1024 * 1024,
+    "read {served} bytes of an answer far past any"
+  );
+  let shown = app
+    .get(&format!("/api/v1/orgs/{org}/audit-destinations/{siem}"), &owner)
+    .await;
+  assert!(shown.body["pending"].as_i64().unwrap() > 0, "{}", shown.body);
 }

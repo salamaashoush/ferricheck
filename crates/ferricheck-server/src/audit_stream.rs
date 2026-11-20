@@ -740,6 +740,22 @@ struct Accepted {
   ack_id: Option<i64>,
 }
 
+/// The most of a collector's answer read: its answers are a line of JSON.
+const MAX_ANSWER: usize = 64 * 1024;
+
+/// A collector's answer, read no further than [`MAX_ANSWER`]: the endpoint
+/// is the customer's and can answer with any size.
+async fn collector_answer(mut response: reqwest::Response) -> anyhow::Result<Vec<u8>> {
+  let mut body = Vec::new();
+  while let Some(chunk) = response.chunk().await? {
+    if body.len() + chunk.len() > MAX_ANSWER {
+      bail!("the collector's answer is larger than {MAX_ANSWER} bytes");
+    }
+    body.extend_from_slice(&chunk);
+  }
+  Ok(body)
+}
+
 /// Posts `body` on `channel`, answering the collector's acknowledgement id.
 /// `Ok(None)` when the request certainly never reached it.
 async fn post_events(
@@ -767,7 +783,7 @@ async fn post_events(
     Err(error) => return Err(error.into()),
   };
   let status = response.status();
-  let text = response.text().await.unwrap_or_default();
+  let text = String::from_utf8_lossy(&collector_answer(response).await?).into_owned();
   if !status.is_success() {
     let shown: String = text.chars().take(300).collect();
     return Ok(Err(format!("the collector answered {status}: {shown}")));
@@ -790,7 +806,7 @@ async fn acknowledged(state: &AppState, destination: &Destination, channel: Uuid
     .send()
     .await?;
   let status = response.status();
-  let body: Value = response.json().await.unwrap_or(Value::Null);
+  let body: Value = serde_json::from_slice(&collector_answer(response).await?).unwrap_or(Value::Null);
   if !status.is_success() {
     bail!("the collector answered {status} to an acknowledgement query: {body}");
   }
