@@ -4266,7 +4266,7 @@ export interface paths {
         put?: never;
         /**
          * End your labelled sessions
-         * @description Ends every open session of the caller's own (started by the same person, an agent of theirs, or the same API key) that carries all of `labels`: the clean-up after a pipeline that was killed.
+         * @description Ends every open session of the caller's own (started by the same person, an agent of theirs, the same API key, or another token the same CI job exchanged) that carries all of `labels`: the clean-up after a pipeline that was killed.
          */
         post: operations["sessions_end_labelled"];
         delete?: never;
