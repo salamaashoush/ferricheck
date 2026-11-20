@@ -6,7 +6,9 @@ A network allowlist names the IPv4 and IPv6 addresses and ranges your
 organization is reached from. With one set, every request for the
 organization from another address is refused with `403` and recorded in
 the audit log as `network.refused`, once per address every ten minutes and
-at most 30 times an hour, so a scanner cannot fill the log.
+at most 30 times an hour, so a scanner cannot fill the log. Refusals past
+that are counted, and once the hour is over one
+`network.refusals_suppressed` entry says how many there were.
 
 Set it under Settings, Network, or with `PUT /api/v1/orgs/{org}/network`:
 
@@ -27,13 +29,26 @@ Member access to the organization, however it arrives:
 - agents connected over OAuth, and every MCP tool call;
 - SCIM provisioning from your identity provider;
 - links in pages that act as the person paged (acknowledge, resolve), and
-  the connect URLs of browser sessions.
+  the connect URLs of browser sessions;
+- previews of unpublished status pages, and your on-call shifts across
+  organizations.
+
+A live view, CDP or MCP connection to a browser session, or the live event
+stream, that is open when the list changes to leave its address out ends
+at once, as it does when its holder loses access.
+
+From outside the list, a member's account still names the organization
+(`refusedOrganizations` in `GET /api/v1/me`) and nothing else about it, so
+the app can say the list refuses them and show an owner the way back in.
+`GET /api/v1/whoami` for a key outside the list names the organization and
+the refusal, and no role or scope.
 
 What is not member access works from anywhere: runners and tunnel agents
 (which hold their own keys), public status pages and their subscriptions,
 share links, calendar feeds, heartbeat pings, and inbound webhooks from
-Stripe, Twilio and incident tools. ferricheck's own staff, looking in on a
-support request, read from the operator's network.
+Stripe, Twilio and incident tools. ferricheck's own staff, granted by the
+operator and audited, look in read only and are held to the list like
+everyone else.
 
 The address is the one the connection came from or, where the server runs
 behind a proxy it trusts (`FERRICHECK_TRUST_PROXY`), the right-most
@@ -46,10 +61,16 @@ Saving a list that leaves out the address you are saving from is refused
 unless you confirm it (`"confirm": true`), since it ends your own access
 from there at once.
 
-The first owner to save a list is given a recovery code, shown once; an
-owner can issue a new one from the same page, which replaces the old.
-Keep it somewhere you can reach from outside the networks you list. If
-the list ever shuts every owner out, an owner signs in as usual, from
+A list naming any network is in force only while an owner holds the
+organization's recovery code. An owner saving the first list, signed in,
+is given one with it, shown once; an owner can also take one under
+Settings, Network (`POST /api/v1/orgs/{org}/network/recovery-code`), which
+replaces the old. Until an owner holds one, anyone else saving a list, an
+admin or an API key such as Terraform's, is refused with `409`. A code held
+by someone who is no longer an owner does not count.
+
+Keep the code somewhere you can reach from outside the networks you list.
+If the list ever shuts every owner out, an owner signs in as usual, from
 anywhere, and redeems the code at `/network-recovery` (`POST
 /api/v1/orgs/{org}/network/recover`):
 
@@ -57,9 +78,8 @@ anywhere, and redeems the code at `/network-recovery` (`POST
 - for 15 minutes that one session may read and save the allowlist, and
   nothing else of the organization;
 - the session must meet the organization's two-factor policy, and a wrong
-  code is limited to five tries an hour.
-
-Saving the list then issues the owner a fresh code.
+  code is limited to five tries an hour;
+- the answer carries a new code, shown once, so an owner always holds one.
 
 ## Plans
 

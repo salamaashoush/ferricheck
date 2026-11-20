@@ -54,10 +54,13 @@ resource "ferricheck_check" "health" {
 - `ferricheck_network_allowlist`: the organization's
   [allowlist](/docs/administer/network-allowlist), one per organization.
   A list that leaves out the address Terraform runs from needs
-  `confirm = true`.
+  `confirm = true`, and a list naming any network is saved only once an
+  owner of the organization holds its recovery code (an owner takes it,
+  signed in, under Settings, Network).
 - `ferricheck_audit_destination`: an S3-compatible bucket or a Splunk HTTP
   Event Collector the [audit log](/docs/administer/audit-destinations) is
-  delivered to.
+  delivered to. Its `secret` goes with every change, since the server takes
+  a destination somewhere else only with its secret given again.
 
 Data sources read the organization (`ferricheck_organization`), a project
 by slug (`ferricheck_project`) and a location by slug

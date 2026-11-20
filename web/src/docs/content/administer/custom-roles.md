@@ -51,11 +51,16 @@ project) may take every action any of them allows.
 ## Who changes roles
 
 Defining roles takes `members.manage`. Nobody makes, edits or gives a role
-allowing an action they cannot take themselves, and nobody gives a
-built-in role above their own: an admin hands out any custom role, a
-custom role holding `members.manage` hands out roles within its own
-actions. In a project, `access.edit` gives roles up to what its holder has
-there.
+allowing an action they cannot take themselves, or reading as more than
+they read: someone holding a guest-based role makes and gives only
+guest-based ones. Nobody gives a built-in role above their own: an admin
+hands out any custom role, a custom role holding `members.manage` hands
+out roles within its own actions. In a project, `access.edit` gives roles
+up to what its holder has there.
+
+The same holds for taking away. A role, a membership in the organization
+or in a project, a group's mapping or a key's role allowing more than
+someone could give is not theirs to change, remove or delete.
 
 An edit applies to every holder from their next request, on every server:
 nothing is cached past a request. A role nobody holds is deleted at once.

@@ -290,30 +290,46 @@ archived". It resolves:
   on every replica, and `access.updated` makes the event stream resolve
   its reach again. Owners' actions (`owners.manage`, deleting the
   organization) cannot be put in one. Nobody grants, makes or edits a role
-  holding an organization action they cannot take or a project action
-  they cannot take everywhere (`may_grant`), and a role in use is deleted
-  only with a replacement its holders move to in the same transaction.
+  reading as more than their own base, or holding an organization action
+  they cannot take or a project action they cannot take everywhere
+  (`may_grant`); nobody changes, removes or deletes what someone holds
+  that they could not have given (`may_replace`, `may_replace_in`), so
+  delegated access cannot take a stronger holder down. A role in use is
+  deleted only with a replacement its holders move to in the same
+  transaction; revoked keys and accepted invitations let go of it first.
 - **Network allowlist** (`org_networks`, `network.rs`): an organization
   that lists IPv4 or IPv6 ranges admits a person, key, agent or SCIM
   client only from one of them. `org_network_admits(org, ip)` is evaluated
   in the extractor's own query, against the address the rate limiter
   keys on (the peer, or the right-most `X-Forwarded-For` address under
-  `FERRICHECK_TRUST_PROXY`), and the same check guards the SCIM routes,
-  the event stream on each reconnect and a browser session's live
-  connection. A refusal is 403 and an audit entry, at most one per address
-  in ten minutes and thirty per organization an hour, so a scan cannot
-  fill the log. Runners, tunnel agents, status pages, share links, pings,
-  calendar feeds and inbound webhooks authenticate as nobody's session and
-  are not held to it; staff without a membership are not either. Saving a
-  list that leaves out the saver's own address answers 409 until it is
-  confirmed. The list's way back in is a recovery code an owner holds
-  (`network_recovery_codes`, its hash, single use): redeemed by a signed-in
-  owner from any address (five tries an hour, the organization's MFA
-  policy applying), it gives that session alone a fifteen-minute pass to
-  the allowlist's own routes and nothing else, and every owner is emailed.
-  A stolen code is worth nothing without an owner's session, and an
-  owner's stolen session gains only the allowlist, for fifteen minutes,
-  in plain view of every owner.
+  `FERRICHECK_TRUST_PROXY`); a request the server makes to itself for MCP
+  carries the outer request's resolved address (`ResolvedClient`) and
+  never reads a forwarded header again. The same check guards the SCIM
+  routes, status page previews, the person's shifts across organizations,
+  the event stream and every socket to a browser session: open
+  connections are checked again on each `access.updated` and every minute
+  (`auth::guarded`), and a check that cannot run ends them. A refusal is
+  403 and an audit entry, at most one per address in ten minutes and
+  thirty per organization an hour; the rest are counted by the hour
+  (`network_refusals_suppressed`) and written as one entry once the hour
+  is over, so a scan can neither fill the log nor silence it. From outside
+  the list, `GET /me` names the organization in `refusedOrganizations` and
+  nothing else. Runners, tunnel agents, public status pages, share links,
+  pings, calendar feeds and inbound webhooks authenticate as nobody's
+  session and are not held to it. Staff, an explicit audited grant from
+  the operator, are held to it as members are. Saving a list that leaves
+  out the saver's own address answers 409 until it is confirmed. The
+  list's way back in is a recovery code an owner holds
+  (`network_recovery_codes`, its hash, single use), and no list naming a
+  network is saved unless an owner holds one: an owner saving the first is
+  issued one in the answer, anyone else is refused until an owner has
+  taken one. Redeemed by a signed-in owner from any address (five tries an
+  hour, the organization's MFA policy applying), it gives that session
+  alone a fifteen-minute pass to the allowlist's own routes and nothing
+  else, every owner is emailed, and the answer issues the owner its
+  replacement. A stolen code is worth nothing without an owner's session,
+  and an owner's stolen session gains only the allowlist, for fifteen
+  minutes, in plain view of every owner.
 - **MFA policy**: an organization with `require_mfa` refuses a session in
   which no second factor was presented (`sessions.second_factor`: a TOTP
   or recovery code at sign-in, a passkey, or the code that turned TOTP
@@ -384,8 +400,14 @@ and an organization requiring single sign-on refuses a passkey for its
 domains as it refuses a password. The user handle is the account's id.
 Registering one needs the password (or, without one, a sign-in in the last
 fifteen minutes). Each use stores the signature counter and flags back, so
-a cloned authenticator's stale counter is refused. Removing the last
-second factor, TOTP or passkey, is refused while an organization the
+a cloned authenticator's stale counter is refused. A ceremony is spent in
+a statement of its own before its answer is checked, so a wrong answer
+cannot be tried again on the same challenge, and starting a sign-in is
+rate-limited per address and in all, which bounds the ceremonies waiting.
+Removing a factor, TOTP or passkey, takes a current code, a recovery code
+or a passkey verifying the person (`mfa::prove`), with the user's row
+locked before the factors left are counted, so two removals cannot each
+count the other's. Removing the last is refused while an organization the
 person belongs to requires two-factor, and otherwise marks every session
 as having presented none.
 
@@ -2476,12 +2498,25 @@ written as one gzipped JSON Lines object at
 create-only semantics, so a resend after a crash finds the object there
 and compares it; for Splunk, up to 500 entries on a channel of the batch's
 own, marked sent before they go and confirmed through indexer
-acknowledgement, so a batch whose answer was lost is asked about rather
-than sent again, and is resent only after ten minutes unindexed. A batch
-leaves the queue in the transaction that records its delivery. Failures
-back off from 30 seconds to an hour and show on the destination with its
-last error. Credentials are sealed with the organization's data key, and
-the endpoint goes through the egress client.
+acknowledgement. Splunk answers an acknowledgement true once and then
+forgets it, so the answer is recorded (`confirmed_at`) the moment it is
+heard, and a replica dying after that finishes the batch without asking
+again; a batch whose answer was lost is asked about rather than sent
+again, and is resent only after ten minutes unindexed, its events marked
+as possibly repeated. An object key already holding other content gets
+the batch beside it, under a key naming the batch. A batch leaves the
+queue in the transaction that records its delivery. Failures back off
+from 30 seconds to an hour and show on the destination with its last
+error. A destination switched off queues nothing; one failing for three
+days or with more than 100,000 entries waiting is switched off by
+maintenance, which records the gap, audits it and emails the owners, and
+deletes what waited a batch at a time (`dropped_through`, `purge`), as it
+does a removed destination's queue. Credentials are sealed with the
+organization's data key, given again whenever where they are sent
+changes, and the endpoint goes through the egress client. Moving a
+retired data key's values reads them unlocked and replaces each only if
+it still holds what was read, so neither a key service call nor an audit
+write ever waits on the other.
 
 ## Rate limits
 

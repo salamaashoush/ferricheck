@@ -37,3 +37,7 @@ passkey or an authenticator code meets it. Only someone who has presented
 a second factor can require it. While an organization you belong to
 requires it, your last second factor, an authenticator app or a passkey,
 cannot be removed.
+
+Removing a passkey takes what turning off the authenticator app does: one
+of your passkeys verifying you on its device, a current code from the app,
+or a recovery code. Your session alone is not enough.

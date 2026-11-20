@@ -38,7 +38,10 @@ minutes after the hour ends:
 Hours are UTC. An entry committed after its hour was written goes into
 the same hour's next part (`-0001`, ...). Objects are created with
 `If-None-Match: *`, so none is ever rewritten; the key needs `s3:PutObject`
-and `s3:GetObject` on the prefix.
+and `s3:GetObject` on the prefix. If a key already holds an object with
+other content, the batch is written beside it, at the same key with the
+batch's id before `.jsonl.gz`, and `audit_destination.object_clashed` in
+the audit log names both.
 
 ## Splunk HTTP Event Collector
 
@@ -54,7 +57,11 @@ Turn on indexer acknowledgement for the token. Entries go in batches of up
 to 500 events, each `{ "time", "source": "ferricheck", "sourcetype":
 "ferricheck:audit", "event": <entry> }`, on a channel of each batch's own,
 and count as delivered once Splunk acknowledges it indexed them. `index`,
-`source` and `sourcetype` are optional.
+`source` and `sourcetype` are optional. Splunk answers an acknowledgement
+once, so it is recorded the moment it arrives. A batch Splunk took but has
+not indexed after ten minutes is sent again, as Splunk advises, and each of
+its events carries the indexed field `ferricheck_resent=true`, so a search
+can tell a possible repeat.
 
 ## Delivery
 
@@ -64,18 +71,32 @@ batch is fixed before it is sent, so sending it again after a failure or a
 restart sends the same entries: an object already written with the same
 content counts as delivered, and a Splunk batch whose answer was lost is
 looked up by its acknowledgement before it is ever sent again. Failures are
-retried with a wait growing from 30 seconds to an hour; nothing is dropped.
+retried with a wait growing from 30 seconds to an hour.
 
-Each destination shows its state (delivering, failing, paused), entries
-waiting, its last error and the objects or batches it took last.
+A destination failing for three days on end, or with more than 100,000
+entries waiting, is paused: what waits for it is dropped, a gap names the
+stretch it did not get and how many entries, the organization's owners are
+told by email, and `audit_destination.paused` is in the audit log. Every
+entry stays in the audit log itself, to export the gap from.
+
+Each destination shows its state (delivering, failing, paused), why the
+server paused it, entries waiting, its last error, the stretches it did not
+get and the objects or batches it took last.
 **Send a test entry** writes one entry made for the purpose at once (an
 object under `{prefix}test/` for a bucket) and shows what the destination
 answered.
-Switching a destination off holds its entries until it is on again.
+A destination switched off is sent nothing from then until it is on
+again: entries written meanwhile are not queued for it, and the stretch
+shows as a gap. What waited before it was switched off is delivered once
+it is on.
 
 The URL of either destination is held to the rules every customer URL is:
 no private, loopback or link-local address, and HTTPS. The secret is sealed
-with the organization's data key and never shown again. Adding, changing,
+with the organization's data key and never shown again. Changing where it
+is sent (a collector's `url`, a bucket's `endpoint`, `region`, `bucket` or
+`pathStyle`) needs the secret given again, so the one held never goes to a
+host it was not given for. Removing a destination drops what waits for it;
+the server deletes those entries a batch at a time. Adding, changing,
 testing and removing a destination is in the audit log.
 
 ## Plans
