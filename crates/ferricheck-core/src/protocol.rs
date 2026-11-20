@@ -386,7 +386,8 @@ pub struct BrowserBuild {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ClaimResponse {
-  /// Jobs due at the runner's location that no runner has taken yet.
+  /// Jobs due at the runner's location that no runner has taken yet,
+  /// counted up to 1,000.
   #[serde(default)]
   pub queued: u32,
   /// Jobs to acknowledge before running them.

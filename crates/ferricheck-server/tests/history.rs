@@ -136,7 +136,6 @@ async fn record_on(setup: &Setup, check: Uuid, attempt: Attempt) -> Uuid {
       delivery: 0,
       retry_of: attempt.retry_of,
       judged_location_id: None,
-      missed_deadline: false,
       report: RunReport {
         status: attempt.status,
         started_at: base() + Duration::hours(attempt.hour) + Duration::minutes(i64::from(attempt.duration % 50)),

@@ -755,7 +755,6 @@ async fn a_monitor_adopts_its_first_screenshot_and_its_images_outlive_the_sweep(
     delivery: 1,
     retry_of: None,
     judged_location_id: None,
-    missed_deadline: false,
     report,
   };
   record_run(&app.state, input(report(VisualStatus::New, first, None)))

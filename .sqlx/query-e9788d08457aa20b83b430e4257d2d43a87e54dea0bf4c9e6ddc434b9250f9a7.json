@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, org_id, check_id AS \"check_id!\", location_id, runner_id, trigger, attempt, delivery, retry_of,\n              judged_location_id\n       FROM jobs\n       WHERE id = $1 AND kind = 'run' AND check_id IS NOT NULL AND CASE $2\n         WHEN 'late' THEN status = 'queued' AND deadline <= now()\n         WHEN 'abandoned' THEN status = 'leased' AND lease_until < now() AND delivery >= $3\n         ELSE status = 'queued' END\n       FOR UPDATE SKIP LOCKED",
+  "query": "SELECT id, org_id, check_id AS \"check_id!\", location_id, runner_id, trigger, attempt, delivery, retry_of,\n              judged_location_id\n       FROM jobs\n       WHERE id = $1 AND kind = 'run' AND check_id IS NOT NULL AND CASE $2\n         WHEN 'abandoned' THEN status = 'leased' AND lease_until < now() AND delivery >= $3\n         ELSE status = 'queued' END\n       FOR UPDATE SKIP LOCKED",
   "describe": {
     "columns": [
       {
@@ -134,5 +134,5 @@
       true
     ]
   },
-  "hash": "e93c4f682e8571ffe1a6218540132d248a75fffad7bc4e8a99212665020ca87c"
+  "hash": "e9788d08457aa20b83b430e4257d2d43a87e54dea0bf4c9e6ddc434b9250f9a7"
 }

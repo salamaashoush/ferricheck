@@ -105,10 +105,6 @@ pub struct RunInput {
   /// The location this attempt counts for, when it is a retry that ran at
   /// another one.
   pub judged_location_id: Option<Uuid>,
-  /// Recorded as not run because nothing started it before its deadline.
-  /// Like any platform error it is not judged, and it is not retried
-  /// either: a retry would start later still.
-  pub missed_deadline: bool,
   pub report: RunReport,
 }
 
@@ -282,7 +278,7 @@ pub async fn record_in(
     roll_unjudged(tx, &input, duration).await?;
     if retry_left {
       queue_retry(tx, &input, &check, run_id).await?;
-    } else if !manual && !input.missed_deadline && input.report.cause.is_some_and(ErrorCause::retried_elsewhere) {
+    } else if !manual && input.report.cause.is_some_and(ErrorCause::retried_elsewhere) {
       retry_platform_error(tx, &input, run_id).await?;
     }
     export_span(tx, state, &input, &check, run_id, status).await?;
@@ -749,17 +745,224 @@ async fn publish_run(
     input.org_id,
     Some(project),
     EventKind::RunCompleted,
-    json!({
-      "runId": run_id,
-      "jobId": input.job_id(),
-      "checkId": input.check_id,
-      "locationId": input.location_id,
-      "status": status,
-      "durationMs": input.report.duration_ms,
-      "attempt": input.attempt,
-    }),
+    run_completed(
+      run_id,
+      input.job_id(),
+      input.check_id,
+      input.location_id,
+      status,
+      input.report.duration_ms,
+      input.attempt,
+    ),
   )
   .await
+}
+
+fn run_completed(
+  run_id: Uuid,
+  job_id: Option<Uuid>,
+  check_id: Uuid,
+  location_id: Uuid,
+  status: RunStatus,
+  duration_ms: u32,
+  attempt: u16,
+) -> serde_json::Value {
+  json!({
+    "runId": run_id,
+    "jobId": job_id,
+    "checkId": check_id,
+    "locationId": location_id,
+    "status": status,
+    "durationMs": duration_ms,
+    "attempt": attempt,
+  })
+}
+
+/// A scheduled run nothing started before its deadline, as it is recorded.
+#[derive(Debug, Clone, Copy)]
+pub struct Late {
+  /// Runs recorded as not run.
+  pub recorded: usize,
+  /// Jobs the batch took, those whose check could not be read now among
+  /// them: fewer than asked for means none are left.
+  pub taken: usize,
+}
+
+/// Records up to `limit` scheduled runs still queued past their deadline
+/// as not run, in one transaction and a handful of statements, writing what
+/// [`record_in`] writes for a platform error: the job settled, the run, its
+/// unjudged rollup, its span and its event. Like any platform error it is
+/// never judged, so it moves no check state, incident, webhook or operator
+/// heartbeat; nor is it retried, since a retry would start later still.
+/// Jobs are taken
+/// with `SKIP LOCKED`, so replicas settle different ones, and a job whose
+/// check is locked (being changed or deleted) is left for the next batch
+/// rather than waited for, as the check's lock comes first everywhere else.
+pub async fn record_late(state: &AppState, limit: i64, error: &str) -> anyhow::Result<Late> {
+  let report = not_run(error);
+  let mut tx = state.db.begin().await?;
+  let runs = sqlx::query!(
+    r#"WITH picked AS (
+         SELECT j.id, j.check_id FROM jobs j
+         WHERE j.status = 'queued' AND j.deadline <= now() AND j.kind = 'run' AND j.check_id IS NOT NULL
+         ORDER BY j.deadline LIMIT $1
+         FOR UPDATE OF j SKIP LOCKED
+       ),
+       held AS (
+         SELECT c.id FROM checks c WHERE c.id IN (SELECT check_id FROM picked)
+         FOR SHARE OF c SKIP LOCKED
+       ),
+       settled AS (
+         UPDATE jobs j SET status = 'done', lease_until = NULL, platform_error = true
+         FROM picked p JOIN held h ON h.id = p.check_id
+         WHERE j.id = p.id
+         RETURNING j.id, j.org_id, j.check_id, j.location_id, j.runner_id, j.trigger, j.attempt,
+                   j.retry_of, j.tunnel_id, j.readings
+       ),
+       recorded AS (
+         INSERT INTO runs (id, org_id, check_id, location_id, job_id, trigger, status, attempt, started_at, duration_ms,
+                           error, detail, artifacts, in_maintenance, retry_of, check_version, error_cause, flaky,
+                           runner_id, runner_name, runner_version, ferridriver_version, tunnel_id, tunnel_name,
+                           readings)
+         SELECT uuidv7(), s.org_id, s.check_id, s.location_id, s.id, s.trigger, 'error', s.attempt, $2, 0, $3, $4, $5,
+                EXISTS (SELECT 1 FROM maintenance_windows w
+                        WHERE w.org_id = s.org_id AND w.starts_at <= now() AND maintenance_active(w, now())
+                          AND maintenance_covers(w, c.project_id, c.id, c.tags)),
+                s.retry_of, c.version, 'platform', false, s.runner_id, rn.name, rn.version, rn.ferridriver_version,
+                t.id, t.name, s.readings
+         FROM settled s JOIN checks c ON c.id = s.check_id
+         LEFT JOIN runners rn ON rn.id = s.runner_id LEFT JOIN tunnels t ON t.id = s.tunnel_id
+         RETURNING id, org_id, check_id, location_id, job_id, attempt
+       ),
+       rolled AS (
+         INSERT INTO check_unjudged_hourly (check_id, location_id, hour, runs, duration_sum)
+         SELECT check_id, location_id, date_trunc('hour', $2::timestamptz), count(*)::integer, 0 FROM recorded
+         GROUP BY check_id, location_id
+         ON CONFLICT (check_id, hour, location_id) DO UPDATE SET
+           runs = check_unjudged_hourly.runs + EXCLUDED.runs,
+           duration_sum = check_unjudged_hourly.duration_sum + EXCLUDED.duration_sum
+       )
+       SELECT r.id, r.org_id, r.check_id, r.location_id AS "location_id!", r.job_id AS "job_id!", r.attempt, c.project_id,
+              (SELECT count(*) FROM picked) AS "taken!"
+       FROM recorded r JOIN checks c ON c.id = r.check_id"#,
+    limit,
+    report.started_at,
+    report.error.as_deref(),
+    serde_json::to_value(&report.detail)?,
+    serde_json::to_value(&report.artifacts)?,
+  )
+  .fetch_all(&mut *tx)
+  .await?;
+  let taken = runs
+    .first()
+    .map_or(0, |run| usize::try_from(run.taken).unwrap_or(usize::MAX));
+  export_late_spans(
+    &mut tx,
+    state,
+    &report,
+    &runs.iter().map(|run| run.id).collect::<Vec<_>>(),
+  )
+  .await?;
+  crate::events::publish_all(
+    &mut *tx,
+    runs.iter().map(|run| {
+      (
+        run.org_id,
+        Some(run.project_id),
+        EventKind::RunCompleted,
+        run_completed(
+          run.id,
+          Some(run.job_id),
+          run.check_id,
+          run.location_id,
+          RunStatus::Error,
+          report.duration_ms,
+          u16::try_from(run.attempt).unwrap_or(0),
+        ),
+      )
+    }),
+  )
+  .await?;
+  tx.commit().await?;
+  metrics::counter!("ferricheck_platform_errors_total").increment(runs.len() as u64);
+  Ok(Late {
+    recorded: runs.len(),
+    taken,
+  })
+}
+
+/// What the platform reports for a run nothing started.
+fn not_run(error: &str) -> RunReport {
+  RunReport {
+    status: RunStatus::Error,
+    started_at: Utc::now(),
+    duration_ms: 0,
+    error: Some(error.to_owned()),
+    cause: Some(ErrorCause::Platform),
+    detail: ferricheck_core::protocol::RunDetail::default(),
+    artifacts: Vec::new(),
+    trace: None,
+    browser: None,
+    results: None,
+  }
+}
+
+/// The spans of late runs whose organization exports them, as
+/// [`export_span`] writes one.
+async fn export_late_spans(
+  tx: &mut Transaction<'_, Postgres>,
+  state: &AppState,
+  report: &RunReport,
+  runs: &[Uuid],
+) -> anyhow::Result<()> {
+  let spans = sqlx::query!(
+    r#"SELECT r.id, r.org_id, r.check_id, r.attempt, r.trigger, o.slug AS org_slug, c.name AS check_name, c.kind,
+              p.name AS project, p.slug AS project_slug, l.slug AS location_slug, l.name AS location_name,
+              rn.name AS "runner?"
+       FROM runs r JOIN checks c ON c.id = r.check_id JOIN organizations o ON o.id = r.org_id
+       JOIN projects p ON p.id = c.project_id JOIN locations l ON l.id = r.location_id
+       LEFT JOIN runners rn ON rn.id = r.runner_id
+       WHERE r.id = ANY($1)
+         AND EXISTS (SELECT 1 FROM org_observability ob WHERE ob.org_id = r.org_id AND ob.otlp_endpoint IS NOT NULL)"#,
+    runs,
+  )
+  .fetch_all(&mut **tx)
+  .await?;
+  if spans.is_empty() {
+    return Ok(());
+  }
+  let mut orgs = Vec::with_capacity(spans.len());
+  let mut bodies = Vec::with_capacity(spans.len());
+  for span in &spans {
+    orgs.push(span.org_id);
+    bodies.push(crate::notify::otlp::export_request(&crate::notify::otlp::RunSpan {
+      organization: &span.org_slug,
+      run_id: span.id,
+      run_url: state
+        .config
+        .link(&format!("/{}/{}/runs/{}", span.org_slug, span.project_slug, span.id)),
+      check_id: span.check_id,
+      check_name: &span.check_name,
+      check_kind: &span.kind,
+      project: &span.project,
+      location_slug: &span.location_slug,
+      location_name: &span.location_name,
+      status: RunStatus::Error.as_str(),
+      attempt: u16::try_from(span.attempt).unwrap_or(0),
+      trigger: &span.trigger,
+      runner: span.runner.as_deref(),
+      report,
+    }));
+  }
+  sqlx::query!(
+    "INSERT INTO notifications (org_id, event, payload) SELECT * FROM unnest($1::uuid[], $2::text[], $3::jsonb[])",
+    &orgs,
+    &vec!["otlp.span".to_owned(); orgs.len()],
+    &bodies,
+  )
+  .execute(&mut **tx)
+  .await?;
+  Ok(())
 }
 
 async fn rollup(

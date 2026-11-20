@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT (SELECT count(*) FROM jobs\n               WHERE location_id = $1 AND status = 'queued' AND scheduled_at <= now()\n                 AND ($2::uuid IS NULL OR org_id = $2)) AS \"queued!\",\n              r.paused_at IS NOT NULL AS \"paused!\", r.drain_at IS NOT NULL AS \"drain!\"\n       FROM runners r WHERE r.id = $3",
+  "query": "SELECT (SELECT w.queued FROM queue_waiting($1, $2, $4) w) AS \"queued!\",\n              r.paused_at IS NOT NULL AS \"paused!\", r.drain_at IS NOT NULL AS \"drain!\"\n       FROM runners r WHERE r.id = $3",
   "describe": {
     "columns": [
       {
@@ -26,7 +26,8 @@
       "Left": [
         "Uuid",
         "Uuid",
-        "Uuid"
+        "Uuid",
+        "Int8"
       ]
     },
     "nullable": [
@@ -35,5 +36,5 @@
       null
     ]
   },
-  "hash": "3159a9cb8be5ab403b3e73595d15ade8bf681041ba7e4d0e0903272c8f4bf08b"
+  "hash": "7e8bbbb912971b3270e1601df496aece791e31a54117ac6b51527fccff966f91"
 }

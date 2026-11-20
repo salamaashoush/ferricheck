@@ -198,7 +198,6 @@ async fn miss_heartbeat(state: &AppState, check: Uuid) -> anyhow::Result<bool> {
       delivery: 0,
       retry_of: None,
       judged_location_id: None,
-      missed_deadline: false,
       report: RunReport {
         status: RunStatus::Failed,
         started_at: Utc::now(),
@@ -424,15 +423,7 @@ pub async fn reap(state: &AppState) -> anyhow::Result<()> {
   settle_unrunnable(state).await?;
   crate::engine::suites::reap(state).await?;
 
-  let late = sqlx::query_scalar!(
-    "SELECT id FROM jobs WHERE status = 'queued' AND deadline <= now() AND kind = 'run' ORDER BY deadline LIMIT $1",
-    BATCH,
-  )
-  .fetch_all(&state.db)
-  .await?;
-  for job in late {
-    settle_run(state, job, Sweep::Late, platform_error(NOT_STARTED_IN_TIME.to_owned())).await;
-  }
+  record_late_runs(state).await;
   let abandoned = sqlx::query_scalar!(
     "SELECT id FROM jobs WHERE status = 'leased' AND lease_until < now() AND delivery >= $1 AND kind = 'run'
      ORDER BY lease_until LIMIT $2",
@@ -448,11 +439,28 @@ pub async fn reap(state: &AppState) -> anyhow::Result<()> {
   Ok(())
 }
 
+/// Scheduled runs nothing started before their deadline are recorded as not
+/// run, a batch per transaction until none is left. A batch that fails
+/// leaves its jobs queued for the next pass.
+async fn record_late_runs(state: &AppState) {
+  loop {
+    match crate::engine::record::record_late(state, LATE_BATCH, NOT_STARTED_IN_TIME).await {
+      Ok(late) if i64::try_from(late.taken).unwrap_or(i64::MAX) >= LATE_BATCH => {},
+      Ok(_) => return,
+      Err(error) => {
+        tracing::error!(error = %format!("{error:#}"), "recording late runs failed");
+        return;
+      },
+    }
+  }
+}
+
+/// Late runs recorded in one transaction.
+const LATE_BATCH: i64 = 2000;
+
 /// Why the platform settles a run job no runner will report.
 #[derive(Debug, Clone, Copy)]
 enum Sweep {
-  /// Queued past its deadline.
-  Late,
   /// Its lease ran out with no delivery left.
   Abandoned,
   /// Queued where nothing may or can run it.
@@ -462,7 +470,6 @@ enum Sweep {
 impl Sweep {
   fn as_str(self) -> &'static str {
     match self {
-      Self::Late => "late",
       Self::Abandoned => "abandoned",
       Self::Unrunnable => "unrunnable",
     }
@@ -494,7 +501,6 @@ async fn try_settle_run(state: &AppState, job: Uuid, sweep: Sweep, report: RunRe
               judged_location_id
        FROM jobs
        WHERE id = $1 AND kind = 'run' AND check_id IS NOT NULL AND CASE $2
-         WHEN 'late' THEN status = 'queued' AND deadline <= now()
          WHEN 'abandoned' THEN status = 'leased' AND lease_until < now() AND delivery >= $3
          ELSE status = 'queued' END
        FOR UPDATE SKIP LOCKED"#,
@@ -524,7 +530,6 @@ async fn try_settle_run(state: &AppState, job: Uuid, sweep: Sweep, report: RunRe
       delivery: u16::try_from(row.delivery).unwrap_or(0),
       retry_of: row.retry_of,
       judged_location_id: row.judged_location_id,
-      missed_deadline: matches!(sweep, Sweep::Late),
       report,
     },
   )

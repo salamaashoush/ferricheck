@@ -110,7 +110,7 @@ impl Health {
     };
     gauge(
       "ferricheck_runner_queued_jobs",
-      "Jobs due at this runner's location that no runner has taken yet, as of the last claim.",
+      "Jobs due at this runner's location that no runner has taken yet, up to 1,000, as of the last claim.",
       "gauge",
       self.queued.load(Ordering::Relaxed).to_string(),
     );

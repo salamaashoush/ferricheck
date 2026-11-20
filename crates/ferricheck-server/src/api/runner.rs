@@ -45,6 +45,9 @@ use crate::storage::{Storage, valid_artifact_name};
 /// storage, not memory.
 pub const MAX_ARTIFACT: u64 = 512 * 1024 * 1024;
 const MAX_JOBS_PER_CLAIM: u32 = 32;
+/// The most waiting jobs a claim's answer counts: enough to tell a
+/// location short of runners, without reading its whole queue.
+pub const QUEUED_SHOWN: i64 = 1000;
 /// How long a presigned upload URL stays good.
 const PRESIGN_TTL: Duration = Duration::from_mins(15);
 pub const JOB_TOKEN_PREFIX: &str = "fcj";
@@ -555,17 +558,17 @@ async fn due_work_left(state: &AppState, runner: RunnerAuth) -> ApiResult<bool> 
 }
 
 /// The claim's answer, with how much work is still waiting at the
-/// location, which the runner exposes for autoscaling.
+/// location, up to [`QUEUED_SHOWN`], which the runner exposes for
+/// autoscaling.
 async fn respond(state: &AppState, runner: RunnerAuth, offers: Vec<Offer>) -> ApiResult<Json<ClaimResponse>> {
   let answer = sqlx::query!(
-    r#"SELECT (SELECT count(*) FROM jobs
-               WHERE location_id = $1 AND status = 'queued' AND scheduled_at <= now()
-                 AND ($2::uuid IS NULL OR org_id = $2)) AS "queued!",
+    r#"SELECT (SELECT w.queued FROM queue_waiting($1, $2, $4) w) AS "queued!",
               r.paused_at IS NOT NULL AS "paused!", r.drain_at IS NOT NULL AS "drain!"
        FROM runners r WHERE r.id = $3"#,
     runner.location,
     runner.org,
     runner.runner,
+    QUEUED_SHOWN,
   )
   .fetch_one(&state.db)
   .await?;
@@ -1145,7 +1148,6 @@ async fn unrunnable(state: &AppState, row: &Claimed, error: &anyhow::Error) -> A
         delivery: u16::try_from(row.delivery).unwrap_or(0),
         retry_of: row.retry_of,
         judged_location_id: row.judged_location_id,
-        missed_deadline: false,
         report,
       },
     )
@@ -1864,7 +1866,6 @@ async fn report_run(
       delivery: u16::try_from(leased.delivery).unwrap_or(0),
       retry_of: leased.retry_of,
       judged_location_id: leased.judged_location_id,
-      missed_deadline: false,
       report,
     },
   )

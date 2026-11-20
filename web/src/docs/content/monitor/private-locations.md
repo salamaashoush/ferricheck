@@ -55,7 +55,8 @@ control plane, over HTTPS, so nothing needs to be opened inbound.
    control plane has answered a claim or heartbeat in the last two minutes
    (a readiness probe). `/metrics` is Prometheus text:
    `ferricheck_runner_queued_jobs` (jobs due at the location that no runner
-   has taken, the gauge to autoscale on), `ferricheck_runner_running_jobs`,
+   has taken, up to 1,000, the gauge to autoscale on),
+   `ferricheck_runner_running_jobs`,
    `ferricheck_runner_slots`, `ferricheck_runner_running_browsers`,
    `ferricheck_runner_browser_slots`,
    `ferricheck_runner_last_poll_timestamp_seconds`,

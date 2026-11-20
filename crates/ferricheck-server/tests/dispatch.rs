@@ -7,9 +7,23 @@
 
 mod common;
 
+use std::time::{Duration, Instant};
+
+use common::TestApp;
+use ferricheck_server::engine::record::record_late;
+use ferricheck_server::engine::scheduler::reap;
+use ferricheck_server::events::EventKind;
 use serde_json::Value;
 use sqlx::PgPool;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use uuid::Uuid;
+
+const NOT_RUN: &str =
+  "Not run: no runner at this location started it before the next run was due, so it was skipped rather than run late.";
+
+/// Held by each test that fills the queue, so their timings are not taken
+/// while another fills the same database server.
+static HEAVY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// A runner's room in one claim, as the claim's window sizes it.
 const ROOM: i64 = 32;
@@ -143,6 +157,7 @@ fn scans_of_jobs(plan: &Value, found: &mut Vec<Scan>) {
 /// analysed: the scans of `jobs` it made, and how long ranking took
 /// without the analysis, in milliseconds.
 async fn explain_candidates(db: &PgPool, location: Uuid) -> (Vec<Scan>, f64) {
+  let mut db = without_jit(db).await;
   let plan: Value = sqlx::query_scalar(
     "EXPLAIN (ANALYZE, TIMING OFF, FORMAT JSON)
      SELECT * FROM claim_candidates($1, NULL, ARRAY['run', 'trial'], '{}', '{}', 'sandbox', false, 0, $2, $3, 120)",
@@ -150,7 +165,7 @@ async fn explain_candidates(db: &PgPool, location: Uuid) -> (Vec<Scan>, f64) {
   .bind(location)
   .bind(ROOM)
   .bind(DEPTH)
-  .fetch_one(db)
+  .fetch_one(&mut *db)
   .await
   .unwrap();
   let mut scans = Vec::new();
@@ -162,10 +177,17 @@ async fn explain_candidates(db: &PgPool, location: Uuid) -> (Vec<Scan>, f64) {
   .bind(location)
   .bind(ROOM)
   .bind(DEPTH)
-  .execute(db)
+  .execute(&mut *db)
   .await
   .unwrap();
   (scans, started.elapsed().as_secs_f64() * 1000.0)
+}
+
+/// A connection with JIT off, as the server's pools run.
+async fn without_jit(db: &PgPool) -> sqlx::pool::PoolConnection<sqlx::Postgres> {
+  let mut connection = db.acquire().await.unwrap();
+  sqlx::query("SET jit = off").execute(&mut *connection).await.unwrap();
+  connection
 }
 
 /// What a claim may read: each organization's two head windows, as wide as
@@ -215,6 +237,7 @@ async fn fastest(db: &PgPool, location: Uuid) -> (Vec<Scan>, f64) {
 }
 
 async fn a_claim_reads_head_windows_however_long_the_queue(db: &PgPool, orgs: u32) {
+  let _heavy = HEAVY.lock().await;
   let location = public_location(db).await;
   let tenants = tenants(db, orgs).await;
   // Statistics taken while nothing is queued, as after a quiet night: the
@@ -240,4 +263,291 @@ async fn a_claim_reads_ten_organizations_head_windows_of_100_000_jobs(pool: PgPo
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn a_claim_reads_a_hundred_organizations_head_windows_of_100_000_jobs(pool: PgPool) {
   a_claim_reads_head_windows_however_long_the_queue(&pool, 100).await;
+}
+
+async fn scalar(db: &PgPool, sql: &'static str) -> i64 {
+  sqlx::query_scalar(sql).fetch_one(db).await.unwrap()
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn fifty_thousand_late_runs_leave_in_batches_and_no_claim_reads_them(pool: PgPool) {
+  let _heavy = HEAVY.lock().await;
+  let app = TestApp::new(pool);
+  let db = &app.state.db;
+  let location = public_location(db).await;
+  let tenants = tenants(db, 10).await;
+  queue_runs(db, location, &tenants, 5_000, -60, -1).await;
+  queue_runs(db, location, &tenants, 500, 600, 900).await;
+  sqlx::query("ANALYZE jobs").execute(db).await.unwrap();
+
+  let (scans, took) = fastest(db, location).await;
+  assert_reads_head_windows(&scans, 10, "beside 50,000 late jobs");
+  assert!(took < 30.0, "ranking beside 50,000 late jobs took {took} ms");
+
+  let batch = record_late(&app.state, 2000, NOT_RUN).await.unwrap();
+  assert_eq!(
+    (batch.recorded, batch.taken),
+    (2000, 2000),
+    "a batch takes its limit, no more"
+  );
+  assert_eq!(
+    scalar(
+      db,
+      "SELECT count(*) FROM jobs WHERE status = 'queued' AND deadline <= now()"
+    )
+    .await,
+    48_000
+  );
+
+  let started = Instant::now();
+  reap(&app.state).await.unwrap();
+  let took = started.elapsed();
+  assert_eq!(
+    scalar(
+      db,
+      "SELECT count(*) FROM jobs WHERE status = 'queued' AND deadline <= now()"
+    )
+    .await,
+    0,
+    "one pass of the reaper settles every late run"
+  );
+  assert!(
+    took < Duration::from_secs(30),
+    "settling 48,000 late runs took {took:?}"
+  );
+  assert_eq!(
+    scalar(
+      db,
+      "SELECT count(*) FROM runs WHERE error_cause = 'platform' AND status = 'error'"
+    )
+    .await,
+    50_000
+  );
+  assert_eq!(
+    scalar(db, "SELECT sum(runs) FROM check_unjudged_hourly").await,
+    50_000,
+    "every late run counts in the history"
+  );
+  assert_eq!(
+    scalar(
+      db,
+      "SELECT count(*) FROM jobs WHERE status = 'queued' AND deadline > now()"
+    )
+    .await,
+    5_000,
+    "work still in time stays queued"
+  );
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn replicas_record_each_late_run_once(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let db = &app.state.db;
+  let location = public_location(db).await;
+  let tenants = tenants(db, 4).await;
+  queue_runs(db, location, &tenants, 500, -60, -1).await;
+  let (first, second) = tokio::join!(
+    record_late(&app.state, 1500, NOT_RUN),
+    record_late(&app.state, 1500, NOT_RUN)
+  );
+  let (first, second) = (first.unwrap(), second.unwrap());
+  assert_eq!(first.recorded + second.recorded, 2000, "{first:?} {second:?}");
+  assert_eq!(scalar(db, "SELECT count(*) FROM runs").await, 2000);
+  assert_eq!(scalar(db, "SELECT count(DISTINCT job_id) FROM runs").await, 2000);
+}
+
+/// A pool of the test's own: the event listener holds a connection.
+async fn listening(connect: PgConnectOptions) -> PgPool {
+  PgPoolOptions::new()
+    .max_connections(10)
+    .connect_with(connect)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_late_run_is_recorded_as_any_platform_error(_: PgPoolOptions, connect: PgConnectOptions) {
+  let app = TestApp::new(listening(connect).await);
+  let db = &app.state.db;
+  ferricheck_server::engine::spawn_hub(&app.state);
+  let location = public_location(db).await;
+  let tenants = tenants(db, 1).await;
+  let tenant = &tenants[0];
+  // The listener is up once an event makes the round trip.
+  let mut events = app.state.hub.subscribe();
+  loop {
+    ferricheck_server::events::publish(db, tenant.org, None, EventKind::ConfigUpdated, serde_json::json!({}))
+      .await
+      .unwrap();
+    if tokio::time::timeout(Duration::from_millis(200), events.recv())
+      .await
+      .is_ok()
+    {
+      break;
+    }
+  }
+  sqlx::query("UPDATE checks SET retries = 2, retry_elsewhere = true WHERE id = $1")
+    .bind(tenant.check)
+    .execute(db)
+    .await
+    .unwrap();
+  sqlx::query("INSERT INTO org_observability (org_id, otlp_endpoint) VALUES ($1, 'https://collector.example.com')")
+    .bind(tenant.org)
+    .execute(db)
+    .await
+    .unwrap();
+  queue_runs(db, location, &tenants, 1, -30, -1).await;
+  let job: Uuid = sqlx::query_scalar("SELECT id FROM jobs").fetch_one(db).await.unwrap();
+
+  reap(&app.state).await.unwrap();
+
+  let (status, platform): (String, bool) = sqlx::query_as("SELECT status, platform_error FROM jobs WHERE id = $1")
+    .bind(job)
+    .fetch_one(db)
+    .await
+    .unwrap();
+  assert_eq!((status.as_str(), platform), ("done", true), "settled, never billed");
+  let run: (Uuid, String, Option<String>, Option<String>, String, i16, i32, i32) = sqlx::query_as(
+    "SELECT r.id, r.status, r.error_cause, r.error, r.trigger, r.attempt, r.duration_ms, r.check_version
+     FROM runs r WHERE r.job_id = $1",
+  )
+  .bind(job)
+  .fetch_one(db)
+  .await
+  .unwrap();
+  assert_eq!(
+    (
+      run.1.as_str(),
+      run.2.as_deref(),
+      run.3.as_deref(),
+      run.4.as_str(),
+      run.5,
+      run.6,
+      run.7
+    ),
+    ("error", Some("platform"), Some(NOT_RUN), "schedule", 0, 0, 1)
+  );
+  assert_eq!(
+    scalar(db, "SELECT sum(runs) FROM check_unjudged_hourly").await,
+    1,
+    "counted in the history"
+  );
+  assert_eq!(
+    scalar(db, "SELECT count(*) FROM check_stats_hourly").await,
+    0,
+    "never judged"
+  );
+  assert_eq!(
+    scalar(db, "SELECT count(*) FROM check_state").await,
+    0,
+    "moves no state"
+  );
+  assert_eq!(
+    scalar(db, "SELECT count(*) FROM jobs WHERE trigger = 'retry'").await,
+    0,
+    "a retry would start later still"
+  );
+  assert_eq!(
+    scalar(db, "SELECT count(*) FROM notifications WHERE event = 'otlp.span'").await,
+    1,
+    "its span goes to the organization's collector"
+  );
+  let completed = loop {
+    let event = tokio::time::timeout(Duration::from_secs(5), events.recv())
+      .await
+      .expect("the run's event")
+      .unwrap();
+    if event.kind == EventKind::RunCompleted {
+      break event;
+    }
+  };
+  assert_eq!(completed.org_id, tenant.org);
+  assert_eq!(completed.project_id, Some(tenant.project));
+  assert_eq!(completed.data["runId"], run.0.to_string());
+  assert_eq!(completed.data["jobId"], job.to_string());
+  assert_eq!(completed.data["checkId"], tenant.check.to_string());
+  assert_eq!(completed.data["locationId"], location.to_string());
+  assert_eq!(completed.data["status"], "error");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_claim_answer_counts_no_further_than_it_shows(pool: PgPool) {
+  let _heavy = HEAVY.lock().await;
+  let app = TestApp::new(pool);
+  let db = &app.state.db;
+  let (cookie, slug) = app.signup("salama@example.com", "Acme").await;
+  let (location, runner) = app.location(&cookie, &slug).await;
+  let location: Uuid = location.parse().unwrap();
+  let (org, project): (Uuid, Uuid) =
+    sqlx::query_as("SELECT o.id, p.id FROM organizations o JOIN projects p ON p.org_id = o.id")
+      .fetch_one(db)
+      .await
+      .unwrap();
+  let check: Uuid = sqlx::query_scalar(
+    "INSERT INTO checks (org_id, project_id, name, kind, config, interval_seconds, timeout_ms)
+     VALUES ($1, $2, 'health', 'http', '{\"url\": \"https://example.com/health\"}', 60, 10000) RETURNING id",
+  )
+  .bind(org)
+  .bind(project)
+  .fetch_one(db)
+  .await
+  .unwrap();
+  let tenants = [Tenant { org, project, check }];
+  queue_runs(db, location, &tenants, 50_000, -60, -1).await;
+  queue_runs(db, location, &tenants, 100_000, 1, 120).await;
+  sqlx::query("ANALYZE jobs").execute(db).await.unwrap();
+
+  let mut connection = without_jit(db).await;
+  let plan: Value =
+    sqlx::query_scalar("EXPLAIN (ANALYZE, TIMING OFF, FORMAT JSON) SELECT queued FROM queue_waiting($1, $2, 1000)")
+      .bind(location)
+      .bind(org)
+      .fetch_one(&mut *connection)
+      .await
+      .unwrap();
+  let mut scans = Vec::new();
+  scans_of_jobs(&plan[0]["Plan"], &mut scans);
+  assert!(
+    !scans.is_empty()
+      && scans.iter().all(|scan| {
+        scan.node.starts_with("Index")
+          && scan
+            .index
+            .as_deref()
+            .is_some_and(|index| index.starts_with("jobs_queue_"))
+      }),
+    "the count reads the queue's own indexes: {scans:?}"
+  );
+  let examined: f64 = scans.iter().map(|scan| scan.examined).sum();
+  assert!(examined <= 2000.0, "the count read {examined} rows: {scans:?}");
+  let mut fastest = Duration::MAX;
+  for _ in 0..3 {
+    let started = Instant::now();
+    let counted: i64 = sqlx::query_scalar("SELECT queued FROM queue_waiting($1, $2, 1000)")
+      .bind(location)
+      .bind(org)
+      .fetch_one(&mut *connection)
+      .await
+      .unwrap();
+    fastest = fastest.min(started.elapsed());
+    assert_eq!(counted, 1000);
+  }
+  assert!(
+    fastest < Duration::from_millis(2),
+    "counting 150,000 queued jobs took {fastest:?}"
+  );
+
+  let answer = app
+    .post(
+      "/runner/v1/claim",
+      &runner,
+      serde_json::json!({ "capacity": 1, "waitMs": 0, "version": "test", "protocol": common::PROTOCOL,
+                          "capabilities": common::every_job(1) }),
+    )
+    .await;
+  assert_eq!(answer.status, axum::http::StatusCode::OK, "{}", answer.body);
+  assert_eq!(
+    answer.body["queued"], 1000,
+    "late work is not counted, the rest up to 1,000"
+  );
 }

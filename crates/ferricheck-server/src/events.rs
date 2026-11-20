@@ -165,19 +165,55 @@ pub async fn publish<'e, E>(
   org_id: Uuid,
   project: Option<Uuid>,
   kind: EventKind,
-  mut data: serde_json::Value,
+  data: serde_json::Value,
 ) -> sqlx::Result<()>
 where
   E: sqlx::Executor<'e, Database = Postgres>,
 {
-  if let (Some(project), Some(fields)) = (project, data.as_object_mut()) {
-    fields.insert("projectId".to_owned(), serde_json::Value::String(project.to_string()));
-  }
-  let payload = payload(org_id, project, kind, data).map_err(|error| sqlx::Error::Encode(Box::new(error)))?;
+  let payload = event_payload(org_id, project, kind, data).map_err(|error| sqlx::Error::Encode(Box::new(error)))?;
   sqlx::query!("SELECT FROM pg_notify($1, $2)", EVENTS_CHANNEL, payload)
     .execute(executor)
     .await?;
   Ok(())
+}
+
+/// [`publish`] for many events in one statement, as a sweep settling
+/// thousands of jobs sends them.
+pub async fn publish_all<'e, E>(
+  executor: E,
+  events: impl IntoIterator<Item = (Uuid, Option<Uuid>, EventKind, serde_json::Value)>,
+) -> sqlx::Result<()>
+where
+  E: sqlx::Executor<'e, Database = Postgres>,
+{
+  let payloads = events
+    .into_iter()
+    .map(|(org, project, kind, data)| event_payload(org, project, kind, data))
+    .collect::<serde_json::Result<Vec<String>>>()
+    .map_err(|error| sqlx::Error::Encode(Box::new(error)))?;
+  if payloads.is_empty() {
+    return Ok(());
+  }
+  sqlx::query!(
+    "SELECT FROM unnest($2::text[]) AS p, pg_notify($1, p)",
+    EVENTS_CHANNEL,
+    &payloads,
+  )
+  .execute(executor)
+  .await?;
+  Ok(())
+}
+
+fn event_payload(
+  org: Uuid,
+  project: Option<Uuid>,
+  kind: EventKind,
+  mut data: serde_json::Value,
+) -> serde_json::Result<String> {
+  if let (Some(project), Some(fields)) = (project, data.as_object_mut()) {
+    fields.insert("projectId".to_owned(), serde_json::Value::String(project.to_string()));
+  }
+  payload(org, project, kind, data)
 }
 
 fn payload(org: Uuid, project: Option<Uuid>, kind: EventKind, data: serde_json::Value) -> serde_json::Result<String> {

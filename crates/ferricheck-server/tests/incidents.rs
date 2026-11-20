@@ -107,7 +107,6 @@ impl Org {
         delivery: 0,
         retry_of: None,
         judged_location_id: None,
-        missed_deadline: false,
         report: RunReport {
           status,
           started_at: Utc::now(),

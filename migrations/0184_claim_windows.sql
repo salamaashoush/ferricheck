@@ -107,5 +107,5 @@ LANGUAGE sql STABLE AS $$
   )
   SELECT * FROM heads
   UNION ALL
-  SELECT * FROM oldest o WHERE NOT EXISTS (SELECT 1 FROM heads h WHERE h.id = o.id)
+  SELECT * FROM oldest o WHERE o.id NOT IN (SELECT h.id FROM heads h)
 $$;

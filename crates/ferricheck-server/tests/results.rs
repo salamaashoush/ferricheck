@@ -139,7 +139,6 @@ async fn record(setup: &Setup, attempt: Report) -> Uuid {
       delivery: attempt.delivery,
       retry_of: attempt.retry_of,
       judged_location_id: None,
-      missed_deadline: false,
       report: RunReport {
         status,
         started_at: Utc::now(),
