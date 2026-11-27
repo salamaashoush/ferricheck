@@ -102,23 +102,32 @@ pub struct Events {
 impl Events {
   #[must_use]
   pub fn new(tests: &[UnitTest], secrets: Secrets) -> Self {
-    let mut keyed = FxHashMap::with_capacity_and_hasher(tests.len(), FxBuildHasher);
-    let mut loose = FxHashMap::with_capacity_and_hasher(tests.len(), FxBuildHasher);
-    for test in tests {
-      let key = test.key();
-      loose
-        .entry((key.file.clone(), key.titles.clone(), key.repeat))
-        .or_insert_with(|| test.stable_id.clone());
-      keyed.insert(key, test.stable_id.clone());
-    }
     let redact = secrets.hides_anything();
-    Self {
+    let mut events = Self {
       secrets,
       redact,
-      tests: keyed,
-      loose,
+      tests: FxHashMap::with_capacity_and_hasher(tests.len(), FxBuildHasher),
+      loose: FxHashMap::with_capacity_and_hasher(tests.len(), FxBuildHasher),
       started: FxHashMap::default(),
       seq: 0,
+    };
+    events.load_tests(tests);
+    events
+  }
+
+  /// Registers listed tests for stable-id matching. Used when the listing
+  /// arrives on the stream itself (`run-started` preamble) rather than from
+  /// a separate `--list` pass.
+  pub fn load_tests(&mut self, tests: &[UnitTest]) {
+    self.tests.reserve(tests.len());
+    self.loose.reserve(tests.len());
+    for test in tests {
+      let key = test.key();
+      self
+        .loose
+        .entry((key.file.clone(), key.titles.clone(), key.repeat))
+        .or_insert_with(|| test.stable_id.clone());
+      self.tests.insert(key, test.stable_id.clone());
     }
   }
 

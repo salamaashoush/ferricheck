@@ -6,12 +6,13 @@
 //! runner's network allows unless its egress proxy is on; in a sandbox it
 //! reaches nothing but that proxy (see `crate::sandbox`).
 //!
-//! A check's script runs the way a suite unit's tests do: ferridriver lists
-//! it for the tests' stable ids, then runs them with its `stream` reporter,
-//! which the runner follows for live steps, each test's result and the
-//! files of each attempt. Each test runs once per attempt: a check's
-//! retries are the control plane's, after its backoff and possibly from
-//! another location, so ferridriver's own are off.
+//! A check's script runs in one `ferridriver test` invocation with the
+//! `stream` reporter: the `run-started` preamble carries the discovered
+//! tests with their stable ids (avoiding a separate `--list` process),
+//! and the runner follows the stream for live steps, each test's result
+//! and the files of each attempt. Each test runs once per attempt: a
+//! check's retries are the control plane's, after its backoff and possibly
+//! from another location, so ferridriver's own are off.
 //!
 //! The trace is always recorded, because every step's timing comes from it;
 //! what leaves the machine is decided afterwards by the job's capture
@@ -27,7 +28,7 @@ use std::time::{Duration, Instant};
 use ferricheck_core::browser::{BrowserFileKind, JobFile};
 use ferricheck_core::capture::{CaptureDirective, Keep};
 use ferricheck_core::protocol::{LiveStep, RunDetail, TestOutcome};
-use ferricheck_core::suite::{ForwardedEvent, Listing, UnitResults, UnitTest, exit};
+use ferricheck_core::suite::{ForwardedEvent, ListedTest, Listing, UnitResults, UnitTest, exit};
 use ferricheck_core::{BrowserConfig, ErrorCause, RunStatus, ScriptStyle, TraceContext};
 use uuid::Uuid;
 
@@ -46,11 +47,8 @@ use crate::secrets::Secrets;
 /// check's own timeout.
 const STARTUP_GRACE: Duration = Duration::from_secs(30);
 const MAX_LOG: usize = 64 * 1024;
-/// A listing is read whole; a script's tests fit far inside this.
-const MAX_LISTING: usize = 4 * 1024 * 1024;
 const FOLLOW_EVERY: Duration = Duration::from_millis(100);
-/// The stable ids the run selects, and where ferridriver streams its events.
-const TEST_LIST: &str = "tests.txt";
+/// Where ferridriver streams its events.
 const STREAM: &str = "stream.jsonl";
 /// Console lines kept in the run row; the rest are in its network log.
 const CONSOLE_IN_ROW: usize = 200;
@@ -154,21 +152,10 @@ pub async fn run(
     Ok(files) => files,
     Err(error) => return Outcome::platform_error(elapsed_ms(started), format!("Could not prepare the run: {error}")),
   };
-  let listing = match list(ctx, &dir, secrets).await {
-    Ok(listing) => listing,
-    Err(outcome) => return *outcome,
-  };
-  if listing.tests.is_empty() {
-    return nothing_listed(config.style, elapsed_ms(started));
-  }
-  let tests: Vec<UnitTest> = listing.tests.iter().map(UnitTest::from).collect();
-  if let Err(error) = write_test_list(&dir, &tests).await {
-    return Outcome::platform_error(elapsed_ms(started), format!("Could not prepare the run: {error}"));
-  }
   let stream_file = dir.join(STREAM);
   let command = test_command(ctx, &dir, secrets, &stream_file);
   let (done, finished) = tokio::sync::watch::channel(false);
-  let events = Events::new(&tests, secrets.clone());
+  let events = Events::new(&[], secrets.clone());
   let follower = tokio::spawn(follow(
     stream_file,
     job_files.clone(),
@@ -189,11 +176,11 @@ pub async fn run(
   };
   let duration = elapsed_ms(started);
   let log = secrets.redact(&format!("{}{}", finished.stdout, finished.stderr));
-  if let Some(outcome) = without_results(&finished, &streamed, duration, &log) {
+  if let Some(outcome) = without_results(&finished, &streamed, config.style, duration, &log) {
     return outcome;
   }
 
-  let collected = collect(&listing, &streamed.finished);
+  let collected = collect(&streamed.listing, &streamed.finished);
   let tests: Vec<TestOutcome> = collected.iter().map(|test| test.outcome.clone()).collect();
   let (status, error) = judge(&tests, &streamed.errors);
   let mut outcome = Outcome {
@@ -225,7 +212,7 @@ pub async fn run(
     outcome.error = Some(breach);
   }
   outcome.results = Some(UnitResults {
-    tests: listing.tests,
+    tests: streamed.listing.tests,
     finished: streamed.finished,
   });
   outcome
@@ -233,7 +220,13 @@ pub async fn run(
 
 /// The outcome of a run that ended without results to judge: ferridriver
 /// stopped by the machine, or nothing reported at all.
-fn without_results(finished: &Finished, streamed: &Streamed, duration: u32, log: &str) -> Option<Outcome> {
+fn without_results(
+  finished: &Finished,
+  streamed: &Streamed,
+  style: ScriptStyle,
+  duration: u32,
+  log: &str,
+) -> Option<Outcome> {
   // Interrupted, a browser that would not launch, or killed: the machine's
   // fault, whatever the tests reported before it happened.
   if matches!(finished.code, None | Some(exit::INTERRUPTED | exit::INFRASTRUCTURE)) {
@@ -248,8 +241,14 @@ fn without_results(finished: &Finished, streamed: &Streamed, duration: u32, log:
     return Some(outcome);
   }
   if streamed.finished.is_empty() && streamed.errors.is_empty() {
-    // A clean exit that ran nothing is ferridriver's fault; a failed one is
-    // most often a script that throws as it loads.
+    if finished.success && streamed.listing.tests.is_empty() {
+      let mut outcome = nothing_listed(style, duration);
+      outcome.detail.log = Some(log.to_owned());
+      return Some(outcome);
+    }
+    // A clean exit that ran nothing despite discovering tests is
+    // ferridriver's fault; a failed one is most often a script that throws
+    // as it loads.
     let (cause, reason) = if finished.success {
       (ErrorCause::Platform, "ferridriver reported no results")
     } else {
@@ -260,13 +259,6 @@ fn without_results(finished: &Finished, streamed: &Streamed, duration: u32, log:
     return Some(outcome);
   }
   None
-}
-
-/// The tests to run, by stable id, where `ferridriver test --test-list`
-/// reads them.
-async fn write_test_list(dir: &Path, tests: &[UnitTest]) -> std::io::Result<()> {
-  let ids: Vec<&str> = tests.iter().map(|test| test.stable_id.as_str()).collect();
-  tokio::fs::write(dir.join(TEST_LIST), format!("{}\n", ids.join("\n"))).await
 }
 
 /// A listing with no tests: a test file that declares none is the check's
@@ -287,72 +279,113 @@ fn nothing_listed(style: ScriptStyle, duration_ms: u32) -> Outcome {
   }
 }
 
-/// `ferridriver test` over the listed tests, writing its stream to `stream`.
+/// `ferridriver test` over the check's script, writing its stream to `stream`.
 fn test_command(ctx: &Context, dir: &Path, secrets: &Secrets, stream: &Path) -> Ferridriver {
   let mut command = command(ctx, dir, secrets);
   command
-    .args([
-      "test",
-      "--no-inherit",
-      "-c",
-      "ferridriver.json",
-      "--test-list",
-      TEST_LIST,
-      "--reporter",
-    ])
+    .args(["test", "--no-inherit", "-c", "ferridriver.json", "--reporter"])
     .arg(format!("stream={}", stream.display()))
     .arg("--headless");
   command
 }
 
-/// The script's tests as ferridriver lists them, under the identities a
-/// suite's tests get. Nothing runs and no browser starts. A script that
-/// does not compile is the check's error; ferridriver failing otherwise is
-/// the runner's.
-async fn list(ctx: &Context, dir: &Path, secrets: &Secrets) -> Result<Listing, Box<Outcome>> {
-  let started = Instant::now();
-  let mut command = command(ctx, dir, secrets);
-  command.args([
-    "test",
-    "--no-inherit",
-    "-c",
-    "ferridriver.json",
-    "--list",
-    "--format",
-    "json",
-  ]);
-  let finished = run_child(command, STARTUP_GRACE, MAX_LISTING)
-    .await
-    .map_err(|(cause, error)| Box::new(Outcome::error_from(cause, elapsed_ms(started), error)))?;
-  let failed = |cause: ErrorCause, reason: &str| {
-    let log = secrets.redact(&format!("{}{}", finished.stderr, finished.stdout));
-    let mut outcome = Outcome::error_from(
-      cause,
-      elapsed_ms(started),
-      format!("{reason}\n{}", first_lines(&log, 20)),
-    );
-    outcome.detail.log = Some(log);
-    Box::new(outcome)
-  };
-  match serde_json::from_str::<Listing>(&finished.stdout) {
-    Ok(listing) if listing.errors.is_empty() => Ok(listing),
-    Ok(listing) => Err(Box::new(Outcome::error(
-      elapsed_ms(started),
-      secrets.redact(&format!("the script could not run\n{}", listing.problems().join("\n"))),
-    ))),
-    Err(_) if matches!(finished.code, Some(exit::FAILED | exit::USAGE)) => {
-      Err(failed(ErrorCause::Check, "The script could not run"))
-    },
-    Err(_) => Err(failed(
-      ErrorCause::Platform,
-      "ferridriver could not list the script's tests",
-    )),
+/// Reconstructs the [`Listing`] from a `run-started` event's `preamble.suite`
+/// tree (stream schema 4+), avoiding a separate `ferridriver test --list`
+/// process on every check run.
+fn listing_from_preamble(event: &serde_json::Value) -> Listing {
+  fn walk(suite: &serde_json::Value, out: &mut Vec<ListedTest>) {
+    if let Some(tests) = suite["tests"].as_array() {
+      for case in tests {
+        let Some(stable_id) = case["id"].as_str() else { continue };
+        let location = &case["location"];
+        let file = location["file"].as_str().unwrap_or_default().to_owned();
+        let line = location["line"]
+          .as_u64()
+          .and_then(|n| u32::try_from(n).ok())
+          .filter(|&n| n > 0);
+        let column = location["column"]
+          .as_u64()
+          .and_then(|n| u32::try_from(n).ok())
+          .filter(|&n| n > 0);
+        // Playwright's TestCase.titlePath() starts with ["", projectName, file, ...].
+        // ListedTest.title_path starts at [file, ...describes, title].
+        let mut title_path: Vec<String> = case["titlePath"]
+          .as_array()
+          .into_iter()
+          .flatten()
+          .skip(2)
+          .filter_map(|v| v.as_str().map(str::to_owned))
+          .collect();
+        if let Some(first) = title_path.first_mut() {
+          if !file.is_empty() {
+            first.clone_from(&file);
+          }
+        } else if let Some(title) = case["title"].as_str() {
+          if !file.is_empty() {
+            title_path.push(file.clone());
+          }
+          title_path.push(title.to_owned());
+        }
+        let tags = case["tags"]
+          .as_array()
+          .into_iter()
+          .flatten()
+          .filter_map(|v| v.as_str().map(str::to_owned))
+          .collect();
+        let annotations = case["annotations"].as_array().cloned().unwrap_or_default();
+        let retries = case["retries"]
+          .as_u64()
+          .and_then(|n| u32::try_from(n).ok())
+          .unwrap_or(0);
+        let timeout = case["timeout"].as_u64().unwrap_or(0);
+        let repeat_each_index = case["repeatEachIndex"]
+          .as_u64()
+          .and_then(|n| u32::try_from(n).ok())
+          .unwrap_or(0);
+        let project = case["projectName"].as_str().unwrap_or_default().to_owned();
+        out.push(ListedTest {
+          stable_id: stable_id.to_owned(),
+          project,
+          file,
+          line,
+          column,
+          title_path,
+          tags,
+          annotations,
+          retries,
+          timeout,
+          group_key: None,
+          repeat_each_index,
+        });
+      }
+    }
+    if let Some(children) = suite["suites"].as_array() {
+      for child in children {
+        let start = out.len();
+        walk(child, out);
+        if child["type"].as_str() == Some("project") {
+          out[start..]
+            .sort_by(|a, b| (&a.file, a.line, a.repeat_each_index).cmp(&(&b.file, b.line, b.repeat_each_index)));
+        }
+      }
+    }
+  }
+  let mut tests = Vec::new();
+  if let Some(suite) = event.get("preamble").and_then(|p| p.get("suite")) {
+    walk(suite, &mut tests);
+  }
+  Listing {
+    schema: 1,
+    tests,
+    errors: Vec::new(),
   }
 }
 
 /// What the stream said by the time ferridriver exited.
 #[derive(Default)]
 struct Streamed {
+  /// Every test discovered by the run, parsed from `run-started`'s preamble.
+  listing: Listing,
   /// Every `test-finished` event, matched and redacted.
   finished: Vec<ForwardedEvent>,
   /// Errors that belong to no test: a config failure, a global setup that
@@ -381,6 +414,14 @@ async fn follow(
     for line in tail.lines(finished).await {
       let Some(event) = events.take(&line) else { continue };
       match stream::kind(&event.event) {
+        "run-started" if streamed.listing.tests.is_empty() => {
+          let listing = listing_from_preamble(&event.event);
+          if !listing.tests.is_empty() {
+            let unit_tests: Vec<UnitTest> = listing.tests.iter().map(UnitTest::from).collect();
+            events.load_tests(&unit_tests);
+            streamed.listing = listing;
+          }
+        },
         "test-finished" => {
           let mut event = event;
           let key = streamed.finished.len().to_string();
@@ -882,5 +923,87 @@ mod tests {
   fn tails_on_char_boundaries() {
     assert_eq!(tail("héllo", 3), "…llo");
     assert_eq!(tail("abc", 10), "abc");
+  }
+
+  #[test]
+  fn reconstructs_listing_from_stream_preamble() {
+    let run_started = json!({
+      "kind": "run-started",
+      "total_tests": 2,
+      "num_workers": 1,
+      "preamble": {
+        "suite": {
+          "title": "",
+          "type": "root",
+          "suites": [
+            {
+              "title": "chromium",
+              "type": "project",
+              "suites": [
+                {
+                  "title": "check.test.ts",
+                  "type": "file",
+                  "tests": [
+                    {
+                      "id": "id-home",
+                      "title": "home loads",
+                      "titlePath": ["", "chromium", "check.test.ts", "home loads"],
+                      "location": { "file": "check.test.ts", "line": 3, "column": 1 },
+                      "tags": ["@smoke"],
+                      "annotations": [],
+                      "retries": 0,
+                      "timeout": 30000,
+                      "repeatEachIndex": 0,
+                      "projectName": "chromium"
+                    }
+                  ],
+                  "suites": [
+                    {
+                      "title": "checkout",
+                      "type": "describe",
+                      "tests": [
+                        {
+                          "id": "id-pay",
+                          "title": "pays",
+                          "titlePath": ["", "chromium", "check.test.ts", "checkout", "pays"],
+                          "location": { "file": "check.test.ts", "line": 10, "column": 3 },
+                          "tags": [],
+                          "annotations": [],
+                          "retries": 1,
+                          "timeout": 15000,
+                          "repeatEachIndex": 0,
+                          "projectName": "chromium"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    });
+    let listing = listing_from_preamble(&run_started);
+    assert_eq!(listing.tests.len(), 2);
+    assert_eq!(listing.tests[0].stable_id, "id-home");
+    assert_eq!(listing.tests[0].project, "chromium");
+    assert_eq!(listing.tests[0].title_path, ["check.test.ts", "home loads"]);
+    assert_eq!(listing.tests[0].line, Some(3));
+    assert_eq!(listing.tests[0].tags, ["@smoke"]);
+    assert_eq!(listing.tests[1].stable_id, "id-pay");
+    assert_eq!(listing.tests[1].title_path, ["check.test.ts", "checkout", "pays"]);
+
+    let unit_tests: Vec<UnitTest> = listing.tests.iter().map(UnitTest::from).collect();
+    let mut events = Events::new(&[], Secrets::default());
+    events.load_tests(&unit_tests);
+    let started = json!({
+      "kind": "test-started",
+      "project": "chromium",
+      "worker_id": 0,
+      "test_id": { "file": "check.test.ts", "suite": "check.test.ts::checkout", "name": "pays", "root_path": "check.test.ts" }
+    });
+    let ev = events.take(started.to_string().as_bytes()).unwrap();
+    assert_eq!(ev.stable_id.as_deref(), Some("id-pay"));
   }
 }

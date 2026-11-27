@@ -53,7 +53,8 @@ pub(super) async fn assemble(
     secrets,
     out,
     &mut outcome.files,
-  );
+  )
+  .await;
   let test_traces: Vec<TestTrace<'_>> = views
     .iter()
     .map(|view| TestTrace {
@@ -101,7 +102,7 @@ pub(super) async fn assemble(
     console,
     frames: evidence.frames,
   };
-  if let Some(file) = write_network_log(out, &network_log) {
+  if let Some(file) = write_network_log(out, &network_log).await {
     outcome.files.push(file);
   }
   network_log.console.truncate(CONSOLE_IN_ROW);
@@ -252,33 +253,52 @@ async fn keep_hars(collected: &[Collected], secrets: &Secrets, out: &Path, files
     }
   }
   let several = archives.len() > 1;
-  for (index, test, text) in archives {
+  let jobs = archives.into_iter().map(|(index, test, text)| {
     let name = if several {
       format!("network-{}.har", index + 1)
     } else {
       "network.har".to_owned()
     };
-    let Ok(mut har) = serde_json::from_str::<serde_json::Value>(&text) else {
-      tracing::warn!(file = name, "a recorded HAR archive is not JSON; not keeping it");
-      continue;
-    };
-    ferridriver_trace::redact::redact_har(&mut har, secrets.redactor());
     let target = out.join(&name);
-    if tokio::fs::write(&target, har.to_string()).await.is_ok() {
-      files.push(LocalFile {
-        name,
-        path: target,
-        content_type: "application/json",
-        kind: ArtifactKind::Har,
-        owner: Some(test.owner(None)),
-      });
+    let secrets = secrets.clone();
+    let owner = test.owner(None);
+    async move {
+      let wrote = tokio::task::spawn_blocking(move || -> Option<()> {
+        let mut har: serde_json::Value = serde_json::from_str(&text).ok()?;
+        ferridriver_trace::redact::redact_har(&mut har, secrets.redactor());
+        let file = std::fs::File::create(&target).ok()?;
+        let mut writer = std::io::BufWriter::new(file);
+        serde_json::to_writer(&mut writer, &har).ok()?;
+        writer.flush().ok()?;
+        Some(())
+      })
+      .await
+      .ok()
+      .flatten()
+      .is_some();
+      if wrote {
+        Some(LocalFile {
+          name: name.clone(),
+          path: out.join(&name),
+          content_type: "application/json",
+          kind: ArtifactKind::Har,
+          owner: Some(owner),
+        })
+      } else {
+        tracing::warn!(file = name, "a recorded HAR archive is not JSON; not keeping it");
+        None
+      }
     }
+  });
+  for file in futures::future::join_all(jobs).await.into_iter().flatten() {
+    files.push(file);
   }
 }
 
 /// Every test with a readable trace, its kept copy when `keep`, and where
-/// it started relative to the first test.
-fn keep_traces<'a>(
+/// it started relative to the first test. Rewriting zips and reading page
+/// snapshots run concurrently off the async worker threads.
+async fn keep_traces<'a>(
   collected: &'a [Collected],
   traces: &'a [(PathBuf, Option<TraceModel>)],
   keep: bool,
@@ -288,40 +308,69 @@ fn keep_traces<'a>(
 ) -> Vec<View<'a>> {
   let first = collected.iter().filter_map(|test| test.started_at).min();
   let several = traces.iter().filter(|(_, model)| model.is_some()).count() > 1;
-  let mut views = Vec::new();
-  for (index, (test, (_, model))) in collected.iter().zip(traces).enumerate() {
-    let Some(model) = model else { continue };
-    let name = if several {
-      format!("trace-{}.zip", index + 1)
-    } else {
-      "trace.zip".to_owned()
-    };
-    let kept = keep
-      && test.attachment("trace").is_some_and(|source| {
-        let target = out.join(&name);
-        let rewritten = stream::rewrite_trace(&source.path, &target, secrets);
-        if rewritten {
-          files.push(LocalFile {
+  let jobs = collected
+    .iter()
+    .zip(traces)
+    .enumerate()
+    .map(|(index, (test, (_, model)))| {
+      let name = if several {
+        format!("trace-{}.zip", index + 1)
+      } else {
+        "trace.zip".to_owned()
+      };
+      let trace_source = keep.then(|| test.attachment("trace")).flatten();
+      let target = out.join(&name);
+      let secrets = secrets.clone();
+      let snapshot_path = test.attachment("error-context").map(|a| a.path.clone());
+      async move {
+        let model = model.as_ref()?;
+        let rewrite = async {
+          let source = trace_source?;
+          let src_path = source.path.clone();
+          let dst_path = target.clone();
+          let ok = tokio::task::spawn_blocking(move || stream::rewrite_trace(&src_path, &dst_path, &secrets))
+            .await
+            .unwrap_or(false);
+          ok.then(|| LocalFile {
             name: name.clone(),
             path: target,
             content_type: "application/zip",
             kind: ArtifactKind::Trace,
             owner: Some(test.owner(Some(source))),
-          });
-        }
-        rewritten
-      });
-    let offset = match (first, test.started_at) {
-      (Some(first), Some(this)) => i32::try_from((this - first).num_milliseconds()).unwrap_or(0),
-      _ => 0,
-    };
-    views.push(View {
-      test,
-      model,
-      artifact: kept.then_some(name),
-      offset_ms: f64::from(offset),
-      snapshot: page_snapshot(test),
+          })
+        };
+        let snapshot = async {
+          let path = snapshot_path?;
+          let markdown = tokio::fs::read_to_string(path).await.ok()?;
+          let (_, rest) = markdown.split_once("# Page snapshot")?;
+          let (_, rest) = rest.split_once("```yaml\n")?;
+          let (snapshot, _) = rest.split_once("```")?;
+          Some(snapshot.trim_end().to_owned())
+        };
+        let (kept_file, snapshot) = tokio::join!(rewrite, snapshot);
+        let offset = match (first, test.started_at) {
+          (Some(first), Some(this)) => i32::try_from((this - first).num_milliseconds()).unwrap_or(0),
+          _ => 0,
+        };
+        let artifact = kept_file.is_some().then_some(name);
+        Some((
+          View {
+            test,
+            model,
+            artifact,
+            offset_ms: f64::from(offset),
+            snapshot,
+          },
+          kept_file,
+        ))
+      }
     });
+  let mut views = Vec::new();
+  for (view, kept_file) in futures::future::join_all(jobs).await.into_iter().flatten() {
+    if let Some(file) = kept_file {
+      files.push(file);
+    }
+    views.push(view);
   }
   views
 }
@@ -382,15 +431,6 @@ async fn load_traces(tests: &[Collected]) -> Vec<(PathBuf, Option<TraceModel>)> 
   futures::future::join_all(jobs).await
 }
 
-/// The page snapshot `error-context.md` holds for a failed test.
-fn page_snapshot(test: &Collected) -> Option<String> {
-  let markdown = std::fs::read_to_string(&test.attachment("error-context")?.path).ok()?;
-  let (_, rest) = markdown.split_once("# Page snapshot")?;
-  let (_, rest) = rest.split_once("```yaml\n")?;
-  let (snapshot, _) = rest.split_once("```")?;
-  Some(snapshot.trim_end().to_owned())
-}
-
 /// The last frame the browser painted, as the failure's screenshot when the
 /// trace itself is not kept.
 async fn last_frame(tests: &[Collected], traces: &[(PathBuf, Option<TraceModel>)], out: &Path) -> Option<LocalFile> {
@@ -422,14 +462,23 @@ async fn last_frame(tests: &[Collected], traces: &[(PathBuf, Option<TraceModel>)
   })
 }
 
-fn write_network_log(out: &Path, log: &NetworkLog) -> Option<LocalFile> {
+async fn write_network_log(out: &Path, log: &NetworkLog) -> Option<LocalFile> {
   let path = out.join(NETWORK_LOG);
-  let file = std::fs::File::create(&path).ok()?;
-  let mut encoder = flate2::write::GzEncoder::new(std::io::BufWriter::new(file), flate2::Compression::default());
-  serde_json::to_writer(&mut encoder, log).ok()?;
-  encoder.flush().ok()?;
-  encoder.finish().ok()?;
-  Some(LocalFile {
+  let json = serde_json::to_vec(log).ok()?;
+  let target = path.clone();
+  let ok = tokio::task::spawn_blocking(move || -> Option<()> {
+    let file = std::fs::File::create(&target).ok()?;
+    let mut encoder = flate2::write::GzEncoder::new(std::io::BufWriter::new(file), flate2::Compression::default());
+    encoder.write_all(&json).ok()?;
+    encoder.flush().ok()?;
+    encoder.finish().ok()?;
+    Some(())
+  })
+  .await
+  .ok()
+  .flatten()
+  .is_some();
+  ok.then_some(LocalFile {
     name: NETWORK_LOG.to_owned(),
     path,
     content_type: "application/gzip",
