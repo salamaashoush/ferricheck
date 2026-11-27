@@ -981,7 +981,7 @@ async fn check_tests(
           title_path: test.title_path,
           file: test.file,
           line: test.line,
-          latest: history.first().map(|(run, _)| run.outcome.clone()).unwrap_or_default(),
+          latest: history.first().map_or_default(|(run, _)| run.outcome.clone()),
           stats: stats_of(&history),
         })
       })

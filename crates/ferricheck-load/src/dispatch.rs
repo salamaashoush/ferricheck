@@ -306,7 +306,7 @@ async fn runner(
         let request = HeartbeatRequest {
           version: env!("CARGO_PKG_VERSION").to_owned(),
           protocol: PROTOCOL_VERSION,
-          running: running.lock().map(|held| held.clone()).unwrap_or_default(),
+          running: running.lock().map_or_default(|held| held.clone()),
           capabilities: capabilities(slots, free.load(Ordering::Relaxed)),
           wait_ms: 10_000,
         };

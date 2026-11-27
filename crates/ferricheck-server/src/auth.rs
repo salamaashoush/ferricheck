@@ -1451,8 +1451,7 @@ impl OrgAccess {
     self
       .reach
       .grant_in(project)
-      .map(|(role, extra)| self.can_with(role, extra))
-      .unwrap_or_default()
+      .map_or_default(|(role, extra)| self.can_with(role, extra))
   }
 
   /// The actions `role` allows in a project under this credential's
@@ -1881,7 +1880,7 @@ pub async fn warnings(mut request: axum::extract::Request, next: axum::middlewar
   let noted = Warnings::default();
   request.extensions_mut().insert(noted.clone());
   let mut response = next.run(request).await;
-  let noted = noted.0.lock().map(|list| list.clone()).unwrap_or_default();
+  let noted = noted.0.lock().map_or_default(|list| list.clone());
   for warning in noted {
     if let Ok(value) = axum::http::HeaderValue::from_str(&warning) {
       response.headers_mut().append(WARNING_HEADER, value);

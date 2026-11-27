@@ -629,9 +629,7 @@ fn told(action: Uuid, tool: &str, approve: bool, outcome: &Value, note: Option<&
     ),
     (false, _) => format!(
       "A person rejected proposal {action} ({tool}){}",
-      note
-        .map(|note| format!(": {}", ferricheck_core::text::clip(note, 1000)))
-        .unwrap_or_default()
+      note.map_or_default(|note| format!(": {}", ferricheck_core::text::clip(note, 1000)))
     ),
   }
 }

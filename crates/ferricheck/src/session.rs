@@ -295,8 +295,7 @@ async fn profiles(command: ProfilesCommand, out: Output) -> anyhow::Result<Value
         };
         let writer = profile["inUseBy"]["sessionId"]
           .as_str()
-          .map(|session| format!(", in use by session {session}"))
-          .unwrap_or_default();
+          .map_or_default(|session| format!(", in use by session {session}"));
         out.line(format!(
           "{}\t{state}{writer}",
           profile["name"].as_str().unwrap_or_default()

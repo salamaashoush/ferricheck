@@ -169,8 +169,7 @@ impl Store {
     self
       .servers
       .get(server)
-      .map(|filed| filed.logins.iter().flat_map(|login| login.orgs.clone()).collect())
-      .unwrap_or_default()
+      .map_or_default(|filed| filed.logins.iter().flat_map(|login| login.orgs.clone()).collect())
   }
 
   /// Replaces the login acting in `org` with its renewal.

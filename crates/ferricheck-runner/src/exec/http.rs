@@ -137,8 +137,7 @@ pub async fn run_raw(
           .hops
           .last()
           .and_then(|hop| hop.error.as_deref())
-          .map(|phase| format!(", {phase}"))
-          .unwrap_or_default()
+          .map_or_default(|phase| format!(", {phase}"))
       ),
     ));
   }
@@ -622,23 +621,18 @@ pub(crate) fn tls_details(
   suite: Option<rustls::SupportedCipherSuite>,
 ) -> Option<TlsDetails> {
   let (_, cert) = x509_parser::parse_x509_certificate(der).ok()?;
-  let names = cert
-    .subject_alternative_name()
-    .ok()
-    .flatten()
-    .map(|ext| {
-      ext
-        .value
-        .general_names
-        .iter()
-        .filter_map(|name| match name {
-          x509_parser::extensions::GeneralName::DNSName(dns) => Some((*dns).to_owned()),
-          x509_parser::extensions::GeneralName::IPAddress(ip) => Some(format!("{ip:?}")),
-          _ => None,
-        })
-        .collect()
-    })
-    .unwrap_or_default();
+  let names = cert.subject_alternative_name().ok().flatten().map_or_default(|ext| {
+    ext
+      .value
+      .general_names
+      .iter()
+      .filter_map(|name| match name {
+        x509_parser::extensions::GeneralName::DNSName(dns) => Some((*dns).to_owned()),
+        x509_parser::extensions::GeneralName::IPAddress(ip) => Some(format!("{ip:?}")),
+        _ => None,
+      })
+      .collect()
+  });
   Some(TlsDetails {
     protocol: version.and_then(|v| v.as_str()).map_or_else(
       || "unknown".to_owned(),

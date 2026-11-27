@@ -66,7 +66,7 @@ pub async fn run(
             "Could not take {} from the response's {}{}",
             extract.name,
             extract.source,
-            extract.property.as_deref().map(|p| format!(" {p}")).unwrap_or_default()
+            extract.property.as_deref().map_or_default(|p| format!(" {p}"))
           ));
           break;
         };

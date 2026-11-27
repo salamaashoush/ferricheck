@@ -75,7 +75,7 @@ impl RequirementSignal {
   /// The browser the work needs, or each of several joined with commas.
   fn browser_label(&self) -> String {
     if self.browsers.is_empty() {
-      self.browser.map(|b| b.as_str().to_owned()).unwrap_or_default()
+      self.browser.map_or_default(|b| b.as_str().to_owned())
     } else {
       self.browsers.iter().map(|b| b.as_str()).collect::<Vec<_>>().join(",")
     }

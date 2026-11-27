@@ -26,7 +26,6 @@ base64.workspace = true
 bytes.workspace = true
 chrono.workspace = true
 clap.workspace = true
-croner.workspace = true
 data-encoding.workspace = true
 futures.workspace = true
 hex.workspace = true

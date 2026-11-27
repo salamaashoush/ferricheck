@@ -429,8 +429,8 @@ impl Driver {
       found.number,
       found.title,
       found.check_name.as_deref().unwrap_or("none"),
-      found.check_id.map(|id| id.to_string()).unwrap_or_default(),
-      found.first_run_id.map(|id| id.to_string()).unwrap_or_default(),
+      found.check_id.map_or_default(|id| id.to_string()),
+      found.first_run_id.map_or_default(|id| id.to_string()),
       row
         .location_id
         .map_or_else(|| "none".to_owned(), |location| location.to_string()),

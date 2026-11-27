@@ -276,7 +276,7 @@ async fn keep_secret(
     )
   })?;
   let (field, host) = typed_where(
-    actions.as_array().map(Vec::as_slice).unwrap_or_default(),
+    actions.as_array().map_or_default(Vec::as_slice),
     &input.name,
     row.url.as_deref(),
   );
@@ -353,7 +353,7 @@ async fn save_secret(
   input: Option<Json<SaveSecret>>,
 ) -> ApiResult<(StatusCode, Json<Variable>)> {
   let (_, _, id, name) = path;
-  let input = input.map(|Json(input)| input).unwrap_or_default();
+  let input = input.map_or_default(|Json(input)| input);
   access.allow(ProjectAction::ValuesEdit)?;
   editable(&state, &access, id).await?;
   let sealed = sqlx::query_scalar!(

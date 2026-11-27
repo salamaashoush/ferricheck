@@ -125,9 +125,7 @@ async fn measure(pool: PgPool, runs: i64, checks: i64) -> anyhow::Result<()> {
     verified
       .and_then(|verified| secs(verified, swapped))
       .unwrap_or_default(),
-    swapped
-      .map(|swapped| (ended - swapped).as_seconds_f64())
-      .unwrap_or_default(),
+    swapped.map_or_default(|swapped| (ended - swapped).as_seconds_f64()),
   );
   println!(
     "| slowest run list read meanwhile | {:.1} ms |",

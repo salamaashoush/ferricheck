@@ -94,9 +94,7 @@ impl Opened {
   /// The response's headers for an open that went this way.
   #[must_use]
   pub fn headers(reason: Option<&str>) -> Vec<(String, String)> {
-    reason
-      .map(|reason| vec![("reason".to_owned(), reason.chars().take(300).collect())])
-      .unwrap_or_default()
+    reason.map_or_default(|reason| vec![("reason".to_owned(), reason.chars().take(300).collect())])
   }
 
   /// Why an open failed, from its response's headers.

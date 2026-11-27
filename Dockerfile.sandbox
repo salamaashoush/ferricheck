@@ -13,7 +13,7 @@
 #
 #   docker buildx build -f Dockerfile.sandbox --build-context ferridriver=<dir holding ferridriver> .
 
-ARG FERRIDRIVER_VERSION=0.7.0
+ARG FERRIDRIVER_VERSION=0.8.1
 FROM alpine:3 AS ferridriver
 ARG FERRIDRIVER_VERSION
 ARG TARGETARCH

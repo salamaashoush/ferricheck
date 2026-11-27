@@ -170,8 +170,7 @@ impl Authenticator {
     let options = public_key(options);
     let allowed: Vec<Vec<u8>> = options["allowCredentials"]
       .as_array()
-      .map(|list| list.iter().map(|cred| unb64(cred["id"].as_str().unwrap())).collect())
-      .unwrap_or_default();
+      .map_or_default(|list| list.iter().map(|cred| unb64(cred["id"].as_str().unwrap())).collect());
     let (credential_id, key, user_handle) = self
       .keys
       .iter()

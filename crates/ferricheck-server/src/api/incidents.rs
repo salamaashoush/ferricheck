@@ -474,7 +474,7 @@ async fn create(
 ) -> ApiResult<(StatusCode, Json<IncidentDetail>)> {
   access.allow(ProjectAction::IncidentsRespond)?;
   let title = required("title", &input.title, 200)?;
-  let note = input.note.as_deref().map(str::trim).unwrap_or_default();
+  let note = input.note.as_deref().map_or_default(str::trim);
   if note.chars().count() > 5000 {
     return Err(ApiError::invalid("note", "at most 5000 characters"));
   }
@@ -854,7 +854,7 @@ async fn resolve_incident(
 
 /// What fixed it, trimmed, within the 5000 characters a note may have.
 pub(crate) fn resolve_note(note: Option<String>) -> ApiResult<String> {
-  let note = note.map(|note| note.trim().to_owned()).unwrap_or_default();
+  let note = note.map_or_default(|note| note.trim().to_owned());
   if note.chars().count() > 5000 {
     return Err(ApiError::invalid("note", "at most 5000 characters"));
   }

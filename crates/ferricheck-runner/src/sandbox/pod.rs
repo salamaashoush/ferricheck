@@ -162,17 +162,16 @@ pub fn isolates(policy: &Value) -> Result<(), String> {
   }
   let types: Vec<&str> = spec["policyTypes"]
     .as_array()
-    .map(|types| types.iter().filter_map(Value::as_str).collect())
-    .unwrap_or_default();
+    .map_or_default(|types| types.iter().filter_map(Value::as_str).collect());
   if !types.contains(&"Egress") || !types.contains(&"Ingress") {
     return Err("its policyTypes must name both Ingress and Egress".to_owned());
   }
   if spec["egress"].as_array().is_some_and(|rules| !rules.is_empty()) {
     return Err("it allows job pods connections of their own; its egress must be empty".to_owned());
   }
-  let ingress = spec["ingress"].as_array().map(Vec::as_slice).unwrap_or_default();
+  let ingress = spec["ingress"].as_array().map_or_default(Vec::as_slice);
   for rule in ingress {
-    let ports = rule["ports"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let ports = rule["ports"].as_array().map_or_default(Vec::as_slice);
     let only_bridge = !ports.is_empty()
       && ports
         .iter()

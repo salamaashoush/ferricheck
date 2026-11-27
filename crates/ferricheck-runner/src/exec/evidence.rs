@@ -416,7 +416,7 @@ fn matcher_words(matcher: &str) -> String {
 fn attach_failure(steps: &mut [Step], error: &str, page_snapshot: Option<&str>, secrets: &Secrets) {
   let Some(failed) = deepest_failure(steps) else { return };
   let message = secrets.redact(error);
-  let short = failed.error.as_ref().map(|e| e.message.clone()).unwrap_or_default();
+  let short = failed.error.as_ref().map_or_default(|e| e.message.clone());
   let call_log = call_log(&message);
   let error = failed.error.get_or_insert_with(|| StepError {
     message: short.clone(),
@@ -497,7 +497,7 @@ pub fn verdict(steps: &[Step], error: &str, page_snapshot: Option<&str>) -> Verd
     (FailureKind::ElementNotFound | FailureKind::Assertion, Some(locator)) if message.contains("toBeVisible") => {
       format!(
         "{locator} was not visible{}",
-        timeout.map(|t| format!(" after {}", seconds(t))).unwrap_or_default()
+        timeout.map_or_default(|t| format!(" after {}", seconds(t)))
       )
     },
     (FailureKind::ElementNotFound, Some(locator)) => format!("{locator} was not found"),

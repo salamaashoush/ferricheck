@@ -672,7 +672,7 @@ fn boolean(value: &Value) -> ScimResult<bool> {
 /// Refuses an address outside the organization's verified domains.
 async fn owned_address(conn: &mut PgConnection, org: Uuid, email: &str) -> ScimResult<()> {
   let valid = email.parse::<lettre::Address>().is_ok();
-  let domain = email.rsplit_once('@').map(|(_, domain)| domain).unwrap_or_default();
+  let domain = email.rsplit_once('@').map_or_default(|(_, domain)| domain);
   let owned = sqlx::query_scalar!(
     r#"SELECT EXISTS (SELECT 1 FROM org_domains WHERE org_id = $1 AND domain = $2 AND verified_at IS NOT NULL) AS "e!""#,
     org,

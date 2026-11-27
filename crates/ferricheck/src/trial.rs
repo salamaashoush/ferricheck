@@ -481,14 +481,13 @@ fn line(test: &Test) -> String {
   let Some(outcome) = &test.outcome else {
     return String::new();
   };
-  let duration = outcome.duration_ms.map(|ms| format!(" {ms} ms")).unwrap_or_default();
-  let error = outcome.error.as_deref().map(|e| format!(": {e}")).unwrap_or_default();
+  let duration = outcome.duration_ms.map_or_default(|ms| format!(" {ms} ms"));
+  let error = outcome.error.as_deref().map_or_default(|e| format!(": {e}"));
   let job = test
     .job
     .as_deref()
     .filter(|_| !outcome.passed())
-    .map(|id| format!(" (job {id})"))
-    .unwrap_or_default();
+    .map_or_default(|id| format!(" (job {id})"));
   let mut out = format!(
     "{:<9} {} ({}){duration}{error}{job}",
     outcome.status.replace('_', " "),

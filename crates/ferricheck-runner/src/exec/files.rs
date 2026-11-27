@@ -87,11 +87,11 @@ impl JobFiles {
       };
       let name = format!(
         "{index}-{}",
-        path.file_name().map(|name| name.to_string_lossy()).unwrap_or_default()
+        path.file_name().map_or_default(|name| name.to_string_lossy())
       );
       match self.take(&path, Some(key), &name).await {
         Ok(copy) => {
-          beside.get_or_insert_with(|| path.parent().map(Path::to_path_buf).unwrap_or_default());
+          beside.get_or_insert_with(|| path.parent().map_or_default(Path::to_path_buf));
           attachment["path"] = serde_json::Value::String(copy.to_string_lossy().into_owned());
         },
         Err(error) => {

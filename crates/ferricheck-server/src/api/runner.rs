@@ -1506,13 +1506,11 @@ fn capture_for(kind: JobKind, task: &Task, row: &Claimed, attempt: u16) -> Captu
     allowed(row.trace_capture.as_deref()),
     allowed(row.video_capture.as_deref()),
   );
-  capture
-    .map(|directive| CaptureDirective {
-      trace: trace_allowed.clamp(directive.trace),
-      video: video_allowed.clamp(directive.video),
-      ..directive
-    })
-    .unwrap_or_default()
+  capture.map_or_default(|directive| CaptureDirective {
+    trace: trace_allowed.clamp(directive.trace),
+    video: video_allowed.clamp(directive.video),
+    ..directive
+  })
 }
 
 /// Where a job's values come from, most specific last.

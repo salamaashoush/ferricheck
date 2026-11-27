@@ -923,15 +923,12 @@ async fn one_organization_s_burst_leaves_a_shared_pool_room_for_the_others(pool:
         )
         .await;
       assert_eq!(answer.status, axum::http::StatusCode::OK, "{}", answer.body);
-      answer.body["offers"]
-        .as_array()
-        .map(|offers| {
-          offers
-            .iter()
-            .map(|offer| offer["id"].as_str().unwrap().parse::<Uuid>().unwrap())
-            .collect::<Vec<_>>()
-        })
-        .unwrap_or_default()
+      answer.body["offers"].as_array().map_or_default(|offers| {
+        offers
+          .iter()
+          .map(|offer| offer["id"].as_str().unwrap().parse::<Uuid>().unwrap())
+          .collect::<Vec<_>>()
+      })
     }
   };
   let held = |org: Uuid| async move {
@@ -1006,15 +1003,12 @@ async fn claim_as(app: &TestApp, token: &str, free: u32, capabilities: Value) ->
     )
     .await;
   assert_eq!(answer.status, axum::http::StatusCode::OK, "{}", answer.body);
-  answer.body["offers"]
-    .as_array()
-    .map(|offers| {
-      offers
-        .iter()
-        .map(|offer| offer["id"].as_str().unwrap().parse::<Uuid>().unwrap())
-        .collect()
-    })
-    .unwrap_or_default()
+  answer.body["offers"].as_array().map_or_default(|offers| {
+    offers
+      .iter()
+      .map(|offer| offer["id"].as_str().unwrap().parse::<Uuid>().unwrap())
+      .collect()
+  })
 }
 
 /// A runner at `location` that has said what it runs, and its token.

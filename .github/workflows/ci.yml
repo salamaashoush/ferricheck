@@ -38,16 +38,27 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      # Cargo.toml is the one place the release is written; the images install
-      # the same one, and a mismatch would test one ferridriver and ship another.
+      # Cargo.toml is the one place the ferridriver pin is written; the images
+      # and web install snippet must agree with each other and with it.
       - name: One ferridriver release everywhere
         run: |
-          version=$(sed -n 's/^ferridriver-types = "=\([0-9.]*\)"$/\1/p' Cargo.toml)
-          test -n "$version" || { echo "::error file=Cargo.toml::no ferridriver release pinned"; exit 1; }
-          for file in Cargo.toml Dockerfile Dockerfile.sandbox web/src/lib/ferridriver.ts; do
-            other=$(grep -oE '(^ferridriver-[a-z]+ = (\{ version = )?"=|FERRIDRIVER_VERSION=|FERRIDRIVER_VERSION = ")[0-9.]+' "$file" | sed 's/ = "/=/' | grep -v "=$version$" || true)
-            test -z "$other" || { echo "::error file=$file::$other here, but Cargo.toml pins $version"; exit 1; }
-          done
+          if version=$(sed -n 's/^ferridriver-types = "=\([0-9.]*\)"$/\1/p' Cargo.toml) && test -n "$version"; then
+            for file in Cargo.toml Dockerfile Dockerfile.sandbox web/src/lib/ferridriver.ts; do
+              other=$(grep -oE '(^ferridriver-[a-z]+ = (\{ version = )?"=|FERRIDRIVER_VERSION=|FERRIDRIVER_VERSION = ")[0-9.]+' "$file" | sed 's/ = "/=/' | grep -v "=$version$" || true)
+              test -z "$other" || { echo "::error file=$file::$other here, but Cargo.toml pins $version"; exit 1; }
+            done
+          else
+            pin=$(sed -nE 's/^ferridriver-types = \{ git = "[^"]*", (branch|rev) = "([^"]*)".*/\1=\2/p' Cargo.toml)
+            test -n "$pin" || { echo "::error file=Cargo.toml::no ferridriver release or git pin found"; exit 1; }
+            other=$(grep -E '^ferridriver-[a-z]+ = ' Cargo.toml | sed -nE 's/^ferridriver-[a-z]+ = \{ git = "[^"]*", (branch|rev) = "([^"]*)".*/\1=\2/p' | grep -v "^$pin$" || true)
+            test -z "$other" || { echo "::error file=Cargo.toml::mismatched ferridriver git pins ($other vs $pin)"; exit 1; }
+            version=$(sed -n 's/^ARG FERRIDRIVER_VERSION=\([0-9.]*\)$/\1/p' Dockerfile)
+            test -n "$version" || { echo "::error file=Dockerfile::no FERRIDRIVER_VERSION found"; exit 1; }
+            for file in Dockerfile Dockerfile.sandbox web/src/lib/ferridriver.ts; do
+              other=$(grep -oE '(FERRIDRIVER_VERSION=|FERRIDRIVER_VERSION = ")[0-9.]+' "$file" | sed 's/ = "/=/' | grep -v "=$version$" || true)
+              test -z "$other" || { echo "::error file=$file::$other here, but Dockerfile pins $version"; exit 1; }
+            done
+          fi
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check
@@ -97,7 +108,10 @@ jobs:
           until docker exec postgres pg_isready -U ferricheck; do sleep 1; done
       - name: The ferridriver release the workspace pins
         id: ferridriver
-        run: echo "version=$(sed -n 's/^ferridriver-types = "=\([0-9.]*\)"$/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
+        run: |
+          version=$(sed -n 's/^ferridriver-types = "=\([0-9.]*\)"$/\1/p' Cargo.toml)
+          test -n "$version" || version=$(sed -n 's/^ARG FERRIDRIVER_VERSION=\([0-9.]*\)$/\1/p' Dockerfile)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       # The statically linked Linux CLI from ferridriver's release page, which
       # the images below install the same way.
       - name: ferridriver at the pinned release

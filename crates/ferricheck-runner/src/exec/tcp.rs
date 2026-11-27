@@ -159,7 +159,7 @@ pub async fn run(config: &TcpConfig, secrets: &Secrets, timeout: Duration, ctx: 
   let deadline = tokio::time::Instant::now() + timeout;
   let reached = Mutex::new(Reached::default());
   let connected = tokio::time::timeout_at(deadline, connect(&host, config.port, ctx, started, &reached)).await;
-  let reached_now = || reached.lock().map(|r| *r).unwrap_or_default();
+  let reached_now = || reached.lock().map_or_default(|r| *r);
   let timings = |total: u32, first_byte: Option<u32>| {
     let reached = reached_now();
     Timings {

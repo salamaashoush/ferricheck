@@ -528,7 +528,7 @@ async fn settings(
   let labels = labels_of(
     "labels",
     if request.labels.is_empty() {
-      previous.as_ref().map(|p| p.labels.clone()).unwrap_or_default()
+      previous.as_ref().map_or_default(|p| p.labels.clone())
     } else {
       request.labels
     },
@@ -539,7 +539,7 @@ async fn settings(
     (None, None) => BrowserName::Chromium,
   };
   let env = env_names_of(if request.env.is_empty() {
-    previous.as_ref().map(|p| p.env_names.clone()).unwrap_or_default()
+    previous.as_ref().map_or_default(|p| p.env_names.clone())
   } else {
     request.env
   })?;

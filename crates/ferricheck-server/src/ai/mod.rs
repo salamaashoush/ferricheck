@@ -535,8 +535,7 @@ impl Ai {
           tokens: reply
             .attempts(&self.triage_model)
             .first()
-            .map(|(_, tokens)| *tokens)
-            .unwrap_or_default(),
+            .map_or_default(|(_, tokens)| *tokens),
           stop: reply.stop_reason.as_ref().map(messages::StopReason::as_str),
           request_id: reply.request_id.as_deref(),
           took: started.elapsed(),

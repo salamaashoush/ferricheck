@@ -863,7 +863,7 @@ fn screenshots_alone(comparisons: &Value, failing: &Value) -> bool {
     .filter(|item| item["failed"] == true)
     .filter_map(|item| item["testId"].as_str())
     .collect();
-  let tests = failing.as_array().map(Vec::as_slice).unwrap_or_default();
+  let tests = failing.as_array().map_or_default(Vec::as_slice);
   !tests.is_empty()
     && tests.iter().all(|test| {
       let error = test["error"].as_str().unwrap_or_default();
@@ -936,8 +936,7 @@ fn result_line(item: &Value, failed_before: &mut HashSet<String>) -> String {
     .as_str()
     .filter(|_| !matches!(status, "passed" | "skipped"))
     .and_then(|error| error.lines().find(|line| !line.trim().is_empty()))
-    .map(|line| format!(": {}", line.trim()))
-    .unwrap_or_default();
+    .map_or_default(|line| format!(": {}", line.trim()));
   format!("  {label:<9}{title}  {duration} ms{error}")
 }
 
@@ -961,10 +960,7 @@ fn verdict(run: Value, ended: bool, visual: Option<&Visual>, args: &RunArgs, out
     count("failed"),
     count("skipped"),
   );
-  let reason = run["reason"]
-    .as_str()
-    .map(|reason| format!(" ({reason})"))
-    .unwrap_or_default();
+  let reason = run["reason"].as_str().map_or_default(|reason| format!(" ({reason})"));
   if !ended {
     let message = format!("gave up following the run while it was still running; {summary}");
     return Err(

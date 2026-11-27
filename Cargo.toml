@@ -39,19 +39,17 @@ aes-gcm = "0.11"
 anyhow = "1"
 argon2 = "0.6"
 async-stream = "0.3"
-async-trait = "0.1"
 axum = { version = "0.8", features = ["macros", "ws"] }
 axum-extra = { version = "0.12", features = ["cookie", "query", "typed-header"] }
 base64 = "0.23"
 bytes = "1"
 clap = { version = "4", features = ["derive", "env"] }
-croner = "4"
-# Exactly the release the images install the ferridriver CLI of, so the
-# trace format and its analysis come from the same source.
-ferridriver-perf = "=0.7.0"
-ferridriver-trace = "=0.7.0"
-ferridriver-types = "=0.7.0"
-ferridriver-viewer = { version = "=0.7.0", default-features = false }
+# Pinned to ferridriver's refactor/transport-registries-bindings branch so
+# ferricheck consumes the latest transport, trace, perf, types and viewer work.
+ferridriver-perf = { git = "https://github.com/salamaashoush/ferridriver", branch = "refactor/transport-registries-bindings" }
+ferridriver-trace = { git = "https://github.com/salamaashoush/ferridriver", branch = "refactor/transport-registries-bindings" }
+ferridriver-types = { git = "https://github.com/salamaashoush/ferridriver", branch = "refactor/transport-registries-bindings" }
+ferridriver-viewer = { git = "https://github.com/salamaashoush/ferridriver", branch = "refactor/transport-registries-bindings", default-features = false }
 flate2 = "1"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 futures = "0.3"

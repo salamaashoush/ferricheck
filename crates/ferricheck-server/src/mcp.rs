@@ -1483,7 +1483,7 @@ impl Failure {
       },
       "confirmation_required" => {
         let confirmation = self.confirmation.as_deref();
-        let plan = confirmation.map(|c| c["plan"].to_string()).unwrap_or_default();
+        let plan = confirmation.map_or_default(|c| c["plan"].to_string());
         let token = confirmation.and_then(|c| c["token"].as_str()).unwrap_or_default();
         format!(
           "{message}\n\nPlan: {plan}\n\nAsk the user to approve this plan. Once they do, call the tool again with \

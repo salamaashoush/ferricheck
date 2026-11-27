@@ -159,8 +159,7 @@ pub fn read(file: &Path) -> anyhow::Result<Declaration> {
   let checks = declaration
     .get_mut("check")
     .and_then(Value::as_array_mut)
-    .map(std::mem::take)
-    .unwrap_or_default();
+    .map_or_default(std::mem::take);
   let mut resolved = Vec::with_capacity(checks.len());
   for mut check in checks {
     let mut script_file = None;

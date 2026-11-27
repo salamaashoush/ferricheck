@@ -1024,7 +1024,7 @@ async fn tell(conn: &mut PgConnection, run: Uuid, status: &str) -> sqlx::Result<
     .message
     .clone()
     .or_else(|| row.commit_sha.as_deref().map(|sha| sha.chars().take(7).collect()));
-  let about = commit.map(|commit| format!(" ({commit})")).unwrap_or_default();
+  let about = commit.map_or_default(|commit| format!(" ({commit})"));
   let (event, title) = match (status, previous.as_deref()) {
     ("failed", Some("failed")) | ("passed", None | Some("passed")) => return Ok(()),
     ("failed", _) => (

@@ -217,7 +217,7 @@ impl Served {
           self.endpoint = Some(self.launch_engine(ctx, dir, task).await?);
           Ok(())
         },
-        // ferridriver 0.7.0's session host hands a WebKit launch's proxy to
+        // ferridriver 0.8.1's session host hands a WebKit launch's proxy to
         // the browser as a Chromium switch, which WebKit refuses (or, on
         // macOS, ignores), so a WebKit live view leaving through a proxy is
         // watched through the MCP server, which gives each context the
@@ -225,7 +225,7 @@ impl Served {
         SessionKind::Ferridriver if task.browser == BrowserName::Webkit && ctx.egress.is_some() => {
           if task.recorder {
             anyhow::bail!(
-              "a WebKit recording through a proxy, a tunnel or the runner's egress policy needs a ferridriver newer than 0.7.0"
+              "a WebKit recording through a proxy, a tunnel or the runner's egress policy needs a ferridriver newer than 0.8.1"
             );
           }
           self.view = Some(self.launch_engine(ctx, dir, task).await?);

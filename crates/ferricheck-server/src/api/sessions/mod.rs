@@ -2643,8 +2643,7 @@ fn live_url(state: &AppState, access: &ProjectAccess, id: Uuid) -> String {
     .config
     .public_url
     .join(&format!("{}/{}/sessions/{id}", access.slug, access.project_slug))
-    .map(String::from)
-    .unwrap_or_default()
+    .map_or_default(String::from)
 }
 
 /// Ask for a person.

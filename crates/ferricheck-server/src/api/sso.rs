@@ -1449,11 +1449,7 @@ struct Jit {
 /// of the organization's verified domains, else created when the
 /// organization provisions just in time.
 async fn account_for(state: &AppState, org: Uuid, jit: Jit, identity: &Identity, client: &Client) -> ApiResult<Uuid> {
-  let domain = identity
-    .email
-    .rsplit_once('@')
-    .map(|(_, domain)| domain)
-    .unwrap_or_default();
+  let domain = identity.email.rsplit_once('@').map_or_default(|(_, domain)| domain);
   let owned = sqlx::query_scalar!(
     r#"SELECT EXISTS (SELECT 1 FROM org_domains WHERE org_id = $1 AND domain = $2 AND verified_at IS NOT NULL) AS "e!""#,
     org,

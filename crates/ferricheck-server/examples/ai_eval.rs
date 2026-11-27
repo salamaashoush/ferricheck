@@ -451,7 +451,7 @@ async fn write(bench: &Bench, author: &Author) -> anyhow::Result<Row> {
   let id = created["id"].as_str().context("run id")?.to_owned();
   let run = over(api, &id).await?;
   let got = run["stopReason"].as_str().unwrap_or("none").to_owned();
-  let mut note = run["summary"].as_str().map(first_lines).unwrap_or_default();
+  let mut note = run["summary"].as_str().map_or_default(first_lines);
   let mut done = got == author.expected;
   if author.expected == "completed"
     && let Some(problem) = approve_and_run(api, &id, &run).await?
@@ -639,7 +639,7 @@ async fn work(bench: &Bench, scenario: &'static str, expected: &'static str) -> 
     .as_str()
     .unwrap_or("none")
     .to_owned();
-  let mut note = view["summary"].as_str().map(first_lines).unwrap_or_default();
+  let mut note = view["summary"].as_str().map_or_default(first_lines);
   let repaired = view["actions"]
     .as_array()
     .into_iter()

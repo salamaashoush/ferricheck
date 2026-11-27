@@ -9,7 +9,7 @@
 # to, the statically linked Linux CLI from its release page, checked against
 # the checksum published beside it. One built elsewhere (for the image's
 # architecture) replaces it: `--build-context ferridriver=<dir>`.
-ARG FERRIDRIVER_VERSION=0.7.0
+ARG FERRIDRIVER_VERSION=0.8.1
 FROM alpine:3 AS ferridriver
 ARG FERRIDRIVER_VERSION
 ARG TARGETARCH

@@ -387,7 +387,7 @@ fn to_csv(report: &SlaReport) -> String {
      budget_remaining_percent,target_percent,met,from,to\n",
   );
   let mut row = |kind: &str, name: &str, project: &str, check_kind: &str, tags: &str, figures: &Figures| {
-    let number = |value: Option<f64>, scale: f64| value.map(|v| format!("{:.4}", v * scale)).unwrap_or_default();
+    let number = |value: Option<f64>, scale: f64| value.map_or_default(|v| format!("{:.4}", v * scale));
     let fields = [
       kind.to_owned(),
       cell(name),
@@ -401,7 +401,7 @@ fn to_csv(report: &SlaReport) -> String {
       number(figures.downtime_minutes, 1.0),
       number(figures.budget_remaining, 100.0),
       report.target.to_string(),
-      figures.met.map(|met| met.to_string()).unwrap_or_default(),
+      figures.met.map_or_default(|met| met.to_string()),
       report.from.to_rfc3339(),
       report.to.to_rfc3339(),
     ];

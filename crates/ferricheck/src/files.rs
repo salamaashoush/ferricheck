@@ -111,7 +111,7 @@ fn extends(text: &str) -> Vec<String> {
       .map(str::to_owned)
       .collect();
   }
-  quoted(rest).map(|path| vec![path.to_owned()]).unwrap_or_default()
+  quoted(rest).map_or_default(|path| vec![path.to_owned()])
 }
 
 /// A suite's files, ready to ship.
@@ -455,16 +455,13 @@ pub fn collect(dir: &Path, extra: &[PathBuf]) -> anyhow::Result<(Tree, Vec<Strin
   }
   let manifest = Manifest::new(files);
   manifest.validate().map_err(anyhow::Error::msg)?;
-  let workdir = dir
-    .strip_prefix(&root)
-    .map(|relative| {
-      relative
-        .components()
-        .map(|part| part.as_os_str().to_string_lossy())
-        .collect::<Vec<_>>()
-        .join("/")
-    })
-    .unwrap_or_default();
+  let workdir = dir.strip_prefix(&root).map_or_default(|relative| {
+    relative
+      .components()
+      .map(|part| part.as_os_str().to_string_lossy())
+      .collect::<Vec<_>>()
+      .join("/")
+  });
   Ok((
     Tree {
       workdir,
