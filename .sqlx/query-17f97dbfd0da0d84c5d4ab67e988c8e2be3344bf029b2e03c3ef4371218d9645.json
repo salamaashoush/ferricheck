@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT k.id, k.org_id, k.role, k.scopes, cr.org_actions AS \"custom_org?\", cr.project_actions AS \"custom_project?\",\n              k.last_used_at, o.plan, k.oidc_claims, k.agent_run_id,\n              p.id AS \"policy_id?\", p.provider AS \"provider?\", p.project_id AS \"policy_project?\",\n              p.scopes AS \"policy_scopes?\",\n              ARRAY(SELECT t.environment_id FROM trust_policy_environments t WHERE t.policy_id = p.id) AS \"policy_environments?\",\n              p.conditions AS \"policy_conditions?\"\n       FROM api_keys k\n       JOIN organizations o ON o.id = k.org_id AND o.deletion_requested_at IS NULL\n       LEFT JOIN org_roles cr ON cr.id = k.custom_role_id\n       LEFT JOIN trust_policies p ON p.id = k.trust_policy_id AND p.enabled AND EXISTS (\n         SELECT 1 FROM projects pr WHERE pr.id = p.project_id AND pr.archived_at IS NULL AND pr.deleted_at IS NULL)\n       WHERE k.id = $1 AND k.org_id = $2 AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now())",
+  "query": "SELECT k.id, k.org_id, k.role, k.scopes, cr.org_actions AS \"custom_org?\", cr.project_actions AS \"custom_project?\",\n              k.last_used_at, o.plan, k.oidc_claims, k.agent_run_id,\n              p.id AS \"policy_id?\", p.provider AS \"provider?\", p.project_id AS \"policy_project?\",\n              p.scopes AS \"policy_scopes?\",\n              ARRAY(SELECT t.environment_id FROM trust_policy_environments t WHERE t.policy_id = p.id) AS \"policy_environments?\",\n              p.conditions AS \"policy_conditions?\",\n              CASE WHEN k.role IN ('owner', 'admin')\n                    AND EXISTS (SELECT 1 FROM projects pr WHERE pr.org_id = k.org_id AND pr.deleted_at IS NOT NULL)\n                   THEN coalesce((SELECT array_agg(pr.id ORDER BY pr.id) FROM projects pr\n                                  WHERE pr.org_id = k.org_id AND pr.deleted_at IS NULL), '{}')\n              END AS \"live_projects: Vec<Uuid>\"\n       FROM api_keys k\n       JOIN organizations o ON o.id = k.org_id AND o.deletion_requested_at IS NULL\n       LEFT JOIN org_roles cr ON cr.id = k.custom_role_id\n       LEFT JOIN trust_policies p ON p.id = k.trust_policy_id AND p.enabled AND EXISTS (\n         SELECT 1 FROM projects pr WHERE pr.id = p.project_id AND pr.archived_at IS NULL AND pr.deleted_at IS NULL)\n       WHERE k.id = $1 AND k.org_id = $2 AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now())",
   "describe": {
     "columns": [
       {
@@ -173,6 +173,12 @@
             "name": "conditions"
           }
         }
+      },
+      {
+        "ordinal": 16,
+        "name": "live_projects: Vec<Uuid>",
+        "type_info": "UuidArray",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -197,8 +203,9 @@
       false,
       false,
       null,
-      false
+      false,
+      null
     ]
   },
-  "hash": "1b6e6ae2ff399e87890aceb3e04b8bf4a8046e58eb8fc18c4c213ef550397a48"
+  "hash": "17f97dbfd0da0d84c5d4ab67e988c8e2be3344bf029b2e03c3ef4371218d9645"
 }

@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use crate::engine::results;
 use crate::events::EventKind;
-use crate::events::{publish, wake_location};
+use crate::events::{event_payload, publish, wake_location, wake_locations};
 use crate::notify::alerts;
 use crate::notify::channels::WebhookEvent;
 use crate::state::AppState;
@@ -147,6 +147,24 @@ struct CheckFacts {
   run_id: Uuid,
 }
 
+/// Per-run context fetched alongside [`CheckFacts`] in the same query.
+#[derive(Clone, Copy)]
+struct RunContext {
+  in_maintenance: bool,
+  previous_failed: bool,
+}
+
+/// Fields common to inserting a run row and its outbox event.
+struct RunWrite<'a> {
+  run_id: Uuid,
+  status: RunStatus,
+  duration: i32,
+  check_version: i32,
+  in_maintenance: bool,
+  flaky: bool,
+  outbox_payload: &'a str,
+}
+
 impl CheckFacts {
   /// How long heavy artifacts and videos live: the plan's limits, or the
   /// organization's shorter ones.
@@ -210,6 +228,62 @@ pub async fn record_run(state: &AppState, input: RunInput) -> anyhow::Result<Out
   Ok(outcome)
 }
 
+async fn fetch_check_facts(
+  tx: &mut Transaction<'_, Postgres>,
+  input: &RunInput,
+) -> sqlx::Result<Option<(CheckFacts, RunContext)>> {
+  let Some(row) = sqlx::query!(
+    r#"SELECT c.name,c.kind,c.project_id,c.retries,c.degraded_ms,c.failure_threshold,c.recovery_threshold,
+c.retry_delay_seconds,c.retry_backoff,c.retry_elsewhere,c.location_quorum,c.muted_until,c.version,c.severity,
+o.plan,o.slug AS org_slug,p.name AS project,p.slug AS project_slug,o.artifact_retention_days,o.video_retention_days,
+EXISTS(SELECT 1 FROM org_observability ob WHERE ob.org_id=c.org_id AND ob.otlp_endpoint IS NOT NULL) AS "otlp!",
+EXISTS(SELECT 1 FROM maintenance_windows w WHERE w.org_id=c.org_id AND w.starts_at<=now()
+ AND maintenance_active(w,now()) AND maintenance_covers(w,c.project_id,c.id,c.tags)) AS "in_maintenance!",
+($3::uuid IS NOT NULL AND EXISTS(SELECT 1 FROM runs r WHERE r.id=$3
+ AND (r.status='failed' OR (r.status='error' AND coalesce(r.error_cause,'check')='check')))) AS "previous_failed!",
+uuidv7() AS "run_id!"
+FROM checks c JOIN organizations o ON o.id=c.org_id JOIN projects p ON p.id=c.project_id
+WHERE c.id=$1 AND c.org_id=$2 FOR SHARE OF c"#,
+    input.check_id,
+    input.org_id,
+    input.retry_of,
+  )
+  .fetch_optional(&mut **tx)
+  .await?
+  else {
+    return Ok(None);
+  };
+  let facts = CheckFacts {
+    name: row.name,
+    kind: row.kind,
+    project_id: row.project_id,
+    retries: row.retries,
+    degraded_ms: row.degraded_ms,
+    failure_threshold: row.failure_threshold,
+    recovery_threshold: row.recovery_threshold,
+    retry_delay_seconds: row.retry_delay_seconds,
+    retry_backoff: row.retry_backoff,
+    retry_elsewhere: row.retry_elsewhere,
+    location_quorum: row.location_quorum,
+    muted_until: row.muted_until,
+    version: row.version,
+    severity: row.severity,
+    plan: row.plan,
+    org_slug: row.org_slug,
+    project: row.project,
+    project_slug: row.project_slug,
+    otlp: row.otlp,
+    artifact_retention_days: row.artifact_retention_days,
+    video_retention_days: row.video_retention_days,
+    run_id: row.run_id,
+  };
+  let ctx = RunContext {
+    in_maintenance: row.in_maintenance,
+    previous_failed: row.previous_failed,
+  };
+  Ok(Some((facts, ctx)))
+}
+
 /// Records a result in the caller's transaction; the caller commits it and
 /// then calls [`Outcome::count`].
 pub async fn record_in(
@@ -217,24 +291,7 @@ pub async fn record_in(
   state: &AppState,
   mut input: RunInput,
 ) -> anyhow::Result<Outcome> {
-  let Some(check) = sqlx::query_as!(
-    CheckFacts,
-    r#"SELECT c.name, c.kind, c.project_id, c.retries, c.degraded_ms, c.failure_threshold, c.recovery_threshold,
-              c.retry_delay_seconds, c.retry_backoff, c.retry_elsewhere, c.location_quorum, c.muted_until,
-              c.version, c.severity, o.plan, o.slug AS org_slug, p.name AS project, p.slug AS project_slug,
-              o.artifact_retention_days,
-              o.video_retention_days,
-              EXISTS (SELECT 1 FROM org_observability ob WHERE ob.org_id = c.org_id AND ob.otlp_endpoint IS NOT NULL)
-                AS "otlp!",
-              uuidv7() AS "run_id!"
-       FROM checks c JOIN organizations o ON o.id = c.org_id JOIN projects p ON p.id = c.project_id
-       WHERE c.id = $1 AND c.org_id = $2 FOR SHARE OF c"#,
-    input.check_id,
-    input.org_id,
-  )
-  .fetch_optional(&mut **tx)
-  .await?
-  else {
+  let Some((check, ctx)) = fetch_check_facts(tx, &input).await? else {
     // Deleted while the run was in flight.
     let superseded = match &input.job {
       Some(job) => !settle_job(tx, job, "cancelled", false, None).await?,
@@ -261,34 +318,45 @@ pub async fn record_in(
     input.report.status = RunStatus::Degraded;
   }
   let status = input.report.status;
-
   let duration = i32::try_from(input.report.duration_ms).unwrap_or(i32::MAX);
   let manual = matches!(input.trigger, Trigger::Manual | Trigger::Api);
   let retry_left = !platform && status.is_failure() && i32::from(input.attempt) < i32::from(check.retries) && !manual;
   expire_artifacts(tx, &mut input.report.artifacts, check.retention()).await?;
   let flaky_tests = record_tests(tx, &input, &check, run_id, !retry_left).await?;
-  let flaky = (flaky_tests > 0 && !status.is_failure()) || passed_after_failing(tx, &input, status).await?;
-  let in_maintenance = insert_run(tx, &input, run_id, status, duration, check.version, flaky).await?;
-  if matches!(check.kind.as_str(), "browser" | "performance" | "accessibility") {
-    note_capture(tx, &input, status).await?;
-  }
-  if let Some(vitals) = &input.report.detail.web_vitals {
-    roll_vitals(tx, &input, vitals).await?;
-  }
+  let flaky = !status.is_failure() && (flaky_tests > 0 || ctx.previous_failed);
+  let outbox_payload = event_payload(
+    input.org_id,
+    Some(check.project_id),
+    EventKind::RunCompleted,
+    run_completed(
+      run_id,
+      input.job_id(),
+      input.check_id,
+      input.location_id,
+      status,
+      input.report.duration_ms,
+      input.attempt,
+    ),
+  )?;
+  let write = RunWrite {
+    run_id,
+    status,
+    duration,
+    check_version: check.version,
+    in_maintenance: ctx.in_maintenance,
+    flaky,
+    outbox_payload: &outbox_payload,
+  };
 
   if retry_left || platform {
-    // An attempt with retries left is shown but judged by its retry, which
-    // waits out the backoff so a blip has time to clear. A platform error
-    // says nothing about the target: it is shown and retried, but never
-    // judged, so it cannot open or hold an incident or cost uptime.
-    roll_unjudged(tx, &input, duration).await?;
+    record_unjudged(tx, &input, &write).await?;
+    record_sidecars(tx, &input, &check, status).await?;
     if retry_left {
       queue_retry(tx, &input, &check, run_id).await?;
     } else if !manual && input.report.cause.is_some_and(ErrorCause::retried_elsewhere) {
       retry_platform_error(tx, &input, run_id).await?;
     }
     export_span(tx, state, &input, &check, run_id, status).await?;
-    publish_run(tx, &input, check.project_id, run_id, status).await?;
     return Ok(Outcome {
       run_id,
       opened_incident: None,
@@ -299,12 +367,11 @@ pub async fn record_in(
     });
   }
 
-  rollup(tx, &input, status, duration, in_maintenance, flaky).await?;
-  let streak = advance_state(tx, &input, run_id, status, duration).await?;
-  let (failures, passes) = (streak.failures, streak.passes);
-
+  let streak = record_judged(tx, &input, &write).await?;
+  roll_metrics(tx, &input).await?;
+  record_sidecars(tx, &input, &check, status).await?;
   heartbeat(tx, state, &input, &check.org_slug, run_id, status).await?;
-  let silenced = in_maintenance || check.muted_until.is_some_and(|until| until > Utc::now());
+  let silenced = ctx.in_maintenance || check.muted_until.is_some_and(|until| until > Utc::now());
   if !silenced {
     announce_run(tx, &input, &check, run_id, status, &streak).await?;
   }
@@ -316,16 +383,32 @@ pub async fn record_in(
     silenced,
     counted: Some(Counted::Judged(status)),
   };
-  if status.is_failure() && failures >= i32::from(check.failure_threshold) && quorum_reached(tx, &input, &check).await?
+  if status.is_failure()
+    && streak.failures >= i32::from(check.failure_threshold)
+    && quorum_reached(tx, &input, &check).await?
   {
     outcome.opened_incident = open_or_extend(tx, &input, &check, run_id).await?;
-  } else if !status.is_failure() && passes >= i32::from(check.recovery_threshold) {
+  } else if !status.is_failure() && streak.passes >= i32::from(check.recovery_threshold) {
     outcome.resolved_incident = recover(tx, &input, check.project_id, run_id).await?;
   }
 
   export_span(tx, state, &input, &check, run_id, status).await?;
-  publish_run(tx, &input, check.project_id, run_id, status).await?;
   Ok(outcome)
+}
+
+async fn record_sidecars(
+  tx: &mut Transaction<'_, Postgres>,
+  input: &RunInput,
+  check: &CheckFacts,
+  status: RunStatus,
+) -> sqlx::Result<()> {
+  if matches!(check.kind.as_str(), "browser" | "performance" | "accessibility") {
+    note_capture(tx, input, status).await?;
+  }
+  if let Some(vitals) = &input.report.detail.web_vitals {
+    roll_vitals(tx, input, vitals).await?;
+  }
+  Ok(())
 }
 
 /// Queues the operator's heartbeat for a scheduled run (or its retry) of
@@ -534,91 +617,187 @@ async fn record_tests(
   results::flaky_tests(tx, first_run, run_id).await
 }
 
-/// Whether this attempt passes where the one it retries failed: the check
-/// ends up passing, but only because it was given a second chance. A retry
-/// of a platform error proves nothing about the target either way. Beside
-/// a test that flaked, this catches an attempt that failed as a whole, such
-/// as a script that ran out of time before any test finished.
-async fn passed_after_failing(
+/// Inserts an unjudged run (retry pending or platform error), rolls its
+/// unjudged hourly counter, and enqueues its `run.completed` event in one
+/// Postgres round trip.
+async fn record_unjudged(
   tx: &mut Transaction<'_, Postgres>,
   input: &RunInput,
-  status: RunStatus,
-) -> sqlx::Result<bool> {
-  let Some(previous) = input.retry_of.filter(|_| !status.is_failure()) else {
-    return Ok(false);
-  };
-  let failed = sqlx::query_scalar!(
-    r#"SELECT (status = 'failed' OR (status = 'error' AND coalesce(error_cause, 'check') = 'check')) AS "failed!"
-       FROM runs WHERE id = $1"#,
-    previous,
-  )
-  .fetch_optional(&mut **tx)
-  .await?;
-  Ok(failed.unwrap_or(false))
-}
-
-async fn insert_run(
-  tx: &mut Transaction<'_, Postgres>,
-  input: &RunInput,
-  run_id: Uuid,
-  status: RunStatus,
-  duration: i32,
-  check_version: i32,
-  flaky: bool,
-) -> anyhow::Result<bool> {
-  let in_maintenance = sqlx::query_scalar!(
-    r#"SELECT EXISTS (
-         SELECT 1 FROM maintenance_windows w JOIN checks c ON c.id = $2
-         WHERE w.org_id = $1 AND w.starts_at <= now() AND maintenance_active(w, now())
-           AND maintenance_covers(w, c.project_id, c.id, c.tags)
-       ) AS "exists!""#,
-    input.org_id,
-    input.check_id,
-  )
-  .fetch_one(&mut **tx)
-  .await?;
+  write: &RunWrite<'_>,
+) -> anyhow::Result<()> {
   let trace = input.report.trace.as_ref().filter(|trace| trace.is_valid());
   let browser = input.report.browser.as_ref();
+  let error_cause = input
+    .report
+    .cause
+    .filter(|_| write.status == RunStatus::Error)
+    .map(ErrorCause::as_str);
   sqlx::query!(
-    r#"INSERT INTO runs (id, org_id, check_id, location_id, job_id, trigger, status, attempt, started_at,
-                         duration_ms, error, detail, artifacts, in_maintenance, retry_of, check_version, error_cause,
-                         flaky, runner_id, runner_name, runner_version, ferridriver_version, browser_name,
-                         browser_version, trace_id, span_id, tunnel_id, tunnel_name, readings)
-       SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
-              $19::uuid, rn.name, rn.version, rn.ferridriver_version, $20, $21, $22, $23, t.id, t.name, j.readings
-       FROM (SELECT 1) AS one LEFT JOIN runners rn ON rn.id = $19
-       LEFT JOIN jobs j ON j.id = $5 LEFT JOIN tunnels t ON t.id = j.tunnel_id"#,
-    run_id,
+    r#"WITH ins AS (
+         INSERT INTO runs (id, org_id, check_id, location_id, job_id, trigger, status, attempt, started_at,
+                           duration_ms, error, detail, artifacts, in_maintenance, retry_of, check_version, error_cause,
+                           flaky, runner_id, runner_name, runner_version, ferridriver_version, browser_name,
+                           browser_version, trace_id, span_id, tunnel_id, tunnel_name, readings)
+         SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
+                $19::uuid, rn.name, rn.version, rn.ferridriver_version, $20, $21, $22, $23, t.id, t.name, j.readings
+         FROM (SELECT 1) AS one LEFT JOIN runners rn ON rn.id = $19
+         LEFT JOIN jobs j ON j.id = $5 LEFT JOIN tunnels t ON t.id = j.tunnel_id
+       ), rolled AS (
+         INSERT INTO check_unjudged_hourly (check_id, location_id, hour, runs, duration_sum)
+         VALUES ($3, $4, date_trunc('hour', $9::timestamptz), 1, $24)
+         ON CONFLICT (check_id, hour, location_id) DO UPDATE SET
+           runs = check_unjudged_hourly.runs + 1,
+           duration_sum = check_unjudged_hourly.duration_sum + EXCLUDED.duration_sum
+       )
+       INSERT INTO event_outbox (payload) VALUES ($25)"#,
+    write.run_id,
     input.org_id,
     input.check_id,
     input.location_id,
     input.job_id(),
     input.trigger.as_str(),
-    status.as_str(),
+    write.status.as_str(),
     i16::try_from(input.attempt).unwrap_or(i16::MAX),
     input.report.started_at,
-    duration,
+    write.duration,
     input.report.error.as_deref(),
     serde_json::to_value(&input.report.detail)?,
     serde_json::to_value(&input.report.artifacts)?,
-    in_maintenance,
+    write.in_maintenance,
     input.retry_of,
-    check_version,
-    input
-      .report
-      .cause
-      .filter(|_| status == RunStatus::Error)
-      .map(ErrorCause::as_str),
-    flaky,
+    write.check_version,
+    error_cause,
+    write.flaky,
     input.runner_id,
     browser.map(|b| b.name.as_str()),
     browser.map(|b| prefix(&b.version, 100)),
     trace.map(|t| t.trace_id.as_str()),
     trace.map(|t| t.span_id.as_str()),
+    i64::from(write.duration),
+    write.outbox_payload,
   )
   .execute(&mut **tx)
   .await?;
-  Ok(in_maintenance)
+  Ok(())
+}
+
+/// Inserts a judged run, rolls its hourly stats, advances its check state,
+/// and enqueues its `run.completed` event in one Postgres round trip.
+async fn record_judged(
+  tx: &mut Transaction<'_, Postgres>,
+  input: &RunInput,
+  write: &RunWrite<'_>,
+) -> anyhow::Result<Streak> {
+  let trace = input.report.trace.as_ref().filter(|trace| trace.is_valid());
+  let browser = input.report.browser.as_ref();
+  let histogram = stats::single(u32::try_from(write.duration).unwrap_or(0));
+  let failed = write.status.is_failure();
+  let failed_int = i32::from(failed);
+  let error_cause = input
+    .report
+    .cause
+    .filter(|_| write.status == RunStatus::Error)
+    .map(ErrorCause::as_str);
+  let row = sqlx::query!(
+    r#"WITH ins AS (
+         INSERT INTO runs (id, org_id, check_id, location_id, job_id, trigger, status, attempt, started_at,
+                           duration_ms, error, detail, artifacts, in_maintenance, retry_of, check_version, error_cause,
+                           flaky, runner_id, runner_name, runner_version, ferridriver_version, browser_name,
+                           browser_version, trace_id, span_id, tunnel_id, tunnel_name, readings)
+         SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
+                $19::uuid, rn.name, rn.version, rn.ferridriver_version, $20, $21, $22, $23, t.id, t.name, j.readings
+         FROM (SELECT 1) AS one LEFT JOIN runners rn ON rn.id = $19
+         LEFT JOIN jobs j ON j.id = $5 LEFT JOIN tunnels t ON t.id = j.tunnel_id
+       ), rolled AS (
+         INSERT INTO check_stats_hourly (check_id, location_id, hour, runs, failures, degraded, duration_sum,
+                                         histogram, maintenance_runs, maintenance_failures, flaky)
+         VALUES ($3, $4, date_trunc('hour', $9::timestamptz), 1, $24, $25, $26, $27, $28, $29, $30)
+         ON CONFLICT (check_id, hour, location_id) DO UPDATE SET
+           runs = check_stats_hourly.runs + 1,
+           failures = check_stats_hourly.failures + EXCLUDED.failures,
+           degraded = check_stats_hourly.degraded + EXCLUDED.degraded,
+           duration_sum = check_stats_hourly.duration_sum + EXCLUDED.duration_sum,
+           histogram = int_array_add(check_stats_hourly.histogram, EXCLUDED.histogram),
+           maintenance_runs = check_stats_hourly.maintenance_runs + EXCLUDED.maintenance_runs,
+           maintenance_failures = check_stats_hourly.maintenance_failures + EXCLUDED.maintenance_failures,
+           flaky = check_stats_hourly.flaky + EXCLUDED.flaky
+       ), state AS (
+         INSERT INTO check_state (check_id, location_id, status, consecutive_failures, consecutive_passes,
+                                  last_run_id, last_run_at, last_duration_ms)
+         VALUES ($3, $31, $7, $24, $32, $1, $9, $10)
+         ON CONFLICT (check_id, location_id) DO UPDATE SET
+           status = EXCLUDED.status,
+           consecutive_failures = CASE WHEN $33 THEN check_state.consecutive_failures + 1 ELSE 0 END,
+           consecutive_passes = CASE WHEN $33 THEN 0 ELSE check_state.consecutive_passes + 1 END,
+           last_run_id = EXCLUDED.last_run_id,
+           last_run_at = EXCLUDED.last_run_at,
+           last_duration_ms = EXCLUDED.last_duration_ms
+         RETURNING consecutive_failures, consecutive_passes, old.consecutive_failures AS ended,
+                   old.status AS was, old.last_run_id AS before
+       ), outbox AS (
+         INSERT INTO event_outbox (payload) VALUES ($34)
+       )
+       SELECT consecutive_failures, consecutive_passes, ended AS "ended?", was AS "was?", before AS "before?"
+       FROM state"#,
+    write.run_id,
+    input.org_id,
+    input.check_id,
+    input.location_id,
+    input.job_id(),
+    input.trigger.as_str(),
+    write.status.as_str(),
+    i16::try_from(input.attempt).unwrap_or(i16::MAX),
+    input.report.started_at,
+    write.duration,
+    input.report.error.as_deref(),
+    serde_json::to_value(&input.report.detail)?,
+    serde_json::to_value(&input.report.artifacts)?,
+    write.in_maintenance,
+    input.retry_of,
+    write.check_version,
+    error_cause,
+    write.flaky,
+    input.runner_id,
+    browser.map(|b| b.name.as_str()),
+    browser.map(|b| prefix(&b.version, 100)),
+    trace.map(|t| t.trace_id.as_str()),
+    trace.map(|t| t.span_id.as_str()),
+    failed_int,
+    i32::from(write.status == RunStatus::Degraded),
+    i64::from(write.duration),
+    &histogram[..],
+    i32::from(write.in_maintenance),
+    failed_int * i32::from(write.in_maintenance),
+    i32::from(write.flaky),
+    input.judged_location(),
+    i32::from(!failed),
+    failed,
+    write.outbox_payload,
+  )
+  .fetch_one(&mut **tx)
+  .await?;
+  keep_transition(tx, write.run_id, write.status, row.was.as_deref(), row.before).await?;
+  Ok(Streak {
+    failures: row.consecutive_failures,
+    passes: row.consecutive_passes,
+    ended_failures: if failed { 0 } else { row.ended.unwrap_or(0) },
+  })
+}
+
+async fn keep_transition(
+  tx: &mut Transaction<'_, Postgres>,
+  run_id: Uuid,
+  status: RunStatus,
+  was: Option<&str>,
+  before: Option<Uuid>,
+) -> sqlx::Result<()> {
+  if was.is_some_and(|prev| prev != status.as_str()) {
+    let keep: Vec<Uuid> = [Some(run_id), before].into_iter().flatten().collect();
+    sqlx::query!("UPDATE runs SET keep = true WHERE id = ANY($1) AND NOT keep", &keep)
+      .execute(&mut **tx)
+      .await?;
+  }
+  Ok(())
 }
 
 /// Queues the run's span for the organization's OTLP collector, in the
@@ -678,7 +857,10 @@ pub(crate) async fn expire_artifacts(
   artifacts: &mut [Artifact],
   retention: Retention,
 ) -> sqlx::Result<()> {
-  let after = |days: u32| Utc::now() + chrono::Days::new(u64::from(days));
+  let now = Utc::now();
+  let after = |days: u32| now + chrono::Days::new(u64::from(days));
+  let mut keys = Vec::new();
+  let mut expires = Vec::new();
   for artifact in artifacts.iter_mut() {
     let expires_at = match artifact.kind() {
       ArtifactKind::Detail | ArtifactKind::Log => continue,
@@ -686,10 +868,16 @@ pub(crate) async fn expire_artifacts(
       _ => after(retention.artifact_days),
     };
     artifact.expires_at = Some(expires_at);
+    keys.push(artifact.key.clone());
+    expires.push(expires_at);
+  }
+  if !keys.is_empty() {
     sqlx::query!(
-      "INSERT INTO artifact_expiry (key, expires_at) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET expires_at = $2",
-      artifact.key,
-      expires_at,
+      "INSERT INTO artifact_expiry (key, expires_at)
+       SELECT * FROM unnest($1::text[], $2::timestamptz[])
+       ON CONFLICT (key) DO UPDATE SET expires_at = EXCLUDED.expires_at",
+      &keys,
+      &expires,
     )
     .execute(&mut **tx)
     .await?;
@@ -728,33 +916,6 @@ async fn note_capture(tx: &mut Transaction<'_, Postgres>, input: &RunInput, stat
   .execute(&mut **tx)
   .await?;
   Ok(())
-}
-
-async fn publish_run(
-  tx: &mut Transaction<'_, Postgres>,
-  input: &RunInput,
-  project: Uuid,
-  run_id: Uuid,
-  status: RunStatus,
-) -> sqlx::Result<()> {
-  crate::events::publish_soon(
-    &mut **tx,
-    [(
-      input.org_id,
-      Some(project),
-      EventKind::RunCompleted,
-      run_completed(
-        run_id,
-        input.job_id(),
-        input.check_id,
-        input.location_id,
-        status,
-        input.report.duration_ms,
-        input.attempt,
-      ),
-    )],
-  )
-  .await
 }
 
 fn run_completed(
@@ -908,8 +1069,8 @@ pub async fn record_not_run(
   )
   .await?;
   crate::events::publish_soon(&mut **tx, runs.iter().map(NotRun::event)).await?;
-  for location in runs.first().and_then(|run| run.retried_at.clone()).unwrap_or_default() {
-    wake_location(&mut **tx, location).await?;
+  if let Some(locations) = runs.first().and_then(|run| run.retried_at.as_deref()) {
+    wake_locations(&mut **tx, locations).await?;
   }
   metrics::counter!("ferricheck_platform_errors_total").increment(runs.len() as u64);
   Ok(runs.len())
@@ -1023,42 +1184,7 @@ async fn export_not_run_spans(
   Ok(())
 }
 
-async fn rollup(
-  tx: &mut Transaction<'_, Postgres>,
-  input: &RunInput,
-  status: RunStatus,
-  duration: i32,
-  in_maintenance: bool,
-  flaky: bool,
-) -> sqlx::Result<()> {
-  let histogram = stats::single(u32::try_from(duration).unwrap_or(0));
-  let failed = i32::from(status.is_failure());
-  sqlx::query!(
-    r#"INSERT INTO check_stats_hourly (check_id, location_id, hour, runs, failures, degraded, duration_sum, histogram,
-                                       maintenance_runs, maintenance_failures, flaky)
-       VALUES ($1, $2, date_trunc('hour', $3::timestamptz), 1, $4, $5, $6, $7, $8, $9, $10)
-       ON CONFLICT (check_id, hour, location_id) DO UPDATE SET
-         runs = check_stats_hourly.runs + 1,
-         failures = check_stats_hourly.failures + EXCLUDED.failures,
-         degraded = check_stats_hourly.degraded + EXCLUDED.degraded,
-         duration_sum = check_stats_hourly.duration_sum + EXCLUDED.duration_sum,
-         histogram = int_array_add(check_stats_hourly.histogram, EXCLUDED.histogram),
-         maintenance_runs = check_stats_hourly.maintenance_runs + EXCLUDED.maintenance_runs,
-         maintenance_failures = check_stats_hourly.maintenance_failures + EXCLUDED.maintenance_failures,
-         flaky = check_stats_hourly.flaky + EXCLUDED.flaky"#,
-    input.check_id,
-    input.location_id,
-    input.report.started_at,
-    failed,
-    i32::from(status == RunStatus::Degraded),
-    i64::from(duration),
-    &histogram[..],
-    i32::from(in_maintenance),
-    failed * i32::from(in_maintenance),
-    i32::from(flaky),
-  )
-  .execute(&mut **tx)
-  .await?;
+async fn roll_metrics(tx: &mut Transaction<'_, Postgres>, input: &RunInput) -> sqlx::Result<()> {
   let metrics = &input.report.detail.metrics;
   if !metrics.is_empty() {
     let names: Vec<&str> = metrics.iter().map(|m| m.name.as_str()).collect();
@@ -1087,25 +1213,6 @@ async fn rollup(
     .execute(&mut **tx)
     .await?;
   }
-  Ok(())
-}
-
-/// Counts a run the hourly rollup does not, so the history counts every run
-/// once its rows are gone.
-async fn roll_unjudged(tx: &mut Transaction<'_, Postgres>, input: &RunInput, duration: i32) -> sqlx::Result<()> {
-  sqlx::query!(
-    r#"INSERT INTO check_unjudged_hourly (check_id, location_id, hour, runs, duration_sum)
-       VALUES ($1, $2, date_trunc('hour', $3::timestamptz), 1, $4)
-       ON CONFLICT (check_id, hour, location_id) DO UPDATE SET
-         runs = check_unjudged_hourly.runs + 1,
-         duration_sum = check_unjudged_hourly.duration_sum + EXCLUDED.duration_sum"#,
-    input.check_id,
-    input.location_id,
-    input.report.started_at,
-    i64::from(duration),
-  )
-  .execute(&mut **tx)
-  .await?;
   Ok(())
 }
 
@@ -1165,56 +1272,6 @@ struct Streak {
   failures: i32,
   passes: i32,
   ended_failures: i32,
-}
-
-async fn advance_state(
-  tx: &mut Transaction<'_, Postgres>,
-  input: &RunInput,
-  run_id: Uuid,
-  status: RunStatus,
-  duration: i32,
-) -> sqlx::Result<Streak> {
-  let failed = status.is_failure();
-  let row = sqlx::query!(
-    r#"INSERT INTO check_state (check_id, location_id, status, consecutive_failures, consecutive_passes,
-                                last_run_id, last_run_at, last_duration_ms)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-       ON CONFLICT (check_id, location_id) DO UPDATE SET
-         status = EXCLUDED.status,
-         consecutive_failures = CASE WHEN $9 THEN check_state.consecutive_failures + 1 ELSE 0 END,
-         consecutive_passes = CASE WHEN $9 THEN 0 ELSE check_state.consecutive_passes + 1 END,
-         last_run_id = EXCLUDED.last_run_id,
-         last_run_at = EXCLUDED.last_run_at,
-         last_duration_ms = EXCLUDED.last_duration_ms
-       RETURNING consecutive_failures, consecutive_passes, old.consecutive_failures AS "ended?",
-                 old.status AS "was?", old.last_run_id AS "before?""#,
-    input.check_id,
-    input.judged_location(),
-    status.as_str(),
-    i32::from(failed),
-    i32::from(!failed),
-    run_id,
-    input.report.started_at,
-    duration,
-    failed,
-  )
-  .fetch_one(&mut **tx)
-  .await?;
-  // A change of status keeps the run that made it and the last one before
-  // it for the history's term, whatever their status.
-  if row.was.as_deref().is_some_and(|was| was != status.as_str()) {
-    sqlx::query!(
-      "UPDATE runs SET keep = true WHERE id = ANY($1) AND NOT keep",
-      &[Some(run_id), row.before].into_iter().flatten().collect::<Vec<_>>(),
-    )
-    .execute(&mut **tx)
-    .await?;
-  }
-  Ok(Streak {
-    failures: row.consecutive_failures,
-    passes: row.consecutive_passes,
-    ended_failures: if failed { 0 } else { row.ended.unwrap_or(0) },
-  })
 }
 
 /// Tells subscribed webhooks a judged run failed, or that a location's

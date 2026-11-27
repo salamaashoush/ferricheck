@@ -442,6 +442,10 @@ struct KeyRow {
   policy_scopes: Option<Vec<String>>,
   policy_environments: Option<Vec<Uuid>>,
   policy_conditions: Option<serde_json::Value>,
+  /// Sorted live project ids when an owner/admin key's org has deleted
+  /// projects; `None` means `Reach::Every(ProjectRole::Admin)` without a
+  /// second round trip.
+  live_projects: Option<Vec<Uuid>>,
 }
 
 /// A key is held to its own budget and to its organization's, which all of
@@ -457,7 +461,12 @@ async fn api_key(state: &AppState, token: &str) -> Result<(Actor, Vec<(String, Q
               p.id AS "policy_id?", p.provider AS "provider?", p.project_id AS "policy_project?",
               p.scopes AS "policy_scopes?",
               ARRAY(SELECT t.environment_id FROM trust_policy_environments t WHERE t.policy_id = p.id) AS "policy_environments?",
-              p.conditions AS "policy_conditions?"
+              p.conditions AS "policy_conditions?",
+              CASE WHEN k.role IN ('owner', 'admin')
+                    AND EXISTS (SELECT 1 FROM projects pr WHERE pr.org_id = k.org_id AND pr.deleted_at IS NOT NULL)
+                   THEN coalesce((SELECT array_agg(pr.id ORDER BY pr.id) FROM projects pr
+                                  WHERE pr.org_id = k.org_id AND pr.deleted_at IS NULL), '{}')
+              END AS "live_projects: Vec<Uuid>"
        FROM api_keys k
        JOIN organizations o ON o.id = k.org_id AND o.deletion_requested_at IS NULL
        LEFT JOIN org_roles cr ON cr.id = k.custom_role_id
@@ -483,7 +492,8 @@ async fn agent_key(state: &AppState, key: Uuid) -> Result<(Actor, Vec<(String, Q
               k.last_used_at, o.plan, k.oidc_claims, k.agent_run_id,
               NULL::uuid AS "policy_id?", NULL::text AS "provider?", NULL::uuid AS "policy_project?",
               NULL::text[] AS "policy_scopes?", NULL::uuid[] AS "policy_environments?",
-              NULL::jsonb AS "policy_conditions?"
+              NULL::jsonb AS "policy_conditions?",
+              NULL::uuid[] AS "live_projects: Vec<Uuid>"
        FROM api_keys k
        JOIN organizations o ON o.id = k.org_id AND o.deletion_requested_at IS NULL
        LEFT JOIN org_roles cr ON cr.id = k.custom_role_id
@@ -517,7 +527,12 @@ async fn key_now(state: &AppState, org: Uuid, key: Uuid) -> Result<Option<Actor>
               p.id AS "policy_id?", p.provider AS "provider?", p.project_id AS "policy_project?",
               p.scopes AS "policy_scopes?",
               ARRAY(SELECT t.environment_id FROM trust_policy_environments t WHERE t.policy_id = p.id) AS "policy_environments?",
-              p.conditions AS "policy_conditions?"
+              p.conditions AS "policy_conditions?",
+              CASE WHEN k.role IN ('owner', 'admin')
+                    AND EXISTS (SELECT 1 FROM projects pr WHERE pr.org_id = k.org_id AND pr.deleted_at IS NOT NULL)
+                   THEN coalesce((SELECT array_agg(pr.id ORDER BY pr.id) FROM projects pr
+                                  WHERE pr.org_id = k.org_id AND pr.deleted_at IS NULL), '{}')
+              END AS "live_projects: Vec<Uuid>"
        FROM api_keys k
        JOIN organizations o ON o.id = k.org_id AND o.deletion_requested_at IS NULL
        LEFT JOIN org_roles cr ON cr.id = k.custom_role_id
@@ -1004,6 +1019,7 @@ async fn key_actor(state: &AppState, row: KeyRow) -> Result<(Actor, Vec<(String,
       .ok_or(ApiError::Unauthenticated)?;
       Reach::one(project, ProjectRole::Member)
     },
+    None if role.at_least(Role::Admin) => access::reach_from_live(ProjectRole::Admin, row.live_projects),
     None => access::key_reach_among(&state.db, row.org_id, row.id, role, custom, access::Among::Live).await?,
   };
   let explicit = row.scopes.as_deref().map(parse_scopes).transpose()?;
@@ -1245,8 +1261,7 @@ pub async fn agent_standings(state: &AppState, actor: &Actor, slug: Option<&str>
       Err(AgentRefusal::Policy(reason))
     } else {
       let member: Role = row.role.parse()?;
-      let custom = access::person_custom(&state.db, row.id, *user_id).await?;
-      let reach = access::person_reach_among(&state.db, row.id, *user_id, member, custom, access::Among::Live).await?;
+      let (custom, reach) = access::person_standing(&state.db, row.id, *user_id, member, access::Among::Live).await?;
       let scopes = carried
         .intersection(Scopes::of(&parse_scopes(&row.scopes)?))
         .intersection(access::role_scopes(member, &reach, custom))
@@ -1602,9 +1617,8 @@ impl OrgAccess {
         .await?;
         if let Some(role) = role {
           let role: Role = role.parse()?;
-          let custom = access::person_custom(&state.db, self.org_id, user).await?;
-          let reach =
-            access::person_reach_among(&state.db, self.org_id, user, role, custom, access::Among::Live).await?;
+          let (custom, reach) =
+            access::person_standing(&state.db, self.org_id, user, role, access::Among::Live).await?;
           self.role = lower(role, self.scopes.role());
           self.reach = reach.capped(access::scope_cap(self.scopes));
           self.custom = custom;
@@ -1713,10 +1727,44 @@ async fn person_access(
   let address = ip.map(|ip| ip.to_canonical().to_string());
   let row = sqlx::query!(
     r#"SELECT o.id, o.require_mfa, o.members_create_projects, m.role AS "role?",
-                org_network_admits(o.id, $3::text::inet) AS "network_ok!"
-         FROM organizations o
-         LEFT JOIN memberships m ON m.org_id = o.id AND m.user_id = $2 AND m.suspended_at IS NULL
-         WHERE o.slug = $1 AND o.deletion_requested_at IS NULL"#,
+              org_network_admits(o.id, $3::text::inet) AS "network_ok!",
+              CASE
+                WHEN (m.role IS NULL OR m.role IN ('owner', 'admin'))
+                 AND EXISTS (SELECT 1 FROM projects p WHERE p.org_id = o.id AND p.deleted_at IS NOT NULL)
+                THEN coalesce((SELECT array_agg(p.id ORDER BY p.id) FROM projects p
+                               WHERE p.org_id = o.id AND p.deleted_at IS NULL), '{}')
+              END AS "live_projects: Vec<Uuid>",
+              coalesce((
+                SELECT array_agg(DISTINCT a) FROM (
+                  SELECT r.org_actions FROM org_roles r WHERE r.id = m.custom_role_id
+                  UNION ALL
+                  SELECT r.org_actions FROM group_roles gr JOIN org_roles r ON r.id = gr.custom_role_id
+                  WHERE gr.org_id = o.id AND gr.group_name IN (
+                    SELECT g FROM sso_identities i, unnest(i.groups) g WHERE i.org_id = o.id AND i.user_id = $2
+                    UNION
+                    SELECT sg.display_name FROM scim_groups sg JOIN scim_group_members gm ON gm.group_id = sg.id
+                    WHERE sg.org_id = o.id AND gm.user_id = $2
+                  )
+                ) held, unnest(held.org_actions) a
+                WHERE m.role IS NOT NULL AND m.role <> 'owner'
+              ), '{}') AS "custom_org!",
+              coalesce((
+                SELECT array_agg(DISTINCT a) FROM (
+                  SELECT r.project_actions FROM org_roles r WHERE r.id = m.custom_role_id
+                  UNION ALL
+                  SELECT r.project_actions FROM group_roles gr JOIN org_roles r ON r.id = gr.custom_role_id
+                  WHERE gr.org_id = o.id AND gr.group_name IN (
+                    SELECT g FROM sso_identities i, unnest(i.groups) g WHERE i.org_id = o.id AND i.user_id = $2
+                    UNION
+                    SELECT sg.display_name FROM scim_groups sg JOIN scim_group_members gm ON gm.group_id = sg.id
+                    WHERE sg.org_id = o.id AND gm.user_id = $2
+                  )
+                ) held, unnest(held.project_actions) a
+                WHERE m.role IS NOT NULL AND m.role <> 'owner'
+              ), '{}') AS "custom_project!"
+       FROM organizations o
+       LEFT JOIN memberships m ON m.org_id = o.id AND m.user_id = $2 AND m.suspended_at IS NULL
+       WHERE o.slug = $1 AND o.deletion_requested_at IS NULL"#,
     slug,
     user_id,
     address,
@@ -1737,15 +1785,24 @@ async fn person_access(
     return Err(ApiError::MfaRequired);
   }
   let (role, reach, custom) = match role {
+    Some(role) if role.at_least(Role::Admin) => (
+      role,
+      access::reach_from_live(ProjectRole::Admin, row.live_projects),
+      if role == Role::Owner {
+        Custom::NONE
+      } else {
+        Custom::of(&row.custom_org, &row.custom_project)
+      },
+    ),
     Some(role) => {
-      let custom = access::person_custom(&state.db, row.id, user_id).await?;
+      let custom = Custom::of(&row.custom_org, &row.custom_project);
       let reach = access::person_reach_among(&state.db, row.id, user_id, role, custom, access::Among::Live).await?;
       (role, reach, custom)
     },
     // Staff can look, never touch.
     None => (
       Role::Viewer,
-      access::every(&state.db, row.id, ProjectRole::Viewer).await?,
+      access::reach_from_live(ProjectRole::Viewer, row.live_projects),
       Custom::NONE,
     ),
   };
@@ -1956,12 +2013,12 @@ pub async fn reached_projects(
   if named.is_empty() {
     return Ok(None);
   }
-  let mut ids = Vec::with_capacity(named.len());
-  for name in named {
-    if let Some(id) = reached_project(state, access, Some(name)).await? {
-      ids.push(id);
-    }
-  }
+  let resolved = if named.len() == 1 {
+    vec![reached_project(state, access, Some(&named[0])).await?]
+  } else {
+    futures::future::try_join_all(named.iter().map(|name| reached_project(state, access, Some(name)))).await?
+  };
+  let mut ids: Vec<Uuid> = resolved.into_iter().flatten().collect();
   ids.sort_unstable();
   ids.dedup();
   Ok(Some(ids))

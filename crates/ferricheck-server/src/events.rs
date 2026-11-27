@@ -302,7 +302,7 @@ where
   Ok(())
 }
 
-fn event_payload(
+pub(crate) fn event_payload(
   org: Uuid,
   project: Option<Uuid>,
   kind: EventKind,
@@ -366,6 +366,24 @@ where
   sqlx::query!("SELECT FROM pg_notify($1, $2)", JOBS_CHANNEL, location_id.to_string())
     .execute(executor)
     .await?;
+  Ok(())
+}
+
+/// Wakes every location in `location_ids` in one round trip.
+pub async fn wake_locations<'e, E>(executor: E, location_ids: &[Uuid]) -> sqlx::Result<()>
+where
+  E: sqlx::Executor<'e, Database = Postgres>,
+{
+  if location_ids.is_empty() {
+    return Ok(());
+  }
+  sqlx::query!(
+    "SELECT FROM unnest($2::uuid[]) AS loc, pg_notify($1, loc::text)",
+    JOBS_CHANNEL,
+    location_ids,
+  )
+  .execute(executor)
+  .await?;
   Ok(())
 }
 

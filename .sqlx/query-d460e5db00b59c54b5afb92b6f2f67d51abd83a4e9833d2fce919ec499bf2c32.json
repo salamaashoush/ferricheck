@@ -1,0 +1,109 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH ins AS (\n         INSERT INTO runs (id, org_id, check_id, location_id, job_id, trigger, status, attempt, started_at,\n                           duration_ms, error, detail, artifacts, in_maintenance, retry_of, check_version, error_cause,\n                           flaky, runner_id, runner_name, runner_version, ferridriver_version, browser_name,\n                           browser_version, trace_id, span_id, tunnel_id, tunnel_name, readings)\n         SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,\n                $19::uuid, rn.name, rn.version, rn.ferridriver_version, $20, $21, $22, $23, t.id, t.name, j.readings\n         FROM (SELECT 1) AS one LEFT JOIN runners rn ON rn.id = $19\n         LEFT JOIN jobs j ON j.id = $5 LEFT JOIN tunnels t ON t.id = j.tunnel_id\n       ), rolled AS (\n         INSERT INTO check_stats_hourly (check_id, location_id, hour, runs, failures, degraded, duration_sum,\n                                         histogram, maintenance_runs, maintenance_failures, flaky)\n         VALUES ($3, $4, date_trunc('hour', $9::timestamptz), 1, $24, $25, $26, $27, $28, $29, $30)\n         ON CONFLICT (check_id, hour, location_id) DO UPDATE SET\n           runs = check_stats_hourly.runs + 1,\n           failures = check_stats_hourly.failures + EXCLUDED.failures,\n           degraded = check_stats_hourly.degraded + EXCLUDED.degraded,\n           duration_sum = check_stats_hourly.duration_sum + EXCLUDED.duration_sum,\n           histogram = int_array_add(check_stats_hourly.histogram, EXCLUDED.histogram),\n           maintenance_runs = check_stats_hourly.maintenance_runs + EXCLUDED.maintenance_runs,\n           maintenance_failures = check_stats_hourly.maintenance_failures + EXCLUDED.maintenance_failures,\n           flaky = check_stats_hourly.flaky + EXCLUDED.flaky\n       ), state AS (\n         INSERT INTO check_state (check_id, location_id, status, consecutive_failures, consecutive_passes,\n                                  last_run_id, last_run_at, last_duration_ms)\n         VALUES ($3, $31, $7, $24, $32, $1, $9, $10)\n         ON CONFLICT (check_id, location_id) DO UPDATE SET\n           status = EXCLUDED.status,\n           consecutive_failures = CASE WHEN $33 THEN check_state.consecutive_failures + 1 ELSE 0 END,\n           consecutive_passes = CASE WHEN $33 THEN 0 ELSE check_state.consecutive_passes + 1 END,\n           last_run_id = EXCLUDED.last_run_id,\n           last_run_at = EXCLUDED.last_run_at,\n           last_duration_ms = EXCLUDED.last_duration_ms\n         RETURNING consecutive_failures, consecutive_passes, old.consecutive_failures AS ended,\n                   old.status AS was, old.last_run_id AS before\n       ), outbox AS (\n         INSERT INTO event_outbox (payload) VALUES ($34)\n       )\n       SELECT consecutive_failures, consecutive_passes, ended AS \"ended?\", was AS \"was?\", before AS \"before?\"\n       FROM state",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "consecutive_failures",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "check_state",
+            "name": "consecutive_failures"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "consecutive_passes",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "check_state",
+            "name": "consecutive_passes"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "ended?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "check_state",
+            "name": "consecutive_failures"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "was?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "check_state",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "before?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "check_state",
+            "name": "last_run_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Int2",
+        "Timestamptz",
+        "Int4",
+        "Text",
+        "Jsonb",
+        "Jsonb",
+        "Bool",
+        "Uuid",
+        "Int4",
+        "Text",
+        "Bool",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Int4",
+        "Int4",
+        "Int8",
+        "Int4Array",
+        "Int4",
+        "Int4",
+        "Int4",
+        "Uuid",
+        "Int4",
+        "Bool",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "d460e5db00b59c54b5afb92b6f2f67d51abd83a4e9833d2fce919ec499bf2c32"
+}

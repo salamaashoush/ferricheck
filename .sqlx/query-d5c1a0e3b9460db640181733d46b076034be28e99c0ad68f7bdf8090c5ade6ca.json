@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT FROM unnest($2::uuid[]) AS loc, pg_notify($1, loc::text)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d5c1a0e3b9460db640181733d46b076034be28e99c0ad68f7bdf8090c5ade6ca"
+}

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT k.id, k.org_id, k.role, k.scopes, cr.org_actions AS \"custom_org?\", cr.project_actions AS \"custom_project?\",\n              k.last_used_at, o.plan, k.oidc_claims, k.agent_run_id,\n              NULL::uuid AS \"policy_id?\", NULL::text AS \"provider?\", NULL::uuid AS \"policy_project?\",\n              NULL::text[] AS \"policy_scopes?\", NULL::uuid[] AS \"policy_environments?\",\n              NULL::jsonb AS \"policy_conditions?\"\n       FROM api_keys k\n       JOIN organizations o ON o.id = k.org_id AND o.deletion_requested_at IS NULL\n       LEFT JOIN org_roles cr ON cr.id = k.custom_role_id\n       WHERE k.id = $1 AND k.agent_run_id IS NOT NULL AND k.revoked_at IS NULL\n         AND (k.expires_at IS NULL OR k.expires_at > now())",
+  "query": "SELECT k.id, k.org_id, k.role, k.scopes, cr.org_actions AS \"custom_org?\", cr.project_actions AS \"custom_project?\",\n              k.last_used_at, o.plan, k.oidc_claims, k.agent_run_id,\n              NULL::uuid AS \"policy_id?\", NULL::text AS \"provider?\", NULL::uuid AS \"policy_project?\",\n              NULL::text[] AS \"policy_scopes?\", NULL::uuid[] AS \"policy_environments?\",\n              NULL::jsonb AS \"policy_conditions?\",\n              NULL::uuid[] AS \"live_projects: Vec<Uuid>\"\n       FROM api_keys k\n       JOIN organizations o ON o.id = k.org_id AND o.deletion_requested_at IS NULL\n       LEFT JOIN org_roles cr ON cr.id = k.custom_role_id\n       WHERE k.id = $1 AND k.agent_run_id IS NOT NULL AND k.revoked_at IS NULL\n         AND (k.expires_at IS NULL OR k.expires_at > now())",
   "describe": {
     "columns": [
       {
@@ -148,6 +148,12 @@
         "name": "policy_conditions?",
         "type_info": "Jsonb",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 16,
+        "name": "live_projects: Vec<Uuid>",
+        "type_info": "UuidArray",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -171,8 +177,9 @@
       null,
       null,
       null,
+      null,
       null
     ]
   },
-  "hash": "fe127024567a02b87d7dda6687f032246b2035b07f982eeeecbdb6074fb102d2"
+  "hash": "670f4433f4f055be680090045cbf1cbab6b1a51ad3b9053e3d770074cac3b1d6"
 }

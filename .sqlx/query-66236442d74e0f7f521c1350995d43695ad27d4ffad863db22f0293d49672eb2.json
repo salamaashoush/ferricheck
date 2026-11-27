@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO artifact_expiry (key, expires_at)\n       SELECT * FROM unnest($1::text[], $2::timestamptz[])\n       ON CONFLICT (key) DO UPDATE SET expires_at = EXCLUDED.expires_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "TimestamptzArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "66236442d74e0f7f521c1350995d43695ad27d4ffad863db22f0293d49672eb2"
+}

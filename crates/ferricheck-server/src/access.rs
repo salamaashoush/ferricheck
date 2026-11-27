@@ -359,8 +359,38 @@ pub async fn key_custom(db: &PgPool, key: Uuid) -> sqlx::Result<Custom> {
 /// memberships and their groups' (the groups their last sign-in reported
 /// and those SCIM provisioned).
 pub async fn person_reach(db: &PgPool, org: Uuid, user: Uuid, role: Role) -> sqlx::Result<Reach> {
-  let custom = person_custom(db, org, user).await?;
-  person_reach_among(db, org, user, role, custom, Among::Live).await
+  let (_, reach) = person_standing(db, org, user, role, Among::Live).await?;
+  Ok(reach)
+}
+
+/// Custom role actions and project reach for a person, resolved in parallel
+/// (and skipping custom-role queries for owners, who already hold every
+/// action).
+pub async fn person_standing(
+  db: &PgPool,
+  org: Uuid,
+  user: Uuid,
+  role: Role,
+  among: Among,
+) -> sqlx::Result<(Custom, Reach)> {
+  if role == Role::Owner {
+    let reach = match among {
+      Among::Live => every(db, org, ProjectRole::Admin).await?,
+      Among::Deleted => Reach::Every(ProjectRole::Admin),
+    };
+    return Ok((Custom::NONE, reach));
+  }
+  if role.at_least(Role::Admin) {
+    let reach_fut = async {
+      match among {
+        Among::Live => every(db, org, ProjectRole::Admin).await,
+        Among::Deleted => Ok(Reach::Every(ProjectRole::Admin)),
+      }
+    };
+    return tokio::try_join!(person_custom(db, org, user), reach_fut);
+  }
+  let (custom, rows) = tokio::try_join!(person_custom(db, org, user), person_reach_rows(db, org, user, among))?;
+  Ok((custom, Reach::of(role, custom.project, rows)))
 }
 
 /// Which of an organization's projects a reach is over: the live ones, or
@@ -387,6 +417,16 @@ pub async fn person_reach_among(
       Among::Deleted => Ok(Reach::Every(ProjectRole::Admin)),
     };
   }
+  let rows = person_reach_rows(db, org, user, among).await?;
+  Ok(Reach::of(role, custom.project, rows))
+}
+
+async fn person_reach_rows(
+  db: &PgPool,
+  org: Uuid,
+  user: Uuid,
+  among: Among,
+) -> sqlx::Result<Vec<(Uuid, DefaultAccess, Vec<Held>)>> {
   let rows = sqlx::query!(
     r#"WITH groups AS (
          SELECT g AS name FROM sso_identities i, unnest(i.groups) g WHERE i.org_id = $1 AND i.user_id = $2
@@ -420,8 +460,7 @@ pub async fn person_reach_among(
         held(&row.roles, &row.groups, &row.extra)?,
       ))
     })
-    .collect::<sqlx::Result<Vec<_>>>()
-    .map(|rows| Reach::of(role, custom.project, rows))
+    .collect()
 }
 
 /// What an API key reaches by its role and its memberships.
@@ -480,22 +519,33 @@ pub async fn key_reach_among(
 /// out of every list and aggregate at once, so while one waits for its
 /// purge the reach names the others rather than all.
 pub async fn every(db: &PgPool, org: Uuid, role: ProjectRole) -> sqlx::Result<Reach> {
-  let any_deleted = sqlx::query_scalar!(
-    r#"SELECT EXISTS (SELECT 1 FROM projects WHERE org_id = $1 AND deleted_at IS NOT NULL) AS "e!""#,
+  let live = sqlx::query_scalar!(
+    r#"SELECT CASE
+                WHEN EXISTS (SELECT 1 FROM projects WHERE org_id = $1 AND deleted_at IS NOT NULL)
+                THEN coalesce((SELECT array_agg(id ORDER BY id) FROM projects WHERE org_id = $1 AND deleted_at IS NULL), '{}')
+              END AS "live: Vec<Uuid>""#,
     org
   )
   .fetch_one(db)
   .await?;
-  if !any_deleted {
-    return Ok(Reach::Every(role));
+  Ok(reach_from_live(role, live))
+}
+
+/// Converts the optional sorted live-project id list returned when an
+/// organization has deleted projects into a [`Reach`].
+#[must_use]
+pub(crate) fn reach_from_live(role: ProjectRole, live: Option<Vec<Uuid>>) -> Reach {
+  match live {
+    None => Reach::Every(role),
+    Some(ids) => {
+      let len = ids.len();
+      Reach::Only {
+        ids,
+        roles: vec![role; len],
+        extra: vec![ProjectActions::NONE; len],
+      }
+    },
   }
-  let mut ids = sqlx::query_scalar!("SELECT id FROM projects WHERE org_id = $1 AND deleted_at IS NULL", org)
-    .fetch_all(db)
-    .await?;
-  ids.sort_unstable();
-  let roles = vec![role; ids.len()];
-  let extra = vec![ProjectActions::NONE; ids.len()];
-  Ok(Reach::Only { ids, roles, extra })
 }
 
 /// Memberships as the reach queries return them: parallel arrays, an empty

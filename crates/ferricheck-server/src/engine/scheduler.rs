@@ -105,9 +105,7 @@ pub async fn schedule_due(state: &AppState) -> sqlx::Result<i64> {
   let mut locations: Vec<Uuid> = rows.iter().map(|row| row.location_id).collect();
   locations.sort_unstable();
   locations.dedup();
-  for location in locations {
-    wake_location(&mut *tx, location).await?;
-  }
+  crate::events::wake_locations(&mut *tx, &locations).await?;
   tx.commit().await?;
   let count = i64::try_from(rows.len()).unwrap_or(i64::MAX);
   if count > 0 {
