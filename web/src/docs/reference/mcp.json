@@ -1870,7 +1870,8 @@
           "enum": [
             "chromium",
             "firefox",
-            "webkit"
+            "webkit",
+            "lightpanda"
           ],
           "type": "string"
         },
@@ -3330,7 +3331,8 @@
           "enum": [
             "chromium",
             "firefox",
-            "webkit"
+            "webkit",
+            "lightpanda"
           ],
           "type": "string"
         },
@@ -5472,7 +5474,7 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "browser": {
-          "description": "`chromium` (the default), `firefox` or `webkit`. Only Chromium serves\nthe `DevTools` Protocol, so Firefox and `WebKit` take `kind` `mcp`.",
+          "description": "`chromium` (the default), `firefox`, `webkit` or `lightpanda`. Only\nChromium serves a `cdp` session, so the other engines take `kind` `mcp`.",
           "type": [
             "string",
             "null"
@@ -5635,7 +5637,8 @@
           "enum": [
             "chromium",
             "firefox",
-            "webkit"
+            "webkit",
+            "lightpanda"
           ],
           "type": "string"
         },
@@ -6019,7 +6022,7 @@
         },
         "browser": {
           "$ref": "#/$defs/BrowserName",
-          "description": "The browser: `chromium`, `firefox` or `webkit`."
+          "description": "The browser: `chromium`, `firefox`, `webkit` or `lightpanda`."
         },
         "browserFile": {
           "description": "The storage state it started from.",
@@ -7156,7 +7159,8 @@
           "enum": [
             "chromium",
             "firefox",
-            "webkit"
+            "webkit",
+            "lightpanda"
           ],
           "type": "string"
         },
@@ -8553,7 +8557,8 @@
           "enum": [
             "chromium",
             "firefox",
-            "webkit"
+            "webkit",
+            "lightpanda"
           ],
           "type": "string"
         },
@@ -8937,7 +8942,7 @@
         },
         "browser": {
           "$ref": "#/$defs/BrowserName",
-          "description": "The browser: `chromium`, `firefox` or `webkit`."
+          "description": "The browser: `chromium`, `firefox`, `webkit` or `lightpanda`."
         },
         "browserFile": {
           "description": "The storage state it started from.",
@@ -9305,7 +9310,8 @@
           "enum": [
             "chromium",
             "firefox",
-            "webkit"
+            "webkit",
+            "lightpanda"
           ],
           "type": "string"
         },
@@ -9689,7 +9695,7 @@
         },
         "browser": {
           "$ref": "#/$defs/BrowserName",
-          "description": "The browser: `chromium`, `firefox` or `webkit`."
+          "description": "The browser: `chromium`, `firefox`, `webkit` or `lightpanda`."
         },
         "browserFile": {
           "description": "The storage state it started from.",
@@ -10945,7 +10951,8 @@
           "enum": [
             "chromium",
             "firefox",
-            "webkit"
+            "webkit",
+            "lightpanda"
           ],
           "type": "string"
         },
@@ -13761,7 +13768,8 @@
           "enum": [
             "chromium",
             "firefox",
-            "webkit"
+            "webkit",
+            "lightpanda"
           ],
           "type": "string"
         },
@@ -18334,7 +18342,8 @@
           "enum": [
             "chromium",
             "firefox",
-            "webkit"
+            "webkit",
+            "lightpanda"
           ],
           "type": "string"
         },
@@ -18718,7 +18727,7 @@
         },
         "browser": {
           "$ref": "#/$defs/BrowserName",
-          "description": "The browser: `chromium`, `firefox` or `webkit`."
+          "description": "The browser: `chromium`, `firefox`, `webkit` or `lightpanda`."
         },
         "browserFile": {
           "description": "The storage state it started from.",
@@ -24225,7 +24234,8 @@
           "enum": [
             "chromium",
             "firefox",
-            "webkit"
+            "webkit",
+            "lightpanda"
           ],
           "type": "string"
         },
@@ -24244,7 +24254,7 @@
             },
             "browser": {
               "$ref": "#/$defs/BrowserName",
-              "description": "The browser: `chromium`, `firefox` or `webkit`."
+              "description": "The browser: `chromium`, `firefox`, `webkit` or `lightpanda`."
             },
             "browserFile": {
               "description": "The storage state it started from.",
@@ -28365,7 +28375,8 @@
           "enum": [
             "chromium",
             "firefox",
-            "webkit"
+            "webkit",
+            "lightpanda"
           ],
           "type": "string"
         },
@@ -31300,7 +31311,8 @@
           "enum": [
             "chromium",
             "firefox",
-            "webkit"
+            "webkit",
+            "lightpanda"
           ],
           "type": "string"
         },
@@ -35524,7 +35536,8 @@
           "enum": [
             "chromium",
             "firefox",
-            "webkit"
+            "webkit",
+            "lightpanda"
           ],
           "type": "string"
         },
@@ -37733,7 +37746,8 @@
           "enum": [
             "chromium",
             "firefox",
-            "webkit"
+            "webkit",
+            "lightpanda"
           ],
           "type": "string"
         },
@@ -40160,7 +40174,8 @@
           "enum": [
             "chromium",
             "firefox",
-            "webkit"
+            "webkit",
+            "lightpanda"
           ],
           "type": "string"
         },

@@ -621,8 +621,19 @@ impl View {
       };
       tokio::select! {
         result = ended, if watch_stream => {
-          let _ = done.send(result);
-          return;
+          let unsupported = result.as_ref().is_err_and(|error| {
+            let message = format!("{error:#}");
+            message.contains("not supported") || message.contains("Unsupported")
+          });
+          if unsupported {
+            tracing::debug!(error = ?result, "native screencast unsupported; falling back to scripted screenshots");
+            self.native_cast = None;
+            stream_ended = None;
+            self.refresh().await;
+          } else {
+            let _ = done.send(result);
+            return;
+          }
         },
         request = requests.recv(), if viewing => match request {
           None => viewing = false,

@@ -19,6 +19,7 @@ const OURS: &[&str] = &[
   "webkit",
   "WebKit",
   "pw_run",
+  "lightpanda",
 ];
 
 /// Where groups are written down: the user's runtime directory, or the

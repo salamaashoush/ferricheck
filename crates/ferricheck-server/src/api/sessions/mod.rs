@@ -299,7 +299,7 @@ pub struct BrowserSession {
   /// What the session offers: `ferridriver` (the live view, and the
   /// recorder for a recording), `cdp` or `mcp`.
   pub kind: SessionKind,
-  /// The browser: `chromium`, `firefox` or `webkit`.
+  /// The browser: `chromium`, `firefox`, `webkit` or `lightpanda`.
   pub browser: BrowserName,
   /// ferridriver's recorder runs on it: a recording.
   pub recorder: bool,
@@ -954,10 +954,9 @@ pub struct SessionInput {
   /// `ferridriver` for the live view alone.
   #[serde(default)]
   pub kind: SessionKind,
-  /// The browser: `chromium` (the default), `firefox` or `webkit`. Firefox
-  /// and `WebKit` sessions are `mcp` or `ferridriver` sessions: only
-  /// Chromium speaks the Chrome `DevTools` Protocol a `cdp` session hands
-  /// out.
+  /// The browser: `chromium` (the default), `firefox`, `webkit` or
+  /// `lightpanda`. Non-Chromium sessions are `mcp` or `ferridriver`
+  /// sessions: only Chromium runs behind a `cdp` session.
   #[serde(default)]
   pub browser: BrowserName,
   /// Run ferridriver's recorder: what is done in the live view becomes a
@@ -1286,6 +1285,7 @@ async fn no_room(state: &AppState, location: Uuid, browser: BrowserName) -> sqlx
         BrowserName::Chromium => "Chromium",
         BrowserName::Firefox => "Firefox",
         BrowserName::Webkit => "WebKit",
+        BrowserName::Lightpanda => "Lightpanda",
       }
     )
   } else {
@@ -1342,12 +1342,13 @@ struct Checked {
   record: bool,
 }
 
-/// What a Firefox or `WebKit` session can be: anything a Chromium one can
-/// but a `cdp` session, since neither serves the `DevTools` Protocol.
+/// What a Firefox, `WebKit` or Lightpanda session can be: anything a Chromium
+/// one can but a `cdp` session, since `browser serve` serves Chromium alone.
 fn engine_allows(new: &NewSession) -> ApiResult<()> {
   let engine = match new.browser {
     BrowserName::Firefox => "Firefox",
     BrowserName::Webkit => "WebKit",
+    BrowserName::Lightpanda => "Lightpanda",
     BrowserName::Chromium => return Ok(()),
   };
   if new.kind == SessionKind::Cdp {

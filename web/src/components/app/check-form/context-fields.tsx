@@ -404,7 +404,7 @@ export const ContextFields = withForm({
                     <Errors meta={field.state.meta} />
                   ) : (
                     <FieldDescription>
-                      What prefers-color-scheme matches.{on("firefox") && " Firefox cannot emulate it."}
+                      What prefers-color-scheme matches.{on("lightpanda") && " Lightpanda cannot emulate it."}
                     </FieldDescription>
                   )}
                 </Field>
@@ -430,7 +430,13 @@ export const ContextFields = withForm({
                   ) : (
                     <FieldDescription>
                       What prefers-reduced-motion matches, for pages that calm their animations.
-                      {on("firefox") && " Firefox cannot emulate it."}
+                      {on("firefox") && on("lightpanda")
+                        ? " Firefox and Lightpanda cannot emulate it."
+                        : on("firefox")
+                          ? " Firefox cannot emulate it."
+                          : on("lightpanda")
+                            ? " Lightpanda cannot emulate it."
+                            : ""}
                     </FieldDescription>
                   )}
                 </Field>
@@ -579,6 +585,7 @@ export const ContextFields = withForm({
                   <FieldLabel htmlFor="ctx-offline">Pretend to be offline</FieldLabel>
                   <FieldDescription>
                     navigator.onLine is false and every request fails, to watch an offline mode or a service worker.
+                    {on("lightpanda") && " Lightpanda cannot emulate offline mode."}
                   </FieldDescription>
                   <Errors meta={field.state.meta} />
                 </div>
@@ -821,9 +828,7 @@ export const ContextFields = withForm({
               <Field orientation="horizontal" className="justify-between">
                 <div className="flex flex-col gap-1">
                   <FieldLabel htmlFor="ctx-https">Ignore HTTPS errors</FieldLabel>
-                  <FieldDescription>
-                    For staging sites with self-signed certificates.{on("webkit") && " WebKit cannot ignore them."}
-                  </FieldDescription>
+                  <FieldDescription>For staging sites with self-signed certificates.</FieldDescription>
                   <Errors meta={field.state.meta} />
                 </div>
                 <Switch id="ctx-https" checked={field.state.value} onCheckedChange={field.handleChange} />

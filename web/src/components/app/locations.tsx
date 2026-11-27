@@ -189,7 +189,12 @@ const JOB_KINDS: Record<Schemas["JobKind"], string> = {
   listing: "Suite listing",
 };
 
-const BROWSERS: Record<string, string> = { chromium: "Chromium", firefox: "Firefox", webkit: "WebKit" };
+const BROWSERS: Record<string, string> = {
+  chromium: "Chromium",
+  firefox: "Firefox",
+  webkit: "WebKit",
+  lightpanda: "Lightpanda",
+};
 
 /** What a group of waiting work needs, in words. */
 export function needs(row: QueueDepth): string {

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT DISTINCT ON (b.test_id, b.name) t.stable_id, b.name, b.path, b.digest, bl.size\n       FROM visual_baselines b\n       JOIN tests t ON t.id = b.test_id\n       JOIN blobs bl ON bl.org_id = b.org_id AND bl.digest = b.digest\n       WHERE b.test_id = ANY($1) AND b.platform = $3 AND b.branch IN ($4, $5)\n         AND b.browser = CASE WHEN t.check_id IS NOT NULL AND t.config_project IN ('chromium', 'firefox', 'webkit')\n                              THEN t.config_project ELSE $2 END\n       ORDER BY b.test_id, b.name, b.branch = $4 DESC",
+  "query": "SELECT DISTINCT ON (b.test_id, b.name) t.stable_id, b.name, b.path, b.digest, bl.size\n       FROM visual_baselines b\n       JOIN tests t ON t.id = b.test_id\n       JOIN blobs bl ON bl.org_id = b.org_id AND bl.digest = b.digest\n       WHERE b.test_id = ANY($1) AND b.platform = $3 AND b.branch IN ($4, $5)\n         AND b.browser = CASE WHEN t.check_id IS NOT NULL AND t.config_project IN ('chromium', 'firefox', 'webkit', 'lightpanda')\n                              THEN t.config_project ELSE $2 END\n       ORDER BY b.test_id, b.name, b.branch = $4 DESC",
   "describe": {
     "columns": [
       {
@@ -76,5 +76,5 @@
       false
     ]
   },
-  "hash": "bb077896c2aba09de1c8d7773d2b553f35728890fabff22b575404572ecdf363"
+  "hash": "23216bf322823e606791426b78fc77bb6000ff4cf1b397e8c74488d66f05f24a"
 }

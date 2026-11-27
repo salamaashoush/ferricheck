@@ -51,6 +51,7 @@ const BROWSERS = [
   { value: "chromium", label: "Chromium" },
   { value: "firefox", label: "Firefox" },
   { value: "webkit", label: "WebKit" },
+  { value: "lightpanda", label: "Lightpanda" },
 ] as const;
 type Browser = (typeof BROWSERS)[number]["value"];
 
@@ -114,7 +115,7 @@ export function NewSessionDialog({
       onSubmit: z
         .object({
           preset: z.enum(["ferridriver", "cdp", "mcp", "recording"]),
-          browser: z.enum(["chromium", "firefox", "webkit"]),
+          browser: z.enum(["chromium", "firefox", "webkit", "lightpanda"]),
           name: z.string().max(200, "Use 200 characters at most."),
           locationId: z.string().min(1, "Pick a location"),
           url: z.string(),

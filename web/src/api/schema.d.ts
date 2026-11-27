@@ -8286,7 +8286,7 @@ export interface components {
             auth: string;
         };
         /** @enum {string} */
-        BrowserName: "chromium" | "firefox" | "webkit";
+        BrowserName: "chromium" | "firefox" | "webkit" | "lightpanda";
         BrowserProfile: {
             /** Format: uuid */
             id: string;
@@ -8339,7 +8339,7 @@ export interface components {
              *     recorder for a recording), `cdp` or `mcp`.
              */
             kind: components["schemas"]["SessionKind"];
-            /** @description The browser: `chromium`, `firefox` or `webkit`. */
+            /** @description The browser: `chromium`, `firefox`, `webkit` or `lightpanda`. */
             browser: components["schemas"]["BrowserName"];
             /** @description ferridriver's recorder runs on it: a recording. */
             recorder: boolean;
@@ -16652,10 +16652,9 @@ export interface components {
              */
             kind?: components["schemas"]["SessionKind"];
             /**
-             * @description The browser: `chromium` (the default), `firefox` or `webkit`. Firefox
-             *     and `WebKit` sessions are `mcp` or `ferridriver` sessions: only
-             *     Chromium speaks the Chrome `DevTools` Protocol a `cdp` session hands
-             *     out.
+             * @description The browser: `chromium` (the default), `firefox`, `webkit` or
+             *     `lightpanda`. Non-Chromium sessions are `mcp` or `ferridriver`
+             *     sessions: only Chromium runs behind a `cdp` session.
              */
             browser?: components["schemas"]["BrowserName"];
             /**

@@ -34,7 +34,12 @@ export const Route = createFileRoute("/_app/$org/locations/$locationId/runners/n
   component: AddRunner,
 });
 
-const BROWSERS: Record<string, string> = { chromium: "Chromium", firefox: "Firefox", webkit: "WebKit" };
+const BROWSERS: Record<string, string> = {
+  chromium: "Chromium",
+  firefox: "Firefox",
+  webkit: "WebKit",
+  lightpanda: "Lightpanda",
+};
 
 /** A key name no key here has yet: `default` first, then the location's ID and a number. */
 function nextKeyName(location: Location, existing: LocationKey[]): string {

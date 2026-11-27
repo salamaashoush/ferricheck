@@ -186,6 +186,7 @@ pub enum BrowserName {
   Chromium,
   Firefox,
   Webkit,
+  Lightpanda,
 }
 
 impl BrowserName {
@@ -195,10 +196,11 @@ impl BrowserName {
       Self::Chromium => "chromium",
       Self::Firefox => "firefox",
       Self::Webkit => "webkit",
+      Self::Lightpanda => "lightpanda",
     }
   }
 
-  pub const ALL: [Self; 3] = [Self::Chromium, Self::Firefox, Self::Webkit];
+  pub const ALL: [Self; 4] = [Self::Chromium, Self::Firefox, Self::Webkit, Self::Lightpanda];
 }
 
 impl std::str::FromStr for BrowserName {
@@ -679,7 +681,8 @@ impl BrowserContext {
 
   /// What each browser can emulate through ferridriver: throttling needs
   /// Chrome's debugging protocol, Firefox's `WebDriver` `BiDi` has no
-  /// command for reduced motion, and `WebKit` grants only some permissions.
+  /// command for reduced motion, `WebKit` grants only some permissions, and
+  /// Lightpanda has no CSS media-feature or offline emulation.
   fn check_browsers(&mut self, browsers: &[BrowserName]) -> Result<(), ConfigError> {
     let invalid = |field: &str, message: &str| {
       Err(ConfigError::Invalid {
@@ -693,6 +696,26 @@ impl BrowserContext {
       }
       if self.cpu_slowdown.is_some() {
         return invalid("cpuSlowdown", "throttling needs Chromium");
+      }
+    }
+    if browsers.contains(&BrowserName::Lightpanda) {
+      if self.color_scheme.is_some() {
+        return invalid(
+          "colorScheme",
+          "Lightpanda cannot emulate color scheme; drop Lightpanda or the setting",
+        );
+      }
+      if self.reduced_motion.is_some() {
+        return invalid(
+          "reducedMotion",
+          "Lightpanda cannot emulate reduced motion; drop Lightpanda or the setting",
+        );
+      }
+      if self.offline {
+        return invalid(
+          "offline",
+          "Lightpanda cannot emulate offline mode; drop Lightpanda or the setting",
+        );
       }
     }
     if browsers.contains(&BrowserName::Firefox) && self.reduced_motion.is_some() {
@@ -1654,6 +1677,26 @@ mod tests {
         serde_json::json!({ "permissions": ["midi"] }),
         "config.context.permissions",
       ),
+      (
+        serde_json::json!(["lightpanda"]),
+        serde_json::json!({ "colorScheme": "dark" }),
+        "config.context.colorScheme",
+      ),
+      (
+        serde_json::json!(["lightpanda"]),
+        serde_json::json!({ "reducedMotion": "reduce" }),
+        "config.context.reducedMotion",
+      ),
+      (
+        serde_json::json!(["lightpanda"]),
+        serde_json::json!({ "offline": true }),
+        "config.context.offline",
+      ),
+      (
+        serde_json::json!(["lightpanda"]),
+        serde_json::json!({ "cpuSlowdown": 4 }),
+        "config.context.cpuSlowdown",
+      ),
     ];
     for (browsers, context, field) in cases {
       let mut config = browser_config(&serde_json::json!({ "script": "x", "browsers": browsers, "context": context }));
@@ -1667,8 +1710,8 @@ mod tests {
       "script": "x", "context": { "colorScheme": "dark", "reducedMotion": "reduce", "permissions": ["midi"], "cpuSlowdown": 4 }
     }));
     chromium.validate().unwrap();
-    // ferridriver supports prefers-color-scheme on Firefox BiDi and
-    // ignoreHttpsErrors on WebKit.
+    // ferridriver supports prefers-color-scheme on Firefox BiDi,
+    // ignoreHttpsErrors on WebKit, and basic context options on Lightpanda.
     let mut firefox_dark = browser_config(&serde_json::json!({
       "script": "x", "browsers": ["firefox"], "context": { "colorScheme": "dark" }
     }));
@@ -1677,6 +1720,10 @@ mod tests {
       "script": "x", "browsers": ["webkit"], "context": { "ignoreHttpsErrors": true }
     }));
     webkit_https.validate().unwrap();
+    let mut lightpanda_ok = browser_config(&serde_json::json!({
+      "script": "x", "browsers": ["lightpanda"], "context": { "viewport": { "width": 1280, "height": 720 }, "ignoreHttpsErrors": true }
+    }));
+    lightpanda_ok.validate().unwrap();
   }
 
   #[test]

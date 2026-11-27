@@ -61740,7 +61740,8 @@
         "enum": [
           "chromium",
           "firefox",
-          "webkit"
+          "webkit",
+          "lightpanda"
         ]
       },
       "BrowserProfile": {
@@ -61889,7 +61890,7 @@
           },
           "browser": {
             "$ref": "#/components/schemas/BrowserName",
-            "description": "The browser: `chromium`, `firefox` or `webkit`."
+            "description": "The browser: `chromium`, `firefox`, `webkit` or `lightpanda`."
           },
           "recorder": {
             "type": "boolean",
@@ -84569,7 +84570,7 @@
           },
           "browser": {
             "$ref": "#/components/schemas/BrowserName",
-            "description": "The browser: `chromium` (the default), `firefox` or `webkit`. Firefox\nand `WebKit` sessions are `mcp` or `ferridriver` sessions: only\nChromium speaks the Chrome `DevTools` Protocol a `cdp` session hands\nout."
+            "description": "The browser: `chromium` (the default), `firefox`, `webkit` or\n`lightpanda`. Non-Chromium sessions are `mcp` or `ferridriver`\nsessions: only Chromium runs behind a `cdp` session."
           },
           "recorder": {
             "type": "boolean",

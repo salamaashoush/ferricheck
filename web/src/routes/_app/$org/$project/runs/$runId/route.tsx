@@ -282,7 +282,12 @@ function RunDetail() {
   );
 }
 
-const BROWSERS: Record<string, string> = { chromium: "Chromium", firefox: "Firefox", webkit: "WebKit" };
+const BROWSERS: Record<string, string> = {
+  chromium: "Chromium",
+  firefox: "Firefox",
+  webkit: "WebKit",
+  lightpanda: "Lightpanda",
+};
 
 /** What ran the run, and the trace its requests carried. */
 function provenanceItems(run: Run): { label: string; value: ReactNode }[] {

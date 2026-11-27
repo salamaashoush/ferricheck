@@ -69,7 +69,7 @@ pub struct RunArgs {
   #[arg(long = "label", value_name = "LABEL")]
   labels: Vec<String>,
   /// The browser the workers must have.
-  #[arg(long, value_parser = ["chromium", "firefox", "webkit"])]
+  #[arg(long, value_parser = ["chromium", "firefox", "webkit", "lightpanda"])]
   browser: Option<String>,
   /// Stop handing out tests once this many have failed.
   #[arg(long, value_name = "N")]

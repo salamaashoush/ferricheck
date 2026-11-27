@@ -121,6 +121,7 @@ enum Browser {
   Chromium,
   Firefox,
   Webkit,
+  Lightpanda,
 }
 
 impl Browser {
@@ -129,6 +130,7 @@ impl Browser {
       Self::Chromium => "chromium",
       Self::Firefox => "firefox",
       Self::Webkit => "webkit",
+      Self::Lightpanda => "lightpanda",
     }
   }
 }
@@ -138,9 +140,8 @@ struct OpenArgs {
   /// What the session offers.
   #[arg(long, value_enum, default_value_t = Kind::Cdp)]
   kind: Kind,
-  /// The browser. Only chromium serves the `DevTools` Protocol a `cdp`
-  /// session hands out, so firefox and webkit take `--kind mcp` or
-  /// `--kind ferridriver`.
+  /// The browser. Only chromium serves a `cdp` session, so firefox, webkit
+  /// and lightpanda take `--kind mcp` or `--kind ferridriver`.
   #[arg(long, value_enum, default_value_t = Browser::Chromium)]
   browser: Browser,
   /// Where the browser runs: a location's slug or id.

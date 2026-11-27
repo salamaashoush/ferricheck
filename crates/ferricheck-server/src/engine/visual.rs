@@ -279,7 +279,7 @@ pub async fn record(conn: &mut PgConnection, ctx: &Context, attempts: &[Attempt<
                    WHERE org_id = $2 AND project_id = $3 AND digest = i.diff)) AS d,
                 coalesce((SELECT t.config_project FROM tests t
                           WHERE t.id = i.test AND $5::uuid IS NOT NULL
-                            AND t.config_project IN ('chromium', 'firefox', 'webkit')), $7) AS browser
+                            AND t.config_project IN ('chromium', 'firefox', 'webkit', 'lightpanda')), $7) AS browser
          FROM input i
        )
        INSERT INTO visual_comparisons (org_id, project_id, test_id, test_result_id, suite_run_id, check_id, run_id,
@@ -413,7 +413,7 @@ pub async fn baselines(
        JOIN tests t ON t.id = b.test_id
        JOIN blobs bl ON bl.org_id = b.org_id AND bl.digest = b.digest
        WHERE b.test_id = ANY($1) AND b.platform = $3 AND b.branch IN ($4, $5)
-         AND b.browser = CASE WHEN t.check_id IS NOT NULL AND t.config_project IN ('chromium', 'firefox', 'webkit')
+         AND b.browser = CASE WHEN t.check_id IS NOT NULL AND t.config_project IN ('chromium', 'firefox', 'webkit', 'lightpanda')
                               THEN t.config_project ELSE $2 END
        ORDER BY b.test_id, b.name, b.branch = $4 DESC"#,
     tests,

@@ -58,7 +58,7 @@ COPY --from=ferridriver /ferridriver /usr/local/bin/ferridriver
 # browser checks, suites and sessions that name them; a runner offers the
 # browsers its image has.
 ENV FERRIDRIVER_BROWSERS_PATH=/opt/ferridriver
-ARG BROWSERS="chromium firefox webkit axe"
+ARG BROWSERS="chromium firefox webkit lightpanda axe"
 RUN apt-get update && ferridriver install --with-deps $BROWSERS \
  && chmod -R a+rX,go-w /opt/ferridriver && rm -rf /var/lib/apt/lists/*
 COPY --from=bridge /ferricheck-sandbox /usr/local/bin/ferricheck-sandbox

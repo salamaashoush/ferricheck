@@ -20,7 +20,12 @@ function CapabilitiesTab() {
   return <Capabilities runner={runner} />;
 }
 
-const BROWSERS: Record<string, string> = { chromium: "Chromium", firefox: "Firefox", webkit: "WebKit" };
+const BROWSERS: Record<string, string> = {
+  chromium: "Chromium",
+  firefox: "Firefox",
+  webkit: "WebKit",
+  lightpanda: "Lightpanda",
+};
 const KINDS: Record<Schemas["JobKind"], string> = {
   run: "check runs",
   trial: "check tests",
@@ -42,7 +47,7 @@ function Capabilities({ runner }: { runner: Runner }) {
       </Panel>
     );
   }
-  const missing = (["chromium", "firefox", "webkit"] as const).filter(
+  const missing = (["chromium", "firefox", "webkit", "lightpanda"] as const).filter(
     (name) => !runner.browsers.some((browser) => browser.name === name),
   );
   return (

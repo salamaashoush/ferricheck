@@ -107,6 +107,7 @@ const BROWSERS: { value: BrowserName; label: string }[] = [
   { value: "chromium", label: "Chromium" },
   { value: "firefox", label: "Firefox" },
   { value: "webkit", label: "WebKit" },
+  { value: "lightpanda", label: "Lightpanda" },
 ];
 
 export const BrowserFields = withForm({

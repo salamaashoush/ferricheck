@@ -556,13 +556,18 @@ const NOT_STARTED_IN_TIME: &str =
 fn unmet(browser: Option<&str>, browsers: &[String], labels: &[String], isolation: &str) -> String {
   let mut needs = Vec::new();
   let mut wanted: Vec<&str> = browser.into_iter().chain(browsers.iter().map(String::as_str)).collect();
-  wanted.sort_unstable_by_key(|name| ["chromium", "firefox", "webkit"].iter().position(|known| known == name));
+  wanted.sort_unstable_by_key(|name| {
+    ["chromium", "firefox", "webkit", "lightpanda"]
+      .iter()
+      .position(|known| known == name)
+  });
   wanted.dedup();
   let names: Vec<&str> = wanted
     .into_iter()
     .map(|browser| match browser {
       "firefox" => "Firefox",
       "webkit" => "WebKit",
+      "lightpanda" => "Lightpanda",
       _ => "Chromium",
     })
     .collect();

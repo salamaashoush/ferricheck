@@ -151,7 +151,7 @@ const PROBE_RETRY: Duration = Duration::from_mins(1);
 /// When each browser was last asked for its version, one lock per browser
 /// so a job never waits on another browser's launch.
 #[derive(Default)]
-struct Probed([tokio::sync::Mutex<Asked>; 3]);
+struct Probed([tokio::sync::Mutex<Asked>; BrowserName::ALL.len()]);
 
 impl Probed {
   fn of(&self, name: BrowserName) -> &tokio::sync::Mutex<Asked> {
