@@ -9,6 +9,8 @@
 //! the replay. Every value a script needs is bound as an argument rather
 //! than written into it.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -487,6 +489,9 @@ pub(crate) struct Watching<'a> {
   pub tap: Option<FrameTap>,
   /// Where the tabs and what their pages logged go: the replay.
   pub observer: Option<Observer>,
+  /// The session host that launched the browser, when present: unlocks native
+  /// `screencast` frame/tab streaming and zero-QuickJS `input`/`page.select`.
+  pub host: Option<&'a super::ferridriver::Session>,
 }
 
 /// Starts watching the browser behind `link`, opening the page to watch
@@ -504,6 +509,26 @@ pub(crate) async fn watch(
       .await
       .map_err(|error| anyhow::anyhow!("could not open {url}: {error:#}"))?;
   }
+  let watched_flag = Arc::new(AtomicBool::new(false));
+  let native_cast = match watching.host {
+    Some(host) => match host
+      .screencast(
+        frames.clone(),
+        pages.clone(),
+        watching.tap.clone(),
+        watching.observer.clone(),
+        Arc::clone(&watched_flag),
+      )
+      .await
+    {
+      Ok(cast) => Some((cast, watched_flag)),
+      Err(error) => {
+        tracing::debug!(error = %format!("{error:#}"), "falling back to scripted screenshots");
+        None
+      },
+    },
+    None => None,
+  };
   let (requests, received) = mpsc::channel(64);
   let (scripts, calls) = mpsc::channel(16);
   let mut view = View {
@@ -512,6 +537,7 @@ pub(crate) async fn watch(
     pages,
     tap: watching.tap,
     observer: watching.observer,
+    native_cast,
     tabs: Vec::new(),
     active: 0,
     watched: None,
@@ -521,7 +547,9 @@ pub(crate) async fn watch(
     cursor: Value::Null,
     failures: 0,
   };
-  view.refresh().await;
+  if view.native_cast.is_none() {
+    view.refresh().await;
+  }
   tokio::spawn(view.run(received, calls, done));
   Ok((Input(requests), Scripts(scripts)))
 }
@@ -532,6 +560,9 @@ struct View {
   pages: watch::Sender<PageList>,
   tap: Option<FrameTap>,
   observer: Option<Observer>,
+  /// Native session-host screencast stream + viewer-active flag; when `Some`,
+  /// frames and tab updates arrive via push instead of scripted polling.
+  native_cast: Option<(super::ferridriver::Screencast, Arc<AtomicBool>)>,
   /// Each tab's URL and title, in the order they opened.
   tabs: Vec<(String, String)>,
   /// The tab scripts and the MCP server's tools act on.
@@ -551,6 +582,14 @@ struct View {
 
 impl View {
   fn shown(&self) -> usize {
+    if self.native_cast.is_some() {
+      let current = self.pages.borrow();
+      return current
+        .watched
+        .as_deref()
+        .and_then(|id| current.pages.iter().position(|tab| tab.id == id))
+        .unwrap_or(0);
+    }
     self.watched.unwrap_or(self.active)
   }
 
@@ -560,6 +599,7 @@ impl View {
     mut calls: mpsc::Receiver<Call>,
     done: oneshot::Sender<anyhow::Result<()>>,
   ) {
+    let mut stream_ended = self.native_cast.as_mut().and_then(|(cast, _)| cast.take_ended());
     let (mut viewing, mut scripting) = (true, true);
     let mut frame_tick = tokio::time::interval(FRAME_INTERVAL);
     frame_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -570,7 +610,20 @@ impl View {
         let _ = done.send(Err(anyhow::anyhow!("the session's browser stopped answering")));
         return;
       }
+      let poll_frames = self.native_cast.is_none() && viewing && (self.viewers || self.tap.is_some());
+      let poll_tabs = viewing && (self.native_cast.is_none() || self.observer.is_some());
+      let watch_stream = viewing && stream_ended.is_some();
+      let ended = async {
+        match &mut stream_ended {
+          Some(rx) => rx.await.unwrap_or(Ok(())),
+          None => std::future::pending().await,
+        }
+      };
       tokio::select! {
+        result = ended, if watch_stream => {
+          let _ = done.send(result);
+          return;
+        },
         request = requests.recv(), if viewing => match request {
           None => viewing = false,
           Some(request) => self.request(request).await,
@@ -581,9 +634,11 @@ impl View {
             let _ = answer.send(self.link.run(source, args).await);
           },
         },
-        _ = frame_tick.tick(), if viewing && (self.viewers || self.tap.is_some()) => self.capture().await,
-        _ = tabs_tick.tick(), if viewing => {
-          self.refresh().await;
+        _ = frame_tick.tick(), if poll_frames => self.capture().await,
+        _ = tabs_tick.tick(), if poll_tabs => {
+          if self.native_cast.is_none() {
+            self.refresh().await;
+          }
           self.logs().await;
         },
       }
@@ -593,24 +648,43 @@ impl View {
   async fn request(&mut self, request: Request) {
     match request {
       Request::Dispatch(command, answer) => {
-        let result = match input_of(&command, &mut self.held) {
-          Some(Value::Array(mut input)) => {
-            input.push(json!(self.shown()));
-            self.link.run(INPUT, Value::Array(input)).await.map(|_| ())
+        let result = match &mut self.link {
+          Link::Host(connection) => connection.dispatch(&command, None).await,
+          Link::Mcp(_) => match input_of(&command, &mut self.held) {
+            Some(Value::Array(mut input)) => {
+              input.push(json!(self.shown()));
+              self.link.run(INPUT, Value::Array(input)).await.map(|_| ())
+            },
+            _ => Ok(()),
           },
-          _ => Ok(()),
         };
         let _ = answer.send(result);
       },
-      Request::View(width, height) => self.viewers = width > 0 && height > 0,
+      Request::View(width, height) => {
+        self.viewers = width > 0 && height > 0;
+        if let Some((_, watched)) = &self.native_cast {
+          watched.store(self.viewers, Ordering::Relaxed);
+          if !self.viewers {
+            self.frames.send_replace(None);
+          }
+        }
+      },
       Request::LastFrame(answer) => {
-        self.capture().await;
-        self.refresh().await;
+        if self.native_cast.is_none() {
+          self.capture().await;
+          self.refresh().await;
+        }
         self.logs().await;
         let _ = answer.send(());
       },
       Request::Select(id) => {
-        if let Ok(index) = id.parse::<usize>()
+        if self.native_cast.is_some()
+          && let Link::Host(connection) = &mut self.link
+        {
+          if let Err(error) = connection.select_page(&id).await {
+            tracing::debug!(error = %format!("{error:#}"), "could not select tab");
+          }
+        } else if let Ok(index) = id.parse::<usize>()
           && index < self.tabs.len()
         {
           self.watched = Some(index);

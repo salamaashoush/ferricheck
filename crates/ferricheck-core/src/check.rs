@@ -679,8 +679,7 @@ impl BrowserContext {
 
   /// What each browser can emulate through ferridriver: throttling needs
   /// Chrome's debugging protocol, Firefox's `WebDriver` `BiDi` has no
-  /// command for the colour scheme or reduced motion, and `WebKit` grants only
-  /// some permissions.
+  /// command for reduced motion, and `WebKit` grants only some permissions.
   fn check_browsers(&mut self, browsers: &[BrowserName]) -> Result<(), ConfigError> {
     let invalid = |field: &str, message: &str| {
       Err(ConfigError::Invalid {
@@ -696,24 +695,10 @@ impl BrowserContext {
         return invalid("cpuSlowdown", "throttling needs Chromium");
       }
     }
-    if browsers.contains(&BrowserName::Firefox) {
-      if self.color_scheme.is_some() {
-        return invalid(
-          "colorScheme",
-          "Firefox cannot emulate a colour scheme; drop Firefox or the scheme",
-        );
-      }
-      if self.reduced_motion.is_some() {
-        return invalid(
-          "reducedMotion",
-          "Firefox cannot emulate reduced motion; drop Firefox or the setting",
-        );
-      }
-    }
-    if browsers.contains(&BrowserName::Webkit) && self.ignore_https_errors {
+    if browsers.contains(&BrowserName::Firefox) && self.reduced_motion.is_some() {
       return invalid(
-        "ignoreHttpsErrors",
-        "ferridriver does not ignore HTTPS errors on WebKit; drop WebKit or the setting",
+        "reducedMotion",
+        "Firefox cannot emulate reduced motion; drop Firefox or the setting",
       );
     }
     crate::browser::validate_permissions(&mut self.permissions, browsers)
@@ -1660,11 +1645,6 @@ mod tests {
         "config.context.network",
       ),
       (
-        serde_json::json!(["firefox"]),
-        serde_json::json!({ "colorScheme": "dark" }),
-        "config.context.colorScheme",
-      ),
-      (
         serde_json::json!(["chromium", "firefox"]),
         serde_json::json!({ "reducedMotion": "reduce" }),
         "config.context.reducedMotion",
@@ -1673,11 +1653,6 @@ mod tests {
         serde_json::json!(["webkit"]),
         serde_json::json!({ "permissions": ["midi"] }),
         "config.context.permissions",
-      ),
-      (
-        serde_json::json!(["chromium", "webkit"]),
-        serde_json::json!({ "ignoreHttpsErrors": true }),
-        "config.context.ignoreHttpsErrors",
       ),
     ];
     for (browsers, context, field) in cases {
@@ -1692,6 +1667,16 @@ mod tests {
       "script": "x", "context": { "colorScheme": "dark", "reducedMotion": "reduce", "permissions": ["midi"], "cpuSlowdown": 4 }
     }));
     chromium.validate().unwrap();
+    // ferridriver supports prefers-color-scheme on Firefox BiDi and
+    // ignoreHttpsErrors on WebKit.
+    let mut firefox_dark = browser_config(&serde_json::json!({
+      "script": "x", "browsers": ["firefox"], "context": { "colorScheme": "dark" }
+    }));
+    firefox_dark.validate().unwrap();
+    let mut webkit_https = browser_config(&serde_json::json!({
+      "script": "x", "browsers": ["webkit"], "context": { "ignoreHttpsErrors": true }
+    }));
+    webkit_https.validate().unwrap();
   }
 
   #[test]

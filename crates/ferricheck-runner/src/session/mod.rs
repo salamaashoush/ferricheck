@@ -333,6 +333,7 @@ async fn watch_engine(
       url: task.url.as_deref().filter(|_| !task.recorder),
       tap: recorder.map(evidence::Recorder::tap),
       observer: recorder.map(evidence::Recorder::observer),
+      host: served.host.as_ref(),
     },
     watched_tx,
   )

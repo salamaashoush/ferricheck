@@ -10,19 +10,27 @@
 //! controls each get a connection of their own.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use ferricheck_core::recording::{RecordedStep, RecorderCommand, RecorderMode, RunnerEvent, is_secret_name};
-use ferricheck_core::session::{RecordedSecret, SessionTask};
+use base64::Engine as _;
+use bytes::Bytes;
+use ferricheck_core::Viewport;
+use ferricheck_core::recording::{
+  PageList, PageTab, RecordedStep, RecorderCommand, RecorderMode, RunnerEvent, is_secret_name,
+};
+use ferricheck_core::session::{RecordedSecret, SessionTask, encode_tagged_frame};
 use serde::Deserialize;
 use serde_json::json;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use uuid::Uuid;
 
 use super::Shared;
+use super::evidence::{FrameTap, Observer, Tab};
 use crate::exec::Context;
 use crate::exec::browser::{Ferridriver, command, first_lines, job_dir, run_child};
 use crate::secrets::Secrets;
@@ -226,6 +234,90 @@ impl Session {
     Ok(start_recording(controls, stream, task.clone(), recorded, updates, done).await)
   }
 
+  /// Streams native screencast frames and push page-list updates from the
+  /// session host (`WebKit` `Screencast.startScreencast`, Firefox `BiDi` ~15 fps
+  /// + navigation captures, Chromium CDP screencast) until dropped.
+  pub(crate) async fn screencast(
+    &self,
+    frames: watch::Sender<Option<Bytes>>,
+    pages: watch::Sender<PageList>,
+    tap: Option<FrameTap>,
+    observer: Option<Observer>,
+    watched: Arc<AtomicBool>,
+  ) -> anyhow::Result<Screencast> {
+    let mut connection = self.connect().await?;
+    connection.send("screencast", json!({ "quality": 70 })).await?;
+    let (ended_tx, ended) = oneshot::channel();
+    let task = tokio::spawn(async move {
+      let mut reason = Ok(());
+      loop {
+        match connection.read().await {
+          Ok(Some(ServerFrame::Event {
+            payload:
+              EventPayload::Frame {
+                data,
+                viewport_width,
+                viewport_height,
+              },
+          })) => {
+            if let Ok(jpeg) = base64::engine::general_purpose::STANDARD.decode(&data) {
+              let viewport = Viewport {
+                width: viewport_width,
+                height: viewport_height,
+              };
+              if let Some(tap) = &tap {
+                tap(viewport, &jpeg);
+              }
+              if watched.load(Ordering::Relaxed) {
+                frames.send_replace(Some(Bytes::from(encode_tagged_frame(viewport, &jpeg))));
+              }
+            }
+          },
+          Ok(Some(ServerFrame::Event {
+            payload: EventPayload::Pages { pages: listed },
+          })) => {
+            if let Some(observer) = &observer {
+              let read: Vec<Tab<'_>> = listed
+                .iter()
+                .map(|entry| Tab {
+                  url: &entry.url,
+                  title: &entry.title,
+                })
+                .collect();
+              observer.tabs(&read);
+            }
+            let list = page_list(&listed);
+            pages.send_if_modified(|current| {
+              let changed = *current != list;
+              if changed {
+                *current = list;
+              }
+              changed
+            });
+          },
+          Ok(Some(ServerFrame::Response { ok: false, error, .. })) => {
+            reason = Err(anyhow::anyhow!(
+              "{}",
+              error.unwrap_or_else(|| "the browser's screencast stopped".to_owned())
+            ));
+            break;
+          },
+          Ok(Some(ServerFrame::Response { ok: true, .. }) | None) => break,
+          Ok(Some(ServerFrame::Event { .. })) => {},
+          Err(error) => {
+            reason = Err(error);
+            break;
+          },
+        }
+      }
+      let _ = ended_tx.send(reason);
+    });
+    Ok(Screencast {
+      task: task.abort_handle(),
+      ended: Some(ended),
+    })
+  }
+
   /// Closes the browser, killing the session's host if it does not go.
   pub(crate) async fn close(mut self) {
     self.closed = true;
@@ -315,9 +407,66 @@ enum ServerFrame {
   },
 }
 
+/// A live native screencast task against a ferridriver session host; dropping
+/// it aborts the stream and closes its dedicated connection.
+pub(crate) struct Screencast {
+  task: tokio::task::AbortHandle,
+  ended: Option<oneshot::Receiver<anyhow::Result<()>>>,
+}
+
+impl Screencast {
+  /// Resolves when the screencast stream exits (browser closed or failed).
+  pub(crate) fn take_ended(&mut self) -> Option<oneshot::Receiver<anyhow::Result<()>>> {
+    self.ended.take()
+  }
+}
+
+impl Drop for Screencast {
+  fn drop(&mut self) {
+    self.task.abort();
+  }
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct PageEntry {
+  pub(crate) page: String,
+  pub(crate) url: String,
+  #[serde(default)]
+  pub(crate) title: String,
+  #[serde(default)]
+  pub(crate) selected: bool,
+}
+
+fn page_list(entries: &[PageEntry]) -> PageList {
+  let watched = entries
+    .iter()
+    .find(|entry| entry.selected)
+    .or_else(|| entries.first())
+    .map(|entry| entry.page.clone());
+  PageList {
+    pages: entries
+      .iter()
+      .map(|entry| PageTab {
+        id: entry.page.clone(),
+        title: entry.title.clone(),
+        url: entry.url.clone(),
+      })
+      .collect(),
+    watched,
+  }
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 enum EventPayload {
+  Frame {
+    data: String,
+    viewport_width: u32,
+    viewport_height: u32,
+  },
+  Pages {
+    pages: Vec<PageEntry>,
+  },
   Recorded {
     action: serde_json::Value,
     code: String,
@@ -448,6 +597,18 @@ impl Connection {
         reply.error.unwrap_or_else(|| format!("{verb} failed"))
       ))
     }
+  }
+
+  /// Selects `page` (target id) on the bound context, bringing it to front so
+  /// subsequent `input` commands and the active screencast follow it.
+  pub(crate) async fn select_page(&mut self, page: &str) -> anyhow::Result<Vec<PageEntry>> {
+    let reply = tokio::time::timeout(COMMAND_TIMEOUT, self.call("page.select", json!({ "page": page })))
+      .await
+      .map_err(|_| anyhow::anyhow!("the browser did not answer in time"))??;
+    if !reply.ok {
+      anyhow::bail!("{}", reply.error.unwrap_or_else(|| "page.select failed".to_owned()));
+    }
+    Ok(serde_json::from_str(&reply.text)?)
   }
 
   /// Stops the recorder and returns what it wrote: the spec, its actions
@@ -732,8 +893,6 @@ mod tests {
 
   #[test]
   fn reads_the_session_events_it_relays() {
-    // The live view's frames come from the runner's own DevTools
-    // connection, so the session's are passed over.
     let frame: ServerFrame = serde_json::from_value(json!({
       "type": "event", "id": 1, "event": "frame", "data": "/9j/", "timestamp_ms": 1_730_000_000_500_u64,
       "viewport_width": 390, "viewport_height": 844,
@@ -742,9 +901,30 @@ mod tests {
     assert!(matches!(
       frame,
       ServerFrame::Event {
-        payload: EventPayload::Other
+        payload: EventPayload::Frame {
+          viewport_width: 390,
+          viewport_height: 844,
+          ..
+        }
       }
     ));
+    let pages: ServerFrame = serde_json::from_value(json!({
+      "type": "event", "id": 1, "event": "pages",
+      "pages": [
+        { "page": "p1", "url": "https://a.test/", "title": "A", "selected": false },
+        { "page": "p2", "url": "https://b.test/", "title": "B", "selected": true },
+      ]
+    }))
+    .unwrap();
+    let ServerFrame::Event {
+      payload: EventPayload::Pages { pages },
+    } = pages
+    else {
+      panic!("expected pages event");
+    };
+    let list = page_list(&pages);
+    assert_eq!(list.watched.as_deref(), Some("p2"));
+    assert_eq!(list.pages.len(), 2);
     let recorded: ServerFrame = serde_json::from_value(json!({
       "type": "event", "id": 1, "event": "recorded",
       "action": { "type": "click", "selector": "internal:role=button[name=\"Go\"i]", "locator": "getByRole('button', { name: 'Go' })" },

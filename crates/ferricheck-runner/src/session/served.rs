@@ -59,9 +59,6 @@ pub(crate) struct Served {
   pub(crate) inside_url: String,
   /// What clients of the session connect to; none for a live view alone.
   endpoint: Option<Endpoint>,
-  /// The MCP server a `WebKit` live view session is watched through, which
-  /// no client reaches.
-  view: Option<Endpoint>,
 }
 
 /// A process's output, line by line from both its streams, read for as
@@ -193,7 +190,6 @@ impl Served {
       cdp_url: String::new(),
       inside_url: String::new(),
       endpoint: None,
-      view: None,
     };
     match served.launch(ctx, job, &dir, task).await {
       Ok(()) => Ok(served),
@@ -215,20 +211,6 @@ impl Served {
       return match task.kind {
         SessionKind::Mcp => {
           self.endpoint = Some(self.launch_engine(ctx, dir, task).await?);
-          Ok(())
-        },
-        // ferridriver 0.8.1's session host hands a WebKit launch's proxy to
-        // the browser as a Chromium switch, which WebKit refuses (or, on
-        // macOS, ignores), so a WebKit live view leaving through a proxy is
-        // watched through the MCP server, which gives each context the
-        // proxy. A recording needs the session host's recorder.
-        SessionKind::Ferridriver if task.browser == BrowserName::Webkit && ctx.egress.is_some() => {
-          if task.recorder {
-            anyhow::bail!(
-              "a WebKit recording through a proxy, a tunnel or the runner's egress policy needs a ferridriver newer than 0.8.1"
-            );
-          }
-          self.view = Some(self.launch_engine(ctx, dir, task).await?);
           Ok(())
         },
         SessionKind::Ferridriver => {
@@ -382,9 +364,9 @@ impl Served {
   }
 
   /// What the live view of a Firefox or `WebKit` session watches through
-  /// besides a session host: the clients' MCP server, or one of its own.
+  /// besides a session host: the clients' MCP server.
   pub(crate) fn view(&self) -> Option<Endpoint> {
-    self.view.clone().or_else(|| self.endpoint.clone())
+    self.endpoint.clone()
   }
 
   /// Ends the session host, the MCP server and the browser, each asked
