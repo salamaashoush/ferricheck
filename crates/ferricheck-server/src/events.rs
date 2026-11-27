@@ -139,6 +139,32 @@ pub struct Event {
   /// only its ids and other short values, with `refetch: true`: read the
   /// rest again.
   pub data: serde_json::Value,
+  /// Lazily serialized JSON of `data` so SSE fan-out serializes once per event
+  /// instead of once per connected browser tab.
+  #[serde(skip)]
+  serialized_data: std::sync::OnceLock<String>,
+}
+
+impl Event {
+  #[must_use]
+  pub fn new(org_id: Uuid, project_id: Option<Uuid>, kind: EventKind, data: serde_json::Value) -> Self {
+    Self {
+      org_id,
+      project_id,
+      kind,
+      data,
+      serialized_data: std::sync::OnceLock::new(),
+    }
+  }
+
+  /// Cached JSON encoding of `self.data`, computed at most once across all SSE
+  /// subscribers receiving this event.
+  #[must_use]
+  pub fn data_json(&self) -> &str {
+    self
+      .serialized_data
+      .get_or_init(|| serde_json::to_string(&self.data).unwrap_or_else(|_| "{}".to_owned()))
+  }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -147,6 +173,14 @@ struct Wire {
   project: Option<Uuid>,
   kind: EventKind,
   data: serde_json::Value,
+}
+
+#[derive(Serialize)]
+struct WireRef<'a, T: Serialize> {
+  org: Uuid,
+  project: Option<Uuid>,
+  kind: EventKind,
+  data: &'a T,
 }
 
 /// Postgres refuses a `NOTIFY` payload of 8000 bytes or more, failing the
@@ -281,15 +315,12 @@ fn event_payload(
 }
 
 fn payload(org: Uuid, project: Option<Uuid>, kind: EventKind, data: serde_json::Value) -> serde_json::Result<String> {
-  let wire = |data| {
-    serde_json::to_string(&Wire {
-      org,
-      project,
-      kind,
-      data,
-    })
-  };
-  let full = wire(data.clone())?;
+  let full = serde_json::to_string(&WireRef {
+    org,
+    project,
+    kind,
+    data: &data,
+  })?;
   if full.len() < MAX_PAYLOAD {
     return Ok(full);
   }
@@ -310,12 +341,22 @@ fn payload(org: Uuid, project: Option<Uuid>, kind: EventKind, data: serde_json::
     _ => serde_json::Map::new(),
   };
   kept.insert("refetch".to_owned(), serde_json::Value::Bool(true));
-  let cut = wire(serde_json::Value::Object(kept.clone()))?;
+  let cut = serde_json::to_string(&WireRef {
+    org,
+    project,
+    kind,
+    data: &kept,
+  })?;
   if cut.len() < MAX_PAYLOAD {
     return Ok(cut);
   }
   kept.retain(|key, _| key.ends_with("Id") || key == "refetch");
-  wire(serde_json::Value::Object(kept))
+  serde_json::to_string(&WireRef {
+    org,
+    project,
+    kind,
+    data: &kept,
+  })
 }
 
 pub async fn wake_location<'e, E>(executor: E, location_id: Uuid) -> sqlx::Result<()>
@@ -535,12 +576,9 @@ impl EventHub {
         _ => match serde_json::from_str::<Wire>(notification.payload()) {
           Ok(wire) => {
             // No subscribers is not an error.
-            let _ = self.events.send(Arc::new(Event {
-              org_id: wire.org,
-              project_id: wire.project,
-              kind: wire.kind,
-              data: wire.data,
-            }));
+            let _ = self
+              .events
+              .send(Arc::new(Event::new(wire.org, wire.project, wire.kind, wire.data)));
           },
           Err(error) => tracing::warn!(%error, "malformed event notification"),
         },

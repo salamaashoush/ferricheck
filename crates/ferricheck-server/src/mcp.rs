@@ -2395,7 +2395,7 @@ impl Mcp {
     }
     let held: Vec<Scope> = orgs
       .iter()
-      .flat_map(|org| serde_json::from_value::<Vec<Scope>>(org["scopes"].clone()).unwrap_or_default())
+      .flat_map(|org| <Vec<Scope> as serde::Deserialize>::deserialize(&org["scopes"]).unwrap_or_default())
       .collect();
     Some(Scopes::of(&held))
   }

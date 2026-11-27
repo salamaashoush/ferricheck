@@ -543,7 +543,7 @@ async fn deliver_row(state: &AppState, row: &Claimed, request: &mut Option<Value
         .map_err(|e| failed(&e))?,
     )),
     (None, "test") => Payload::Incident(Box::new(
-      serde_json::from_value::<Message>(row.payload.clone()).map_err(|e| failed(&e))?,
+      <Message as serde::Deserialize>::deserialize(&row.payload).map_err(|e| failed(&e))?,
     )),
     (None, _) => Payload::Event(row.payload.clone()),
   };

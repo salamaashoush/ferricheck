@@ -9,11 +9,11 @@ use std::sync::LazyLock;
 
 use axum::http::header;
 use axum::response::IntoResponse;
+use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use crate::extract::Json;
 use crate::state::AppState;
 
 pub fn router() -> OpenApiRouter<AppState> {
@@ -52,17 +52,7 @@ pub struct TypesFile {
   pub content: &'static str,
 }
 
-/// Get the script editor's types.
-///
-/// Declarations for `@ferridriver/test`, which scripts import, and for the
-/// globals a check's script sees.
-#[utoipa::path(
-  get,
-  path = "/api/v1/editor/types",
-  tag = "editor",
-  responses((status = 200, body = EditorTypes)),
-)]
-async fn types() -> impl IntoResponse {
+static TYPES_JSON: LazyLock<Bytes> = LazyLock::new(|| {
   let files = ferridriver_types::PACKAGES
     .iter()
     .filter(|package| package.name == "@ferridriver/test")
@@ -87,16 +77,34 @@ async fn types() -> impl IntoResponse {
     .filter(|path| files.iter().any(|file| file.path == *path))
     .map(str::to_owned)
     .collect();
+  let body = EditorTypes {
+    version: ferridriver_types::VERSION,
+    files,
+    globals: EditorGlobals {
+      test: vec![CHECK_API.to_owned()],
+      script,
+    },
+  };
+  Bytes::from(serde_json::to_vec(&body).unwrap_or_default())
+});
+
+/// Get the script editor's types.
+///
+/// Declarations for `@ferridriver/test`, which scripts import, and for the
+/// globals a check's script sees.
+#[utoipa::path(
+  get,
+  path = "/api/v1/editor/types",
+  tag = "editor",
+  responses((status = 200, body = EditorTypes)),
+)]
+async fn types() -> impl IntoResponse {
   (
-    [(header::CACHE_CONTROL, "public, max-age=3600")],
-    Json(EditorTypes {
-      version: ferridriver_types::VERSION,
-      files,
-      globals: EditorGlobals {
-        test: vec![CHECK_API.to_owned()],
-        script,
-      },
-    }),
+    [
+      (header::CONTENT_TYPE, "application/json"),
+      (header::CACHE_CONTROL, "public, max-age=3600"),
+    ],
+    TYPES_JSON.clone(),
   )
 }
 
@@ -157,6 +165,11 @@ static DEVICES: LazyLock<Vec<DeviceDescriptor>> = LazyLock::new(|| {
     .collect()
 });
 
+static DEVICES_JSON: LazyLock<Bytes> = LazyLock::new(|| {
+  let body = crate::api::types::Page::all(DEVICES.iter().collect());
+  Bytes::from(serde_json::to_vec(&body).unwrap_or_default())
+});
+
 /// Whether `name` is a device a browser check can emulate.
 #[must_use]
 pub fn is_device(name: &str) -> bool {
@@ -165,7 +178,11 @@ pub fn is_device(name: &str) -> bool {
 
 #[must_use]
 pub fn device(name: &str) -> Option<&'static DeviceDescriptor> {
-  DEVICES.iter().find(|device| device.name == name)
+  // `DEVICES` is built from a `BTreeMap`, so it is sorted by `name`.
+  DEVICES
+    .binary_search_by(|device| device.name.as_str().cmp(name))
+    .ok()
+    .map(|index| &DEVICES[index])
 }
 
 /// List emulated devices.
@@ -179,8 +196,11 @@ pub fn device(name: &str) -> Option<&'static DeviceDescriptor> {
 )]
 async fn devices() -> impl IntoResponse {
   (
-    [(header::CACHE_CONTROL, "public, max-age=3600")],
-    Json(crate::api::types::Page::all(DEVICES.iter().collect())),
+    [
+      (header::CONTENT_TYPE, "application/json"),
+      (header::CACHE_CONTROL, "public, max-age=3600"),
+    ],
+    DEVICES_JSON.clone(),
   )
 }
 

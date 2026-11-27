@@ -2023,7 +2023,7 @@ async fn result_artifact(
     .into_iter()
     .flatten()
     .filter(|artifact| artifact["name"] == name.as_str())
-    .find_map(|artifact| serde_json::from_value(artifact.clone()).ok())
+    .find_map(|artifact| <Artifact as serde::Deserialize>::deserialize(artifact).ok())
     .ok_or(ApiError::NotFound("artifact"))?;
   crate::api::runs::serve_artifact(&state, artifact, &headers).await
 }

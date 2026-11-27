@@ -199,7 +199,7 @@ async fn miss_heartbeat(state: &AppState, check: Uuid) -> anyhow::Result<bool> {
         error: Some(error),
         cause: None,
         detail: RunDetail {
-          heartbeat: serde_json::from_value::<HeartbeatConfig>(row.config.clone())
+          heartbeat: <HeartbeatConfig as serde::Deserialize>::deserialize(&row.config)
             .ok()
             .map(|config| HeartbeatMiss {
               last_ping_at: row.last_ping_at,

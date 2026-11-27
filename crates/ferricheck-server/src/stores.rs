@@ -7,7 +7,6 @@
 //! private network. A value is kept in this replica's memory for the
 //! store's cache time and never written anywhere.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -17,6 +16,7 @@ use hmac::{Hmac, KeyInit as _, Mac as _};
 use http::{Method, StatusCode};
 use http_body_util::{BodyExt as _, Full};
 use hyper_util::rt::TokioIo;
+use rustc_hash::FxHashMap;
 use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, ServerName};
 use serde::{Deserialize, Serialize};
@@ -285,7 +285,7 @@ fn validate_gcp(
 /// Values fetched lately, by store and reference.
 #[derive(Default)]
 pub struct StoreCache {
-  values: RwLock<HashMap<(Uuid, String), (String, Instant)>>,
+  values: RwLock<FxHashMap<(Uuid, String), (String, Instant)>>,
 }
 
 impl StoreCache {

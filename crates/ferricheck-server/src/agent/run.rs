@@ -374,7 +374,7 @@ impl Driver {
     if row.paused {
       return Ok(Next::Done);
     }
-    let mut pending: Vec<Pending> = serde_json::from_value(row.pending.clone()).unwrap_or_default();
+    let mut pending: Vec<Pending> = <Vec<Pending> as serde::Deserialize>::deserialize(&row.pending).unwrap_or_default();
     if let Some(at) = pending.iter().position(|call| call.state != "done") {
       self.call_tool(&row, &mut pending, at).await?;
       return Ok(Next::Continue);

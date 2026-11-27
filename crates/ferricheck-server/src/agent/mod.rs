@@ -215,7 +215,7 @@ pub async fn settings(db: &sqlx::PgPool, project: Uuid) -> sqlx::Result<Settings
   .await?;
   let ceiling = Budget::ceiling(&crate::plans::limits(&row.plan));
   let budget = |kind: Kind| {
-    serde_json::from_value::<Budget>(row.agent_budgets[kind.as_str()].clone())
+    <Budget as serde::Deserialize>::deserialize(&row.agent_budgets[kind.as_str()])
       .unwrap_or_else(|_| Budget::default_for(kind))
       .within(ceiling)
   };

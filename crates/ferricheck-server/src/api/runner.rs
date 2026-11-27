@@ -1163,7 +1163,7 @@ async fn build_all(state: &AppState, ids: &[Uuid]) -> ApiResult<Vec<Job>> {
   for row in rows {
     // A job run without its location's CA or client certificate would fail
     // for a reason that looks like the target's.
-    let built = match serde_json::from_value::<TlsOptions>(row.location_tls.clone()) {
+    let built = match <TlsOptions as serde::Deserialize>::deserialize(&row.location_tls) {
       Ok(location_tls) => build_job(state, &row, &location_tls).await,
       Err(error) => Err(anyhow::Error::from(error).context("the location's TLS settings could not be read")),
     };
@@ -1299,7 +1299,7 @@ async fn task_for(state: &AppState, kind: JobKind, row: &Claimed) -> anyhow::Res
         .payload
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("trial without payload"))?;
-      let config: CheckConfig = serde_json::from_value(payload["config"].clone())?;
+      let config = <CheckConfig as serde::Deserialize>::deserialize(&payload["config"])?;
       let spec = CheckSpec {
         check_id: None,
         config,
@@ -1315,7 +1315,8 @@ async fn task_for(state: &AppState, kind: JobKind, row: &Claimed) -> anyhow::Res
         environment: id("environmentId"),
         variables: match &payload["variables"] {
           serde_json::Value::Null => BTreeMap::new(),
-          variables => serde_json::from_value(variables.clone()).context("the test's variables could not be read")?,
+          variables => <BTreeMap<String, String> as serde::Deserialize>::deserialize(variables)
+            .context("the test's variables could not be read")?,
         },
         overrides: crate::api::checks::trial_env(state, row.org_id, payload).await?,
         names: Vec::new(),

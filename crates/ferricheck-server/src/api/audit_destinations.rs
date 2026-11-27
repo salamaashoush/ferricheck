@@ -383,7 +383,7 @@ fn edited(
       "a destination keeps its kind; add another",
     ));
   }
-  let was: DestinationConfig = serde_json::from_value(before.clone()).map_err(anyhow::Error::from)?;
+  let was = <DestinationConfig as serde::Deserialize>::deserialize(before).map_err(anyhow::Error::from)?;
   if target(&was) != target(&config) && !secret_given {
     return Err(ApiError::invalid(
       "secret",

@@ -1743,12 +1743,7 @@ mod tests {
   use super::*;
 
   fn event(data: serde_json::Value) -> crate::events::Event {
-    crate::events::Event {
-      org_id: Uuid::nil(),
-      project_id: None,
-      kind: EventKind::SessionUpdated,
-      data,
-    }
+    crate::events::Event::new(Uuid::nil(), None, EventKind::SessionUpdated, data)
   }
 
   #[test]
