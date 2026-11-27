@@ -152,13 +152,13 @@ pub async fn run_raw(
 
   let body_text = String::from_utf8_lossy(&last.body);
   let cert_days = last.cert_expires_at.map(|at| (at - Utc::now()).num_days());
-  let observed = Observed {
-    status: last.status,
-    elapsed_ms: u64::from(last.timings.total),
-    headers: &last.headers,
-    body: &body_text,
-    cert_expiry_days: cert_days,
-  };
+  let observed = Observed::new(
+    last.status,
+    u64::from(last.timings.total),
+    &last.headers,
+    &body_text,
+    cert_days,
+  );
   let assertions: Vec<_> = secrets
     .render_assertions(&config.assertions)
     .iter()

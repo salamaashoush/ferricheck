@@ -182,13 +182,7 @@ mod tests {
       "a".repeat(MAX_REPORTED_ACTUAL - 4),
       "b".repeat(10_000)
     );
-    let observed = Observed {
-      status: 200,
-      elapsed_ms: 1,
-      headers: &[],
-      body: &body,
-      cert_expiry_days: None,
-    };
+    let observed = Observed::new(200, 1, &[], &body, None);
     let assertion = Assertion {
       source: Source::Body,
       property: None,
@@ -241,13 +235,7 @@ mod tests {
       assertion(Source::Header, Some("{{MISSING}}"), Comparison::NotEmpty, ""),
     ]);
     let body = r#"{"org":"acme","echo":"s3cr3t-value"}"#;
-    let observed = Observed {
-      status: 200,
-      elapsed_ms: 900,
-      headers: &[],
-      body,
-      cert_expiry_days: None,
-    };
+    let observed = Observed::new(200, 900, &[], body, None);
     let results: Vec<_> = rendered
       .iter()
       .map(|assertion| secrets.reported(assertion.evaluate(&observed)))

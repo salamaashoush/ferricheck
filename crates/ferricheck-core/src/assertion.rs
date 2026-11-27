@@ -1,5 +1,42 @@
+use std::cell::OnceCell;
+use std::sync::LazyLock;
+
+use parking_lot::Mutex;
+use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use serde_json_path::JsonPath;
+
+/// Maximum compiled regexes or `JSONPath` queries kept in process-wide caches.
+const PATTERN_CACHE_CAP: usize = 512;
+
+static REGEX_CACHE: LazyLock<Mutex<FxHashMap<String, regex::Regex>>> = LazyLock::new(Mutex::default);
+static JSON_PATH_CACHE: LazyLock<Mutex<FxHashMap<String, JsonPath>>> = LazyLock::new(Mutex::default);
+
+fn cached_regex(pattern: &str) -> Option<regex::Regex> {
+  if let Some(compiled) = REGEX_CACHE.lock().get(pattern) {
+    return Some(compiled.clone());
+  }
+  let compiled = regex::Regex::new(pattern).ok()?;
+  let mut cache = REGEX_CACHE.lock();
+  if cache.len() >= PATTERN_CACHE_CAP {
+    cache.clear();
+  }
+  cache.insert(pattern.to_owned(), compiled.clone());
+  Some(compiled)
+}
+
+fn cached_json_path(path: &str) -> Option<JsonPath> {
+  if let Some(compiled) = JSON_PATH_CACHE.lock().get(path) {
+    return Some(compiled.clone());
+  }
+  let compiled = JsonPath::parse(path).ok()?;
+  let mut cache = JSON_PATH_CACHE.lock();
+  if cache.len() >= PATTERN_CACHE_CAP {
+    cache.clear();
+  }
+  cache.insert(path.to_owned(), compiled.clone());
+  Some(compiled)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -78,6 +115,29 @@ pub struct Observed<'a> {
   pub headers: &'a [(String, String)],
   pub body: &'a str,
   pub cert_expiry_days: Option<i64>,
+  /// Lazily parsed JSON document so multiple `JsonBody` assertions parse the
+  /// response body at most once.
+  parsed_json: OnceCell<Option<serde_json::Value>>,
+}
+
+impl<'a> Observed<'a> {
+  #[must_use]
+  pub const fn new(
+    status: u16,
+    elapsed_ms: u64,
+    headers: &'a [(String, String)],
+    body: &'a str,
+    cert_expiry_days: Option<i64>,
+  ) -> Self {
+    Self {
+      status,
+      elapsed_ms,
+      headers,
+      body,
+      cert_expiry_days,
+      parsed_json: OnceCell::new(),
+    }
+  }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -206,14 +266,21 @@ impl Observed<'_> {
       Source::CertExpiryDays => self.cert_expiry_days.map(|days| days.to_string()),
       Source::Body => Some(self.body.to_owned()),
       Source::Header => {
-        let name = property?.to_ascii_lowercase();
+        let name = property?;
         self
           .headers
           .iter()
-          .find(|(key, _)| *key == name)
+          .find(|(key, _)| key.eq_ignore_ascii_case(name))
           .map(|(_, value)| value.clone())
       },
-      Source::JsonBody => json_value(self.body, property),
+      Source::JsonBody => {
+        let path = cached_json_path(property.unwrap_or("$"))?;
+        let document = self
+          .parsed_json
+          .get_or_init(|| serde_json::from_str(self.body).ok())
+          .as_ref()?;
+        query_json(document, &path)
+      },
       Source::Records
       | Source::RecordCount
       | Source::CertIssuer
@@ -227,16 +294,20 @@ impl Observed<'_> {
   }
 }
 
-/// The first match of a `JSONPath` in a JSON document, strings unquoted.
-#[must_use]
-pub fn json_value(body: &str, path: Option<&str>) -> Option<String> {
-  let path = JsonPath::parse(path.unwrap_or("$")).ok()?;
-  let document: serde_json::Value = serde_json::from_str(body).ok()?;
-  let found = path.query(&document).first()?;
+fn query_json(document: &serde_json::Value, path: &JsonPath) -> Option<String> {
+  let found = path.query(document).first()?;
   Some(match found {
     serde_json::Value::String(text) => text.clone(),
     other => other.to_string(),
   })
+}
+
+/// The first match of a `JSONPath` in a JSON document, strings unquoted.
+#[must_use]
+pub fn json_value(body: &str, path: Option<&str>) -> Option<String> {
+  let path = cached_json_path(path.unwrap_or("$"))?;
+  let document: serde_json::Value = serde_json::from_str(body).ok()?;
+  query_json(&document, &path)
 }
 
 fn compare(comparison: Comparison, actual: Option<&str>, target: &str) -> bool {
@@ -254,7 +325,7 @@ fn compare(comparison: Comparison, actual: Option<&str>, target: &str) -> bool {
     Comparison::LessThan => numeric().is_some_and(|(a, b)| a < b),
     Comparison::GreaterThan => numeric().is_some_and(|(a, b)| a > b),
     Comparison::Matches => {
-      actual.is_some_and(|value| regex::Regex::new(target).is_ok_and(|pattern| pattern.is_match(value)))
+      actual.is_some_and(|value| cached_regex(target).is_some_and(|pattern| pattern.is_match(value)))
     },
   }
 }
@@ -275,13 +346,13 @@ mod tests {
   #[test]
   fn judges_each_source() {
     let headers = vec![("content-type".to_owned(), "application/json".to_owned())];
-    let observed = Observed {
-      status: 200,
-      elapsed_ms: 120,
-      headers: &headers,
-      body: r#"{"user":{"name":"acme","roles":["admin"]},"count":3}"#,
-      cert_expiry_days: Some(40),
-    };
+    let observed = Observed::new(
+      200,
+      120,
+      &headers,
+      r#"{"user":{"name":"acme","roles":["admin"]},"count":3}"#,
+      Some(40),
+    );
     let cases = [
       (assertion(Source::StatusCode, None, Comparison::Equals, "200"), true),
       (

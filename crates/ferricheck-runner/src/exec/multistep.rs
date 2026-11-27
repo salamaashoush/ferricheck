@@ -4,27 +4,15 @@
 
 use std::time::{Duration, Instant};
 
+use ferricheck_core::RunStatus;
 use ferricheck_core::assertion::Observed;
 use ferricheck_core::detail::ApiStepResult;
 use ferricheck_core::protocol::{EnvVar, RunDetail};
 use ferricheck_core::{HttpConfig, MultistepConfig, TraceContext};
-use ferricheck_core::{RunStatus, Source};
 
-use crate::exec::http::{self, Response, elapsed_ms};
+use crate::exec::http::{self, elapsed_ms};
 use crate::exec::{Context, Outcome};
 use crate::secrets::Secrets;
-
-fn take(response: &Response, source: Source, property: Option<&str>) -> Option<String> {
-  let body = String::from_utf8_lossy(&response.body);
-  Observed {
-    status: response.status,
-    elapsed_ms: u64::from(response.elapsed_ms),
-    headers: &response.headers,
-    body: &body,
-    cert_expiry_days: None,
-  }
-  .value(source, property)
-}
 
 pub async fn run(
   config: &MultistepConfig,
@@ -58,9 +46,19 @@ pub async fn run(
     let mut extracted = Vec::new();
     if !status.is_failure()
       && let Some(response) = &response
+      && !step.extract.is_empty()
     {
+      // Decode UTF-8 and parse JSON at most once across all extractions for this step.
+      let body = String::from_utf8_lossy(&response.body);
+      let observed = Observed::new(
+        response.status,
+        u64::from(response.elapsed_ms),
+        &response.headers,
+        &body,
+        None,
+      );
       for extract in &step.extract {
-        let Some(value) = take(response, extract.source, extract.property.as_deref()) else {
+        let Some(value) = observed.value(extract.source, extract.property.as_deref()) else {
           status = RunStatus::Failed;
           error = Some(format!(
             "Could not take {} from the response's {}{}",

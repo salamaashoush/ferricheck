@@ -130,13 +130,12 @@ impl Control {
   /// message of the socket's own protocol).
   #[must_use]
   pub fn parse(text: &str) -> Option<Self> {
-    let value: serde_json::Value = serde_json::from_str(text).ok()?;
-    let kind = value.get("type")?.as_str()?;
-    if kind == "touch" || kind.starts_with("stream_") {
-      serde_json::from_value(value).ok()
-    } else {
-      None
+    // Reject non-mux messages (CDP events, live-view commands) before JSON
+    // parsing so large protocol frames never allocate a temporary DOM.
+    if !text.contains("\"stream_") && !text.contains("\"touch\"") {
+      return None;
     }
+    serde_json::from_str(text).ok()
   }
 }
 
@@ -175,11 +174,12 @@ pub use streams::{
 
 #[cfg(feature = "streams")]
 mod streams {
-  use std::collections::HashMap;
+  use std::sync::Arc;
   use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-  use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
   use bytes::Bytes;
+  use parking_lot::Mutex;
+  use rustc_hash::FxHashMap;
   use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
   use tokio::sync::{Notify, mpsc};
 
@@ -218,10 +218,6 @@ mod streams {
   #[error("the stream is closed")]
   pub struct Closed;
 
-  fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-  }
-
   #[derive(Default)]
   struct Window {
     messages: u32,
@@ -243,7 +239,7 @@ mod streams {
         tokio::pin!(changed);
         changed.as_mut().enable();
         {
-          let mut window = lock(&self.window);
+          let mut window = self.window.lock();
           if window.closed {
             return Err(Closed);
           }
@@ -259,7 +255,7 @@ mod streams {
 
     fn release(&self, messages: u32, bytes: u64) {
       {
-        let mut window = lock(&self.window);
+        let mut window = self.window.lock();
         window.messages = window.messages.saturating_sub(messages);
         window.bytes = window.bytes.saturating_sub(bytes);
       }
@@ -267,7 +263,7 @@ mod streams {
     }
 
     fn close(&self) {
-      lock(&self.window).closed = true;
+      self.window.lock().closed = true;
       self.changed.notify_waiters();
     }
   }
@@ -279,7 +275,7 @@ mod streams {
 
   /// The streams of one socket, on one side of it.
   pub struct Streams {
-    slots: Mutex<HashMap<u32, Slot>>,
+    slots: Mutex<FxHashMap<u32, Slot>>,
     out: mpsc::Sender<Outgoing>,
     next: AtomicU32,
     max: usize,
@@ -316,7 +312,7 @@ mod streams {
     /// How many streams are open.
     #[must_use]
     pub fn len(&self) -> usize {
-      lock(&self.slots).len()
+      self.slots.lock().len()
     }
 
     #[must_use]
@@ -337,7 +333,7 @@ mod streams {
       let (sender, receiver) = mpsc::channel(WINDOW_MESSAGES as usize + 4);
       let credit = Arc::new(Credit::default());
       {
-        let mut slots = lock(&self.slots);
+        let mut slots = self.slots.lock();
         if slots.len() >= self.max || slots.contains_key(&id) {
           return None;
         }
@@ -373,7 +369,7 @@ mod streams {
     /// window has broken the protocol, and the stream is ended.
     pub fn deliver(&self, stream: u32, chunk: Chunk) {
       let overran = {
-        let slots = lock(&self.slots);
+        let slots = self.slots.lock();
         let Some(incoming) = slots.get(&stream).and_then(|slot| slot.incoming.as_ref()) else {
           return;
         };
@@ -405,7 +401,7 @@ mod streams {
         ),
         Control::StreamFin { stream } => self.push(*stream, Incoming::End(None)),
         Control::StreamEnd { stream, error } => {
-          let slots = lock(&self.slots);
+          let slots = self.slots.lock();
           if let Some(slot) = slots.get(stream) {
             slot.credit.close();
             if let Some(incoming) = &slot.incoming {
@@ -420,7 +416,7 @@ mod streams {
           messages,
           bytes,
         } => {
-          if let Some(slot) = lock(&self.slots).get(stream) {
+          if let Some(slot) = self.slots.lock().get(stream) {
             slot.credit.release(*messages, *bytes);
           }
         },
@@ -431,7 +427,7 @@ mod streams {
 
     fn push(&self, stream: u32, incoming: Incoming) {
       let overran = {
-        let slots = lock(&self.slots);
+        let slots = self.slots.lock();
         let Some(sender) = slots.get(&stream).and_then(|slot| slot.incoming.as_ref()) else {
           return;
         };
@@ -444,7 +440,7 @@ mod streams {
 
     /// Ends `stream` here and tells the peer why.
     fn fail(&self, stream: u32, error: &str) {
-      if let Some(slot) = lock(&self.slots).get_mut(&stream) {
+      if let Some(slot) = self.slots.lock().get_mut(&stream) {
         slot.credit.close();
         slot.incoming = None;
       }
@@ -464,7 +460,7 @@ mod streams {
 
     /// The socket went: every stream ends, without telling the peer.
     pub fn close_all(&self) {
-      let mut slots = lock(&self.slots);
+      let mut slots = self.slots.lock();
       for slot in slots.values_mut() {
         slot.credit.close();
         slot.incoming = None;
@@ -483,7 +479,7 @@ mod streams {
 
   impl Drop for Shared {
     fn drop(&mut self) {
-      lock(&self.streams.slots).remove(&self.id);
+      self.streams.slots.lock().remove(&self.id);
       if !(self.sent_end.load(Ordering::Relaxed) && self.got_end.load(Ordering::Relaxed)) {
         let _ = self.streams.out.try_send(Outgoing::Control(Control::StreamEnd {
           stream: self.id,
@@ -820,12 +816,12 @@ mod streams {
         return Ok(None);
       }
       source.advance(PIPED_HEADER);
-      let payload = source.split_to(length).freeze();
+      let payload = source.split_to(length);
       match tag {
-        0 => String::from_utf8(payload.to_vec())
-          .map(|text| Some(Piped::Text(text)))
+        0 => std::str::from_utf8(&payload)
+          .map(|text| Some(Piped::Text(text.to_owned())))
           .map_err(|_| invalid("a piped text message is not UTF-8")),
-        1 => Ok(Some(Piped::Binary(payload))),
+        1 => Ok(Some(Piped::Binary(payload.freeze()))),
         2 => Ok(Some(Piped::Keepalive)),
         _ => Err(invalid("a piped message has an unknown tag")),
       }
