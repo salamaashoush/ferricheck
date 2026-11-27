@@ -9,7 +9,6 @@
 //! up at every checkpoint naming the frames already up: a runner that dies
 //! takes only what came since the last one with it.
 
-use std::collections::{HashMap, HashSet};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -26,6 +25,7 @@ use ferricheck_core::session::{
 use ferricheck_core::text::clip_bytes;
 use futures::{SinkExt as _, StreamExt as _};
 use parking_lot::{Mutex, RwLock};
+use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{Value, json};
 use tokio::sync::{Notify, oneshot, watch};
 use tokio_tungstenite::tungstenite::Message;
@@ -67,15 +67,15 @@ struct Kept {
   segments: Vec<u32>,
   pages: Vec<PageEvent>,
   /// Each page target, numbered in the order the session opened them.
-  targets: HashMap<String, u32>,
+  targets: FxHashMap<String, u32>,
   /// `DevTools` sessions of this connection on pages still open, by the
   /// target they attach.
-  sessions: HashMap<String, String>,
+  sessions: FxHashMap<String, String>,
   console: Vec<ConsoleEntry>,
   network: Vec<NetworkEntry>,
   /// Requests under way: their place in `network` and when they began on
   /// the browser's clock.
-  requests: HashMap<String, (usize, f64)>,
+  requests: FxHashMap<String, (usize, f64)>,
   /// The tabs a script last read, in order: each one's page number and
   /// the URL it showed.
   tabs: Vec<(u32, String)>,
@@ -83,7 +83,7 @@ struct Kept {
   tabs_opened: u32,
   /// The requests scripts read, by the key the script names each by, and
   /// their place in `network`.
-  fetched: HashMap<String, usize>,
+  fetched: FxHashMap<String, usize>,
 }
 
 /// What the zip writer is asked to do.
@@ -224,11 +224,11 @@ impl Uploads {
       log.frames.truncate(usize::try_from(*first).unwrap_or(usize::MAX));
     }
     let path = self.dir.join(EVIDENCE_LOG);
-    let packed = serde_json::to_vec(&log).ok().and_then(|json| {
+    let packed = {
       let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-      gz.write_all(&json).ok()?;
-      gz.finish().ok()
-    })?;
+      serde_json::to_writer(&mut gz, &log).ok()?;
+      gz.finish().ok()?
+    };
     tokio::fs::write(&path, packed).await.ok()?;
     match self
       .plane
@@ -261,21 +261,25 @@ fn log_of(kept: &Kept, started_at: chrono::DateTime<chrono::Utc>, duration_ms: u
     return log;
   }
   for page in &mut log.pages {
-    page.url = secrets.redact(&page.url);
-    page.title = page.title.as_deref().map(|title| secrets.redact(title));
+    secrets.redact_in_place(&mut page.url);
+    if let Some(title) = &mut page.title {
+      secrets.redact_in_place(title);
+    }
   }
   for entry in &mut log.console {
-    entry.text = secrets.redact(&entry.text);
-    entry.location = entry.location.as_deref().map(|location| secrets.redact(location));
+    secrets.redact_in_place(&mut entry.text);
+    if let Some(location) = &mut entry.location {
+      secrets.redact_in_place(location);
+    }
   }
   for entry in &mut log.network {
-    entry.url = secrets.redact(&entry.url);
+    secrets.redact_in_place(&mut entry.url);
     for (_, value) in entry
       .request_headers
       .iter_mut()
       .chain(entry.response_headers.iter_mut())
     {
-      *value = secrets.redact(value);
+      secrets.redact_in_place(value);
     }
   }
   log
@@ -583,7 +587,7 @@ async fn watch(
     }
   }
   let mut settle = Some(settle);
-  let mut settling: Option<(oneshot::Sender<()>, HashSet<u64>)> = None;
+  let mut settling: Option<(oneshot::Sender<()>, FxHashSet<u64>)> = None;
   loop {
     let frame = tokio::select! {
       frame = stream.next() => frame,
@@ -598,7 +602,7 @@ async fn watch(
           continue;
         };
         let sessions: Vec<String> = kept.lock().sessions.keys().cloned().collect();
-        let mut waiting = HashSet::new();
+        let mut waiting = FxHashSet::default();
         for session in sessions {
           let (id, read) = call("Page.getFrameTree", json!({}), Some(&session));
           if sink.send(read).await.is_err() {

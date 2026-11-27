@@ -604,7 +604,7 @@ enum Ending {
 /// down.
 struct Live {
   /// The newest screencast frame, tagged for the control plane's socket.
-  frames: watch::Receiver<Option<Vec<u8>>>,
+  frames: watch::Receiver<Option<Bytes>>,
   /// The browser's tabs and the one the live view shows.
   pages: watch::Receiver<PageList>,
   history: Shared,
@@ -648,7 +648,7 @@ type Updates = (
 impl Live {
   fn new(
     task: &SessionTask,
-    (frames, pages): (watch::Receiver<Option<Vec<u8>>>, watch::Receiver<PageList>),
+    (frames, pages): (watch::Receiver<Option<Bytes>>, watch::Receiver<PageList>),
     history: Shared,
     (notices, updates): Updates,
     driver: Driver,
@@ -1012,7 +1012,7 @@ impl Live {
 /// one. Hands the update queue back when the connection ends, for the next.
 async fn upload(
   mut sink: futures::stream::SplitSink<tokio_tungstenite::WebSocketStream<reqwest::Upgraded>, Message>,
-  (mut frames, mut pages): (watch::Receiver<Option<Vec<u8>>>, watch::Receiver<PageList>),
+  (mut frames, mut pages): (watch::Receiver<Option<Bytes>>, watch::Receiver<PageList>),
   mut updates: mpsc::UnboundedReceiver<(u64, RunnerEvent)>,
   history: Shared,
   mut outgoing: mpsc::Receiver<Outgoing>,
@@ -1062,7 +1062,7 @@ async fn upload(
         }
         let frame = frames.borrow_and_update().clone();
         match frame {
-          Some(frame) => Message::Binary(frame.into()),
+          Some(frame) => Message::Binary(frame),
           None => continue,
         }
       },

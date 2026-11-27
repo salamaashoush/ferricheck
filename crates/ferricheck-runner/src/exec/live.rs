@@ -2,9 +2,8 @@
 //! stream, which the runner follows for the result anyway, become a list
 //! of steps someone in the editor can follow before the result exists.
 
-use std::collections::HashMap;
-
 use ferricheck_core::protocol::{LiveStatus, LiveStep, MAX_LIVE_STEPS};
+use rustc_hash::FxHashMap;
 use serde_json::Value;
 
 use crate::secrets::Secrets;
@@ -19,7 +18,7 @@ pub struct Steps {
   shown: Vec<LiveStep>,
   /// For each started step: its index in `shown` when it is shown, and how
   /// many shown steps it and its ancestors make.
-  started: HashMap<String, (Option<usize>, u8)>,
+  started: FxHashMap<String, (Option<usize>, u8)>,
 }
 
 impl Steps {

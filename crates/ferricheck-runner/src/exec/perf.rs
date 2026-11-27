@@ -201,7 +201,7 @@ fn save_requests(dir: &std::path::Path, report: &ferridriver_perf::Report, secre
   };
   let path = dir.join(NETWORK_LOG);
   let file = std::fs::File::create(&path).ok()?;
-  let mut encoder = flate2::write::GzEncoder::new(file, flate2::Compression::default());
+  let mut encoder = flate2::write::GzEncoder::new(std::io::BufWriter::new(file), flate2::Compression::default());
   serde_json::to_writer(&mut encoder, &log).ok()?;
   encoder.flush().ok()?;
   encoder.finish().ok()?;
@@ -215,18 +215,14 @@ fn save_requests(dir: &std::path::Path, report: &ferridriver_perf::Report, secre
 }
 
 fn vitals(report: &ferridriver_perf::Report, url: &str) -> WebVitals {
-  let metrics = &report.metrics;
   // The trace may spell the document's URL differently from the address
   // bar (a trailing slash, a fragment), so compare them normalised.
-  let key = |address: &str| {
-    address
-      .split('#')
-      .next()
-      .unwrap_or(address)
-      .trim_end_matches('/')
-      .to_owned()
-  };
-  let document = report.requests.iter().find(|request| key(&request.url) == key(url));
+  fn key(address: &str) -> &str {
+    address.split('#').next().unwrap_or(address).trim_end_matches('/')
+  }
+  let metrics = &report.metrics;
+  let target = key(url);
+  let document = report.requests.iter().find(|request| key(&request.url) == target);
   WebVitals {
     lcp_ms: metrics.largest_contentful_paint,
     fcp_ms: metrics.first_contentful_paint,
@@ -291,10 +287,15 @@ fn show(metric: Metric, value: f64) -> String {
 
 /// Gzipped, the way `DevTools` saves and opens traces.
 fn save_trace(dir: &std::path::Path, events: &[serde_json::Value]) -> Option<LocalFile> {
+  #[derive(serde::Serialize)]
+  struct TraceFile<'a> {
+    #[serde(rename = "traceEvents")]
+    trace_events: &'a [serde_json::Value],
+  }
   let path = dir.join("trace.json.gz");
   let file = std::fs::File::create(&path).ok()?;
-  let mut encoder = flate2::write::GzEncoder::new(file, flate2::Compression::fast());
-  serde_json::to_writer(&mut encoder, &serde_json::json!({ "traceEvents": events })).ok()?;
+  let mut encoder = flate2::write::GzEncoder::new(std::io::BufWriter::new(file), flate2::Compression::fast());
+  serde_json::to_writer(&mut encoder, &TraceFile { trace_events: events }).ok()?;
   encoder.flush().ok()?;
   encoder.finish().ok()?;
   Some(LocalFile {

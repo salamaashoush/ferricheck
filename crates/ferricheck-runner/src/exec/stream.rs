@@ -8,11 +8,11 @@
 //! fork and exec, which this workspace does not allow, and the file is the
 //! same lines with nothing lost if the worker reads late.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use ferricheck_core::suite::{ForwardedEvent, TestKey, UnitTest};
 use ferridriver_trace::redact::{RewriteOptions, rewrite_zip};
+use rustc_hash::{FxBuildHasher, FxHashMap};
 use serde_json::Value;
 use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _};
 
@@ -70,12 +70,16 @@ async fn read_lines(
   *offset += read as u64;
   partial.extend_from_slice(&fresh);
   let mut lines = Vec::new();
-  while let Some(end) = partial.iter().position(|b| *b == b'\n') {
-    let line: Vec<u8> = partial.drain(..=end).collect();
-    let line = &line[..line.len() - 1];
+  let mut start = 0;
+  while let Some(rel) = partial[start..].iter().position(|b| *b == b'\n') {
+    let line = &partial[start..start + rel];
     if !line.iter().all(u8::is_ascii_whitespace) {
       lines.push(line.to_vec());
     }
+    start += rel + 1;
+  }
+  if start > 0 {
+    partial.drain(..start);
   }
   lines
 }
@@ -87,19 +91,19 @@ async fn read_lines(
 pub struct Events {
   secrets: Secrets,
   redact: bool,
-  tests: HashMap<TestKey, String>,
+  tests: FxHashMap<TestKey, String>,
   /// The same, ignoring ferridriver's project, for events that do not say.
-  loose: HashMap<(String, Vec<String>, u32), String>,
+  loose: FxHashMap<(String, Vec<String>, u32), String>,
   /// The project each ferridriver worker last started a test in.
-  started: HashMap<u64, String>,
+  started: FxHashMap<u64, String>,
   seq: u64,
 }
 
 impl Events {
   #[must_use]
   pub fn new(tests: &[UnitTest], secrets: Secrets) -> Self {
-    let mut keyed = HashMap::new();
-    let mut loose = HashMap::new();
+    let mut keyed = FxHashMap::with_capacity_and_hasher(tests.len(), FxBuildHasher);
+    let mut loose = FxHashMap::with_capacity_and_hasher(tests.len(), FxBuildHasher);
     for test in tests {
       let key = test.key();
       loose
@@ -113,7 +117,7 @@ impl Events {
       redact,
       tests: keyed,
       loose,
-      started: HashMap::new(),
+      started: FxHashMap::default(),
       seq: 0,
     }
   }
@@ -179,12 +183,7 @@ pub fn kind(event: &Value) -> &str {
 /// Every string in `value` with the job's secrets redacted.
 pub fn redact(value: &mut Value, secrets: &Secrets) {
   match value {
-    Value::String(text) => {
-      let clean = secrets.redact(text);
-      if clean != *text {
-        *text = clean;
-      }
-    },
+    Value::String(text) => secrets.redact_in_place(text),
     Value::Array(items) => items.iter_mut().for_each(|item| redact(item, secrets)),
     Value::Object(map) => map.values_mut().for_each(|item| redact(item, secrets)),
     _ => {},

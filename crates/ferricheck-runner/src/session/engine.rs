@@ -494,7 +494,7 @@ pub(crate) struct Watching<'a> {
 /// view runs as long as either handle it answers is held.
 pub(crate) async fn watch(
   mut link: Link,
-  (frames, pages): (watch::Sender<Option<Vec<u8>>>, watch::Sender<PageList>),
+  (frames, pages): (watch::Sender<Option<bytes::Bytes>>, watch::Sender<PageList>),
   watching: Watching<'_>,
   done: oneshot::Sender<anyhow::Result<()>>,
 ) -> anyhow::Result<(Input, Scripts)> {
@@ -528,7 +528,7 @@ pub(crate) async fn watch(
 
 struct View {
   link: Link,
-  frames: watch::Sender<Option<Vec<u8>>>,
+  frames: watch::Sender<Option<bytes::Bytes>>,
   pages: watch::Sender<PageList>,
   tap: Option<FrameTap>,
   observer: Option<Observer>,
@@ -652,7 +652,9 @@ impl View {
           if let Some(tap) = &self.tap {
             tap(viewport, &jpeg);
           }
-          self.frames.send_replace(Some(encode_tagged_frame(viewport, &jpeg)));
+          self
+            .frames
+            .send_replace(Some(bytes::Bytes::from(encode_tagged_frame(viewport, &jpeg))));
         }
       },
       Err(error) => {

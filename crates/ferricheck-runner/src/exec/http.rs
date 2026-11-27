@@ -169,33 +169,24 @@ pub async fn run_raw(
     .find(|a| !a.passed)
     .map(|failed| assertion_verdict(failed, secrets));
 
-  // Redacted whole, then cut: a secret the cut runs through would leave
-  // what comes before the cut in clear.
-  let preview = prefix_bytes(&secrets.redact(&body_text), PREVIEW).to_owned();
+  // Redacted across a window that extends past the cut by the longest secret,
+  // so a secret straddling the boundary cannot leak in clear while large bodies
+  // avoid cloning megabytes only to slice a preview.
+  let preview = secrets.redact_prefix(&body_text, PREVIEW);
   let total = last.timings.total;
   let error = assertions.iter().find(|a| !a.passed).map(|a| {
-    let got = a.actual.as_deref().map_or_else(
-      || "nothing".to_owned(),
-      |v| prefix_bytes(&secrets.redact(v), 200).to_owned(),
-    );
+    let got = a
+      .actual
+      .as_deref()
+      .map_or_else(|| "nothing".to_owned(), |v| secrets.redact_prefix(v, 200));
     secrets.redact(&format!("Expected {}, got {got}", a.assertion))
   });
-  // What each assertion read, passing ones too, is shown on the run page.
   let assertions = assertions.into_iter().map(|result| secrets.reported(result)).collect();
+  let response_summary = summarize_response(&last, &exchange, preview, secrets);
   let detail = RunDetail {
     assertions,
     timings: Some(last.timings.clone()),
-    response: Some(ResponseSummary {
-      status: last.status,
-      headers: last
-        .headers
-        .iter()
-        .map(|(k, v)| (k.clone(), secrets.redact(v)))
-        .collect(),
-      body_preview: preview,
-      body_bytes: last.body.len() as u64,
-      cert_expires_at: last.cert_expires_at,
-    }),
+    response: Some(response_summary),
     verdict,
     exchange: Some(exchange),
     ..RunDetail::default()
@@ -211,6 +202,31 @@ pub async fn run_raw(
     None => Outcome::passed(total, detail),
   };
   (outcome, Some(response))
+}
+
+fn summarize_response(
+  last: &Exchange,
+  exchange: &HttpExchange,
+  body_preview: String,
+  secrets: &Secrets,
+) -> ResponseSummary {
+  let headers = exchange.hops.last().map_or_else(
+    || {
+      last
+        .headers
+        .iter()
+        .map(|(k, v)| (k.clone(), secrets.redact(v)))
+        .collect()
+    },
+    |hop| hop.headers.clone(),
+  );
+  ResponseSummary {
+    status: last.status,
+    headers,
+    body_preview,
+    body_bytes: last.body.len() as u64,
+    cert_expires_at: last.cert_expires_at,
+  }
 }
 
 /// A run that never got a response: the hops it made, and why it stopped.
@@ -334,7 +350,7 @@ fn request_record(config: &HttpConfig, secrets: &Secrets, trace: Option<&TraceCo
     body: config
       .body
       .as_deref()
-      .map(|b| prefix_bytes(&secrets.redact(&secrets.render(b)), PREVIEW).to_owned()),
+      .map(|b| secrets.redact_prefix(&secrets.render(b), PREVIEW)),
   }
 }
 

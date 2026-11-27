@@ -3,12 +3,12 @@
 //! context included), screencasts it, and dispatches the person's input
 //! there. Its own connection, so the clients' connections are untouched.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use base64::Engine as _;
+use bytes::Bytes;
 use ferricheck_core::Viewport;
 use ferricheck_core::recording::{MAX_VIEW, MouseButton, PageList, PageTab, Picker, RecorderCommand};
 use ferricheck_core::session::DeviceScreen;
@@ -16,6 +16,8 @@ use ferricheck_core::session::encode_tagged_frame;
 use ferridriver_types::keyboard::{KeyStroke, Keyboard, mac_editing_commands};
 use futures::{SinkExt as _, StreamExt as _};
 use parking_lot::Mutex;
+use rustc_hash::FxHashMap;
+use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio_tungstenite::tungstenite::Message;
@@ -26,7 +28,7 @@ const SCREENCAST_QUALITY: u8 = 70;
 /// Events waiting for the watcher; screencast frames never queue here.
 const EVENT_QUEUE: usize = 64;
 
-type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>>;
+type Pending = Arc<Mutex<FxHashMap<u64, oneshot::Sender<Result<Value, String>>>>>;
 
 /// A `DevTools` connection: calls answered by id, events passed on.
 #[derive(Clone)]
@@ -35,7 +37,7 @@ struct Cdp {
   pending: Pending,
   next: Arc<AtomicU64>,
   /// The newest frame of the watched page.
-  frames: Arc<watch::Sender<Option<Vec<u8>>>>,
+  frames: Arc<watch::Sender<Option<Bytes>>>,
   screen: Arc<Mutex<Screen>>,
   /// The device the session's own pages emulate, if one was chosen.
   device: Option<Device>,
@@ -91,19 +93,24 @@ impl Screen {
 
 impl Cdp {
   async fn call(&self, method: &str, params: Value, session: Option<&str>) -> anyhow::Result<Value> {
-    let id = self.next.fetch_add(1, Ordering::Relaxed);
-    let mut message = json!({ "id": id, "method": method, "params": params });
-    if let Some(session) = session {
-      message["sessionId"] = Value::String(session.to_owned());
+    #[derive(Serialize)]
+    struct Command<'a> {
+      id: u64,
+      method: &'a str,
+      params: &'a Value,
+      #[serde(rename = "sessionId", skip_serializing_if = "Option::is_none")]
+      session_id: Option<&'a str>,
     }
+    let id = self.next.fetch_add(1, Ordering::Relaxed);
+    let payload = serde_json::to_string(&Command {
+      id,
+      method,
+      params: &params,
+      session_id: session,
+    })?;
     let (answer, answered) = oneshot::channel();
     self.pending.lock().insert(id, answer);
-    if self
-      .writer
-      .send(Message::Text(message.to_string().into()))
-      .await
-      .is_err()
-    {
+    if self.writer.send(Message::Text(payload.into())).await.is_err() {
       anyhow::bail!("the browser's DevTools connection closed");
     }
     match tokio::time::timeout(CALL_TIMEOUT, answered).await {
@@ -584,7 +591,7 @@ pub(crate) struct Watching<'a> {
 pub(crate) async fn watch(
   endpoint: &str,
   local: &reqwest::Client,
-  frames: watch::Sender<Option<Vec<u8>>>,
+  frames: watch::Sender<Option<Bytes>>,
   watching: Watching<'_>,
   done: oneshot::Sender<anyhow::Result<()>>,
 ) -> anyhow::Result<Input> {
@@ -987,18 +994,38 @@ async fn layout_viewport(cdp: &Cdp, session: &str) -> Option<Viewport> {
 fn frame(
   value: &Value,
   watched: &Mutex<Watched>,
-  frames: &watch::Sender<Option<Vec<u8>>>,
+  frames: &watch::Sender<Option<Bytes>>,
   writer: &mpsc::Sender<Message>,
   tap: Option<&super::evidence::FrameTap>,
   screen: Screen,
 ) {
+  #[derive(Serialize)]
+  struct AckParams<'a> {
+    #[serde(rename = "sessionId")]
+    session_id: &'a Value,
+  }
+  #[derive(Serialize)]
+  struct Ack<'a> {
+    id: u64,
+    method: &'static str,
+    params: AckParams<'a>,
+    #[serde(rename = "sessionId")]
+    session_id: &'a str,
+  }
   let Some(session) = value["sessionId"].as_str() else {
     return;
   };
   let params = &value["params"];
-  let ack = json!({ "id": 0, "method": "Page.screencastFrameAck", "params": { "sessionId": params["sessionId"] },
-                    "sessionId": session });
-  let _ = writer.try_send(Message::Text(ack.to_string().into()));
+  if let Ok(ack) = serde_json::to_string(&Ack {
+    id: 0,
+    method: "Page.screencastFrameAck",
+    params: AckParams {
+      session_id: &params["sessionId"],
+    },
+    session_id: session,
+  }) {
+    let _ = writer.try_send(Message::Text(ack.into()));
+  }
   {
     let mut watched = watched.lock();
     if watched.session.as_deref() != Some(session) {
@@ -1030,7 +1057,7 @@ fn frame(
   }
   // Nobody watching: the replay has it, and nothing goes up the uplink.
   if screen.watched() {
-    frames.send_replace(Some(encode_tagged_frame(viewport, &jpeg)));
+    frames.send_replace(Some(Bytes::from(encode_tagged_frame(viewport, &jpeg))));
   }
 }
 
@@ -1067,7 +1094,9 @@ async fn capture(cdp: &Cdp, watched: &Mutex<Watched>, tap: &super::evidence::Fra
   if let (Some(jpeg), Some(viewport)) = (jpeg, viewport) {
     tap(viewport, &jpeg);
     if cdp.screen.lock().watched() {
-      cdp.frames.send_replace(Some(encode_tagged_frame(viewport, &jpeg)));
+      cdp
+        .frames
+        .send_replace(Some(Bytes::from(encode_tagged_frame(viewport, &jpeg))));
     }
   }
 }

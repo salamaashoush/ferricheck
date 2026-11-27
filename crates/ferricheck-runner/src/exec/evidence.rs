@@ -10,6 +10,7 @@ use ferricheck_core::detail::{
   StepError, StepStatus, Verdict,
 };
 use ferridriver_trace::model::{Action, ScreencastFrame, TraceModel};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 
 use super::whole_ms;
 use crate::secrets::Secrets;
@@ -164,7 +165,10 @@ fn headers(headers: &[ferridriver_trace::model::Header], secrets: &Secrets) -> V
 /// always replaced, since it carries the site's credentials whether or not
 /// a secret of ours is in it; any other has the secrets redacted.
 pub(crate) fn redact_header(name: &str, value: &str, secrets: &Secrets) -> String {
-  if CREDENTIAL_HEADERS.contains(&name.to_ascii_lowercase().as_str()) {
+  if CREDENTIAL_HEADERS
+    .iter()
+    .any(|header| header.eq_ignore_ascii_case(name))
+  {
     CREDENTIALS.to_owned()
   } else {
     secrets.redact(value)
@@ -196,12 +200,15 @@ fn frames(test: &TestTrace<'_>) -> Vec<Frame> {
 
 /// The last frame painted by `at_ms`, else the first one after it.
 fn frame_at(frames: &[Frame], at_ms: u32) -> Option<Frame> {
-  frames
-    .iter()
-    .rev()
-    .find(|frame| frame.at_ms <= at_ms)
-    .or_else(|| frames.first())
-    .cloned()
+  if frames.is_empty() {
+    return None;
+  }
+  let idx = frames.partition_point(|frame| frame.at_ms <= at_ms);
+  if idx > 0 {
+    Some(frames[idx - 1].clone())
+  } else {
+    Some(frames[0].clone())
+  }
 }
 
 fn step_at(steps: &[Step], at_ms: f64) -> Option<&Step> {
@@ -224,12 +231,20 @@ fn steps(test: &TestTrace<'_>, frames: &[Frame], secrets: &Secrets) -> Vec<Step>
     .into_iter()
     .filter(|action| is_scripts(action))
     .collect();
-  let known = |id: &Option<String>| {
-    id.as_ref()
-      .is_some_and(|id| actions.iter().any(|action| &action.call_id == id))
-  };
-  let roots: Vec<&Action> = actions.iter().copied().filter(|a| !known(&a.parent_id)).collect();
-  let build = |action: &Action| step(test, action, &actions, frames, secrets);
+  let mut known_ids: FxHashSet<&str> = FxHashSet::with_capacity_and_hasher(actions.len(), FxBuildHasher);
+  let mut children_by_parent: FxHashMap<&str, Vec<&Action>> = FxHashMap::default();
+  for &action in &actions {
+    known_ids.insert(action.call_id.as_str());
+    if let Some(parent) = action.parent_id.as_deref() {
+      children_by_parent.entry(parent).or_default().push(action);
+    }
+  }
+  let roots: Vec<&Action> = actions
+    .iter()
+    .copied()
+    .filter(|a| a.parent_id.as_deref().is_none_or(|id| !known_ids.contains(id)))
+    .collect();
+  let build = |action: &Action| step(test, action, &children_by_parent, frames, secrets);
 
   let mut steps = Vec::new();
   // Browser calls outside any `test.step` are gathered into one step named
@@ -283,14 +298,23 @@ fn group(title: &str, children: Vec<Step>, frames: &[Frame], secrets: &Secrets) 
   }
 }
 
-fn step(test: &TestTrace<'_>, action: &Action, all: &[&Action], frames: &[Frame], secrets: &Secrets) -> Step {
+fn step(
+  test: &TestTrace<'_>,
+  action: &Action,
+  children_by_parent: &FxHashMap<&str, Vec<&Action>>,
+  frames: &[Frame],
+  secrets: &Secrets,
+) -> Step {
   let start = whole_ms(context_time(test, action.start_time));
   let end = action.end_time.map(|end| whole_ms(context_time(test, end)));
-  let children = all
-    .iter()
-    .filter(|child| child.parent_id.as_deref() == Some(action.call_id.as_str()))
-    .map(|child| step(test, child, all, frames, secrets))
-    .collect::<Vec<_>>();
+  let children = children_by_parent
+    .get(action.call_id.as_str())
+    .map_or_else(Vec::new, |children| {
+      children
+        .iter()
+        .map(|child| step(test, child, children_by_parent, frames, secrets))
+        .collect()
+    });
   let failed_child = children.iter().any(|c| c.status != StepStatus::Passed);
   let status = match (end, &action.error) {
     (None, _) => StepStatus::Interrupted,

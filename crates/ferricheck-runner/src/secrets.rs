@@ -3,9 +3,11 @@
 //! checks as environment variables; only secrets are scrubbed from
 //! everything the runner reports back.
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 
 use ferricheck_core::protocol::EnvVar;
+use ferricheck_core::text::prefix_bytes;
 use ferricheck_core::{Assertion, AssertionResult};
 use ferridriver_trace::redact::Redactor;
 
@@ -20,6 +22,14 @@ pub struct Secrets {
   redactor: Redactor,
   /// Whether anything at all is redacted.
   hiding: bool,
+  /// Upper bound on the byte length of any single secret's encoded form
+  /// (percent-encoding expands at most 3x), used to bound prefix redaction
+  /// without scanning multi-megabyte bodies.
+  max_secret_bytes: usize,
+}
+
+fn max_encoded_secret_bytes<'a>(values: impl Iterator<Item = &'a str>) -> usize {
+  values.map(|value| value.len().saturating_mul(3)).max().unwrap_or(0)
 }
 
 impl Secrets {
@@ -32,11 +42,13 @@ impl Secrets {
         .map(|var| (var.name.clone(), var.value.clone())),
     );
     let hiding = vars.iter().any(|var| var.secret);
+    let max_secret_bytes = max_encoded_secret_bytes(vars.iter().filter(|var| var.secret).map(|var| var.value.as_str()));
     Self {
       vars,
       redacted: Vec::new(),
       redactor,
       hiding,
+      max_secret_bytes,
     }
   }
 
@@ -55,6 +67,7 @@ impl Secrets {
     if values.is_empty() {
       return self;
     }
+    let added_max = max_encoded_secret_bytes(values.iter().map(String::as_str));
     let mut redacted = self.redacted;
     redacted.extend(values.into_iter().map(|value| (name.to_owned(), value)));
     let redactor = Redactor::new(
@@ -70,6 +83,7 @@ impl Secrets {
       redacted,
       redactor,
       hiding: true,
+      max_secret_bytes: self.max_secret_bytes.max(added_max),
     }
   }
 
@@ -89,7 +103,7 @@ impl Secrets {
   /// written, so a typo shows up in the request rather than as an empty string.
   #[must_use]
   pub fn render(&self, template: &str) -> String {
-    if !template.contains("{{") {
+    if self.vars.is_empty() || !template.contains("{{") {
       return template.to_owned();
     }
     let mut out = String::with_capacity(template.len());
@@ -134,10 +148,16 @@ impl Secrets {
   /// each body assertion would otherwise store it again on every run.
   #[must_use]
   pub fn reported(&self, mut result: AssertionResult) -> AssertionResult {
-    result.assertion.target = self.redact(&result.assertion.target);
-    result.assertion.property = result.assertion.property.map(|property| self.redact(&property));
-    result.actual = result.actual.map(|actual| {
-      let mut actual = self.redact(&actual);
+    if self.hiding {
+      self.redact_in_place(&mut result.assertion.target);
+      if let Some(property) = &mut result.assertion.property {
+        self.redact_in_place(property);
+      }
+    }
+    if let Some(actual) = &mut result.actual {
+      if self.hiding {
+        self.redact_in_place(actual);
+      }
       if actual.len() > MAX_REPORTED_ACTUAL {
         let mut end = MAX_REPORTED_ACTUAL;
         while !actual.is_char_boundary(end) {
@@ -147,8 +167,7 @@ impl Secrets {
         actual.truncate(end);
         let _ = write!(actual, "… ({left} more bytes)");
       }
-      actual
-    });
+    }
     result
   }
 
@@ -158,7 +177,40 @@ impl Secrets {
   /// report.
   #[must_use]
   pub fn redact(&self, text: &str) -> String {
-    self.redactor.redact(text).into_owned()
+    self.redact_cow(text).into_owned()
+  }
+
+  /// Borrowed view when nothing is redacted or no secret appears in `text`.
+  #[must_use]
+  pub fn redact_cow<'a>(&self, text: &'a str) -> Cow<'a, str> {
+    if !self.hiding {
+      return Cow::Borrowed(text);
+    }
+    self.redactor.redact(text)
+  }
+
+  /// Redacts `text` without reallocating when no secret matches.
+  pub fn redact_in_place(&self, text: &mut String) {
+    if !self.hiding {
+      return;
+    }
+    if let Cow::Owned(clean) = self.redactor.redact(text) {
+      *text = clean;
+    }
+  }
+
+  /// Redacts and returns the first `max_bytes` of `text` without copying a
+  /// multi-megabyte tail. A secret straddling `max_bytes` is still caught
+  /// because the redaction window extends past the cut by the longest
+  /// encoded secret.
+  #[must_use]
+  pub fn redact_prefix(&self, text: &str, max_bytes: usize) -> String {
+    if !self.hiding {
+      return prefix_bytes(text, max_bytes).to_owned();
+    }
+    let window = prefix_bytes(text, max_bytes.saturating_add(self.max_secret_bytes));
+    let redacted = self.redactor.redact(window);
+    prefix_bytes(&redacted, max_bytes).to_owned()
   }
 }
 

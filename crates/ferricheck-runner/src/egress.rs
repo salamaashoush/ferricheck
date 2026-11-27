@@ -7,7 +7,6 @@
 //! control plane to one of the tunnel's agents, or straight out under the
 //! runner's reachability policy. TLS passes through untouched.
 
-use std::collections::HashMap;
 use std::convert::Infallible;
 use std::fmt::Write as _;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -97,6 +96,27 @@ fn proxy_refused(opened: Opened, what: &str) -> Refusal {
   Refusal::new(opened, format!("the session's proxy {what}"))
 }
 
+/// Number of bytes from `next` needed to complete `\r\n\r\n` when appended to
+/// `head`, including boundaries straddling the end of `head` and start of `next`.
+fn find_header_end(head: &[u8], next: &[u8]) -> Option<usize> {
+  let overlap = head.len().min(3);
+  let tail = &head[head.len() - overlap..];
+  for i in 0..next.len() {
+    let at = |offset: usize| {
+      if offset < overlap {
+        tail[offset]
+      } else {
+        next[offset - overlap]
+      }
+    };
+    let end = overlap + i + 1;
+    if end >= 4 && at(end - 4) == b'\r' && at(end - 3) == b'\n' && at(end - 2) == b'\r' && at(end - 1) == b'\n' {
+      return Some(i + 1);
+    }
+  }
+  None
+}
+
 /// `CONNECT host:port` to an HTTP proxy, read up to the end of its answer's
 /// head and no further, so the target's first bytes stay on the stream.
 async fn http_connect(stream: &mut TcpStream, host: &str, port: u16, credentials: Option<&str>) -> Result<(), Refusal> {
@@ -113,16 +133,26 @@ async fn http_connect(stream: &mut TcpStream, host: &str, port: u16, credentials
   request.push_str("\r\n");
   let lost = |error: std::io::Error| proxy_refused(Opened::Unreachable, &format!("dropped the connection: {error}"));
   stream.write_all(request.as_bytes()).await.map_err(lost)?;
-  let mut head = Vec::new();
-  let mut byte = [0u8; 1];
+  let mut head = Vec::with_capacity(256);
+  let mut buf = [0u8; 4096];
   while !head.ends_with(b"\r\n\r\n") {
     if head.len() > 16 * 1024 {
       return Err(proxy_refused(Opened::Unreachable, "answered with a head too long"));
     }
-    if stream.read(&mut byte).await.map_err(lost)? == 0 {
+    // Peek ahead so we consume up to the exact end of the HTTP response head
+    // in one or two reads without swallowing the target's initial bytes.
+    let peeked = stream.peek(&mut buf).await.map_err(lost)?;
+    if peeked == 0 {
       return Err(proxy_refused(Opened::Unreachable, "closed the connection"));
     }
-    head.push(byte[0]);
+    let slice = &buf[..peeked];
+    let take = find_header_end(&head, slice).unwrap_or(peeked);
+    if head.len() + take > 16 * 1024 + 4 {
+      return Err(proxy_refused(Opened::Unreachable, "answered with a head too long"));
+    }
+    let start = head.len();
+    head.resize(start + take, 0);
+    stream.read_exact(&mut head[start..]).await.map_err(lost)?;
   }
   let line = String::from_utf8_lossy(&head);
   let status = line
@@ -565,7 +595,8 @@ async fn serve(stream: TcpStream, shared: Arc<Shared>) {
 // ── HTTP ──
 
 type Body = BoxBody<Bytes, hyper::Error>;
-type Pool = Arc<tokio::sync::Mutex<HashMap<(String, u16), hyper::client::conn::http1::SendRequest<Incoming>>>>;
+type Pool =
+  Arc<tokio::sync::Mutex<rustc_hash::FxHashMap<(String, u16), hyper::client::conn::http1::SendRequest<Incoming>>>>;
 
 fn text(status: StatusCode, message: &str) -> Response<Body> {
   let mut response = Response::new(
