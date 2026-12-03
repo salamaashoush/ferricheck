@@ -1,21 +1,31 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { createContext, useCallback, useContext, useMemo, useRef, useState } from "react";
+import { Camera, Globe, Maximize2, Minimize2, Monitor } from "lucide-react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
+import { cn } from "cn";
+import { toast } from "sonner";
 import { keys, sessionConsoleQuery, sessionReplayQuery } from "#/api/queries";
+import { CopyButton } from "#/components/app/code-block";
 import { EmptyState } from "#/components/app/empty-state";
 import { Panel } from "#/components/app/page";
+import { readFrame } from "#/components/app/recorder/input";
+import type { Viewport } from "#/components/app/recorder/input";
 import { Screen } from "#/components/app/recorder/screen";
 import type { ScreenHandle } from "#/components/app/recorder/screen";
 import { useRecorderSocket } from "#/components/app/recorder/socket";
 import type { Connection, PageList } from "#/components/app/recorder/socket";
 import { FramePlayer } from "#/components/app/run/browser";
+import { Button } from "#/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "#/components/ui/tabs";
 import type { Mark, Segment } from "#/components/app/run/browser";
 import { isOpen } from "#/lib/browser-sessions";
 import type { BrowserSession } from "#/lib/browser-sessions";
 import { useServerMeta } from "#/lib/meta";
 
-type Live = ReturnType<typeof useRecorderSocket> & { screen: RefObject<ScreenHandle | null> };
+type Live = ReturnType<typeof useRecorderSocket> & {
+  screen: RefObject<ScreenHandle | null>;
+  viewport: Viewport | undefined;
+};
 
 const LiveContext = createContext<Live | null>(null);
 
@@ -37,13 +47,27 @@ export function LiveSession({
 }) {
   const queryClient = useQueryClient();
   const screen = useRef<ScreenHandle>(null);
-  const onFrame = useCallback((message: ArrayBuffer) => screen.current?.frame(message), []);
+  const [viewport, setViewport] = useState<Viewport | undefined>(session.viewport ?? undefined);
+  const viewportRef = useRef<Viewport | undefined>(viewport);
+  const onFrame = useCallback((message: ArrayBuffer) => {
+    screen.current?.frame(message);
+    const parsed = readFrame(message);
+    if (
+      parsed &&
+      (!viewportRef.current ||
+        viewportRef.current.width !== parsed.viewport.width ||
+        viewportRef.current.height !== parsed.viewport.height)
+    ) {
+      viewportRef.current = parsed.viewport;
+      setViewport(parsed.viewport);
+    }
+  }, []);
   const onEnded = useCallback(
     () => void queryClient.invalidateQueries({ queryKey: keys.sessions(org) }),
     [queryClient, org],
   );
   const socket = useRecorderSocket({ org, project, id: session.id, active: isOpen(session), onFrame, onEnded });
-  const live = useMemo(() => ({ ...socket, screen }), [socket]);
+  const live = useMemo(() => ({ ...socket, screen, viewport }), [socket, viewport]);
   return <LiveContext value={live}>{children}</LiveContext>;
 }
 
@@ -105,19 +129,121 @@ function PageTabs({ pages, driving, onSelect }: { pages: PageList; driving: bool
  */
 export function SessionScreen({ session, me }: { session: BrowserSession; me: string | undefined }) {
   const live = useLive();
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [fullscreen, setFullscreen] = useState(false);
+
+  useEffect(() => {
+    const onFullscreen = () => {
+      setFullscreen(document.fullscreenElement === stageRef.current);
+    };
+    document.addEventListener("fullscreenchange", onFullscreen);
+    return () => document.removeEventListener("fullscreenchange", onFullscreen);
+  }, []);
+
   const pause = waiting(session, live.connection);
   const driving = !pause && session.driver?.userId !== undefined && session.driver.userId === me;
   const watched = live.pages.pages.find((tab) => tab.id === live.pages.watched)?.url;
+  const currentUrl = watched && watched !== "about:blank" ? watched : (session.url ?? "about:blank");
+  const viewport = live.viewport ?? session.viewport ?? undefined;
   const page =
     session.recorder && session.url
       ? `The page at ${session.url}`
       : watched && watched !== "about:blank"
         ? `The session's page at ${watched}`
         : "The session's page";
-  const select = (page: string) => live.send({ type: "select_page", page });
+  const select = (pageId: string) => live.send({ type: "select_page", page: pageId });
+
+  const captureScreenshot = () => {
+    const canvas = stageRef.current?.querySelector("canvas");
+    if (!canvas || canvas.width === 0 || canvas.height === 0) {
+      toast.error("No live frame available yet");
+      return;
+    }
+    const triggerDownload = (url: string, revoke: boolean) => {
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `session-${session.id}.png`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      if (revoke) URL.revokeObjectURL(url);
+      toast.success("Screenshot saved");
+    };
+    if (typeof canvas.toBlob === "function") {
+      canvas.toBlob((blob) => {
+        if (!blob) {
+          toast.error("Could not capture screenshot");
+          return;
+        }
+        triggerDownload(URL.createObjectURL(blob), true);
+      }, "image/png");
+    } else {
+      triggerDownload(canvas.toDataURL("image/png"), false);
+    }
+  };
+
+  const toggleFullscreen = () => {
+    const element = stageRef.current;
+    if (!element) return;
+    if (document.fullscreenElement === element) {
+      void document.exitFullscreen().catch(() => undefined);
+    } else if (typeof element.requestFullscreen === "function") {
+      void element.requestFullscreen().catch(() => undefined);
+    }
+  };
+
   return (
-    <div className="flex flex-col gap-2">
+    <div ref={stageRef} className={cn("flex flex-col gap-2", fullscreen && "h-full justify-center bg-background p-4")}>
       <PageTabs pages={live.pages} driving={driving} onSelect={select} />
+      <div
+        role="toolbar"
+        aria-label="Live session toolbar"
+        className="flex flex-wrap items-center gap-2 rounded-lg border bg-card px-2.5 py-1.5"
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md border bg-sunken px-2 py-0.5">
+          <Globe className="size-3.5 shrink-0 text-faint" aria-hidden />
+          <span className="min-w-0 flex-1 truncate font-mono type-meta text-foreground" title={currentUrl}>
+            {currentUrl}
+          </span>
+          {currentUrl && currentUrl !== "about:blank" && (
+            <CopyButton value={currentUrl} label="Copy URL" className="-mr-1 size-6" />
+          )}
+        </div>
+        {viewport && (
+          <span
+            className="inline-flex shrink-0 items-center gap-1 rounded-md border bg-sunken px-2 py-1 font-mono type-meta text-muted-foreground tabular-nums"
+            title="Viewport dimensions"
+          >
+            <Monitor className="size-3.5 text-faint" aria-hidden />
+            {viewport.width}×{viewport.height}
+          </span>
+        )}
+        <div className="flex shrink-0 items-center gap-1">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-7 gap-1.5 px-2.5"
+            disabled={!live.viewport}
+            onClick={captureScreenshot}
+            title="Save PNG screenshot"
+          >
+            <Camera className="size-3.5" />
+            <span className="hidden sm:inline">Screenshot</span>
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="icon-sm"
+            className="size-7"
+            aria-label={fullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+            title={fullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+            onClick={toggleFullscreen}
+          >
+            {fullscreen ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
+          </Button>
+        </div>
+      </div>
       <Screen
         ref={live.screen}
         send={live.send}

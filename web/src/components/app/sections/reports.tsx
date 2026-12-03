@@ -2,13 +2,15 @@ import { Link } from "@tanstack/react-router";
 import { keepPreviousData, useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Download, ListChecks, Plus } from "lucide-react";
 import { useMemo } from "react";
-import { projectsQuery, slaReportQuery } from "#/api/queries";
+import type { Schemas } from "#/api/client";
+import { projectsQuery, reliabilityReportQuery, slaReportQuery } from "#/api/queries";
 import type { SlaReport } from "#/api/queries";
+import { BurnDownChart } from "#/components/app/charts";
 import { DataTable, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { DateRangeFilter, FacetFilter, FilterBar } from "#/components/app/filter-bar";
-import { Page, PageHeader, Section } from "#/components/app/page";
+import { Page, PageHeader, Panel, Section } from "#/components/app/page";
 import { NewInProject } from "#/components/app/scope";
 import { StatStrip } from "#/components/app/stat";
 import { KindIcon, StatusBadge } from "#/components/app/status";
@@ -22,6 +24,37 @@ import type { ReportsSearch } from "#/lib/search";
 type Search = ReportsSearch;
 
 const TARGETS = [99, 99.5, 99.9, 99.95, 99.99];
+
+const FAILURE_CAUSE_LABELS: Record<string, string> = {
+  timeout: "Timeout",
+  http_status: "HTTP 5xx / Status",
+  assertion: "Assertion",
+  dns: "DNS",
+  connect: "Connection",
+  tls: "TLS",
+  element_not_found: "Element not found",
+  navigation: "Navigation",
+  script_error: "Script error",
+  page_crash: "Page crash",
+  budget: "Performance budget",
+  heartbeat_missed: "Heartbeat missed",
+  runner: "Runner",
+};
+
+function failureCauseLabel(kind: string): string {
+  return FAILURE_CAUSE_LABELS[kind] ?? kind.charAt(0).toUpperCase() + kind.slice(1).replaceAll("_", " ");
+}
+
+function reportDays(search: Search): number {
+  if (search.from && search.to) {
+    const start = Date.parse(search.from);
+    const end = Date.parse(search.to);
+    if (!Number.isNaN(start) && !Number.isNaN(end) && end >= start) {
+      return Math.max(1, Math.min(365, Math.round((end - start) / 86_400_000) + 1));
+    }
+  }
+  return 30;
+}
 
 /** This month and the eleven before it, newest first. */
 function recentMonths(now = new Date()): { value: string; label: string }[] {
@@ -41,6 +74,13 @@ function budget(value: number | null | undefined): string {
   return `${Math.floor(value * 100)}%`;
 }
 
+function apdexTone(value: number | null | undefined): "bad" | "warn" | undefined {
+  if (value == null) return undefined;
+  if (value < 0.7) return "bad";
+  if (value < 0.85) return "warn";
+  return undefined;
+}
+
 function Met({ figures }: { figures: Figures }) {
   if (figures.met == null) return null;
   return <StatusBadge status={figures.met ? "passed" : "failed"} label={figures.met ? "Met" : "Missed"} />;
@@ -58,6 +98,36 @@ function figureColumns<T extends Figures>(): Column<T>[] {
           {row.availability == null ? "" : percent(row.availability)}
         </span>
       ),
+    },
+    {
+      id: "p95",
+      header: "p95",
+      align: "end",
+      hideBelow: "lg",
+      cell: (row) => <span className="text-muted-foreground">{row.p95Ms == null ? "" : ms(row.p95Ms)}</span>,
+    },
+    {
+      id: "apdex",
+      header: "Apdex",
+      align: "end",
+      hideBelow: "xl",
+      cell: (row) => {
+        if (row.apdex == null) return null;
+        const tone = apdexTone(row.apdex);
+        return (
+          <span
+            className={
+              tone === "bad"
+                ? "text-bad-foreground"
+                : tone === "warn"
+                  ? "text-warn-foreground"
+                  : "text-muted-foreground"
+            }
+          >
+            {row.apdex.toFixed(3)}
+          </span>
+        );
+      },
     },
     {
       id: "budget",
@@ -99,7 +169,14 @@ export function ReportsSection({
 }) {
   const params = reportQuery(project ? { ...search, project: [project] } : search);
   const report = useQuery({ ...slaReportQuery(org, params), placeholderData: keepPreviousData });
+  const days = reportDays(search);
+  const reliabilityProject = project ?? (search.project?.length === 1 ? search.project[0] : undefined);
+  const reliability = useQuery({
+    ...reliabilityReportQuery(org, days, reliabilityProject),
+    placeholderData: keepPreviousData,
+  });
   const data = report.data;
+  const rel = reliability.data;
   const custom = search.from !== undefined;
   const months = recentMonths();
   const zones = useMemo(() => timeZones().map((zone) => ({ value: zone, label: zone })), []);
@@ -118,6 +195,11 @@ export function ReportsSection({
   const withRuns = data?.checks.filter((check) => check.availability != null) ?? [];
   const missed = withRuns.filter((check) => check.met === false).length;
   const overall = data?.overall;
+  const targetPct = params.target ?? 99.9;
+  const burnDown = data?.burnDown ?? [];
+  const byLocation = data?.byLocation ?? [];
+  const failureCauses = rel?.failureCauses ?? [];
+  const totalCauseCount = failureCauses.reduce((sum, item) => sum + item.count, 0);
 
   const checkColumns: Column<SlaReport["checks"][number]>[] = [
     {
@@ -162,6 +244,58 @@ export function ReportsSection({
     { id: "tag", header: "Tag", grow: true, cell: (tag) => <span className="font-medium">{tag.tag}</span> },
     { id: "checks", header: "Checks", align: "end", cell: (tag) => count(tag.checks) },
     ...figureColumns<SlaReport["tags"][number]>(),
+  ];
+  const locationColumns: Column<Schemas["LocationSlaRow"]>[] = [
+    {
+      id: "location",
+      header: "Location",
+      grow: true,
+      cell: (loc) => <span className="font-medium">{loc.locationName}</span>,
+    },
+    {
+      id: "runs",
+      header: "Runs",
+      align: "end",
+      hideBelow: "md",
+      cell: (loc) => <span className="text-muted-foreground">{count(loc.runs)}</span>,
+    },
+    {
+      id: "failures",
+      header: "Failures",
+      align: "end",
+      hideBelow: "sm",
+      cell: (loc) => (
+        <span className={loc.failures > 0 ? "text-bad-foreground" : "text-muted-foreground"}>
+          {count(loc.failures)}
+        </span>
+      ),
+    },
+    {
+      id: "availability",
+      header: "Availability",
+      align: "end",
+      cell: (loc) => (
+        <span className={loc.uptime < targetPct ? "text-bad-foreground" : undefined}>{percent(loc.uptime)}</span>
+      ),
+    },
+    {
+      id: "p95",
+      header: "p95",
+      align: "end",
+      hideBelow: "sm",
+      cell: (loc) => <span className="text-muted-foreground">{ms(loc.p95Ms)}</span>,
+    },
+    {
+      id: "met",
+      header: "Target",
+      width: "w-24",
+      cell: (loc) => (
+        <StatusBadge
+          status={loc.uptime >= targetPct ? "passed" : "failed"}
+          label={loc.uptime >= targetPct ? "Met" : "Missed"}
+        />
+      ),
+    },
   ];
 
   return (
@@ -251,6 +385,106 @@ export function ReportsSection({
           },
         ]}
       />
+
+      <Section
+        id="reliability"
+        title="Reliability & incident metrics"
+        description={`Incident response speed over the last ${days} ${days === 1 ? "day" : "days"}, alongside overall Apdex and latency.`}
+      >
+        <div className="flex flex-col gap-4">
+          <StatStrip
+            loading={!rel && reliability.isPending}
+            items={[
+              {
+                label: "MTTR",
+                value: rel?.mttrSeconds != null ? ms(rel.mttrSeconds * 1000) : "—",
+                sub: "Mean time to resolve",
+              },
+              {
+                label: "MTTA",
+                value: rel?.mttaSeconds != null ? ms(rel.mttaSeconds * 1000) : "—",
+                sub: "Mean time to acknowledge",
+              },
+              {
+                label: "Incidents",
+                value: rel ? count(rel.incidentsTotal) : "—",
+                sub: rel ? `${count(rel.incidentsOpen)} open, ${count(rel.incidentsResolved)} resolved` : undefined,
+                tone: (rel?.incidentsOpen ?? 0) > 0 ? "bad" : undefined,
+              },
+              {
+                label: "Apdex",
+                value: overall?.apdex != null ? overall.apdex.toFixed(3) : "—",
+                sub: "Satisfaction score (0–1)",
+                tone: apdexTone(overall?.apdex),
+              },
+              {
+                label: "p95 Latency",
+                value: ms(overall?.p95Ms),
+                sub: overall?.p50Ms != null ? `p50 ${ms(overall.p50Ms)}` : undefined,
+              },
+            ]}
+          />
+
+          {failureCauses.length > 0 && (
+            <Panel className="p-4">
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <h3 className="type-subheading">Failure cause distribution</h3>
+                <span className="type-meta text-muted-foreground tabular-nums">
+                  {count(totalCauseCount)} failed {totalCauseCount === 1 ? "run" : "runs"}
+                </span>
+              </div>
+              <ul className="flex flex-col gap-2.5">
+                {failureCauses.map((cause) => {
+                  const pct = totalCauseCount > 0 ? (cause.count / totalCauseCount) * 100 : 0;
+                  return (
+                    <li key={cause.kind} className="flex flex-col gap-1">
+                      <div className="flex items-baseline justify-between gap-3">
+                        <span className="font-medium">{failureCauseLabel(cause.kind)}</span>
+                        <span className="type-meta text-muted-foreground tabular-nums">
+                          {count(cause.count)} ({pct.toFixed(1)}%)
+                        </span>
+                      </div>
+                      <div aria-hidden className="h-2 w-full overflow-hidden rounded-full bg-muted">
+                        <div className="h-full rounded-full bg-bad" style={{ width: `${Math.max(pct, 1)}%` }} />
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </Panel>
+          )}
+        </div>
+      </Section>
+
+      {burnDown.length > 0 && (
+        <Section
+          id="burn-down"
+          title="Error budget burn-down"
+          description="Daily remaining error budget across the selected range."
+        >
+          <Panel className="px-2 pt-3 pb-2">
+            <BurnDownChart points={burnDown} />
+          </Panel>
+        </Section>
+      )}
+
+      {byLocation.length > 0 && (
+        <Section
+          id="locations"
+          title="By location"
+          description="Availability and p95 latency grouped by runner location."
+        >
+          <DataTable
+            label="Availability by location"
+            rows={byLocation}
+            rowKey={(loc) => loc.locationId}
+            loading={!data && report.isPending}
+            error={report.error}
+            onRetry={() => void report.refetch()}
+            columns={locationColumns}
+          />
+        </Section>
+      )}
 
       <Section id="tags" title="By tag" description="Each tag is the mean of its checks with runs.">
         <DataTable

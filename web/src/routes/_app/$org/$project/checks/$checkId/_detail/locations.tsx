@@ -3,11 +3,14 @@ import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { checkQuery, checkStatsQuery, locationNamesQuery } from "#/api/queries";
 import type { Check } from "#/api/queries";
 import type { Schemas } from "#/api/client";
+import { ChartLegend, LocationLatencyChart, locationLatencyLegend } from "#/components/app/charts";
 import { DataTable } from "#/components/app/data-table";
+import type { Column } from "#/components/app/data-table";
 import { PanelSkeleton, PanelToolbar, tabTitle } from "#/components/app/detail-tabs";
-import { StatusBadge } from "#/components/app/status";
+import { Panel } from "#/components/app/page";
+import { FLAKY_PERCENT, StatusBadge } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
-import { ms, percent } from "#/lib/format";
+import { count, ms, percent } from "#/lib/format";
 
 export const Route = createFileRoute("/_app/$org/$project/checks/$checkId/_detail/locations")({
   loader: async ({ context, params }) => {
@@ -30,9 +33,33 @@ function LocationsTab() {
   const stats = useQuery(checkStatsQuery(org, project, checkId, window));
   const locationName = new Map(locations.map((l) => [l.id, l.name]));
   const perLocation = new Map((stats.data?.locations ?? []).map((l) => [l.locationId, l]));
+
+  const latencyRows = check.locations
+    .map((id) => {
+      const s = perLocation.get(id);
+      return {
+        name: locationName.get(id) ?? "Unknown",
+        p50Ms: s?.p50Ms,
+        p95Ms: s?.p95Ms,
+        p99Ms: s?.p99Ms,
+      };
+    })
+    .filter((row) => row.p50Ms != null || row.p95Ms != null || row.p99Ms != null);
+
   return (
     <>
-      <PanelToolbar description={`Where the check runs, with uptime and p95 over the last ${WINDOW[window]}.`} />
+      <PanelToolbar
+        description={`Where the check runs, comparing uptime, percentiles and reliability over the last ${WINDOW[window]}.`}
+      />
+      {latencyRows.length > 0 && (
+        <Panel className="mb-4 px-4 pt-3 pb-2">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <h3 className="type-subheading">Latency comparison</h3>
+            <ChartLegend items={locationLatencyLegend} />
+          </div>
+          <LocationLatencyChart locations={latencyRows} />
+        </Panel>
+      )}
       <DataTable
         label="Locations"
         rows={check.locations}
@@ -47,34 +74,89 @@ function locationColumns(
   check: Check,
   locationName: Map<string, string>,
   perLocation: Map<string, Schemas["LocationStats"]>,
-) {
+): Column<string>[] {
   const state = (id: string) => check.states.find((s) => s.locationId === id);
   return [
     {
       id: "location",
       header: "Location",
-      cell: (id: string) => <span className="font-medium">{locationName.get(id) ?? "Unknown"}</span>,
+      grow: true,
+      cell: (id) => <span className="font-medium">{locationName.get(id) ?? "Unknown"}</span>,
     },
-    { id: "status", header: "Status", cell: (id: string) => <StatusBadge status={state(id)?.status ?? "pending"} /> },
+    { id: "status", header: "Status", cell: (id) => <StatusBadge status={state(id)?.status ?? "pending"} /> },
+    {
+      id: "runs",
+      header: "Runs",
+      align: "end",
+      hideBelow: "md",
+      cell: (id) => {
+        const s = perLocation.get(id);
+        return <span className="text-muted-foreground">{s ? count(s.runs) : "—"}</span>;
+      },
+    },
+    {
+      id: "failures",
+      header: "Failures",
+      align: "end",
+      hideBelow: "md",
+      cell: (id) => {
+        const s = perLocation.get(id);
+        if (!s) return <span className="text-faint">—</span>;
+        return (
+          <span className={s.failures > 0 ? "text-bad-foreground" : "text-muted-foreground"}>{count(s.failures)}</span>
+        );
+      },
+    },
     {
       id: "uptime",
       header: "Uptime",
-      align: "end" as const,
-      cell: (id: string) => percent(perLocation.get(id)?.uptime),
+      align: "end",
+      cell: (id) => {
+        const u = perLocation.get(id)?.uptime;
+        return <span className={u != null && u < 99 ? "text-bad-foreground" : undefined}>{percent(u)}</span>;
+      },
+    },
+    {
+      id: "p50",
+      header: "p50",
+      align: "end",
+      hideBelow: "sm",
+      cell: (id) => <span className="text-muted-foreground">{ms(perLocation.get(id)?.p50Ms)}</span>,
     },
     {
       id: "p95",
       header: "p95",
-      align: "end" as const,
-      hideBelow: "sm" as const,
-      cell: (id: string) => ms(perLocation.get(id)?.p95Ms),
+      align: "end",
+      hideBelow: "sm",
+      cell: (id) => ms(perLocation.get(id)?.p95Ms),
+    },
+    {
+      id: "p99",
+      header: "p99",
+      align: "end",
+      hideBelow: "lg",
+      cell: (id) => <span className="text-muted-foreground">{ms(perLocation.get(id)?.p99Ms)}</span>,
+    },
+    {
+      id: "flakeRate",
+      header: "Flake rate",
+      align: "end",
+      hideBelow: "xl",
+      cell: (id) => {
+        const rate = perLocation.get(id)?.flakeRate;
+        return (
+          <span className={rate != null && rate >= FLAKY_PERCENT ? "text-warn-foreground" : "text-muted-foreground"}>
+            {percent(rate)}
+          </span>
+        );
+      },
     },
     {
       id: "last",
       header: "Last run",
-      align: "end" as const,
-      hideBelow: "md" as const,
-      cell: (id: string) => {
+      align: "end",
+      hideBelow: "lg",
+      cell: (id) => {
         const s = state(id);
         return s ? (
           <Timestamp iso={s.lastRunAt} className="text-muted-foreground" />

@@ -1,4 +1,4 @@
-import { createFileRoute, notFound } from "@tanstack/react-router";
+import { Link, createFileRoute, notFound } from "@tanstack/react-router";
 import { runContextQuery, runQuery } from "#/api/queries";
 import { PanelSkeleton, PanelToolbar, tabTitle } from "#/components/app/detail-tabs";
 import { Differences } from "#/components/app/run/common";
@@ -28,7 +28,23 @@ function ChangesTab() {
   return (
     <>
       <PanelToolbar
-        description={`What differs from the last pass, ${lastPass ? when(lastPass.startedAt) : ""} at ${page.location}.`}
+        description={
+          lastPass ? (
+            <>
+              What differs from the{" "}
+              <Link
+                to="/$org/$project/runs/$runId"
+                params={{ org, project, runId: lastPass.id }}
+                className="font-medium text-link hover:underline"
+              >
+                last pass ({when(lastPass.startedAt)})
+              </Link>{" "}
+              at {page.location}.
+            </>
+          ) : (
+            `What differs from the last pass at ${page.location}.`
+          )
+        }
       />
       <Differences items={page.changes} />
     </>

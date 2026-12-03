@@ -1,13 +1,26 @@
-import { Link, Outlet, createFileRoute } from "@tanstack/react-router";
+import { Link, Outlet, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
 import type { ReactNode } from "react";
-import { ArrowUpRight, ChevronLeft, ChevronRight, MoreHorizontal, Sparkles, Wrench } from "lucide-react";
+import {
+  ArrowRight,
+  ArrowUpRight,
+  ChevronLeft,
+  ChevronRight,
+  MoreHorizontal,
+  Sparkles,
+  Wrench,
+  Zap,
+} from "lucide-react";
 import { z } from "zod";
 import { api, unwrap } from "#/api/client";
 import { keys, locationNamesQuery, runContextQuery, runQuery, runTrafficQuery } from "#/api/queries";
 import { DetailTabs } from "#/components/app/detail-tabs";
+import type { DetailTab } from "#/components/app/detail-tabs";
+import { InlineAlert } from "#/components/app/inline-alert";
 import { KeyValue } from "#/components/app/key-value";
 import { DetailLayout, DetailMain, DetailRail, Page, PageHeader, Panel, Section } from "#/components/app/page";
+import { requestFailed } from "#/components/app/run/browser";
 import { Artifacts, LocationResult, RecentRuns, Redacted, Verdict, size } from "#/components/app/run/common";
 import { TlsDetails } from "#/components/app/run/http";
 import { attemptsLine, streakLine } from "#/components/app/run/story";
@@ -18,6 +31,7 @@ import { StatusBadge, StatusDot, TEXT, outcomeStatus, statusLabel, toneOf } from
 import type { Tone } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
 import { useAction } from "#/hooks/use-action";
+import { useRights } from "#/hooks/use-rights";
 import { Button } from "#/components/ui/button";
 import {
   DropdownMenu,
@@ -29,7 +43,7 @@ import { Progress } from "#/components/ui/progress";
 import { Spinner } from "#/components/ui/spinner";
 import { Tabs, TabsList, TabsTrigger } from "#/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
-import { clock, ms } from "#/lib/format";
+import { clock, ms, when } from "#/lib/format";
 import { useRunPage } from "./-shared";
 import { inProject } from "#/lib/moved";
 import { PART_LABEL, runParts } from "./-tabs";
@@ -67,7 +81,9 @@ const CATEGORY: Record<string, { label: string; tone: Tone }> = {
 
 function RunDetail() {
   const { org, project, runId } = Route.useParams();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const can = useRights(org);
   const page = useRunPage(org, project, runId);
   const { run, context, location, locationName, shown, failed, files, now } = page;
   const detail = run.detail;
@@ -85,6 +101,37 @@ function RunDetail() {
       invalidates: [keys.incidents(org)],
     },
   );
+  const runAgain = useAction(
+    () =>
+      unwrap(
+        api.POST("/api/v1/orgs/{org}/projects/{project}/checks/{id}/run", {
+          params: { path: { org, project, id: run.checkId } },
+          body: {},
+        }),
+      ),
+    {
+      success: (queued) => `Queued ${queued.jobs.length} run${queued.jobs.length === 1 ? "" : "s"}`,
+      invalidates: [keys.check(org, run.checkId)],
+    },
+  );
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("input, textarea, select, [contenteditable]")) return;
+      if (event.key === "[" && context.previous) {
+        event.preventDefault();
+        void navigate({ to: "/$org/$project/runs/$runId", params: { org, project, runId: context.previous } });
+      } else if (event.key === "]" && context.next) {
+        event.preventDefault();
+        void navigate({ to: "/$org/$project/runs/$runId", params: { org, project, runId: context.next } });
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [context.next, context.previous, navigate, org, project]);
+
   const trigger = [
     run.trigger.charAt(0).toUpperCase() + run.trigger.slice(1),
     run.attempt > 0 && `attempt ${run.attempt + 1}`,
@@ -94,6 +141,69 @@ function RunDetail() {
     .filter(Boolean)
     .join(", ");
   const parts = runParts(run, context);
+
+  const failedNetworkCount = (page.network?.entries ?? []).filter(requestFailed).length;
+  const consoleErrorCount =
+    page.consoleLines.filter((entry) => entry.level === "error").length + (detail.pageErrors ?? []).length;
+  const hasFailureChanges = failed && Boolean(context.diff && context.lastPass) && page.changes.length > 0;
+
+  const changesTab: DetailTab = {
+    label: "Changes",
+    to: "/$org/$project/runs/$runId/changes",
+    params,
+    count: page.changes.length,
+    tone: page.changes.length > 0 ? "warn" : undefined,
+    hidden: page.changes.length === 0,
+  };
+
+  const tabs: DetailTab[] = [
+    { label: parts[0] === "steps" ? "Steps" : "Result", to: "/$org/$project/runs/$runId", params },
+    ...(hasFailureChanges ? [changesTab] : []),
+    ...parts.slice(1).map((part) => ({
+      label: PART_LABEL[part],
+      to: "/$org/$project/runs/$runId/$part" as const,
+      params: { ...params, part },
+    })),
+    {
+      label: "Recording",
+      to: "/$org/$project/runs/$runId/recording",
+      params,
+      hidden: page.videos.length === 0,
+    },
+    {
+      label: "Tests",
+      to: "/$org/$project/runs/$runId/tests",
+      params,
+      count: page.tests?.length,
+      hidden: (page.tests?.length ?? 0) === 0,
+    },
+    {
+      label: "Network",
+      to: "/$org/$project/runs/$runId/network",
+      params,
+      count: page.network?.entries?.length,
+      tone: failedNetworkCount > 0 ? "bad" : undefined,
+      hidden: (page.network?.entries?.length ?? 0) === 0,
+    },
+    {
+      label: "Console",
+      to: "/$org/$project/runs/$runId/console",
+      params,
+      count: page.consoleCount,
+      tone: consoleErrorCount > 0 ? "bad" : undefined,
+      hidden: !page.browser,
+    },
+    ...(!hasFailureChanges ? [changesTab] : []),
+    {
+      label: "Values",
+      to: "/$org/$project/runs/$runId/values",
+      params,
+      count: run.values?.values.length,
+      hidden: !run.values?.values.length,
+    },
+    { label: "Trace", to: "/$org/$project/runs/$runId/trace", params, hidden: !page.trace },
+    { label: "Output", to: "/$org/$project/runs/$runId/output", params, hidden: !detail.log },
+  ];
 
   return (
     <Page>
@@ -115,6 +225,12 @@ function RunDetail() {
                 Explain this failure
               </Button>
             )}
+            {run.checkKind !== "heartbeat" && can.project(project, "checks.run") && (
+              <Button variant="outline" onClick={() => runAgain.mutate(undefined)} disabled={runAgain.isPending}>
+                {runAgain.isPending ? <Spinner /> : <Zap />}
+                Run again
+              </Button>
+            )}
             <ShareButton org={org} project={project} kind="run" objectId={runId} />
             <Button variant="outline" asChild>
               <Link to="/$org/$project/checks/$checkId" params={{ org, project, checkId: run.checkId }}>
@@ -123,10 +239,10 @@ function RunDetail() {
             </Button>
             {/* Beside the buttons where they fit; one menu on a phone, so the actions keep one row. */}
             <div className="hidden sm:flex">
-              <NavButton org={org} id={context.previous} label={`Previous run at ${location}`}>
+              <NavButton org={org} id={context.previous} label={`Previous run at ${location} ([)`}>
                 <ChevronLeft />
               </NavButton>
-              <NavButton org={org} id={context.next} label={`Next run at ${location}`}>
+              <NavButton org={org} id={context.next} label={`Next run at ${location} (])`}>
                 <ChevronRight />
               </NavButton>
             </div>
@@ -139,66 +255,38 @@ function RunDetail() {
         <DetailMain>
           <div className="flex flex-col gap-6">
             <RunVerdict org={org} run={run} context={context} location={location} locationName={locationName} />
+            {hasFailureChanges && context.lastPass && (
+              <InlineAlert
+                tone="warn"
+                title={`What changed since last pass (${page.changes.length} ${page.changes.length === 1 ? "difference" : "differences"})`}
+                action={
+                  <div className="flex flex-wrap items-center gap-4">
+                    <Link
+                      to="/$org/$project/runs/$runId/changes"
+                      params={{ org, project, runId }}
+                      className="inline-flex items-center gap-1 font-medium text-link hover:underline"
+                    >
+                      Inspect changes <ArrowRight className="size-3.5" />
+                    </Link>
+                    <Link
+                      to="/$org/$project/runs/$runId"
+                      params={{ org, project, runId: context.lastPass.id }}
+                      className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground hover:underline"
+                    >
+                      Open last pass ({when(context.lastPass.startedAt)}) <ArrowUpRight className="size-3.5" />
+                    </Link>
+                  </div>
+                }
+              >
+                Compare what shifted between this failure and the last passing run at {location}.
+              </InlineAlert>
+            )}
             {context.attempts.length > 1 && <Attempts org={org} run={run} attempts={context.attempts} />}
           </div>
 
           {run.diagnosis && <Diagnosis org={org} run={run} />}
 
-          <DetailTabs
-            label="Run"
-            shared={SHARED}
-            tabs={[
-              { label: parts[0] === "steps" ? "Steps" : "Result", to: "/$org/$project/runs/$runId", params },
-              ...parts.slice(1).map((part) => ({
-                label: PART_LABEL[part],
-                to: "/$org/$project/runs/$runId/$part" as const,
-                params: { ...params, part },
-              })),
-              {
-                label: "Recording",
-                to: "/$org/$project/runs/$runId/recording",
-                params,
-                hidden: page.videos.length === 0,
-              },
-              {
-                label: "Tests",
-                to: "/$org/$project/runs/$runId/tests",
-                params,
-                count: page.tests?.length,
-                hidden: (page.tests?.length ?? 0) === 0,
-              },
-              {
-                label: "Network",
-                to: "/$org/$project/runs/$runId/network",
-                params,
-                count: page.network?.entries?.length,
-                hidden: (page.network?.entries?.length ?? 0) === 0,
-              },
-              {
-                label: "Console",
-                to: "/$org/$project/runs/$runId/console",
-                params,
-                count: page.consoleCount,
-                hidden: !page.browser,
-              },
-              {
-                label: "Changes",
-                to: "/$org/$project/runs/$runId/changes",
-                params,
-                count: page.changes.length,
-                hidden: page.changes.length === 0,
-              },
-              {
-                label: "Values",
-                to: "/$org/$project/runs/$runId/values",
-                params,
-                count: run.values?.values.length,
-                hidden: !run.values?.values.length,
-              },
-              { label: "Trace", to: "/$org/$project/runs/$runId/trace", params, hidden: !page.trace },
-              { label: "Output", to: "/$org/$project/runs/$runId/output", params, hidden: !detail.log },
-            ]}
-          >
+          <DetailTabs label="Run" shared={SHARED} tabs={tabs}>
             <Outlet />
           </DetailTabs>
         </DetailMain>

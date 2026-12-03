@@ -2,6 +2,7 @@ import { Link, useLocation, useRouter } from "@tanstack/react-router";
 import type { LinkProps } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
 import type { MouseEvent, ReactNode } from "react";
+import { cn } from "cn";
 import { Skeleton } from "#/components/ui/skeleton";
 import { TableSkeleton } from "#/components/app/skeletons";
 import { titleOf } from "#/lib/trail";
@@ -10,6 +11,8 @@ import type { TrailMatch } from "#/lib/trail";
 export type DetailTab = {
   label: string;
   count?: number;
+  /** Highlights the count badge when attention is needed (errors, failed requests, diffs). */
+  tone?: "bad" | "warn";
   /** A tab that does not apply to this object is left out, never disabled. */
   hidden?: boolean;
 } & Pick<LinkProps, "to" | "params">;
@@ -118,7 +121,16 @@ export function DetailTabs({
                 <span className="flex items-center gap-1.5 rounded-md px-2 py-1 font-medium whitespace-nowrap transition-colors duration-(--duration-fast) group-hover:bg-muted group-hover:text-foreground group-focus-visible:ring-2 group-focus-visible:ring-ring">
                   {tab.label}
                   {tab.count !== undefined && (
-                    <span className="min-w-5 rounded-full bg-muted px-1.5 text-center type-label text-muted-foreground tabular-nums group-hover:bg-accent">
+                    <span
+                      className={cn(
+                        "min-w-5 rounded-full px-1.5 text-center type-label tabular-nums",
+                        tab.tone === "bad"
+                          ? "bg-bad-subtle text-bad-foreground"
+                          : tab.tone === "warn"
+                            ? "bg-warn-subtle text-warn-foreground"
+                            : "bg-muted text-muted-foreground group-hover:bg-accent",
+                      )}
+                    >
                       {tab.count}
                     </span>
                   )}

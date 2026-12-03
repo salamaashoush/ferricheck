@@ -1,9 +1,23 @@
 import { Link, Outlet, createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
-import { ArrowRight, ArrowUpRight, MoreHorizontal, RotateCcw, Square } from "lucide-react";
+import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import {
+  ArrowRight,
+  ArrowUpRight,
+  Copy,
+  Download,
+  FileCode2,
+  FileJson,
+  Grid2x2,
+  MoreHorizontal,
+  RotateCcw,
+  Square,
+} from "lucide-react";
+import { useState } from "react";
+import { cn } from "cn";
+import { toast } from "sonner";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { keys, suiteRunQuery } from "#/api/queries";
+import { keys, suiteMatrixQuery, suiteRunQuery } from "#/api/queries";
 import type { SuiteRun } from "#/api/queries";
 import { DetailTabs } from "#/components/app/detail-tabs";
 import { ConfirmDialog } from "#/components/app/dialog";
@@ -13,9 +27,11 @@ import { DetailLayout, DetailMain, DetailRail, Page, PageHeader, Panel, Section 
 import { ShareButton } from "#/components/app/share-dialog";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { StatStrip } from "#/components/app/stat";
-import { StatusBadge, StatusDot } from "#/components/app/status";
+import { StatusBadge, StatusDot, TEXT, statusLabel } from "#/components/app/status";
 import { SuiteDuration, SuiteProgress, stoppedBy, suiteRunStatus } from "#/components/app/suites";
 import { Timestamp } from "#/components/app/time";
+import { SegmentedControl } from "#/components/app/toolbar";
+import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import {
   DropdownMenu,
@@ -23,9 +39,10 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "#/components/ui/sheet";
 import { useAction } from "#/hooks/use-action";
-import { count } from "#/lib/format";
-import { suiteRunName } from "#/lib/suites";
+import { count, ms } from "#/lib/format";
+import { suiteRunName, testTitle } from "#/lib/suites";
 
 export const Route = createFileRoute("/_app/$org/$project/suites/$suiteId/runs/$runId/_detail")({
   pendingComponent: () => <PageSkeleton template="detail" />,
@@ -154,8 +171,51 @@ function SuiteRunDetail() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const { data: run } = useSuspenseQuery(suiteRunQuery(org, project, runId));
+  const matrix = useQuery(suiteMatrixQuery(org, project, suiteId, { runId }));
+  const [matrixOpen, setMatrixOpen] = useState(false);
+  const [matrixFilter, setMatrixFilter] = useState<"all" | "issues">("all");
+  const [exporting, setExporting] = useState(false);
   const running = run.status === "running";
   const mayRun = run.can.includes("suites.run");
+  const exportUrl = (format: "junit" | "json" | "markdown") =>
+    `/api/v1/orgs/${encodeURIComponent(org)}/projects/${encodeURIComponent(project)}/suite-runs/${encodeURIComponent(runId)}/export?format=${format}`;
+
+  const downloadExport = async (format: "junit" | "json", ext: "xml" | "json") => {
+    setExporting(true);
+    try {
+      const response = await fetch(exportUrl(format), { credentials: "same-origin" });
+      if (!response.ok) throw new Error(`Export failed (${response.status})`);
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `suite-run-${runId.slice(0, 8)}.${ext}`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+      toast.success(`Downloaded ${format.toUpperCase()} report`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Export failed");
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const copyMarkdownExport = async () => {
+    setExporting(true);
+    try {
+      const response = await fetch(exportUrl("markdown"), { credentials: "same-origin" });
+      if (!response.ok) throw new Error(`Export failed (${response.status})`);
+      const text = await response.text();
+      await navigator.clipboard.writeText(text);
+      toast.success("Markdown summary copied");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not copy Markdown summary");
+    } finally {
+      setExporting(false);
+    }
+  };
   const cancel = useAction(
     () =>
       unwrap(
@@ -214,6 +274,33 @@ function SuiteRunDetail() {
         ]}
         actions={
           <>
+            {matrix.data && matrix.data.columns.length > 1 && (
+              <Button variant="outline" size="sm" onClick={() => setMatrixOpen(true)}>
+                <Grid2x2 />
+                Browser matrix
+                <Badge variant="secondary" className="ml-0.5 h-4 px-1.5 font-mono text-[11px] tabular-nums">
+                  {matrix.data.columns.length}
+                </Badge>
+              </Button>
+            )}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" size="sm" disabled={exporting}>
+                  <Download /> Export
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={() => void downloadExport("junit", "xml")}>
+                  <FileCode2 /> Download JUnit XML
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void downloadExport("json", "json")}>
+                  <FileJson /> Download JSON
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void copyMarkdownExport()}>
+                  <Copy /> Copy Markdown summary
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
             <ShareButton org={org} project={project} kind="suite_run" objectId={run.id} />
             {mayRun && (
               <>
@@ -472,6 +559,187 @@ function SuiteRunDetail() {
           </Section>
         </DetailRail>
       </DetailLayout>
+      {matrix.data && matrix.data.columns.length > 1 && (
+        <BrowserMatrixSheet
+          open={matrixOpen}
+          onOpenChange={setMatrixOpen}
+          matrix={matrix.data}
+          org={org}
+          project={project}
+          suiteId={suiteId}
+          currentRunId={runId}
+          filter={matrixFilter}
+          onFilterChange={setMatrixFilter}
+        />
+      )}
     </Page>
+  );
+}
+
+function BrowserMatrixSheet({
+  open,
+  onOpenChange,
+  matrix,
+  org,
+  project,
+  suiteId,
+  currentRunId,
+  filter,
+  onFilterChange,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  matrix: Schemas["SuiteMatrix"];
+  org: string;
+  project: string;
+  suiteId: string;
+  currentRunId: string;
+  filter: "all" | "issues";
+  onFilterChange: (next: "all" | "issues") => void;
+}) {
+  const runsByBrowser = new Map(matrix.runs.map((r) => [r.browser, r]));
+  const rows =
+    filter === "issues"
+      ? matrix.rows.filter((row) => row.cells.some((c) => c.status !== "passed" && c.status !== "skipped"))
+      : matrix.rows;
+
+  return (
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent className="w-full overflow-y-auto sm:max-w-4xl">
+        <SheetHeader>
+          <SheetTitle>Cross-browser matrix</SheetTitle>
+          <SheetDescription>
+            Compare test outcomes side by side across {count(matrix.columns.length)} browser configurations. Select any
+            cell to open that run and test.
+          </SheetDescription>
+        </SheetHeader>
+        <div className="flex flex-col gap-4 px-4 pb-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <SegmentedControl
+              label="Matrix filter"
+              size="sm"
+              value={filter}
+              onChange={onFilterChange}
+              items={[
+                { value: "all", label: "All tests", count: matrix.rows.length },
+                {
+                  value: "issues",
+                  label: "Failures & flaky",
+                  tone: "bad",
+                  count: matrix.rows.filter((row) =>
+                    row.cells.some((c) => c.status !== "passed" && c.status !== "skipped"),
+                  ).length,
+                },
+              ]}
+            />
+          </div>
+          <div className="overflow-x-auto rounded-lg border">
+            <table className="w-full border-collapse text-sm">
+              <thead>
+                <tr className="border-b bg-sunken">
+                  <th className="min-w-56 px-3 py-2.5 text-left type-label font-medium text-muted-foreground">Test</th>
+                  {matrix.columns.map((column) => {
+                    const matchedRun = runsByBrowser.get(column);
+                    const isCurrent = matchedRun?.id === currentRunId;
+                    return (
+                      <th
+                        key={column}
+                        className={cn(
+                          "min-w-32 border-l px-3 py-2 text-left align-top font-medium",
+                          isCurrent && "bg-muted/60",
+                        )}
+                      >
+                        <div className="flex flex-col gap-1">
+                          <div className="flex items-center gap-1.5">
+                            {matchedRun && <StatusDot status={matchedRun.status} className="size-2" />}
+                            {matchedRun ? (
+                              <Link
+                                to="/$org/$project/suites/$suiteId/runs/$runId"
+                                params={{ org, project, suiteId, runId: matchedRun.id }}
+                                onClick={() => onOpenChange(false)}
+                                className="truncate capitalize text-link hover:underline"
+                              >
+                                {column}
+                              </Link>
+                            ) : (
+                              <span className="truncate capitalize">{column}</span>
+                            )}
+                          </div>
+                          {matchedRun && (
+                            <span className="type-meta font-normal text-muted-foreground tabular-nums">
+                              <span className={matchedRun.failed > 0 ? TEXT.bad : undefined}>
+                                {count(matchedRun.passed)}/
+                                {count(matchedRun.passed + matchedRun.failed + matchedRun.flaky)}
+                              </span>
+                              {matchedRun.durationMs != null && ` · ${ms(matchedRun.durationMs)}`}
+                            </span>
+                          )}
+                        </div>
+                      </th>
+                    );
+                  })}
+                </tr>
+              </thead>
+              <tbody className="divide-y">
+                {rows.map((row) => {
+                  const byColumn = new Map(row.cells.map((cell) => [cell.column, cell]));
+                  return (
+                    <tr key={`${row.file}::${row.titlePath.join("::")}`} className="hover:bg-muted/30">
+                      <td className="max-w-sm px-3 py-2">
+                        <div className="truncate font-medium">{testTitle(row.titlePath)}</div>
+                        <div className="truncate font-mono type-meta text-faint">{row.file}</div>
+                      </td>
+                      {matrix.columns.map((column) => {
+                        const cell = byColumn.get(column);
+                        const isCurrent = cell?.runId === currentRunId;
+                        return (
+                          <td
+                            key={column}
+                            className={cn("border-l px-2.5 py-2 align-middle", isCurrent && "bg-muted/30")}
+                          >
+                            {cell ? (
+                              <Link
+                                to="/$org/$project/suites/$suiteId/runs/$runId"
+                                params={{ org, project, suiteId, runId: cell.runId }}
+                                search={{ test: cell.testId }}
+                                onClick={() => onOpenChange(false)}
+                                className="flex items-center justify-between gap-2 rounded px-1.5 py-1 transition-colors hover:bg-muted"
+                              >
+                                <span className="inline-flex items-center gap-1.5 type-meta font-medium">
+                                  <StatusDot status={cell.flaky ? "flaky" : cell.status} className="size-2" />
+                                  <span
+                                    className={
+                                      cell.status === "failed" ? TEXT.bad : cell.flaky ? TEXT.warn : "text-foreground"
+                                    }
+                                  >
+                                    {statusLabel(cell.flaky ? "flaky" : cell.status)}
+                                  </span>
+                                </span>
+                                <span className="font-mono type-meta text-faint tabular-nums">
+                                  {ms(cell.durationMs)}
+                                </span>
+                              </Link>
+                            ) : (
+                              <span className="px-1.5 text-faint">—</span>
+                            )}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  );
+                })}
+                {rows.length === 0 && (
+                  <tr>
+                    <td colSpan={matrix.columns.length + 1} className="px-4 py-8 text-center text-muted-foreground">
+                      Every test passed across all browsers.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </SheetContent>
+    </Sheet>
   );
 }

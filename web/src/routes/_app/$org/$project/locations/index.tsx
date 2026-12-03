@@ -6,7 +6,7 @@ import type { Location } from "#/api/queries";
 import { DataTable, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
-import { LocationStatus, plural } from "#/components/app/locations";
+import { LocationCapabilitiesCell, LocationStatus, plural } from "#/components/app/locations";
 import { Page, PageHeader, Section } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
 
@@ -51,6 +51,12 @@ function columns(org: string, project: string, shared: boolean): Column<Location
       header: "Region",
       hideBelow: "lg",
       cell: (l) => <span className="text-muted-foreground">{l.region}</span>,
+    },
+    {
+      id: "capabilities",
+      header: "Browsers",
+      hideBelow: "md",
+      cell: (l) => <LocationCapabilitiesCell location={l} />,
     },
     ...(shared
       ? []

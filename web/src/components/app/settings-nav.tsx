@@ -1,22 +1,33 @@
 import { Link, useLocation } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
 import {
   Activity,
+  ArrowRight,
   BellRing,
   Bot,
+  Building2,
   CreditCard,
   Database,
   Fingerprint,
+  FolderKanban,
+  Globe,
   KeyRound,
+  Link2,
   ScrollText,
   Settings,
   ShieldCheck,
   Sparkles,
+  UserCog,
   UserRound,
   Users,
+  Webhook,
   Workflow,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import type { ReactNode } from "react";
 import { cn } from "cn";
+import { projectsQuery } from "#/api/queries";
+import { recentProjects } from "#/components/app/nav";
 import { useGateRights } from "#/hooks/use-rights";
 import { useServerMeta } from "#/lib/meta";
 import { ACCOUNT_SETTINGS, accountPath, allowed, settingsGroups, settingsPath } from "#/lib/navigation";
@@ -26,14 +37,17 @@ const ICONS: Record<SettingsKind, Record<string, LucideIcon>> = {
   organization: {
     general: Settings,
     members: Users,
+    roles: UserCog,
     ai: Sparkles,
     billing: CreditCard,
     audit: ScrollText,
+    "audit-destinations": Webhook,
     observability: Activity,
     data: Database,
     "api-keys": KeyRound,
     agents: Bot,
     sso: Fingerprint,
+    network: Globe,
   },
   project: {
     general: Settings,
@@ -41,6 +55,7 @@ const ICONS: Record<SettingsKind, Record<string, LucideIcon>> = {
     agent: Sparkles,
     audit: ScrollText,
     ci: Workflow,
+    "share-links": Link2,
   },
   account: {
     profile: UserRound,
@@ -88,6 +103,36 @@ export function SettingsMenu({
   project?: string;
 }) {
   const groups = useSettingsGroups(kind, org, project);
+  const { data: projects } = useQuery({ ...projectsQuery(org), enabled: kind === "organization" });
+  const targetProject =
+    kind === "organization" && projects
+      ? (recentProjects(projects)[0] ?? projects.find((candidate) => !candidate.archivedAt))
+      : undefined;
+  const switcherClass =
+    "mb-3 inline-flex items-center justify-between gap-2 rounded-md border bg-sunken/60 px-2.5 py-1.5 type-meta text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none lg:flex lg:w-full";
+  const switcher =
+    kind === "project" ? (
+      <Link to="/$org/settings" params={{ org }} className={switcherClass}>
+        <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
+          <Building2 className="size-3.5 shrink-0" aria-hidden />
+          Organization settings
+        </span>
+        <ArrowRight className="size-3.5 shrink-0 text-faint" aria-hidden />
+      </Link>
+    ) : targetProject ? (
+      <Link
+        to="/$org/$project/settings"
+        params={{ org, project: targetProject.slug }}
+        title={`Open ${targetProject.name} settings`}
+        className={switcherClass}
+      >
+        <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
+          <FolderKanban className="size-3.5 shrink-0" aria-hidden />
+          Project settings
+        </span>
+        <ArrowRight className="size-3.5 shrink-0 text-faint" aria-hidden />
+      </Link>
+    ) : null;
   return (
     <Menu
       kind={kind}
@@ -95,6 +140,7 @@ export function SettingsMenu({
       groups={groups}
       base={settingsPath({ path: "" }, org, project)}
       pathOf={(item) => settingsPath(item, org, project)}
+      switcher={switcher}
     />
   );
 }
@@ -112,12 +158,14 @@ function Menu({
   groups,
   base,
   pathOf,
+  switcher,
 }: {
   kind: SettingsKind;
   title: string;
   groups: readonly SettingsGroup[];
   base: string;
   pathOf: (item: SettingsItem) => string;
+  switcher?: ReactNode;
 }) {
   const pathname = useLocation({ select: (location) => location.pathname });
   const active = current(
@@ -128,6 +176,7 @@ function Menu({
   return (
     <nav aria-label={title}>
       <p className="mb-2 hidden type-label text-muted-foreground lg:block">{title}</p>
+      {switcher}
       <div className="-mx-1 flex gap-1 overflow-x-auto px-1 pb-1 lg:mx-0 lg:flex-col lg:gap-4 lg:overflow-visible lg:px-0">
         {groups.map((group) => (
           <div key={group.label} className="flex shrink-0 gap-1 lg:flex-col lg:gap-0.5">

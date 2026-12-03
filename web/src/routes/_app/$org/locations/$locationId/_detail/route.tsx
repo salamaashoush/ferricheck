@@ -8,7 +8,14 @@ import type { Location, QueueDepth } from "#/api/queries";
 import { DetailTabs } from "#/components/app/detail-tabs";
 import { EmptyState } from "#/components/app/empty-state";
 import { InlineAlert } from "#/components/app/inline-alert";
-import { LocationHeader, UpgradeModal, load, needs, plural } from "#/components/app/locations";
+import {
+  LocationCapabilitiesPanel,
+  LocationHeader,
+  UpgradeModal,
+  load,
+  needs,
+  plural,
+} from "#/components/app/locations";
 import { Page, Panel } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { StatStrip } from "#/components/app/stat";
@@ -222,6 +229,7 @@ function LocationDetail() {
               },
             ]}
           />
+          {!location.private && <LocationCapabilitiesPanel location={location} />}
         </div>
       )}
       <DetailTabs

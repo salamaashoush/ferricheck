@@ -114,13 +114,16 @@ export function ChecksSection({
         >
           <SegmentedControl
             label="Status"
-            value={filters.status === "pending" ? "all" : filters.status}
+            value={filters.status === "pending" && (counts?.pending ?? 0) === 0 ? "all" : filters.status}
             onChange={(status) => set({ status })}
             items={[
               { value: "all", label: "All", count: total },
               { value: "failing", label: "Failing", count: counts?.failing ?? 0, tone: "bad" },
               { value: "degraded", label: "Degraded", count: counts?.degraded ?? 0, tone: "warn" },
               { value: "passing", label: "Passing", count: counts?.passing ?? 0, tone: "ok" },
+              ...((counts?.pending ?? 0) > 0 || filters.status === "pending"
+                ? [{ value: "pending" as const, label: "Pending", count: counts?.pending ?? 0, tone: "info" as const }]
+                : []),
               { value: "paused", label: "Paused", count: counts?.paused ?? 0, tone: "neutral" },
             ]}
           />

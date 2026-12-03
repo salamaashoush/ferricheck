@@ -466,12 +466,51 @@ export const checkVersionsQuery = (org: string, project: string, id: string) =>
       ),
   });
 
-export const checkStatsQuery = (org: string, project: string, id: string, window: Window) =>
+export const checkStatsQuery = (org: string, project: string, id: string, window: Window, location?: string) =>
   queryOptions({
-    queryKey: [...keys.check(org, id), "stats", window],
+    queryKey: [...keys.check(org, id), "stats", window, location ?? "all"],
     queryFn: () =>
       load(
         api.GET("/api/v1/orgs/{org}/projects/{project}/checks/{id}/stats", {
+          params: { path: { org, project, id }, query: { window, ...(location ? { location } : {}) } },
+        }),
+      ),
+  });
+
+export const checkAccessibilityTrendsQuery = (
+  org: string,
+  project: string,
+  id: string,
+  window: Window,
+  location?: string,
+) =>
+  queryOptions({
+    queryKey: [...keys.check(org, id), "accessibility-trends", window, location ?? "all"],
+    queryFn: () =>
+      loadItems(
+        api.GET("/api/v1/orgs/{org}/projects/{project}/checks/{id}/accessibility-trends", {
+          params: { path: { org, project, id }, query: { window, ...(location ? { location } : {}) } },
+        }),
+      ),
+  });
+
+export const checkTimingsQuery = (org: string, project: string, id: string, window: Window, location?: string) =>
+  queryOptions({
+    queryKey: [...keys.check(org, id), "timings", window, location ?? "all"],
+    queryFn: () =>
+      loadItems(
+        api.GET("/api/v1/orgs/{org}/projects/{project}/checks/{id}/timings", {
+          params: { path: { org, project, id }, query: { window, ...(location ? { location } : {}) } },
+        }),
+      ),
+  });
+
+export const checkMetricsQuery = (org: string, project: string, id: string, window: Window) =>
+  queryOptions({
+    queryKey: [...keys.check(org, id), "metrics", window],
+    queryFn: () =>
+      loadItems(
+        api.GET("/api/v1/orgs/{org}/projects/{project}/checks/{id}/metrics", {
           params: { path: { org, project, id }, query: { window } },
         }),
       ),
@@ -1924,3 +1963,94 @@ export const passkeysQuery = queryOptions({
   queryKey: ["me", "passkeys"],
   queryFn: () => loadItems(api.GET("/api/v1/me/passkeys")),
 });
+
+export const reliabilityReportQuery = (org: string, days = 30, project?: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "reliability", days, project ?? "all"],
+    queryFn: () =>
+      load(
+        api.GET("/api/v1/orgs/{org}/reports/reliability", {
+          params: { path: { org }, query: { days, ...(project ? { project } : {}) } },
+        }),
+      ),
+  });
+
+export const suiteTrendsQuery = (org: string, project: string, id: string, days = 30, branch?: string) =>
+  queryOptions({
+    queryKey: [...keys.suites(org), "suite", id, "trends", days, branch ?? "all"],
+    queryFn: () =>
+      load(
+        api.GET("/api/v1/orgs/{org}/projects/{project}/suites/{id}/trends", {
+          params: { path: { org, project, id }, query: { days, ...(branch ? { branch } : {}) } },
+        }),
+      ),
+  });
+
+export const suiteMatrixQuery = (
+  org: string,
+  project: string,
+  id: string,
+  params: { runId?: string; buildId?: string; commit?: string },
+) =>
+  queryOptions({
+    queryKey: [
+      ...keys.suites(org),
+      "suite",
+      id,
+      "matrix",
+      params.runId ?? "",
+      params.buildId ?? "",
+      params.commit ?? "",
+    ],
+    queryFn: () =>
+      load(
+        api.GET("/api/v1/orgs/{org}/projects/{project}/suites/{id}/matrix", {
+          params: {
+            path: { org, project, id },
+            query: {
+              ...(params.runId ? { runId: params.runId } : {}),
+              ...(params.buildId ? { buildId: params.buildId } : {}),
+              ...(params.commit ? { commit: params.commit } : {}),
+            },
+          },
+        }),
+      ),
+  });
+
+export const suiteResultDetailQuery = (org: string, project: string, runId: string, resultId: string) =>
+  queryOptions({
+    queryKey: [...keys.suites(org), "run", runId, "result", resultId],
+    queryFn: () =>
+      load(
+        api.GET("/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/results/{result}", {
+          params: { path: { org, project, id: runId, result: resultId } },
+        }),
+      ),
+  });
+
+export const sessionExportQuery = (
+  org: string,
+  project: string,
+  id: string,
+  format: "ferridriver" | "playwright" | "rust" | "gherkin",
+) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "sessions", id, "export", format],
+    queryFn: () =>
+      load(
+        api.GET("/api/v1/orgs/{org}/projects/{project}/sessions/{id}/export", {
+          params: { path: { org, project, id }, query: { format } },
+        }),
+      ),
+  });
+
+export const visualBaselinesQuery = (org: string, project: string, branch?: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "visual", project, "baselines", branch ?? "default"],
+    queryFn: () =>
+      loadItems(
+        api.GET("/api/v1/orgs/{org}/projects/{project}/visual/baselines", {
+          params: { path: { org, project }, query: branch ? { branch } : {} },
+        }),
+      ),
+  });

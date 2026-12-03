@@ -5,7 +5,7 @@ import { DataTable } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
 import { Panel } from "#/components/app/page";
 import { Redacted } from "#/components/app/run/common";
-import { AssertionTable, Body, Exchange, contentTypeOf } from "#/components/app/run/http";
+import { AssertionTable, Body, Exchange, HopChain, contentTypeOf } from "#/components/app/run/http";
 import type { Detail } from "#/components/app/run/types";
 import { ms } from "#/lib/format";
 
@@ -141,6 +141,7 @@ function StepRow({
             </p>
           )}
           {(step.assertions ?? []).length > 0 && <AssertionTable assertions={step.assertions ?? []} />}
+          {step.exchange?.hops && step.exchange.hops.length > 0 && <HopChain hops={step.exchange.hops} />}
           {step.exchange ? (
             <Exchange exchange={step.exchange} response={step.response} assertions={step.assertions ?? []} />
           ) : (

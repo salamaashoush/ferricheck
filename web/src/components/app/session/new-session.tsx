@@ -1,11 +1,13 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bot, MonitorPlay, Plug, Video } from "lucide-react";
+import { Bot, Laptop, Monitor, MonitorPlay, Plug, Smartphone, Tablet, Video } from "lucide-react";
+import { cn } from "cn";
 import { z } from "zod";
 import { api, unwrap } from "#/api/client";
 import {
   browserFilesQuery,
   browserProfilesQuery,
+  devicesQuery,
   keys,
   meQuery,
   projectLocationsQuery,
@@ -16,11 +18,14 @@ import { DevicePicker } from "#/components/app/check-form/browser-fields";
 import { FormDialog } from "#/components/app/dialog";
 import { Disclosure } from "#/components/app/disclosure";
 import { useAppForm } from "#/components/app/form";
+import { InlineAlert } from "#/components/app/inline-alert";
+import { BrowserCapabilityBadges, browserInfo } from "#/components/app/locations";
 import { RadioCards } from "#/components/app/radio-cards";
 import type { RadioCardOption } from "#/components/app/radio-cards";
 import { statusLabel } from "#/components/app/status";
 import { defaultTitle } from "#/lib/browser-sessions";
 import { useServerMeta } from "#/lib/meta";
+import { Button } from "#/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "#/components/ui/field";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 
@@ -62,6 +67,56 @@ const LIMITS = [
   { value: "3600", label: "1 hour" },
 ];
 
+type ViewportPreset = {
+  id: string;
+  label: string;
+  icon: typeof Monitor;
+  viewport: { width: number; height: number };
+  /** Device name prefixes to match against the runner's device catalog when available. */
+  deviceMatchers?: readonly string[];
+};
+
+const VIEWPORT_PRESETS: readonly ViewportPreset[] = [
+  { id: "desktop", label: "Desktop 1440×900", icon: Monitor, viewport: { width: 1440, height: 900 } },
+  { id: "laptop", label: "Laptop 1280×720", icon: Laptop, viewport: { width: 1280, height: 720 } },
+  {
+    id: "iphone-15",
+    label: "iPhone 15",
+    icon: Smartphone,
+    viewport: { width: 393, height: 852 },
+    deviceMatchers: ["iPhone 15", "iPhone 15 Pro", "iPhone 14"],
+  },
+  {
+    id: "pixel-8",
+    label: "Pixel 8",
+    icon: Smartphone,
+    viewport: { width: 412, height: 915 },
+    deviceMatchers: ["Pixel 8", "Pixel 7", "Pixel 5"],
+  },
+  {
+    id: "ipad",
+    label: "iPad",
+    icon: Tablet,
+    viewport: { width: 820, height: 1180 },
+    deviceMatchers: ["iPad (gen 7)", "iPad Pro 11", "iPad Mini", "iPad"],
+  },
+];
+
+function matchDeviceName(preset: ViewportPreset, available: readonly { name: string }[]): string | undefined {
+  if (!preset.deviceMatchers) return undefined;
+  for (const matcher of preset.deviceMatchers) {
+    const exact = available.find((d) => d.name === matcher);
+    if (exact) return exact.name;
+  }
+  for (const matcher of preset.deviceMatchers) {
+    const partial = available.find(
+      (d) => !d.name.endsWith(" landscape") && d.name.toLowerCase().startsWith(matcher.toLowerCase()),
+    );
+    if (partial) return partial.name;
+  }
+  return undefined;
+}
+
 /**
  * New session: where the browser runs, what it offers and the page it opens
  * on, then the session's page. Recording is a preset of the same dialog.
@@ -95,6 +150,7 @@ export function NewSessionDialog({
   const secrets = (useQuery({ ...projectVariablesQuery(org, project), enabled: open }).data ?? []).filter(
     (variable) => variable.kind === "secret",
   );
+  const devices = useQuery({ ...devicesQuery, enabled: open }).data ?? [];
   const { data: me } = useQuery(meQuery);
   const online = locations.find((l) => l.status === "online") ?? locations[0];
   const form = useAppForm({
@@ -112,6 +168,8 @@ export function NewSessionDialog({
       proxyCredentials: "",
       maxSeconds: "",
       device: "",
+      viewportWidth: null as number | null,
+      viewportHeight: null as number | null,
     },
     validators: {
       onSubmit: z
@@ -129,6 +187,8 @@ export function NewSessionDialog({
           proxyCredentials: z.string(),
           maxSeconds: z.string(),
           device: z.string(),
+          viewportWidth: z.number().nullable(),
+          viewportHeight: z.number().nullable(),
         })
         .refine((value) => value.proxyServer.trim() === "" || PROXY.test(value.proxyServer.trim()), {
           message: "Enter http://host:port or socks5://host:port",
@@ -149,6 +209,10 @@ export function NewSessionDialog({
     },
     onSubmit: async ({ value }) => {
       const recording = value.preset === "recording";
+      const viewport =
+        !value.device && value.viewportWidth && value.viewportHeight
+          ? { width: value.viewportWidth, height: value.viewportHeight }
+          : null;
       const session = await unwrap(
         api.POST("/api/v1/orgs/{org}/projects/{project}/sessions", {
           params: { path: { org, project } },
@@ -168,6 +232,7 @@ export function NewSessionDialog({
               : null,
             maxSeconds: value.maxSeconds ? Number(value.maxSeconds) : null,
             device: value.device || null,
+            viewport,
           },
         }),
       );
@@ -226,53 +291,145 @@ export function NewSessionDialog({
           )}
         </form.Subscribe>
         <form.Field name="locationId">
-          {(field) => (
+          {(field) => {
+            const selectedLocation = locations.find((l) => l.id === field.state.value);
+            return (
+              <Field>
+                <FieldLabel>Location</FieldLabel>
+                <Select value={field.state.value} onValueChange={field.handleChange}>
+                  <SelectTrigger aria-label="Location">
+                    <SelectValue placeholder="Pick a location" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {locations.map((l) => (
+                      <SelectItem key={l.id} value={l.id}>
+                        <span className="flex items-center gap-2">
+                          <span>
+                            {l.status === "online" ? l.name : `${l.name} (${statusLabel(l.status).toLowerCase()})`}
+                          </span>
+                          {(l.browsers?.length ?? 0) > 0 && (
+                            <span className="font-mono text-[11px] text-muted-foreground">
+                              [{(l.browsers ?? []).map((b) => browserInfo(b).short).join(" ")}]
+                            </span>
+                          )}
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {selectedLocation && (selectedLocation.browsers?.length ?? 0) > 0 ? (
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    <span className="type-meta text-muted-foreground">Installed browsers:</span>
+                    <BrowserCapabilityBadges browsers={selectedLocation.browsers} />
+                  </div>
+                ) : (
+                  <FieldDescription>Where the browser runs, and the network its pages see.</FieldDescription>
+                )}
+              </Field>
+            );
+          }}
+        </form.Field>
+        <form.Subscribe
+          selector={(state) => [state.values.preset, state.values.browser, state.values.locationId] as const}
+        >
+          {([chosen, selectedBrowser, locationId]) => {
+            const effectiveBrowser = chosen === "cdp" ? "chromium" : selectedBrowser;
+            const selectedLocation = locations.find((l) => l.id === locationId);
+            const installed = selectedLocation?.browsers ?? [];
+            const missingBrowser =
+              selectedLocation != null && installed.length > 0 && !installed.includes(effectiveBrowser);
+            return (
+              <>
+                {chosen !== "cdp" && (
+                  <form.Field name="browser">
+                    {(field) => (
+                      <Field>
+                        <FieldLabel>Browser</FieldLabel>
+                        <Select value={field.state.value} onValueChange={(v) => field.handleChange(v as Browser)}>
+                          <SelectTrigger aria-label="Browser">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {BROWSERS.map((browser) => (
+                              <SelectItem key={browser.value} value={browser.value}>
+                                {browser.label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                        <FieldDescription>The engine the session runs.</FieldDescription>
+                        {field.state.meta.errors.length > 0 && (
+                          <FieldError errors={field.state.meta.errors as Array<{ message?: string } | undefined>} />
+                        )}
+                      </Field>
+                    )}
+                  </form.Field>
+                )}
+                {missingBrowser && (
+                  <InlineAlert
+                    tone="warn"
+                    title={`${browserInfo(effectiveBrowser).label} is not installed on ${selectedLocation.name}`}
+                  >
+                    Available on this location: {installed.map((b) => browserInfo(b).label).join(", ")}. Switch browser
+                    or pick another location so a runner can claim the session.
+                  </InlineAlert>
+                )}
+              </>
+            );
+          }}
+        </form.Subscribe>
+        <form.Subscribe
+          selector={(state) => [state.values.device, state.values.viewportWidth, state.values.viewportHeight] as const}
+        >
+          {([device, viewportWidth, viewportHeight]) => (
             <Field>
-              <FieldLabel>Location</FieldLabel>
-              <Select value={field.state.value} onValueChange={field.handleChange}>
-                <SelectTrigger aria-label="Location">
-                  <SelectValue placeholder="Pick a location" />
-                </SelectTrigger>
-                <SelectContent>
-                  {locations.map((l) => (
-                    <SelectItem key={l.id} value={l.id}>
-                      {l.status === "online" ? l.name : `${l.name} (${statusLabel(l.status).toLowerCase()})`}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <FieldDescription>Where the browser runs, and the network its pages see.</FieldDescription>
+              <FieldLabel>Device & viewport</FieldLabel>
+              <div className="flex flex-wrap gap-1.5" role="group" aria-label="Device and viewport presets">
+                {VIEWPORT_PRESETS.map((vp) => {
+                  const Icon = vp.icon;
+                  const matchedDevice = matchDeviceName(vp, devices);
+                  const active = matchedDevice
+                    ? device === matchedDevice
+                    : !device && viewportWidth === vp.viewport.width && viewportHeight === vp.viewport.height;
+                  return (
+                    <Button
+                      key={vp.id}
+                      type="button"
+                      variant={active ? "secondary" : "outline"}
+                      size="sm"
+                      aria-pressed={active}
+                      className={cn("h-7 gap-1.5 px-2.5 text-xs", active && "border-border-strong font-medium")}
+                      onClick={() => {
+                        if (active) {
+                          form.setFieldValue("device", "");
+                          form.setFieldValue("viewportWidth", null);
+                          form.setFieldValue("viewportHeight", null);
+                        } else if (matchedDevice) {
+                          form.setFieldValue("device", matchedDevice);
+                          form.setFieldValue("viewportWidth", null);
+                          form.setFieldValue("viewportHeight", null);
+                        } else {
+                          form.setFieldValue("device", "");
+                          form.setFieldValue("viewportWidth", vp.viewport.width);
+                          form.setFieldValue("viewportHeight", vp.viewport.height);
+                        }
+                      }}
+                    >
+                      <Icon className="size-3.5" />
+                      {vp.label}
+                    </Button>
+                  );
+                })}
+              </div>
+              <FieldDescription>
+                {device
+                  ? `Emulating ${device}.`
+                  : viewportWidth && viewportHeight
+                    ? `Fixed viewport ${viewportWidth}×${viewportHeight}.`
+                    : "Optional preset; browser default otherwise. Pick more devices under More options."}
+              </FieldDescription>
             </Field>
           )}
-        </form.Field>
-        <form.Subscribe selector={(state) => state.values.preset}>
-          {(chosen) =>
-            chosen !== "cdp" && (
-              <form.Field name="browser">
-                {(field) => (
-                  <Field>
-                    <FieldLabel>Browser</FieldLabel>
-                    <Select value={field.state.value} onValueChange={(v) => field.handleChange(v as Browser)}>
-                      <SelectTrigger aria-label="Browser">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {BROWSERS.map((browser) => (
-                          <SelectItem key={browser.value} value={browser.value}>
-                            {browser.label}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <FieldDescription>The engine the session runs.</FieldDescription>
-                    {field.state.meta.errors.length > 0 && (
-                      <FieldError errors={field.state.meta.errors as Array<{ message?: string } | undefined>} />
-                    )}
-                  </Field>
-                )}
-              </form.Field>
-            )
-          }
         </form.Subscribe>
         <form.Subscribe selector={(state) => state.values.preset}>
           {(chosen) => (
@@ -425,7 +582,16 @@ export function NewSessionDialog({
               {(field) => (
                 <Field>
                   <FieldLabel>Device</FieldLabel>
-                  <DevicePicker value={field.state.value} onChange={field.handleChange} />
+                  <DevicePicker
+                    value={field.state.value}
+                    onChange={(next) => {
+                      field.handleChange(next);
+                      if (next) {
+                        form.setFieldValue("viewportWidth", null);
+                        form.setFieldValue("viewportHeight", null);
+                      }
+                    }}
+                  />
                 </Field>
               )}
             </form.Field>

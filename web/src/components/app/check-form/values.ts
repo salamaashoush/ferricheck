@@ -274,7 +274,278 @@ function emptyContext(): ContextValues {
 const CAPTURE: CapturePolicy = { trace: "on_failure", video: "never", screenshot: "on_failure", har: "never" };
 const TRACE_ONLY: CapturePolicy = { trace: "on_failure", video: "never", screenshot: "never", har: "never" };
 
-export function defaults(locations: string[]): CheckValues {
+export type CheckTemplate = {
+  id: string;
+  kind: CheckKind;
+  title: string;
+  description: string;
+  badge: string;
+  apply: (base: CheckValues) => CheckValues;
+};
+
+export const CHECK_TEMPLATES: readonly CheckTemplate[] = [
+  {
+    id: "api-json-health",
+    kind: "http",
+    title: "API JSON Health",
+    description: "HTTP GET returning 200 with a JSONPath body assertion.",
+    badge: "GET · JSONPath",
+    apply: (base) => ({
+      ...base,
+      kind: "http",
+      name: "API JSON health",
+      tags: "api, health",
+      http: {
+        ...base.http,
+        method: "GET",
+        url: "https://api.example.com/health",
+        headers: [{ name: "Accept", value: "application/json" }],
+        assertions: [
+          { source: "status_code", comparison: "equals", target: "200" },
+          { source: "json_body", property: "$.status", comparison: "equals", target: "ok" },
+        ],
+      },
+    }),
+  },
+  {
+    id: "graphql-health",
+    kind: "http",
+    title: "GraphQL Health",
+    description: "HTTP POST sending { __typename } and asserting $.data is present.",
+    badge: "POST · GraphQL",
+    apply: (base) => ({
+      ...base,
+      kind: "http",
+      name: "GraphQL health",
+      tags: "api, graphql",
+      http: {
+        ...base.http,
+        method: "POST",
+        url: "https://api.example.com/graphql",
+        headers: [{ name: "Content-Type", value: "application/json" }],
+        body: JSON.stringify({ query: "{ __typename }" }),
+        assertions: [
+          { source: "status_code", comparison: "equals", target: "200" },
+          { source: "json_body", property: "$.data", comparison: "not_empty", target: "" },
+        ],
+      },
+    }),
+  },
+  {
+    id: "login-totp",
+    kind: "browser",
+    title: "Login Flow + TOTP MFA",
+    description: "Browser journey signing in with secrets and a live TOTP authenticator code.",
+    badge: "MFA · TOTP",
+    apply: (base) => ({
+      ...base,
+      kind: "browser",
+      name: "Login flow + TOTP MFA",
+      tags: "auth, mfa",
+      intervalSeconds: 600,
+      timeoutMs: 60_000,
+      browser: {
+        ...base.browser,
+        style: "test",
+        script: `import { test, expect } from '@ferridriver/test';
+
+test('sign in with TOTP MFA', async ({ page }) => {
+  await page.goto('https://app.example.com/login');
+  await page.getByLabel('Email').fill(process.env.TEST_EMAIL ?? '');
+  await page.getByLabel('Password').fill(process.env.TEST_PASSWORD ?? '');
+  await page.getByRole('button', { name: /sign in/i }).click();
+
+  const code = await page.totp(process.env.TOTP_SECRET ?? '');
+  await page.getByLabel(/verification code|authenticator/i).fill(code);
+  await page.getByRole('button', { name: /verify|continue/i }).click();
+
+  await expect(page).toHaveURL(/\\/dashboard/);
+});
+`,
+      },
+    }),
+  },
+  {
+    id: "checkout-metric",
+    kind: "browser",
+    title: "Checkout & Custom Metric",
+    description: "Browser journey recording check.metric('checkout_ms', …) against a latency budget.",
+    badge: "Metric budget",
+    apply: (base) => ({
+      ...base,
+      kind: "browser",
+      name: "Checkout flow + latency budget",
+      tags: "checkout, revenue",
+      intervalSeconds: 600,
+      timeoutMs: 60_000,
+      browser: {
+        ...base.browser,
+        style: "test",
+        script: `import { test, expect } from '@ferridriver/test';
+
+test('checkout completes within budget', async ({ page }) => {
+  await page.goto('https://shop.example.com/cart');
+  const started = Date.now();
+  await page.getByRole('button', { name: /checkout/i }).click();
+  await expect(page.getByRole('heading', { name: /order summary/i })).toBeVisible();
+  check.metric('checkout_ms', Date.now() - started, { unit: 'ms' });
+});
+`,
+        metricBudgets: [{ name: "checkout_ms", min: "", max: "3000" }],
+      },
+    }),
+  },
+  {
+    id: "core-web-vitals",
+    kind: "performance",
+    title: "Core Web Vitals Budget",
+    description: "Desktop audit enforcing LCP ≤ 2.5 s, CLS ≤ 0.1 and FCP ≤ 1.8 s.",
+    badge: "LCP · CLS · FCP",
+    apply: (base) => ({
+      ...base,
+      kind: "performance",
+      name: "Core Web Vitals budget",
+      tags: "performance, vitals",
+      intervalSeconds: 600,
+      timeoutMs: 60_000,
+      performance: {
+        ...base.performance,
+        url: "https://example.com/",
+        device: "desktop",
+        budgets: [
+          { metric: "lcp", max: 2500 },
+          { metric: "cls", max: 0.1 },
+          { metric: "fcp", max: 1800 },
+        ],
+      },
+    }),
+  },
+  {
+    id: "wcag-seo-audit",
+    kind: "accessibility",
+    title: "WCAG 2.1 AA + SEO & Security Audit",
+    description: "axe-core WCAG 2.1 AA check with zero critical/serious issues plus SEO & best-practices scores.",
+    badge: "WCAG · SEO",
+    apply: (base) => ({
+      ...base,
+      kind: "accessibility",
+      name: "WCAG 2.1 AA + SEO & security audit",
+      tags: "accessibility, seo",
+      intervalSeconds: 600,
+      timeoutMs: 60_000,
+      accessibility: {
+        ...base.accessibility,
+        url: "https://example.com/",
+        tags: [...DEFAULT_ACCESSIBILITY_TAGS],
+        maxViolations: { critical: 0, serious: 0, moderate: undefined, minor: undefined },
+        pageQuality: true,
+        minSeo: 85,
+        minBestPractices: 85,
+      },
+    }),
+  },
+  {
+    id: "auth-authenticated-api",
+    kind: "multistep",
+    title: "Auth → Authenticated API",
+    description: "POST credentials, extract a secret bearer token, then GET a protected endpoint.",
+    badge: "2 steps · Extract",
+    apply: (base) => ({
+      ...base,
+      kind: "multistep",
+      name: "Auth → Authenticated API",
+      tags: "api, auth",
+      multistep: {
+        ...base.multistep,
+        steps: [
+          {
+            name: "Authenticate",
+            method: "POST",
+            url: "https://api.example.com/auth/login",
+            headers: [{ name: "Content-Type", value: "application/json" }],
+            body: JSON.stringify({ email: "{{TEST_EMAIL}}", password: "{{TEST_PASSWORD}}" }),
+            assertions: [{ source: "status_code", comparison: "equals", target: "200" }],
+            extract: [{ name: "token", source: "json_body", property: "$.access_token", secret: true }],
+            tls: undefined,
+          },
+          {
+            name: "Fetch protected resource",
+            method: "GET",
+            url: "https://api.example.com/v1/me",
+            headers: [{ name: "Authorization", value: "Bearer {{token}}" }],
+            body: "",
+            assertions: [
+              { source: "status_code", comparison: "equals", target: "200" },
+              { source: "json_body", property: "$.id", comparison: "not_empty", target: "" },
+            ],
+            extract: [],
+            tls: undefined,
+          },
+        ],
+      },
+    }),
+  },
+  {
+    id: "ssl-expiry",
+    kind: "ssl",
+    title: "SSL Certificate Expiry",
+    description: "Alert when a TLS certificate expires in fewer than 14 days.",
+    badge: "TLS · < 14d",
+    apply: (base) => ({
+      ...base,
+      kind: "ssl",
+      name: "SSL certificate expiry",
+      tags: "security, tls",
+      intervalSeconds: 3600,
+      ssl: {
+        ...base.ssl,
+        host: "example.com",
+        port: 443,
+        serverName: "",
+        assertions: [{ source: "cert_expiry_days", comparison: "greater_than", target: "14" }],
+      },
+    }),
+  },
+];
+
+let stagedTemplate: { id: string; at: number } | null = null;
+const STAGED_TTL_MS = 10_000;
+
+/** Stages a starter template for the next new check form navigation. */
+export function stageCheckTemplate(id: string): void {
+  stagedTemplate = { id, at: Date.now() };
+}
+
+/** Clears any staged starter template (e.g. when choosing a blank check kind). */
+export function clearStagedCheckTemplate(): void {
+  stagedTemplate = null;
+}
+
+/** Applies a starter template by id onto base check defaults. */
+export function fromTemplate(id: string, locations: string[]): CheckValues {
+  const base = baseDefaults(locations);
+  const template = CHECK_TEMPLATES.find((entry) => entry.id === id);
+  return template ? template.apply(base) : base;
+}
+
+function activeStagedTemplate(): CheckTemplate | null {
+  if (!stagedTemplate) return null;
+  if (Date.now() - stagedTemplate.at > STAGED_TTL_MS) {
+    stagedTemplate = null;
+    return null;
+  }
+  const template = CHECK_TEMPLATES.find((entry) => entry.id === stagedTemplate?.id) ?? null;
+  if (!template) return null;
+  if (typeof window !== "undefined") {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("recording")) return null;
+    const urlKind = params.get("kind");
+    if (urlKind && urlKind !== template.kind) return null;
+  }
+  return template;
+}
+
+function baseDefaults(locations: string[]): CheckValues {
   return {
     kind: "http",
     name: "",
@@ -362,6 +633,12 @@ export function defaults(locations: string[]): CheckValues {
   };
 }
 
+export function defaults(locations: string[]): CheckValues {
+  const base = baseDefaults(locations);
+  const template = activeStagedTemplate();
+  return template ? template.apply(base) : base;
+}
+
 function contextValues(context: Schemas["BrowserContext"] | undefined): ContextValues {
   const values = emptyContext();
   if (!context) return values;
@@ -401,7 +678,7 @@ function contextValues(context: Schemas["BrowserContext"] | undefined): ContextV
 
 /** Seeds the form from a saved check. */
 export function fromCheck(check: Schemas["Check"]): CheckValues {
-  const base = defaults(check.locations);
+  const base = baseDefaults(check.locations);
   const values: CheckValues = {
     ...base,
     kind: check.kind,

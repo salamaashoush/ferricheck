@@ -91,21 +91,29 @@ export const SESSION_TABS: readonly Tab[] = [
   { key: "profiles", label: "Profiles", path: "profiles" },
 ];
 
+export const SIDEBAR_GROUP_LABELS: Record<number, string | undefined> = {
+  0: undefined,
+  1: "Monitor",
+  2: "Respond",
+  3: "Test & Automate",
+  4: "Infrastructure",
+};
+
 export const SIDEBAR: readonly Entry[] = [
   { key: "home", label: "Projects", projectLabel: "Overview", path: "", group: 0 },
   { key: "checks", label: "Checks", path: "checks", group: 1 },
   { key: "runs", label: "Runs", path: "runs", group: 1 },
-  { key: "incidents", label: "Incidents", path: "incidents", group: 1, tabs: INCIDENT_TABS },
-  { key: "maintenance", label: "Maintenance", path: "maintenance", group: 1 },
-  { key: "alerts", label: "Alerts", path: "alerts", group: 1, tabs: ALERT_TABS },
-  { key: "suites", label: "Suites", path: "suites", group: 2, tabs: SUITE_TABS },
-  { key: "sessions", label: "Sessions", path: "sessions", group: 2, tabs: SESSION_TABS },
-  { key: "agent", label: "Agent runs", path: "agent-runs", group: 2 },
-  { key: "variables", label: "Variables", path: "variables", group: 3, tabs: VARIABLE_TABS },
-  { key: "tunnels", label: "Tunnels", path: "tunnels", group: 3 },
-  { key: "locations", label: "Locations", path: "locations", group: 3 },
-  { key: "status-pages", label: "Status pages", path: "status-pages", group: 4 },
-  { key: "reports", label: "Reports", path: "reports", group: 4 },
+  { key: "status-pages", label: "Status pages", path: "status-pages", group: 1 },
+  { key: "reports", label: "Reports", path: "reports", group: 1 },
+  { key: "incidents", label: "Incidents", path: "incidents", group: 2, tabs: INCIDENT_TABS },
+  { key: "alerts", label: "Alerts", path: "alerts", group: 2, tabs: ALERT_TABS },
+  { key: "maintenance", label: "Maintenance", path: "maintenance", group: 2 },
+  { key: "suites", label: "Suites", path: "suites", group: 3, tabs: SUITE_TABS },
+  { key: "sessions", label: "Sessions", path: "sessions", group: 3, tabs: SESSION_TABS },
+  { key: "agent", label: "Agent runs", path: "agent-runs", group: 3 },
+  { key: "variables", label: "Variables", path: "variables", group: 4, tabs: VARIABLE_TABS },
+  { key: "tunnels", label: "Tunnels", path: "tunnels", group: 4 },
+  { key: "locations", label: "Locations", path: "locations", group: 4 },
 ];
 
 export const USAGE: Entry = { key: "usage", label: "Usage", path: "usage", group: 5, gate: { member: true } };

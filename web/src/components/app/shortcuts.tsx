@@ -23,18 +23,32 @@ function typing(target: EventTarget | null): boolean {
   );
 }
 
-const GO: Record<string, SectionKey> = { c: "checks", r: "runs", i: "incidents" };
+const GO: Record<string, SectionKey> = {
+  o: "home",
+  c: "checks",
+  r: "runs",
+  i: "incidents",
+  a: "alerts",
+  s: "suites",
+  ",": "settings",
+};
 
-const SHEET: { keys: string[][]; what: string }[] = [
-  { keys: [["⌘", "K"]], what: "Find anything" },
-  { keys: [["?"]], what: "Show these shortcuts" },
-  { keys: [["g"], ["c"]], what: "Go to Checks" },
-  { keys: [["g"], ["r"]], what: "Go to Runs" },
-  { keys: [["g"], ["i"]], what: "Go to Incidents" },
-  { keys: [["c"]], what: "Open the Create menu" },
-  { keys: [["/"]], what: "Search the list on the page" },
-  { keys: [["↑", "↓"]], what: "Move between the rows of a table" },
-];
+function shortcutSheet(inProject: boolean): { keys: string[][]; what: string }[] {
+  return [
+    { keys: [["⌘", "K"]], what: "Find anything" },
+    { keys: [["?"]], what: "Show these shortcuts" },
+    { keys: [["g"], ["o"]], what: inProject ? "Go to Overview" : "Go to Projects" },
+    { keys: [["g"], ["c"]], what: "Go to Checks" },
+    { keys: [["g"], ["r"]], what: "Go to Runs" },
+    { keys: [["g"], ["i"]], what: "Go to Incidents" },
+    { keys: [["g"], ["a"]], what: "Go to Alerts" },
+    { keys: [["g"], ["s"]], what: "Go to Suites" },
+    { keys: [["g"], [","]], what: "Go to Settings" },
+    { keys: [["c"]], what: "Open the Create menu" },
+    { keys: [["/"]], what: "Search the list on the page" },
+    { keys: [["↑", "↓"]], what: "Move between the rows of a table" },
+  ];
+}
 
 /**
  * The app's single-key shortcuts and the sheet that lists them. A key
@@ -68,10 +82,11 @@ export function Shortcuts({ org, project }: { org: string; project?: string }) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [navigate, org, project]);
+  const sheetItems = shortcutSheet(Boolean(project));
   return (
     <Modal open={sheet} onOpenChange={setSheet} title="Keyboard shortcuts" size="sm">
       <dl className="flex flex-col">
-        {SHEET.map((item) => (
+        {sheetItems.map((item) => (
           <div key={item.what} className="flex items-center justify-between gap-4 border-b py-2.5 last:border-b-0">
             <dt className="text-muted-foreground">{item.what}</dt>
             <dd>

@@ -4,7 +4,7 @@ import { BellOff, CircleCheck, CornerDownRight, Link2, Plus } from "lucide-react
 import { useEffect, useState } from "react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { incidentsQuery, keys, projectAccessQuery, projectsQuery } from "#/api/queries";
+import { incidentsQuery, keys, projectAccessQuery, projectsQuery, reliabilityReportQuery } from "#/api/queries";
 import { DataTable, LoadMore, SelectionBar, Truncate, aboveRowLink, rowLink } from "#/components/app/data-table";
 import { useEachAction } from "#/components/app/bulk";
 import type { Column } from "#/components/app/data-table";
@@ -12,6 +12,7 @@ import { EmptyState } from "#/components/app/empty-state";
 import { FormDialog } from "#/components/app/dialog";
 import { retireServerError, useAppForm, withForm } from "#/components/app/form";
 import { PanelToolbar } from "#/components/app/detail-tabs";
+import { StatStrip } from "#/components/app/stat";
 import { KindIcon, SEVERITIES, StatusBadge, statusLabel } from "#/components/app/status";
 import type { CheckKind, Severity } from "#/components/app/status";
 import { Elapsed, Timestamp } from "#/components/app/time";
@@ -21,6 +22,7 @@ import { SearchField, SegmentedControl } from "#/components/app/toolbar";
 import { useCreateDialog } from "#/hooks/use-create-dialog";
 import { useCheckChoices } from "#/hooks/use-check-choices";
 import { useRights } from "#/hooks/use-rights";
+import { count, ms } from "#/lib/format";
 import { ACTIVE, incidentRef, incidentState } from "#/lib/incidents";
 import { Button } from "#/components/ui/button";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "#/components/ui/field";
@@ -382,6 +384,26 @@ const AssigneeField = withForm({
   },
 });
 
+const FAILURE_CAUSE_LABELS: Record<string, string> = {
+  timeout: "Timeout",
+  http_status: "HTTP 5xx / Status",
+  assertion: "Assertion",
+  dns: "DNS",
+  connect: "Connection",
+  tls: "TLS",
+  element_not_found: "Element not found",
+  navigation: "Navigation",
+  script_error: "Script error",
+  page_crash: "Page crash",
+  budget: "Performance budget",
+  heartbeat_missed: "Heartbeat missed",
+  runner: "Runner",
+};
+
+function formatCause(kind: string): string {
+  return FAILURE_CAUSE_LABELS[kind] ?? kind.charAt(0).toUpperCase() + kind.slice(1).replaceAll("_", " ");
+}
+
 /**
  * A project's incidents, or with `project` null the inbox of every project
  * the caller reaches, each row linking to its project's incident, with a
@@ -402,6 +424,10 @@ export function IncidentList({
   const facet = project ? [] : (search.project ?? []);
   const can = useRights(org);
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
+  const reliabilityProject = project ?? (facet.length === 1 ? facet[0] : undefined);
+  const reliability = useQuery(reliabilityReportQuery(org, 30, reliabilityProject));
+  const rel = reliability.data;
+  const topCause = rel?.failureCauses[0];
   const [opening, setOpening] = useCreateDialog();
   const [query, setQuery] = useState(q ?? "");
   useEffect(() => {
@@ -481,6 +507,36 @@ export function IncidentList({
           onOpenChange={setOpening}
         />
       )}
+      <div className="mb-4">
+        <StatStrip
+          loading={!rel && reliability.isPending}
+          items={[
+            {
+              label: "MTTR (30d)",
+              value: rel?.mttrSeconds != null ? ms(rel.mttrSeconds * 1000) : "—",
+              sub: "Mean time to resolve",
+            },
+            {
+              label: "MTTA (30d)",
+              value: rel?.mttaSeconds != null ? ms(rel.mttaSeconds * 1000) : "—",
+              sub: "Mean time to acknowledge",
+            },
+            {
+              label: "Resolved (30d)",
+              value: rel ? count(rel.incidentsResolved) : "—",
+              sub: rel ? `${count(rel.incidentsOpen)} currently open` : undefined,
+              tone: (rel?.incidentsOpen ?? 0) > 0 ? "bad" : undefined,
+            },
+            {
+              label: "Top failure cause",
+              value: topCause ? formatCause(topCause.kind) : "None",
+              sub: topCause
+                ? `${count(topCause.count)} failed ${topCause.count === 1 ? "run" : "runs"}`
+                : "No failures in 30 days",
+            },
+          ]}
+        />
+      </div>
       <FilterBar
         active={active}
         onClear={clear}

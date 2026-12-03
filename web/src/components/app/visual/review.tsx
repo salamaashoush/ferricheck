@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Images, Keyboard } from "lucide-react";
+import { Images, Keyboard, MessageSquare } from "lucide-react";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { api, errorMessage, unwrap } from "#/api/client";
@@ -18,6 +18,7 @@ import { SegmentedControl } from "#/components/app/toolbar";
 import { DiffViewer, useNaturalSize, useView } from "#/components/app/visual/diff-viewer";
 import { SnapshotList, stateOf } from "#/components/app/visual/snapshot-list";
 import { Button } from "#/components/ui/button";
+import { Input } from "#/components/ui/input";
 import { Kbd } from "#/components/ui/kbd";
 import { Popover, PopoverContent, PopoverTrigger } from "#/components/ui/popover";
 import { useAction } from "#/hooks/use-action";
@@ -234,6 +235,11 @@ export function VisualReview({
   const mode: DiffMode = search.mode ?? "side";
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [shortcuts, setShortcuts] = useState(false);
+  const [comment, setComment] = useState("");
+  const currentId = current?.id;
+  useEffect(() => {
+    setComment("");
+  }, [currentId]);
   const imageUrl = (kind: "actual" | "expected" | "diff") =>
     !current
       ? ""
@@ -249,11 +255,15 @@ export function VisualReview({
   const controls = useView(imageSize);
 
   const decide = useAction(
-    (input: { ids: string[]; decision: "approve" | "reject" }) =>
+    (input: { ids: string[]; decision: "approve" | "reject"; comment?: string }) =>
       unwrap(
         api.POST("/api/v1/orgs/{org}/projects/{project}/visual/review", {
           params: { path: { org, project } },
-          body: { comparisons: input.ids, decision: input.decision },
+          body: {
+            comparisons: input.ids,
+            decision: input.decision,
+            comment: input.comment?.trim() || null,
+          },
         }),
       ),
     {
@@ -262,7 +272,10 @@ export function VisualReview({
           ? `Approved ${count(outcome.approved)} ${outcome.approved === 1 ? "screenshot" : "screenshots"}`
           : `Rejected ${count(outcome.rejected)} ${outcome.rejected === 1 ? "change" : "changes"}`,
       invalidates: [keys.visual(org), keys.suites(org)],
-      onSuccess: () => setSelected(new Set()),
+      onSuccess: () => {
+        setSelected(new Set());
+        setComment("");
+      },
     },
   );
 
@@ -273,14 +286,17 @@ export function VisualReview({
     if (next) onSearch({ snapshot: next.id });
   };
   /** Decides on the open screenshot and opens the next one left to decide. */
-  const decideCurrent = (decision: "approve" | "reject") => {
+  const decideCurrent = (decision: "approve" | "reject", note = comment) => {
     if (!current || !decidable(current) || !canReview || decide.isPending) return;
     if (decision === "approve" && !current.managed) return;
     const at = list.findIndex((item) => item.id === current.id);
     const next = [...list.slice(at + 1), ...list.slice(0, at)].find(
       (item) => item.id !== current.id && needsReview(item),
     );
-    decide.mutate({ ids: [current.id], decision }, { onSuccess: () => onSearch({ snapshot: next?.id ?? current.id }) });
+    decide.mutate(
+      { ids: [current.id], decision, comment: note },
+      { onSuccess: () => onSearch({ snapshot: next?.id ?? current.id }) },
+    );
   };
 
   useEffect(() => {
@@ -523,6 +539,19 @@ export function VisualReview({
                       )}
                     </div>
                   </div>
+                  {canReview && decidable(current) && (
+                    <div className="flex items-center gap-2 border-b bg-sunken/50 px-4 py-2">
+                      <MessageSquare className="size-3.5 shrink-0 text-faint" aria-hidden />
+                      <Input
+                        value={comment}
+                        onChange={(event) => setComment(event.target.value)}
+                        placeholder="Optional comment for approve or reject…"
+                        aria-label="Review comment"
+                        className="h-8 bg-background text-sm"
+                        maxLength={500}
+                      />
+                    </div>
+                  )}
                   {current.reviewedBy && current.reviewedAt && current.review !== "unreviewed" && (
                     <p className="border-b px-4 py-2 type-meta text-muted-foreground">
                       {current.review === "approved" ? "Approved" : "Rejected"} by {current.reviewedBy}{" "}

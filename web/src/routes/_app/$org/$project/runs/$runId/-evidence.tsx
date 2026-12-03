@@ -4,7 +4,7 @@ import { PanelToolbar } from "#/components/app/detail-tabs";
 import { Panel } from "#/components/app/page";
 import { FramePlayer, NetworkWaterfall, StepList, requestFailed, stepAt } from "#/components/app/run/browser";
 import type { NetworkFilter } from "#/components/app/run/browser";
-import { PhaseLegend } from "#/components/app/run/common";
+import { PhaseLegend, size as formatSize } from "#/components/app/run/common";
 import type { Frame, NetworkEntry, NetworkLog, Run, Step } from "#/components/app/run/types";
 import { SegmentedControl } from "#/components/app/toolbar";
 import { Button } from "#/components/ui/button";
@@ -96,8 +96,10 @@ export function NetworkSection({
   );
 }
 
+const TRACE_AUTO_OPEN_MAX_BYTES = 5 * 1024 * 1024;
+
 export function TraceSection({ url, size }: { url: string; size: number }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(size <= TRACE_AUTO_OPEN_MAX_BYTES);
   const src = `/trace/index.html?trace=${encodeURIComponent(url)}`;
   return (
     <>
@@ -113,7 +115,7 @@ export function TraceSection({ url, size }: { url: string; size: number }) {
       ) : (
         <Panel className="flex flex-wrap items-center gap-3 px-4 py-3">
           <span className="text-muted-foreground">
-            The trace is {Math.round(size / 1024)} KB and loads in the viewer when you open it.
+            The trace is {formatSize(size)} (larger than 5 MB) and loads in the viewer when you open it.
           </span>
           <Button variant="outline" size="sm" className="ml-auto" onClick={() => setOpen(true)}>
             Open trace viewer
