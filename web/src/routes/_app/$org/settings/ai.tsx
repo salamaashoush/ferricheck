@@ -104,7 +104,8 @@ function SelfHostedAiNote() {
       title="Server-wide AI providers"
       description={
         <>
-          On a self-hosted server, you can configure a default server-wide provider using Anthropic or any
+          On a self-hosted server, you can configure a default server-wide provider using Anthropic, Amazon Bedrock (
+          <code className="font-mono type-meta text-foreground">FERRICHECK_AI_PROVIDER=bedrock</code>), or any
           OpenAI-compatible endpoint (OpenAI, Ollama, OpenRouter, vLLM) via{" "}
           <code className="font-mono type-meta text-foreground">FERRICHECK_AI_PROVIDER=openai</code> and{" "}
           <code className="font-mono type-meta text-foreground">FERRICHECK_AI_BASE_URL</code>. Per-organization BYOK

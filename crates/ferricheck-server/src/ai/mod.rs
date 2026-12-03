@@ -6,6 +6,7 @@
 //! cost against the plan's credit. An organization that stored its own
 //! Anthropic key pays Anthropic itself, and nothing it does is metered.
 
+pub mod bedrock;
 pub mod messages;
 pub mod openai;
 pub mod pricing;
@@ -31,6 +32,9 @@ const DEFAULT_ANTHROPIC_AGENT_MODEL: &str = "claude-sonnet-5-5";
 const DEFAULT_ANTHROPIC_TRIAGE_MODEL: &str = "claude-haiku-5-5";
 const DEFAULT_OPENAI_URL: &str = "https://api.openai.com/v1";
 const DEFAULT_OPENAI_MODEL: &str = "gpt-4o-mini";
+const DEFAULT_BEDROCK_REGION: &str = "us-east-1";
+const DEFAULT_BEDROCK_MODEL: &str = "us.anthropic.claude-sonnet-4-5-20250929-v1:0";
+const DEFAULT_BEDROCK_TRIAGE_MODEL: &str = "us.anthropic.claude-haiku-4-5-20251001-v1:0";
 
 #[derive(Clone)]
 pub struct Ai {
@@ -270,14 +274,16 @@ Answer with JSON. summary is one or two sentences the engineer can act on: what 
 
 /// Resolved server-level AI provider settings from `ServerConfig` and
 /// environment variables (`FERRICHECK_AI_PROVIDER`, `FERRICHECK_AI_BASE_URL`,
-/// `FERRICHECK_AI_API_KEY`, `FERRICHECK_AI_MODEL`, plus backwards-compatible
-/// `ANTHROPIC_API_KEY` / `FERRICHECK_AI_URL`).
+/// `FERRICHECK_AI_API_KEY`, `FERRICHECK_AI_MODEL`, Amazon Bedrock credentials,
+/// plus backwards-compatible `ANTHROPIC_API_KEY` / `FERRICHECK_AI_URL`).
 #[derive(Debug, Clone)]
 pub(crate) struct ResolvedProvider {
   pub provider: Provider,
   pub url: url::Url,
   pub anthropic_url: url::Url,
   pub api_key: Option<String>,
+  pub bedrock_region: Option<String>,
+  pub bedrock_auth: Option<bedrock::BedrockAuth>,
   pub server_configured: bool,
   pub model: String,
   pub agent_model: String,
@@ -299,6 +305,7 @@ pub(crate) fn resolve_provider(
   {
     None | Some("anthropic") => Provider::Anthropic,
     Some("openai" | "openai-compatible" | "openai_compatible" | "ollama") => Provider::OpenAi,
+    Some("bedrock" | "aws-bedrock" | "aws_bedrock" | "amazon-bedrock" | "amazon_bedrock") => Provider::Bedrock,
     Some(other) => {
       tracing::warn!(
         provider = other,
@@ -332,6 +339,8 @@ pub(crate) fn resolve_provider(
         anthropic_url: url.clone(),
         url,
         api_key,
+        bedrock_region: None,
+        bedrock_auth: None,
         server_configured,
         model,
         agent_model,
@@ -365,12 +374,72 @@ pub(crate) fn resolve_provider(
         url,
         anthropic_url: default_anthropic,
         api_key,
+        bedrock_region: None,
+        bedrock_auth: None,
         server_configured,
         model,
         agent_model,
         triage_model,
       }
     },
+    Provider::Bedrock => resolve_bedrock_provider(config, &env, base_url_env, custom_ai_url, default_anthropic),
+  }
+}
+
+fn resolve_bedrock_provider(
+  config: &crate::config::ServerConfig,
+  env: &impl Fn(&str) -> Option<String>,
+  base_url_env: Option<url::Url>,
+  custom_ai_url: bool,
+  default_anthropic: url::Url,
+) -> ResolvedProvider {
+  let region = non_empty(env("FERRICHECK_AWS_REGION"))
+    .or_else(|| non_empty(env("AWS_REGION")))
+    .or_else(|| non_empty(env("AWS_DEFAULT_REGION")))
+    .unwrap_or_else(|| DEFAULT_BEDROCK_REGION.to_owned());
+  let default_bedrock = url::Url::parse(&format!("https://bedrock-runtime.{region}.amazonaws.com"))
+    .unwrap_or_else(|_| config.ai_url.clone());
+  let url = base_url_env
+    .or_else(|| custom_ai_url.then(|| config.ai_url.clone()))
+    .unwrap_or(default_bedrock);
+  let bedrock_auth = non_empty(env("AWS_BEARER_TOKEN_BEDROCK"))
+    .or_else(|| non_empty(env("FERRICHECK_AI_API_KEY")))
+    .map(bedrock::BedrockAuth::Bearer)
+    .or_else(|| {
+      let access_key_id = non_empty(env("AWS_ACCESS_KEY_ID"))?;
+      let secret_access_key = non_empty(env("AWS_SECRET_ACCESS_KEY"))?;
+      let session_token = non_empty(env("AWS_SESSION_TOKEN"));
+      Some(bedrock::BedrockAuth::SigV4 {
+        access_key_id,
+        secret_access_key,
+        session_token,
+      })
+    });
+  let server_configured = bedrock_auth.is_some();
+  let cli_model = non_empty(Some(config.ai_model.clone())).filter(|m| m != DEFAULT_ANTHROPIC_MODEL);
+  let cli_agent_model = non_empty(Some(config.ai_agent_model.clone())).filter(|m| m != DEFAULT_ANTHROPIC_AGENT_MODEL);
+  let cli_triage_model =
+    non_empty(Some(config.ai_triage_model.clone())).filter(|m| m != DEFAULT_ANTHROPIC_TRIAGE_MODEL);
+  let model = non_empty(env("FERRICHECK_AI_MODEL"))
+    .or(cli_model)
+    .unwrap_or_else(|| DEFAULT_BEDROCK_MODEL.to_owned());
+  let agent_model = non_empty(env("FERRICHECK_AI_AGENT_MODEL"))
+    .or(cli_agent_model)
+    .unwrap_or_else(|| model.clone());
+  let triage_model = non_empty(env("FERRICHECK_AI_TRIAGE_MODEL"))
+    .or(cli_triage_model)
+    .unwrap_or_else(|| DEFAULT_BEDROCK_TRIAGE_MODEL.to_owned());
+  ResolvedProvider {
+    provider: Provider::Bedrock,
+    url,
+    anthropic_url: default_anthropic,
+    api_key: None,
+    bedrock_region: Some(region),
+    bedrock_auth,
+    server_configured,
+    model,
+    agent_model,
+    triage_model,
   }
 }
 
@@ -395,6 +464,16 @@ impl Ai {
           .api_key
           .map(|key| Client::new(http.clone(), &resolved.url, key)),
         Provider::OpenAi => Some(Client::openai(http.clone(), &resolved.url, resolved.api_key)),
+        Provider::Bedrock => resolved.bedrock_auth.map(|auth| {
+          Client::bedrock(
+            http.clone(),
+            &resolved.url,
+            resolved
+              .bedrock_region
+              .unwrap_or_else(|| DEFAULT_BEDROCK_REGION.to_owned()),
+            auth,
+          )
+        }),
       }
     } else {
       None
@@ -1133,5 +1212,133 @@ mod tests {
     assert_eq!(strip_json_fence("{\"ok\":true}"), "{\"ok\":true}");
     assert_eq!(strip_json_fence("```json\n{\"ok\":true}\n```"), "{\"ok\":true}");
     assert_eq!(strip_json_fence("```\n{\"ok\":true}\n```"), "{\"ok\":true}");
+  }
+
+  #[test]
+  fn provider_resolution_supports_bedrock_bearer_and_region_fallbacks() {
+    let mut config = base_config();
+    config.anthropic_api_key = Some("sk-ant-do-not-leak".to_owned());
+
+    // Unconfigured Bedrock (no Bearer token, no AWS keys) is not usable and never leaks Anthropic key.
+    let unconfigured = resolve_provider(&config, env_from(&[("FERRICHECK_AI_PROVIDER", "bedrock")]));
+    assert_eq!(unconfigured.provider, Provider::Bedrock);
+    assert!(!unconfigured.server_configured);
+    assert_eq!(unconfigured.bedrock_auth, None);
+    assert_eq!(unconfigured.bedrock_region.as_deref(), Some("us-east-1"));
+    assert_eq!(
+      unconfigured.url.as_str(),
+      "https://bedrock-runtime.us-east-1.amazonaws.com/"
+    );
+    assert_eq!(unconfigured.model, "us.anthropic.claude-sonnet-4-5-20250929-v1:0");
+    assert_eq!(unconfigured.agent_model, "us.anthropic.claude-sonnet-4-5-20250929-v1:0");
+    assert_eq!(unconfigured.triage_model, "us.anthropic.claude-haiku-4-5-20251001-v1:0");
+
+    // Bearer token via AWS_BEARER_TOKEN_BEDROCK + region fallback AWS_DEFAULT_REGION.
+    let bearer = resolve_provider(
+      &config,
+      env_from(&[
+        ("FERRICHECK_AI_PROVIDER", "aws-bedrock"),
+        ("AWS_DEFAULT_REGION", "eu-central-1"),
+        ("AWS_BEARER_TOKEN_BEDROCK", "br-token-123"),
+        ("AWS_ACCESS_KEY_ID", "AKIAIGNORED"),
+        ("AWS_SECRET_ACCESS_KEY", "ignored"),
+      ]),
+    );
+    assert_eq!(bearer.provider, Provider::Bedrock);
+    assert!(bearer.server_configured);
+    assert_eq!(bearer.bedrock_region.as_deref(), Some("eu-central-1"));
+    assert_eq!(
+      bearer.url.as_str(),
+      "https://bedrock-runtime.eu-central-1.amazonaws.com/"
+    );
+    assert_eq!(
+      bearer.bedrock_auth,
+      Some(bedrock::BedrockAuth::Bearer("br-token-123".to_owned()))
+    );
+
+    // Bearer token via FERRICHECK_AI_API_KEY + FERRICHECK_AWS_REGION priority over AWS_REGION.
+    let generic_bearer = resolve_provider(
+      &config,
+      env_from(&[
+        ("FERRICHECK_AI_PROVIDER", "amazon-bedrock"),
+        ("FERRICHECK_AWS_REGION", "ap-northeast-1"),
+        ("AWS_REGION", "us-west-2"),
+        ("FERRICHECK_AI_API_KEY", "generic-br-key"),
+      ]),
+    );
+    assert!(generic_bearer.server_configured);
+    assert_eq!(generic_bearer.bedrock_region.as_deref(), Some("ap-northeast-1"));
+    assert_eq!(
+      generic_bearer.bedrock_auth,
+      Some(bedrock::BedrockAuth::Bearer("generic-br-key".to_owned()))
+    );
+  }
+
+  #[tokio::test]
+  async fn provider_resolution_supports_bedrock_sigv4_custom_url_and_has_server_key() {
+    let config = base_config();
+
+    // IAM SigV4 credentials + custom FERRICHECK_AI_BASE_URL + model overrides.
+    let sigv4 = resolve_provider(
+      &config,
+      env_from(&[
+        ("FERRICHECK_AI_PROVIDER", "bedrock"),
+        ("AWS_REGION", "us-west-2"),
+        ("FERRICHECK_AI_BASE_URL", "https://bedrock-vpce.internal.example"),
+        ("AWS_ACCESS_KEY_ID", "ASIAEXAMPLE"),
+        ("AWS_SECRET_ACCESS_KEY", "secret-key"),
+        ("AWS_SESSION_TOKEN", "session-tok"),
+        ("FERRICHECK_AI_MODEL", "amazon.nova-pro-v1:0"),
+        ("FERRICHECK_AI_TRIAGE_MODEL", "amazon.nova-lite-v1:0"),
+      ]),
+    );
+    assert!(sigv4.server_configured);
+    assert_eq!(sigv4.bedrock_region.as_deref(), Some("us-west-2"));
+    assert_eq!(sigv4.url.as_str(), "https://bedrock-vpce.internal.example/");
+    assert_eq!(sigv4.model, "amazon.nova-pro-v1:0");
+    assert_eq!(sigv4.agent_model, "amazon.nova-pro-v1:0");
+    assert_eq!(sigv4.triage_model, "amazon.nova-lite-v1:0");
+    assert_eq!(
+      sigv4.bedrock_auth,
+      Some(bedrock::BedrockAuth::SigV4 {
+        access_key_id: "ASIAEXAMPLE".to_owned(),
+        secret_access_key: "secret-key".to_owned(),
+        session_token: Some("session-tok".to_owned()),
+      })
+    );
+
+    // Verify Ai::has_server_key() returns true for both Bearer and SigV4 Bedrock configs.
+    let pool = PgPool::connect_lazy("postgres://unused/unused").unwrap();
+    let crypto = crate::crypto::Crypto::new(&config.secret_key, "").unwrap();
+    let ai_sigv4 = Ai::with_env(
+      reqwest::Client::new(),
+      pool.clone(),
+      OrgKeys::new(pool.clone(), crypto.clone()),
+      &config,
+      env_from(&[
+        ("FERRICHECK_AI_PROVIDER", "bedrock"),
+        ("AWS_REGION", "us-west-2"),
+        ("AWS_ACCESS_KEY_ID", "AKIAEXAMPLE"),
+        ("AWS_SECRET_ACCESS_KEY", "secret"),
+      ]),
+    );
+    assert!(ai_sigv4.has_server_key());
+    assert_eq!(ai_sigv4.server.as_ref().map(Client::provider), Some(Provider::Bedrock));
+    assert_eq!(
+      ai_sigv4.server.as_ref().map(Client::endpoint),
+      Some("https://bedrock-runtime.us-west-2.amazonaws.com")
+    );
+
+    let ai_bearer = Ai::with_env(
+      reqwest::Client::new(),
+      pool.clone(),
+      OrgKeys::new(pool, crypto),
+      &config,
+      env_from(&[
+        ("FERRICHECK_AI_PROVIDER", "bedrock"),
+        ("AWS_BEARER_TOKEN_BEDROCK", "br-key"),
+      ]),
+    );
+    assert!(ai_bearer.has_server_key());
   }
 }

@@ -23,6 +23,7 @@ const LONGEST_WAIT: Duration = Duration::from_mins(1);
 pub enum Provider {
   Anthropic,
   OpenAi,
+  Bedrock,
 }
 
 #[derive(Clone)]
@@ -31,6 +32,7 @@ pub struct Client {
   provider: Provider,
   url: String,
   key: Option<String>,
+  bedrock: Option<super::bedrock::BedrockConfig>,
 }
 
 impl std::fmt::Debug for Client {
@@ -545,6 +547,7 @@ impl Client {
       provider: Provider::Anthropic,
       url: format!("{}/v1/messages", base.as_str().trim_end_matches('/')),
       key: Some(key),
+      bedrock: None,
     }
   }
 
@@ -558,6 +561,21 @@ impl Client {
       provider: Provider::OpenAi,
       url: super::openai::endpoint(base),
       key: key.filter(|value| !value.trim().is_empty()),
+      bedrock: None,
+    }
+  }
+
+  /// Creates a client speaking the native Amazon Bedrock Converse API
+  /// (`POST {base}/model/{url_encoded_model_id}/converse`) with either a
+  /// Bedrock Bearer API key or AWS4-HMAC-SHA256 `SigV4` signing.
+  #[must_use]
+  pub fn bedrock(http: reqwest::Client, base: &url::Url, region: String, auth: super::bedrock::BedrockAuth) -> Self {
+    Self {
+      http,
+      provider: Provider::Bedrock,
+      url: base.as_str().trim_end_matches('/').to_owned(),
+      key: None,
+      bedrock: Some(super::bedrock::BedrockConfig { region, auth }),
     }
   }
 
@@ -568,7 +586,7 @@ impl Client {
 
   #[must_use]
   pub const fn has_api_key(&self) -> bool {
-    self.key.is_some()
+    self.key.is_some() || self.bedrock.is_some()
   }
 
   #[must_use]
@@ -588,7 +606,9 @@ impl Client {
         } else {
           &[]
         };
-        let (body, request_id) = self.retrying_bytes(request, request.max_tokens, betas).await?;
+        let (body, request_id) = self
+          .retrying_bytes(&self.url, request, request.max_tokens, betas)
+          .await?;
         let mut message: Message = serde_json::from_slice(&body).map_err(|e| Error::Decode {
           message: e.to_string(),
           request_id: request_id.clone(),
@@ -598,8 +618,16 @@ impl Client {
       },
       Provider::OpenAi => {
         let payload = super::openai::translate_request(request);
-        let (body, request_id) = self.retrying_bytes(&payload, request.max_tokens, &[]).await?;
+        let (body, request_id) = self
+          .retrying_bytes(&self.url, &payload, request.max_tokens, &[])
+          .await?;
         super::openai::parse_message(&body, request.model, request_id)
+      },
+      Provider::Bedrock => {
+        let payload = super::bedrock::translate_request(request);
+        let url = super::bedrock::converse_url(&self.url, request.model);
+        let (body, request_id) = self.retrying_bytes(&url, &payload, request.max_tokens, &[]).await?;
+        super::bedrock::parse_message(&body, request.model, request_id)
       },
     }
   }
@@ -617,7 +645,7 @@ impl Client {
       .unwrap_or(16_000);
     match self.provider {
       Provider::Anthropic => {
-        let (body, request_id) = self.retrying_bytes(request, max_tokens, betas).await?;
+        let (body, request_id) = self.retrying_bytes(&self.url, request, max_tokens, betas).await?;
         let mut raw: Raw = serde_json::from_slice(&body).map_err(|e| Error::Decode {
           message: e.to_string(),
           request_id: request_id.clone(),
@@ -628,14 +656,22 @@ impl Client {
       Provider::OpenAi => {
         let requested_model = request["model"].as_str().unwrap_or_default();
         let payload = super::openai::translate_raw_request(request);
-        let (body, request_id) = self.retrying_bytes(&payload, max_tokens, &[]).await?;
+        let (body, request_id) = self.retrying_bytes(&self.url, &payload, max_tokens, &[]).await?;
         super::openai::parse_raw(&body, requested_model, request_id)
+      },
+      Provider::Bedrock => {
+        let requested_model = request["model"].as_str().unwrap_or_default();
+        let payload = super::bedrock::translate_raw_request(request);
+        let url = super::bedrock::converse_url(&self.url, requested_model);
+        let (body, request_id) = self.retrying_bytes(&url, &payload, max_tokens, &[]).await?;
+        super::bedrock::parse_raw(&body, requested_model, request_id)
       },
     }
   }
 
   async fn retrying_bytes<B: Serialize + Sync>(
     &self,
+    url: &str,
     request: &B,
     max_tokens: u32,
     betas: &[&str],
@@ -643,7 +679,7 @@ impl Client {
     let timeout = timeout_for(max_tokens);
     let mut retries = 0;
     loop {
-      match self.send_bytes(request, timeout, betas).await {
+      match self.send_bytes(url, request, timeout, betas).await {
         Err(error) if error.retryable() && retries < MAX_RETRIES => {
           let wait = match &error {
             Error::Status(StatusError {
@@ -664,15 +700,16 @@ impl Client {
     }
   }
 
-  async fn send_bytes<B: Serialize + Sync>(
+  fn build_request<B: Serialize + Sync>(
     &self,
+    url: &str,
     request: &B,
     timeout: Duration,
     betas: &[&str],
-  ) -> Result<(bytes::Bytes, Option<String>), Error> {
-    let mut builder = self.http.post(&self.url).timeout(timeout).json(request);
+  ) -> Result<reqwest::RequestBuilder, Error> {
     match self.provider {
       Provider::Anthropic => {
+        let mut builder = self.http.post(url).timeout(timeout).json(request);
         if let Some(key) = &self.key {
           builder = builder.header("x-api-key", key);
         }
@@ -680,22 +717,77 @@ impl Client {
         if !betas.is_empty() {
           builder = builder.header("anthropic-beta", betas.join(","));
         }
+        Ok(builder)
       },
       Provider::OpenAi => {
+        let mut builder = self.http.post(url).timeout(timeout).json(request);
         if let Some(key) = &self.key {
           builder = builder.bearer_auth(key);
         }
+        Ok(builder)
+      },
+      Provider::Bedrock => {
+        let payload_bytes = serde_json::to_vec(request).map_err(|error| Error::Decode {
+          message: error.to_string(),
+          request_id: None,
+        })?;
+        let mut builder = self
+          .http
+          .post(url)
+          .timeout(timeout)
+          .header("content-type", "application/json");
+        if let Some(cfg) = &self.bedrock {
+          match &cfg.auth {
+            super::bedrock::BedrockAuth::Bearer(token) => {
+              builder = builder.bearer_auth(token);
+            },
+            super::bedrock::BedrockAuth::SigV4 {
+              access_key_id,
+              secret_access_key,
+              session_token,
+            } => {
+              let parsed_url = url::Url::parse(url)
+                .map_err(|error| Error::Connection(format!("invalid Bedrock endpoint URL: {error}")))?;
+              let signed_headers = super::bedrock::sign_request(
+                &parsed_url,
+                &cfg.region,
+                access_key_id,
+                secret_access_key,
+                session_token.as_deref(),
+                &payload_bytes,
+              )?;
+              for (name, value) in signed_headers {
+                builder = builder.header(name, value);
+              }
+            },
+          }
+        }
+        Ok(builder.body(payload_bytes))
       },
     }
+  }
+
+  async fn send_bytes<B: Serialize + Sync>(
+    &self,
+    url: &str,
+    request: &B,
+    timeout: Duration,
+    betas: &[&str],
+  ) -> Result<(bytes::Bytes, Option<String>), Error> {
+    let builder = self.build_request(url, request, timeout, betas)?;
     let response = builder.send().await.map_err(|e| transport(&e, timeout))?;
     let status = response.status().as_u16();
     let headers = response.headers();
     let request_id = match self.provider {
       Provider::Anthropic => header(headers, "request-id"),
       Provider::OpenAi => header(headers, "x-request-id").or_else(|| header(headers, "request-id")),
+      Provider::Bedrock => header(headers, "x-amzn-requestid")
+        .or_else(|| header(headers, "x-amz-request-id"))
+        .or_else(|| header(headers, "request-id")),
     };
     let retry_after = retry_after(headers);
     let should_retry = header(headers, "x-should-retry").and_then(|value| value.parse().ok());
+    let error_headers = (!(200..300).contains(&status) && self.provider == Provider::Bedrock).then(|| headers.clone());
     let body = response.bytes().await.map_err(|e| transport(&e, timeout))?;
     if (200..300).contains(&status) {
       return Ok((body, request_id));
@@ -716,6 +808,14 @@ impl Client {
       },
       Provider::OpenAi => Err(Error::Status(super::openai::parse_error(
         status,
+        &body,
+        request_id,
+        retry_after,
+        should_retry,
+      ))),
+      Provider::Bedrock => Err(Error::Status(super::bedrock::parse_error(
+        status,
+        error_headers.as_ref().unwrap_or(&reqwest::header::HeaderMap::new()),
         &body,
         request_id,
         retry_after,
@@ -1147,5 +1247,137 @@ mod tests {
 
     let recorded = seen_auth.lock().clone();
     assert_eq!(recorded, vec![Some("Bearer sk-test".to_owned()), None]);
+  }
+
+  #[derive(Clone, Debug)]
+  struct SeenBedrockCall {
+    uri: String,
+    auth: Option<String>,
+    amz_date: Option<String>,
+    content_sha: Option<String>,
+    session_token: Option<String>,
+  }
+
+  async fn mock_bedrock_api() -> (url::Url, Arc<parking_lot::Mutex<Vec<SeenBedrockCall>>>) {
+    let seen = Arc::new(parking_lot::Mutex::new(Vec::<SeenBedrockCall>::new()));
+    let log = seen.clone();
+    let app = axum::Router::new().route(
+      "/model/{model_id}/converse",
+      axum::routing::post(
+        move |uri: axum::http::Uri, headers: HeaderMap, axum::Json(body): axum::Json<Value>| {
+          let log = log.clone();
+          async move {
+            let hdr = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).map(str::to_owned);
+            log.lock().push(SeenBedrockCall {
+              uri: uri.to_string(),
+              auth: hdr("authorization"),
+              amz_date: hdr("x-amz-date"),
+              content_sha: hdr("x-amz-content-sha256"),
+              session_token: hdr("x-amz-security-token"),
+            });
+            let reply = if body["toolConfig"]["toolChoice"]["tool"]["name"] == "structured_output" {
+              json!({
+                "output": { "message": { "role": "assistant", "content": [{
+                  "toolUse": { "toolUseId": "tu_struct", "name": "structured_output", "input": { "ok": true, "summary": "verified" } }
+                }] } },
+                "stopReason": "tool_use",
+                "usage": { "inputTokens": 30, "outputTokens": 12 }
+              })
+            } else {
+              json!({
+                "output": { "message": { "role": "assistant", "content": [{
+                  "toolUse": { "toolUseId": "tu_agent", "name": "list_checks", "input": { "limit": 3 } }
+                }] } },
+                "stopReason": "tool_use",
+                "usage": { "inputTokens": 45, "outputTokens": 15, "cacheReadInputTokens": 20 }
+              })
+            };
+            let mut response = axum::response::IntoResponse::into_response((StatusCode::OK, axum::Json(reply)));
+            response
+              .headers_mut()
+              .insert("x-amzn-requestid", "req_bedrock_ok".parse().unwrap());
+            response
+          }
+        },
+      ),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base: url::Url = format!("http://{}", listener.local_addr().unwrap()).parse().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (base, seen)
+  }
+
+  #[tokio::test]
+  async fn bedrock_client_round_trips_bearer_structured_output_and_sigv4_raw_tools() {
+    let (base, seen) = mock_bedrock_api().await;
+
+    // 1. Bearer token auth + typed Request with Format::JsonSchema.
+    let bearer_client = Client::bedrock(
+      reqwest::Client::new(),
+      &base,
+      "us-east-1".to_owned(),
+      super::super::bedrock::BedrockAuth::Bearer("bedrock-api-key-123".to_owned()),
+    );
+    let mut req = request();
+    req.model = "us.anthropic.claude-sonnet-4-5-20250929-v1:0";
+    req.output_config.format = Some(Format::JsonSchema {
+      schema: json!({
+        "type": "object",
+        "properties": { "ok": { "type": "boolean" }, "summary": { "type": "string" } },
+        "required": ["ok", "summary"]
+      }),
+    });
+    let msg = bearer_client.create(&req).await.unwrap();
+    assert_eq!(msg.request_id.as_deref(), Some("req_bedrock_ok"));
+    assert_eq!(msg.stop_reason, Some(StopReason::EndTurn));
+    let parsed: Value = serde_json::from_str(&msg.text(1000).unwrap()).unwrap();
+    assert_eq!(parsed["ok"], true);
+    assert_eq!(parsed["summary"], "verified");
+
+    // 2. SigV4 auth (with STS session token) + raw agent tool call.
+    let sigv4_client = Client::bedrock(
+      reqwest::Client::new(),
+      &base,
+      "eu-west-1".to_owned(),
+      super::super::bedrock::BedrockAuth::SigV4 {
+        access_key_id: "ASIAEXAMPLE".to_owned(),
+        secret_access_key: "secret-example".to_owned(),
+        session_token: Some("sts-token-xyz".to_owned()),
+      },
+    );
+    let raw = sigv4_client
+      .create_raw(
+        &json!({
+          "model": "amazon.nova-pro-v1:0",
+          "max_tokens": 1000,
+          "system": [{ "type": "text", "text": "sys" }],
+          "tools": [{ "name": "list_checks", "description": "List", "input_schema": { "type": "object" } }],
+          "messages": [{ "role": "user", "content": [{ "type": "text", "text": "list" }] }]
+        }),
+        &[],
+      )
+      .await
+      .unwrap();
+    assert_eq!(raw.stop_reason, Some(StopReason::Other("tool_use".to_owned())));
+    assert_eq!(raw.content[0]["type"], "tool_use");
+    assert_eq!(raw.content[0]["name"], "list_checks");
+    assert_eq!(raw.content[0]["input"]["limit"], 3);
+    assert_eq!(raw.usage.cache_read_input_tokens, Some(20));
+
+    let calls = seen.lock().clone();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(
+      calls[0].uri,
+      "/model/us.anthropic.claude-sonnet-4-5-20250929-v1%3A0/converse"
+    );
+    assert_eq!(calls[0].auth.as_deref(), Some("Bearer bedrock-api-key-123"));
+    assert_eq!(calls[0].amz_date, None);
+    assert_eq!(calls[1].uri, "/model/amazon.nova-pro-v1%3A0/converse");
+    let sig_auth = calls[1].auth.as_deref().unwrap();
+    assert!(sig_auth.starts_with("AWS4-HMAC-SHA256 Credential=ASIAEXAMPLE/"));
+    assert!(sig_auth.contains("/eu-west-1/bedrock/aws4_request"));
+    assert!(calls[1].amz_date.is_some());
+    assert!(calls[1].content_sha.is_some());
+    assert_eq!(calls[1].session_token.as_deref(), Some("sts-token-xyz"));
   }
 }
