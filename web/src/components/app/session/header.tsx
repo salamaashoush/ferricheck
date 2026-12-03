@@ -12,6 +12,7 @@ import { InlineAlert } from "#/components/app/inline-alert";
 import { KeyValue } from "#/components/app/key-value";
 import { PageHeader, Panel, Section } from "#/components/app/page";
 import { useLive } from "#/components/app/session/live";
+import { geolocationLabel } from "#/components/app/session/presets";
 import { StatusBadge, StatusDot } from "#/components/app/status";
 import { Elapsed, Remaining, Timestamp } from "#/components/app/time";
 import { Badge } from "#/components/ui/badge";
@@ -86,6 +87,13 @@ export function SessionHeader({
   // condition alert warns of it once it is near.
   const until = session.limitAt ? Date.parse(session.limitAt) : undefined;
   const why = endedWhy(session);
+  const activeDevice =
+    open && live.emulation !== null ? (live.emulation.device ?? undefined) : (session.device ?? undefined);
+  const activeColorScheme = (open ? live.emulation?.colorScheme : undefined) ?? session.colorScheme ?? undefined;
+  const activeGeo = open && live.emulation !== null ? live.emulation.geolocation : (session.geolocation ?? undefined);
+  const activeGeoLabel = geolocationLabel(activeGeo);
+  const activeLocale = (open ? live.emulation?.locale : undefined) ?? session.locale ?? undefined;
+  const activeTimezone = (open ? live.emulation?.timezone : undefined) ?? session.timezone ?? undefined;
 
   const control =
     may(session, "drive") && !session.recorder && me !== undefined ? (
@@ -196,6 +204,31 @@ export function SessionHeader({
           drivenBy(session, me) && (
             <Badge key="control" variant="outline">
               {mine ? "You are in control" : `${drivenBy(session, me)} is in control`}
+            </Badge>
+          ),
+          activeDevice && (
+            <Badge key="emulation-device" variant="outline">
+              {activeDevice}
+            </Badge>
+          ),
+          activeColorScheme && (
+            <Badge key="emulation-scheme" variant="outline" className="capitalize">
+              {activeColorScheme}
+            </Badge>
+          ),
+          activeGeoLabel && (
+            <Badge key="emulation-geo" variant="outline">
+              {activeGeoLabel}
+            </Badge>
+          ),
+          activeLocale && (
+            <Badge key="emulation-locale" variant="outline" className="font-mono">
+              {activeLocale}
+            </Badge>
+          ),
+          activeTimezone && (
+            <Badge key="emulation-tz" variant="outline" className="font-mono">
+              {activeTimezone}
             </Badge>
           ),
         ]}
@@ -524,6 +557,28 @@ export function SessionRail({ org, project, session }: { org: string; project: s
                 ? [{ label: "Opened on", value: <span className="font-mono type-meta break-all">{session.url}</span> }]
                 : []),
               ...(session.device ? [{ label: "Device", value: session.device }] : []),
+              ...(session.colorScheme
+                ? [{ label: "Color scheme", value: session.colorScheme === "dark" ? "Dark" : "Light" }]
+                : []),
+              ...(session.locale
+                ? [{ label: "Locale", value: <span className="font-mono type-meta">{session.locale}</span> }]
+                : []),
+              ...(session.timezone
+                ? [{ label: "Time zone", value: <span className="font-mono type-meta">{session.timezone}</span> }]
+                : []),
+              ...(session.geolocation
+                ? [
+                    {
+                      label: "Geolocation",
+                      value: (
+                        <span className="font-mono type-meta tabular-nums">
+                          {geolocationLabel(session.geolocation)} ({session.geolocation.latitude.toFixed(4)},{" "}
+                          {session.geolocation.longitude.toFixed(4)})
+                        </span>
+                      ),
+                    },
+                  ]
+                : []),
               ...(session.browserFile ? [{ label: "Started from", value: session.browserFile }] : []),
               ...(session.profile
                 ? [

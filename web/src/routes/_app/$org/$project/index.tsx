@@ -1,6 +1,6 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useSuspenseInfiniteQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { ArrowRight, ArrowUpRight, MonitorPlay, Plus, Zap } from "lucide-react";
+import { ArrowRight, ArrowUpRight, MonitorPlay, Plus, Radar, Zap } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import {
@@ -30,6 +30,7 @@ import { PageSkeleton } from "#/components/app/skeletons";
 import { StatStrip } from "#/components/app/stat";
 import { StatusBadge } from "#/components/app/status";
 import { SuiteRunsTable } from "#/components/app/suites";
+import { useUrlProbe } from "#/components/app/url-probe";
 import { Button } from "#/components/ui/button";
 import { Elapsed, Timestamp } from "#/components/app/time";
 import { count, ms, percent } from "#/lib/format";
@@ -67,6 +68,7 @@ function Overview() {
   const suiteRuns = useSuspenseInfiniteQuery(suiteRunsQuery(org, project, {}));
   const suites = suiteRuns.data.pages.flatMap((page) => page.items);
   const can = useRights(org);
+  const openUrlProbe = useUrlProbe();
 
   const current = projects.find((p) => p.slug === project);
   const empty = worst.counts.all === 0 && overview.suiteRuns.finished === 0 && suites.length === 0;
@@ -141,6 +143,14 @@ function Overview() {
                     Record a journey
                   </Link>
                   {" · "}
+                  <button
+                    type="button"
+                    onClick={() => openUrlProbe({ org, project })}
+                    className="text-link hover:underline"
+                  >
+                    Probe a URL
+                  </button>
+                  {" · "}
                   <Link
                     to="/$org/$project/agent-runs"
                     params={{ org, project }}
@@ -188,6 +198,11 @@ function Overview() {
 
   const headerActions = (
     <>
+      {(canRun || canEdit) && (
+        <Button variant="outline" size="sm" onClick={() => openUrlProbe({ org, project })}>
+          <Radar /> Probe URL
+        </Button>
+      )}
       {counts.failing > 0 && failingIds.length > 0 && canRun ? (
         <Button
           variant="outline"

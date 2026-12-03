@@ -6,6 +6,7 @@ import { LanguageSupport, StreamLanguage } from "@codemirror/language";
 import { shell } from "@codemirror/legacy-modes/mode/shell";
 import { toml } from "@codemirror/legacy-modes/mode/toml";
 import { yaml } from "@codemirror/legacy-modes/mode/yaml";
+import { gherkinSupport } from "#/components/app/code/gherkin";
 import { YAML_TOKENS } from "#/components/app/code/syntax";
 import type { CodeLanguage } from "#/components/app/code/syntax";
 
@@ -31,6 +32,9 @@ export function languageSupport(language: CodeLanguage): LanguageSupport | [] {
       return new LanguageSupport(shellLanguage);
     case "yaml":
       return new LanguageSupport(yamlLanguage);
+    case "gherkin":
+    case "feature":
+      return gherkinSupport();
     case "text":
       return [];
   }

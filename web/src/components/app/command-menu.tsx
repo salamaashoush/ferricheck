@@ -34,6 +34,7 @@ import {
   Pause,
   Play,
   Plus,
+  Radar,
   Search,
   Sun,
   Zap,
@@ -61,6 +62,7 @@ import {
 } from "#/api/queries";
 import { useCheckActions } from "#/components/app/check-actions";
 import { useConnectAgent } from "#/components/app/connect-agent";
+import { detectPastedUrl, useUrlProbe } from "#/components/app/url-probe";
 import { useThemePreference } from "#/components/app/theme";
 import { searchDocs } from "#/components/app/docs/search";
 import { ACTIVE, incidentRef } from "#/lib/incidents";
@@ -259,6 +261,7 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
   const navigate = useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname });
   const connectAgent = useConnectAgent();
+  const openUrlProbe = useUrlProbe();
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
   const { data: organization } = useSuspenseQuery(orgQuery(org));
   const me = useQuery({ ...meQuery, enabled: open });
@@ -310,6 +313,7 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
   const { setTheme } = useThemePreference();
   const can = useRights(org);
   const canEdit = slug ? can.project(slug, "checks.edit") : false;
+  const canProbeInProject = slug ? can.project(slug, "checks.run") || canEdit : false;
   const canRun = slug ? can.project(slug, "sessions.run") : false;
   const queryClient = useQueryClient();
   const reopenGuide = useMutation({
@@ -368,6 +372,11 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
   const inProject = Boolean(project);
   const scope = project?.name ?? organization.name;
   const names = new Map(projects.map((p) => [p.slug, p.name]));
+  const pastedUrl = detectPastedUrl(query);
+  const probeProjectSlug =
+    slug ??
+    ordered.find((p) => !p.archivedAt && (can.project(p.slug, "checks.run") || can.project(p.slug, "checks.edit")))
+      ?.slug;
   return (
     <>
       <CommandDialog
@@ -380,6 +389,24 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
         <CommandInput placeholder="Find a check, project, location or page…" value={query} onValueChange={setQuery} />
         <CommandList>
           <CommandEmpty>Nothing matches.</CommandEmpty>
+          {pastedUrl && probeProjectSlug && (
+            <CommandGroup heading="Quick probe" forceMount>
+              <CommandItem
+                value={`Probe ${pastedUrl} now`}
+                forceMount
+                onSelect={() => {
+                  close();
+                  openUrlProbe({ org, project: probeProjectSlug, url: pastedUrl, autoRun: true });
+                }}
+              >
+                <Radar />
+                <span className="min-w-0 flex-1 truncate">
+                  Probe <span className="font-mono">{pastedUrl}</span> now
+                </span>
+                {!slug && <span className="shrink-0 type-meta text-faint">{names.get(probeProjectSlug)}</span>}
+              </CommandItem>
+            </CommandGroup>
+          )}
           {UUID.test(pasted) && resolved.some((found) => found.data) && (
             <CommandGroup heading="Go to" forceMount>
               {resolved.map((found, index) =>
@@ -401,6 +428,18 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
           <CommandGroup heading="Actions">
             {currentCheck.data && <CheckActions org={org} check={currentCheck.data} close={close} />}
             {currentIncident.data && <IncidentActions org={org} incident={currentIncident.data} close={close} />}
+            {slug && canProbeInProject && (
+              <CommandItem
+                value="Probe a URL check latency lighthouse ssl accessibility"
+                onSelect={() => {
+                  close();
+                  openUrlProbe({ org, project: slug });
+                }}
+              >
+                <Radar />
+                Probe a URL…
+              </CommandItem>
+            )}
             {slug && canEdit && (
               <CommandItem value="New check" onSelect={() => go(`/${org}/${slug}/checks/new`)}>
                 <Plus />

@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useStore } from "@tanstack/react-form";
+import type { Extension } from "@codemirror/state";
 import { GitCompare, Play } from "lucide-react";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
@@ -15,6 +16,7 @@ import {
   usageQuery,
 } from "#/api/queries";
 import { CodeDiff } from "#/components/app/code/code-diff";
+import { gherkinExtension } from "#/components/app/code/gherkin";
 import { typescriptIntelligence } from "#/components/app/code/ts/typescript";
 import { BrowserFields, CaptureFields } from "#/components/app/check-form/browser-fields";
 import { VisualFields } from "#/components/app/check-form/visual-fields";
@@ -28,7 +30,7 @@ import { TestPanel } from "#/components/app/check-form/test-panel";
 import type { TestStatus } from "#/components/app/check-form/test-panel";
 import { SectionIndex } from "#/components/app/section-index";
 import { canTunnel, formField, inputFrom, labelsOf } from "#/components/app/check-form/values";
-import type { CheckValues } from "#/components/app/check-form/values";
+import type { CheckValues, ScriptStyle } from "#/components/app/check-form/values";
 import {
   FormSection,
   clearServerErrors,
@@ -53,7 +55,11 @@ import { Spinner } from "#/components/ui/spinner";
 export { defaults, fromCheck } from "#/components/app/check-form/values";
 export type { CheckValues } from "#/components/app/check-form/values";
 
-const SCRIPT_INTELLIGENCE = { test: typescriptIntelligence("test"), script: typescriptIntelligence("script") };
+const SCRIPT_INTELLIGENCE: Record<ScriptStyle, Extension> = {
+  test: typescriptIntelligence("test"),
+  script: typescriptIntelligence("script"),
+  bdd: gherkinExtension(),
+};
 
 const TARGET: Record<CheckKind, { title: string; description: string }> = {
   http: { title: "Request", description: "The request to send, and what the response must satisfy." },
@@ -197,6 +203,10 @@ export function CheckForm({
     () => [...new Set([...(readable ?? []).map((row) => row.name), ...(ownNames ? ownNames.split("\n") : [])])].sort(),
     [readable, ownNames],
   );
+  const scriptExtensions = useMemo<Record<ScriptStyle, Extension>>(
+    () => ({ ...SCRIPT_INTELLIGENCE, bdd: gherkinExtension(names, secretNames) }),
+    [names, secretNames],
+  );
 
   const sections = [
     { id: "details", label: "Details" },
@@ -322,7 +332,7 @@ export function CheckForm({
               project={project}
               variables={names}
               secretNames={secretNames}
-              scriptExtensions={SCRIPT_INTELLIGENCE}
+              scriptExtensions={scriptExtensions}
               onRun={test}
               record={recordAction}
             />
@@ -806,8 +816,15 @@ export function CheckForm({
             </>
           }
         >
-          <form.Subscribe selector={(state) => state.values.browser.script}>
-            {(script) => <CodeDiff before={script} after={proposal} language="typescript" className="max-h-[60vh]" />}
+          <form.Subscribe selector={(state) => [state.values.browser.script, state.values.browser.style] as const}>
+            {([script, style]) => (
+              <CodeDiff
+                before={script}
+                after={proposal}
+                language={style === "bdd" ? "gherkin" : "typescript"}
+                className="max-h-[60vh]"
+              />
+            )}
           </form.Subscribe>
         </Modal>
       )}

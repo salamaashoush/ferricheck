@@ -232,6 +232,13 @@ test('home page loads', async ({ page }) => {
   await expect(page).toHaveTitle(/Example/);
 });
 `,
+  bdd: `Feature: Homepage health
+
+  Scenario: Home page loads with expected content
+    Given I navigate to "https://example.com/"
+    Then the page title should contain "Example"
+    And I should see "Example Domain"
+`,
 };
 
 export const BODILESS = ["GET", "HEAD"];
@@ -396,6 +403,26 @@ test('checkout completes within budget', async ({ page }) => {
     }),
   },
   {
+    id: "bdd-gherkin",
+    kind: "browser",
+    title: "BDD Gherkin Feature",
+    description: "Declarative .feature scenarios run directly by ferridriver-bdd with {{VAR}} placeholders.",
+    badge: "BDD · .feature",
+    apply: (base) => ({
+      ...base,
+      kind: "browser",
+      name: "Homepage BDD journey",
+      tags: "bdd, smoke",
+      intervalSeconds: 600,
+      timeoutMs: 60_000,
+      browser: {
+        ...base.browser,
+        style: "bdd",
+        script: STARTER_SCRIPTS.bdd,
+      },
+    }),
+  },
+  {
     id: "core-web-vitals",
     kind: "performance",
     title: "Core Web Vitals Budget",
@@ -509,6 +536,7 @@ test('checkout completes within budget', async ({ page }) => {
 ];
 
 let stagedTemplate: { id: string; at: number } | null = null;
+let stagedUrl: { url: string; at: number } | null = null;
 const STAGED_TTL_MS = 10_000;
 
 /** Stages a starter template for the next new check form navigation. */
@@ -519,6 +547,55 @@ export function stageCheckTemplate(id: string): void {
 /** Clears any staged starter template (e.g. when choosing a blank check kind). */
 export function clearStagedCheckTemplate(): void {
   stagedTemplate = null;
+}
+
+/** Stages a probed URL so the next new check form pre-fills its target fields. */
+export function stageCheckUrl(url: string): void {
+  stagedUrl = { url, at: Date.now() };
+}
+
+/** Clears any staged URL. */
+export function clearStagedCheckUrl(): void {
+  stagedUrl = null;
+}
+
+function activeStagedUrl(): string | null {
+  if (!stagedUrl) return null;
+  if (Date.now() - stagedUrl.at > STAGED_TTL_MS) {
+    stagedUrl = null;
+    return null;
+  }
+  if (typeof window !== "undefined") {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("recording")) return null;
+  }
+  return stagedUrl.url;
+}
+
+function applyUrl(base: CheckValues, rawUrl: string): CheckValues {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return base;
+  }
+  const href = parsed.href;
+  const host = parsed.hostname;
+  const port = parsed.port ? Number(parsed.port) : parsed.protocol === "https:" ? 443 : 80;
+  return {
+    ...base,
+    name: base.name || host,
+    http: { ...base.http, url: href },
+    performance: { ...base.performance, url: href },
+    accessibility: { ...base.accessibility, url: href },
+    ssl: { ...base.ssl, host, port: parsed.protocol === "https:" ? port : 443 },
+    dns: { ...base.dns, name: host },
+    tcp: { ...base.tcp, host, port },
+    browser: {
+      ...base.browser,
+      script: base.browser.script.replaceAll("https://example.com/", href),
+    },
+  };
 }
 
 /** Applies a starter template by id onto base check defaults. */
@@ -636,7 +713,9 @@ function baseDefaults(locations: string[]): CheckValues {
 export function defaults(locations: string[]): CheckValues {
   const base = baseDefaults(locations);
   const template = activeStagedTemplate();
-  return template ? template.apply(base) : base;
+  if (template) return template.apply(base);
+  const url = activeStagedUrl();
+  return url ? applyUrl(base, url) : base;
 }
 
 function contextValues(context: Schemas["BrowserContext"] | undefined): ContextValues {

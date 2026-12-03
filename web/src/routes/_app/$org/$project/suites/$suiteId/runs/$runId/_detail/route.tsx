@@ -12,9 +12,10 @@ import {
   RotateCcw,
   Square,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { cn } from "cn";
 import { toast } from "sonner";
+import { z } from "zod";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { keys, suiteMatrixQuery, suiteRunQuery } from "#/api/queries";
@@ -44,7 +45,19 @@ import { useAction } from "#/hooks/use-action";
 import { count, ms } from "#/lib/format";
 import { suiteRunName, testTitle } from "#/lib/suites";
 
+const matrixSearchParam = z
+  .union([z.boolean(), z.literal(1), z.literal(0), z.enum(["1", "0", "true", "false"])])
+  .optional()
+  .catch(undefined);
+
+function isMatrixOpenParam(value: z.infer<typeof matrixSearchParam>): boolean {
+  return value === true || value === 1 || value === "1" || value === "true";
+}
+
 export const Route = createFileRoute("/_app/$org/$project/suites/$suiteId/runs/$runId/_detail")({
+  validateSearch: z.object({
+    matrix: matrixSearchParam,
+  }),
   pendingComponent: () => <PageSkeleton template="detail" />,
   component: SuiteRunDetail,
 });
@@ -168,13 +181,29 @@ function ScreenshotsAlert({ org, runId, visual }: { org: string; runId: string; 
 
 function SuiteRunDetail() {
   const { org, project, suiteId, runId } = Route.useParams();
+  const search = Route.useSearch();
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
+  const navigate = useNavigate({ from: Route.fullPath });
   const { data: run } = useSuspenseQuery(suiteRunQuery(org, project, runId));
   const matrix = useQuery(suiteMatrixQuery(org, project, suiteId, { runId }));
-  const [matrixOpen, setMatrixOpen] = useState(false);
+  const matrixParam = isMatrixOpenParam(search.matrix);
+  const [matrixOpen, setMatrixOpen] = useState(matrixParam);
   const [matrixFilter, setMatrixFilter] = useState<"all" | "issues">("all");
   const [exporting, setExporting] = useState(false);
+
+  useEffect(() => {
+    setMatrixOpen(matrixParam);
+  }, [matrixParam]);
+
+  const handleMatrixOpenChange = (next: boolean) => {
+    setMatrixOpen(next);
+    if (next ? !matrixParam : search.matrix !== undefined) {
+      void navigate({
+        search: (previous) => ({ ...previous, matrix: next ? 1 : undefined }),
+        replace: true,
+      });
+    }
+  };
   const running = run.status === "running";
   const mayRun = run.can.includes("suites.run");
   const exportUrl = (format: "junit" | "json" | "markdown") =>
@@ -275,7 +304,7 @@ function SuiteRunDetail() {
         actions={
           <>
             {matrix.data && matrix.data.columns.length > 1 && (
-              <Button variant="outline" size="sm" onClick={() => setMatrixOpen(true)}>
+              <Button variant="outline" size="sm" onClick={() => handleMatrixOpenChange(true)}>
                 <Grid2x2 />
                 Browser matrix
                 <Badge variant="secondary" className="ml-0.5 h-4 px-1.5 font-mono text-[11px] tabular-nums">
@@ -562,7 +591,8 @@ function SuiteRunDetail() {
       {matrix.data && matrix.data.columns.length > 1 && (
         <BrowserMatrixSheet
           open={matrixOpen}
-          onOpenChange={setMatrixOpen}
+          onOpenChange={handleMatrixOpenChange}
+          onNavigate={() => setMatrixOpen(false)}
           matrix={matrix.data}
           org={org}
           project={project}
@@ -579,6 +609,7 @@ function SuiteRunDetail() {
 function BrowserMatrixSheet({
   open,
   onOpenChange,
+  onNavigate,
   matrix,
   org,
   project,
@@ -589,6 +620,7 @@ function BrowserMatrixSheet({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onNavigate: () => void;
   matrix: Schemas["SuiteMatrix"];
   org: string;
   project: string;
@@ -656,7 +688,8 @@ function BrowserMatrixSheet({
                               <Link
                                 to="/$org/$project/suites/$suiteId/runs/$runId"
                                 params={{ org, project, suiteId, runId: matchedRun.id }}
-                                onClick={() => onOpenChange(false)}
+                                search={{}}
+                                onClick={onNavigate}
                                 className="truncate capitalize text-link hover:underline"
                               >
                                 {column}
@@ -702,7 +735,7 @@ function BrowserMatrixSheet({
                                 to="/$org/$project/suites/$suiteId/runs/$runId"
                                 params={{ org, project, suiteId, runId: cell.runId }}
                                 search={{ test: cell.testId }}
-                                onClick={() => onOpenChange(false)}
+                                onClick={onNavigate}
                                 className="flex items-center justify-between gap-2 rounded px-1.5 py-1 transition-colors hover:bg-muted"
                               >
                                 <span className="inline-flex items-center gap-1.5 type-meta font-medium">

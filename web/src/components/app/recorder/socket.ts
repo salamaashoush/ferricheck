@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Schemas } from "#/api/client";
 import type { Command } from "#/components/app/recorder/input";
+import { MAX_DEVTOOLS_ENTRIES, applyConsoleEntry, applyNetworkEntry } from "#/components/app/session/presets";
 
 export type RecordedStep = Schemas["RecordedStep"];
+export type ConsoleEntry = Schemas["ConsoleEntry"];
+export type NetworkEntry = Schemas["NetworkEntry"];
+export type EmulationState = Schemas["EmulationState"];
+export type SetEmulation = Schemas["SetEmulation"];
 
 /**
  * The steps with a recorded one in its place: appended, in place of the
@@ -60,6 +65,9 @@ export function useRecorderSocket({
   const [notice, setNotice] = useState<string>();
   const [pages, setPages] = useState<PageList>({ pages: [] });
   const [picker, setPicker] = useState<Offered>();
+  const [consoleEntries, setConsoleEntries] = useState<ConsoleEntry[]>([]);
+  const [networkEntries, setNetworkEntries] = useState<NetworkEntry[]>([]);
+  const [emulation, setEmulationState] = useState<EmulationState | null>(null);
   const offers = useRef(0);
   const socket = useRef<WebSocket | null>(null);
   // What this viewer draws frames at, so the runner sends them no larger;
@@ -70,6 +78,12 @@ export function useRecorderSocket({
   useEffect(() => {
     handlers.current = { onFrame, onEnded };
   });
+
+  useEffect(() => {
+    setConsoleEntries([]);
+    setNetworkEntries([]);
+    setEmulationState(null);
+  }, [org, project, id]);
 
   useEffect(() => {
     if (!active) return;
@@ -103,6 +117,21 @@ export function useRecorderSocket({
           offers.current += 1;
           setPicker({ ...update, offer: offers.current });
           break;
+        case "devtools":
+          setConsoleEntries(update.console.slice(-MAX_DEVTOOLS_ENTRIES));
+          setNetworkEntries(update.network.slice(-MAX_DEVTOOLS_ENTRIES));
+          break;
+        case "console":
+          setConsoleEntries((current) => applyConsoleEntry(current, update.entry));
+          break;
+        case "network":
+          setNetworkEntries((current) => applyNetworkEntry(current, update.entry));
+          break;
+        case "emulation": {
+          const { type: _type, ...state } = update;
+          setEmulationState(state);
+          break;
+        }
       }
     };
     const connect = () => {
@@ -168,6 +197,35 @@ export function useRecorderSocket({
   }, []);
 
   const closePicker = useCallback(() => setPicker(undefined), []);
+  const clearConsole = useCallback(() => setConsoleEntries([]), []);
+  const clearNetwork = useCallback(() => setNetworkEntries([]), []);
+  const navigate = useCallback((url: string) => send({ type: "navigate", url }), [send]);
+  const goBack = useCallback(() => send({ type: "go_back" }), [send]);
+  const goForward = useCallback(() => send({ type: "go_forward" }), [send]);
+  const reload = useCallback(() => send({ type: "reload" }), [send]);
+  const newTab = useCallback((url?: string) => send(url ? { type: "new_tab", url } : { type: "new_tab" }), [send]);
+  const setEmulation = useCallback((patch: SetEmulation) => send({ type: "set_emulation", ...patch }), [send]);
 
-  return { connection, steps, mode, notice, pages, picker, closePicker, send, setView };
+  return {
+    connection,
+    steps,
+    mode,
+    notice,
+    pages,
+    picker,
+    closePicker,
+    send,
+    setView,
+    console: consoleEntries,
+    network: networkEntries,
+    emulation,
+    clearConsole,
+    clearNetwork,
+    navigate,
+    goBack,
+    goForward,
+    reload,
+    newTab,
+    setEmulation,
+  };
 }

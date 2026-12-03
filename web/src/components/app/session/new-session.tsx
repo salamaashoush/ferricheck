@@ -22,6 +22,14 @@ import { InlineAlert } from "#/components/app/inline-alert";
 import { BrowserCapabilityBadges, browserInfo } from "#/components/app/locations";
 import { RadioCards } from "#/components/app/radio-cards";
 import type { RadioCardOption } from "#/components/app/radio-cards";
+import {
+  DEVICE_PRESETS,
+  GEOLOCATION_PRESETS,
+  LOCALE_PRESETS,
+  TIMEZONE_PRESETS,
+  matchDeviceName,
+} from "#/components/app/session/presets";
+import type { DeviceKind } from "#/components/app/session/presets";
 import { statusLabel } from "#/components/app/status";
 import { defaultTitle } from "#/lib/browser-sessions";
 import { useServerMeta } from "#/lib/meta";
@@ -30,6 +38,7 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "#/c
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 
 const NONE = "none";
+const CUSTOM = "custom";
 
 /** Where a session's freshest connect URL waits for its Connect tab, in this tab's memory only. */
 export const connectKey = (org: string, id: string) => [...keys.sessions(org), "detail", id, "connect"] as const;
@@ -67,54 +76,19 @@ const LIMITS = [
   { value: "3600", label: "1 hour" },
 ];
 
-type ViewportPreset = {
-  id: string;
-  label: string;
-  icon: typeof Monitor;
-  viewport: { width: number; height: number };
-  /** Device name prefixes to match against the runner's device catalog when available. */
-  deviceMatchers?: readonly string[];
-};
+function deviceIcon(kind: DeviceKind) {
+  if (kind === "phone") return Smartphone;
+  if (kind === "tablet") return Tablet;
+  if (kind === "laptop") return Laptop;
+  return Monitor;
+}
 
-const VIEWPORT_PRESETS: readonly ViewportPreset[] = [
-  { id: "desktop", label: "Desktop 1440×900", icon: Monitor, viewport: { width: 1440, height: 900 } },
-  { id: "laptop", label: "Laptop 1280×720", icon: Laptop, viewport: { width: 1280, height: 720 } },
-  {
-    id: "iphone-15",
-    label: "iPhone 15",
-    icon: Smartphone,
-    viewport: { width: 393, height: 852 },
-    deviceMatchers: ["iPhone 15", "iPhone 15 Pro", "iPhone 14"],
-  },
-  {
-    id: "pixel-8",
-    label: "Pixel 8",
-    icon: Smartphone,
-    viewport: { width: 412, height: 915 },
-    deviceMatchers: ["Pixel 8", "Pixel 7", "Pixel 5"],
-  },
-  {
-    id: "ipad",
-    label: "iPad",
-    icon: Tablet,
-    viewport: { width: 820, height: 1180 },
-    deviceMatchers: ["iPad (gen 7)", "iPad Pro 11", "iPad Mini", "iPad"],
-  },
-];
-
-function matchDeviceName(preset: ViewportPreset, available: readonly { name: string }[]): string | undefined {
-  if (!preset.deviceMatchers) return undefined;
-  for (const matcher of preset.deviceMatchers) {
-    const exact = available.find((d) => d.name === matcher);
-    if (exact) return exact.name;
-  }
-  for (const matcher of preset.deviceMatchers) {
-    const partial = available.find(
-      (d) => !d.name.endsWith(" landscape") && d.name.toLowerCase().startsWith(matcher.toLowerCase()),
-    );
-    if (partial) return partial.name;
-  }
-  return undefined;
+function parseCoordinate(raw: string, min: number, max: number): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const num = Number(trimmed);
+  if (!Number.isFinite(num) || num < min || num > max) return null;
+  return num;
 }
 
 /**
@@ -170,6 +144,12 @@ export function NewSessionDialog({
       device: "",
       viewportWidth: null as number | null,
       viewportHeight: null as number | null,
+      colorScheme: "" as "" | "light" | "dark",
+      geolocationPreset: "",
+      geolocationLat: "",
+      geolocationLng: "",
+      locale: "",
+      timezone: "",
     },
     validators: {
       onSubmit: z
@@ -189,6 +169,12 @@ export function NewSessionDialog({
           device: z.string(),
           viewportWidth: z.number().nullable(),
           viewportHeight: z.number().nullable(),
+          colorScheme: z.enum(["", "light", "dark"]),
+          geolocationPreset: z.string(),
+          geolocationLat: z.string(),
+          geolocationLng: z.string(),
+          locale: z.string(),
+          timezone: z.string(),
         })
         .refine((value) => value.proxyServer.trim() === "" || PROXY.test(value.proxyServer.trim()), {
           message: "Enter http://host:port or socks5://host:port",
@@ -205,7 +191,21 @@ export function NewSessionDialog({
         .refine((value) => value.url === "" || URL.canParse(value.url), {
           message: "Enter a full URL, such as https://shop.example.com",
           path: ["url"],
-        }),
+        })
+        .refine(
+          (value) => value.geolocationPreset !== CUSTOM || parseCoordinate(value.geolocationLat, -90, 90) !== null,
+          {
+            message: "Enter a latitude between -90 and 90",
+            path: ["geolocationLat"],
+          },
+        )
+        .refine(
+          (value) => value.geolocationPreset !== CUSTOM || parseCoordinate(value.geolocationLng, -180, 180) !== null,
+          {
+            message: "Enter a longitude between -180 and 180",
+            path: ["geolocationLng"],
+          },
+        ),
     },
     onSubmit: async ({ value }) => {
       const recording = value.preset === "recording";
@@ -213,6 +213,15 @@ export function NewSessionDialog({
         !value.device && value.viewportWidth && value.viewportHeight
           ? { width: value.viewportWidth, height: value.viewportHeight }
           : null;
+      let geolocation: { latitude: number; longitude: number } | null = null;
+      if (value.geolocationPreset === CUSTOM) {
+        const lat = parseCoordinate(value.geolocationLat, -90, 90);
+        const lng = parseCoordinate(value.geolocationLng, -180, 180);
+        if (lat !== null && lng !== null) geolocation = { latitude: lat, longitude: lng };
+      } else if (value.geolocationPreset) {
+        const presetGeo = GEOLOCATION_PRESETS.find((g) => g.id === value.geolocationPreset);
+        if (presetGeo) geolocation = { latitude: presetGeo.latitude, longitude: presetGeo.longitude };
+      }
       const session = await unwrap(
         api.POST("/api/v1/orgs/{org}/projects/{project}/sessions", {
           params: { path: { org, project } },
@@ -233,6 +242,10 @@ export function NewSessionDialog({
             maxSeconds: value.maxSeconds ? Number(value.maxSeconds) : null,
             device: value.device || null,
             viewport,
+            colorScheme: value.colorScheme || null,
+            locale: value.locale || null,
+            timezone: value.timezone || null,
+            geolocation,
           },
         }),
       );
@@ -385,8 +398,8 @@ export function NewSessionDialog({
             <Field>
               <FieldLabel>Device & viewport</FieldLabel>
               <div className="flex flex-wrap gap-1.5" role="group" aria-label="Device and viewport presets">
-                {VIEWPORT_PRESETS.map((vp) => {
-                  const Icon = vp.icon;
+                {DEVICE_PRESETS.map((vp) => {
+                  const Icon = deviceIcon(vp.kind);
                   const matchedDevice = matchDeviceName(vp, devices);
                   const active = matchedDevice
                     ? device === matchedDevice
@@ -497,6 +510,132 @@ export function NewSessionDialog({
             )}
           </form.Field>
         )}
+        <Disclosure label="Environment & Emulation">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <form.Field name="colorScheme">
+              {(field) => (
+                <Field>
+                  <FieldLabel>Color scheme</FieldLabel>
+                  <Select
+                    value={field.state.value || NONE}
+                    onValueChange={(v) => field.handleChange(v === NONE ? "" : (v as "light" | "dark"))}
+                  >
+                    <SelectTrigger aria-label="Color scheme">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={NONE}>Default</SelectItem>
+                      <SelectItem value="light">Light</SelectItem>
+                      <SelectItem value="dark">Dark</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <FieldDescription>Emulated prefers-color-scheme media query.</FieldDescription>
+                </Field>
+              )}
+            </form.Field>
+            <form.Field name="geolocationPreset">
+              {(field) => (
+                <Field>
+                  <FieldLabel>Geolocation</FieldLabel>
+                  <Select
+                    value={field.state.value || NONE}
+                    onValueChange={(v) => field.handleChange(v === NONE ? "" : v)}
+                  >
+                    <SelectTrigger aria-label="Geolocation">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={NONE}>None / Default</SelectItem>
+                      {GEOLOCATION_PRESETS.map((geo) => (
+                        <SelectItem key={geo.id} value={geo.id}>
+                          {geo.label} ({geo.latitude.toFixed(2)}, {geo.longitude.toFixed(2)})
+                        </SelectItem>
+                      ))}
+                      <SelectItem value={CUSTOM}>Custom lat / lng…</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <FieldDescription>Grants and overrides navigator.geolocation.</FieldDescription>
+                </Field>
+              )}
+            </form.Field>
+            <form.Subscribe selector={(state) => state.values.geolocationPreset}>
+              {(geoPreset) =>
+                geoPreset === CUSTOM ? (
+                  <>
+                    <form.AppField name="geolocationLat">
+                      {(field) => (
+                        <field.TextField
+                          label="Latitude"
+                          inputMode="decimal"
+                          placeholder="40.7128"
+                          description="Degrees from -90 to 90."
+                        />
+                      )}
+                    </form.AppField>
+                    <form.AppField name="geolocationLng">
+                      {(field) => (
+                        <field.TextField
+                          label="Longitude"
+                          inputMode="decimal"
+                          placeholder="-74.0060"
+                          description="Degrees from -180 to 180."
+                        />
+                      )}
+                    </form.AppField>
+                  </>
+                ) : null
+              }
+            </form.Subscribe>
+            <form.Field name="locale">
+              {(field) => (
+                <Field>
+                  <FieldLabel>Locale</FieldLabel>
+                  <Select
+                    value={field.state.value || NONE}
+                    onValueChange={(v) => field.handleChange(v === NONE ? "" : v)}
+                  >
+                    <SelectTrigger aria-label="Locale">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={NONE}>Browser default</SelectItem>
+                      {LOCALE_PRESETS.map((item) => (
+                        <SelectItem key={item.value} value={item.value}>
+                          {item.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <FieldDescription>BCP-47 locale for Intl and Accept-Language.</FieldDescription>
+                </Field>
+              )}
+            </form.Field>
+            <form.Field name="timezone">
+              {(field) => (
+                <Field>
+                  <FieldLabel>Time zone</FieldLabel>
+                  <Select
+                    value={field.state.value || NONE}
+                    onValueChange={(v) => field.handleChange(v === NONE ? "" : v)}
+                  >
+                    <SelectTrigger aria-label="Time zone">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={NONE}>Browser default</SelectItem>
+                      {TIMEZONE_PRESETS.map((item) => (
+                        <SelectItem key={item.value} value={item.value}>
+                          {item.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <FieldDescription>IANA time zone emulated by Date and Intl.</FieldDescription>
+                </Field>
+              )}
+            </form.Field>
+          </div>
+        </Disclosure>
         <Disclosure label="More options">
           <div className="grid gap-4 sm:grid-cols-2">
             <form.AppField name="profile">

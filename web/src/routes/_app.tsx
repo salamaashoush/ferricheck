@@ -3,6 +3,7 @@ import { ApiError } from "#/api/client";
 import { meQuery, serverMetaQueryOptions } from "#/api/queries";
 import { ConnectAgentProvider } from "#/components/app/connect-agent";
 import { Chrome } from "#/components/app/chrome";
+import { UrlProbeProvider } from "#/components/app/url-probe";
 
 export const Route = createFileRoute("/_app")({
   beforeLoad: async ({ context, location }) => {
@@ -33,7 +34,9 @@ function App() {
 function AppPage() {
   return (
     <ConnectAgentProvider>
-      <Outlet />
+      <UrlProbeProvider>
+        <Outlet />
+      </UrlProbeProvider>
     </ConnectAgentProvider>
   );
 }

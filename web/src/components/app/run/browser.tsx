@@ -16,6 +16,7 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import type { KeyboardEvent, PointerEvent, ReactNode } from "react";
 import { cn } from "cn";
 import { EmptyState } from "#/components/app/empty-state";
+import { looksLikeGherkin } from "#/components/app/code/syntax";
 import { Panel } from "#/components/app/page";
 import { PHASES, Redacted, SourceFrame, size } from "#/components/app/run/common";
 import { Headers } from "#/components/app/run/http";
@@ -299,6 +300,35 @@ function failingLeaf(step: Step): Step | undefined {
   return child ? (failingLeaf(child) ?? child) : undefined;
 }
 
+const GHERKIN_TITLE =
+  /^(Scenario Outline:|Scenario Template:|Scenario:|Background:|Feature:|Rule:|Given|When|Then|And|But)\s+(.+)$/;
+
+function splitGherkinStepTitle(title: string): { keyword: string; rest: string } | null {
+  const match = GHERKIN_TITLE.exec(title.trim());
+  if (!match) return null;
+  return { keyword: match[1]!, rest: match[2]! };
+}
+
+function StepTitle({ title }: { title: string }) {
+  const bdd = splitGherkinStepTitle(title);
+  if (!bdd) return <Redacted text={title} />;
+  return (
+    <>
+      <span className="mr-1.5 font-mono text-[11px] font-semibold text-link">{bdd.keyword}</span>
+      <Redacted text={bdd.rest} />
+    </>
+  );
+}
+
+function isBddSteps(steps: Step[], script: string | undefined): boolean {
+  if (script && looksLikeGherkin(script)) return true;
+  return steps.some(
+    (step) =>
+      splitGherkinStepTitle(step.title) !== null ||
+      (step.children?.some((child) => splitGherkinStepTitle(child.title) !== null) ?? false),
+  );
+}
+
 /**
  * The run's steps on one time scale. Each row carries what happened inside it
  * (requests, failures) so the eye finds the broken step without opening any.
@@ -319,10 +349,22 @@ export function StepList({
   frameUrl: FrameUrl;
 }) {
   const longest = Math.max(...steps.map((s) => s.durationMs), 1);
+  const bdd = isBddSteps(steps, script);
+  const passedCount = steps.filter((s) => s.status === "passed").length;
+  const failedCount = steps.length - passedCount;
   return (
     // Sized by its container, not the viewport: the same list fills the run
     // page's main column and the check form's narrow results column.
     <Panel className="@container">
+      {bdd && steps.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-sunken px-3 py-2 type-meta">
+          <span className="font-medium text-foreground">BDD scenario steps</span>
+          <span className="flex items-center gap-3 tabular-nums">
+            <span className="text-ok-foreground">{passedCount} passed</span>
+            {failedCount > 0 && <span className="font-medium text-bad-foreground">{failedCount} failed</span>}
+          </span>
+        </div>
+      )}
       <ol className="divide-y">
         {steps.map((step, index) => {
           const open = step.id === selected;
@@ -330,6 +372,9 @@ export function StepList({
           const failedRequests = requests?.filter((entry) => requestFailed(entry)).length ?? 0;
           const thumb = step.frameAfter;
           const failed = step.status !== "passed";
+          const childCount = step.children?.length ?? 0;
+          const childPassed = step.children?.filter((c) => c.status === "passed").length ?? 0;
+          const childFailed = childCount - childPassed;
           return (
             <li key={step.id}>
               <button
@@ -358,12 +403,19 @@ export function StepList({
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="truncate font-medium">
                     <span className="mr-1.5 text-faint tabular-nums">{index + 1}</span>
-                    <Redacted text={step.title} />
+                    <StepTitle title={step.title} />
                   </span>
                   <span className="truncate type-meta text-faint">
-                    {step.children?.length || step.line == null
-                      ? `${step.children?.length ?? 0} actions`
-                      : `line ${step.line}`}
+                    {bdd && childCount > 0 ? (
+                      <>
+                        {childPassed}/{childCount} steps passed
+                        {childFailed > 0 && <span className="text-bad-foreground">, {childFailed} failed</span>}
+                      </>
+                    ) : childCount > 0 || step.line == null ? (
+                      `${childCount} actions`
+                    ) : (
+                      `line ${step.line}`
+                    )}
                     {requests && <>, {requests.length} requests</>}
                     {failedRequests > 0 && <span className="text-bad-foreground">, {failedRequests} failed</span>}
                   </span>
@@ -392,31 +444,37 @@ export function StepList({
   );
 }
 
+function StepTreeRows({ steps, depth = 0 }: { steps: Step[]; depth?: number }) {
+  return (
+    <ol className={cn("flex flex-col", depth > 0 && "mt-0.5 ml-4 border-l pl-2")}>
+      {steps.map((action) => (
+        <li key={action.id} className="flex flex-col">
+          <div
+            className={cn(
+              "flex items-start gap-2 rounded-sm px-2 py-1",
+              action.status !== "passed" && "bg-bad-subtle text-bad-foreground",
+            )}
+          >
+            <Mark status={action.status} className="mt-0.5 size-3.5" />
+            <span className="min-w-0 flex-1 break-words">
+              <StepTitle title={action.title} />
+            </span>
+            {action.line != null && <span className="type-meta text-faint tabular-nums">line {action.line}</span>}
+            <span className="w-14 shrink-0 text-right type-meta tabular-nums">{ms(action.durationMs)}</span>
+          </div>
+          {action.children && action.children.length > 0 && <StepTreeRows steps={action.children} depth={depth + 1} />}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 function StepDetail({ step, script, frameUrl }: { step: Step; script: string | undefined; frameUrl: FrameUrl }) {
   const failed = failingLeaf(step) ?? (step.status !== "passed" ? step : undefined);
   const actions = step.children ?? [];
   return (
     <div className="flex flex-col gap-4 border-t bg-card px-3 pt-3 pb-4 sm:pl-10">
-      {actions.length > 0 && (
-        <ol className="flex flex-col">
-          {actions.map((action) => (
-            <li
-              key={action.id}
-              className={cn(
-                "flex items-start gap-2 rounded-sm px-2 py-1",
-                action.status !== "passed" && "bg-bad-subtle text-bad-foreground",
-              )}
-            >
-              <Mark status={action.status} className="mt-0.5 size-3.5" />
-              <span className="min-w-0 flex-1 break-words">
-                <Redacted text={action.title} />
-              </span>
-              {action.line != null && <span className="type-meta text-faint tabular-nums">line {action.line}</span>}
-              <span className="w-14 shrink-0 text-right type-meta tabular-nums">{ms(action.durationMs)}</span>
-            </li>
-          ))}
-        </ol>
-      )}
+      {actions.length > 0 && <StepTreeRows steps={actions} />}
       {failed && <Failure step={failed} script={script} frameUrl={frameUrl} />}
     </div>
   );
@@ -425,6 +483,7 @@ function StepDetail({ step, script, frameUrl }: { step: Step; script: string | u
 function Failure({ step, script, frameUrl }: { step: Step; script: string | undefined; frameUrl: FrameUrl }) {
   const message = step.error?.message ?? "";
   const facts = errorFacts(message);
+  const sourceLanguage = script && looksLikeGherkin(script) ? "gherkin" : "typescript";
   return (
     <div className="flex flex-col gap-3">
       {message && (
@@ -446,7 +505,7 @@ function Failure({ step, script, frameUrl }: { step: Step; script: string | unde
           )}
         </div>
       )}
-      {script && step.line != null && <SourceFrame source={script} line={step.line} />}
+      {script && step.line != null && <SourceFrame source={script} line={step.line} language={sourceLanguage} />}
       {step.error?.callLog && step.error.callLog.length > 0 && (
         <div>
           <h4 className="mb-1 type-label text-faint">Call log</h4>

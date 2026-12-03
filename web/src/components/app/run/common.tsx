@@ -14,6 +14,8 @@ import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { cn } from "cn";
 import { highlightLines } from "#/components/app/code/highlight";
+import { looksLikeGherkin } from "#/components/app/code/syntax";
+import type { CodeLanguage } from "#/components/app/code/syntax";
 import { Panel } from "#/components/app/page";
 import { DOT, StatusDot, TEXT, statusLabel, toneOf } from "#/components/app/status";
 import type { Tone } from "#/components/app/status";
@@ -262,12 +264,23 @@ export function PhaseLegend() {
 }
 
 /** Script lines around `line`, the failing one marked, as the check's author wrote them. */
-export function SourceFrame({ source, line, context = 3 }: { source: string; line: number; context?: number }) {
+export function SourceFrame({
+  source,
+  line,
+  context = 3,
+  language,
+}: {
+  source: string;
+  line: number;
+  context?: number;
+  language?: CodeLanguage;
+}) {
   const lines = source.split("\n");
   const from = Math.max(1, line - context);
   const to = Math.min(lines.length, line + context);
   const width = String(to).length;
-  const rendered = highlightLines(source, "typescript");
+  const resolvedLanguage = language ?? (looksLikeGherkin(source) ? "gherkin" : "typescript");
+  const rendered = highlightLines(source, resolvedLanguage);
   return (
     <pre className="overflow-x-auto rounded-md border bg-sunken py-2 font-mono type-meta leading-5">
       {lines.slice(from - 1, to).map((text, i) => {

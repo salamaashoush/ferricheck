@@ -9,6 +9,7 @@ import { toml } from "@codemirror/legacy-modes/mode/toml";
 import { yaml } from "@codemirror/legacy-modes/mode/yaml";
 import type { Tree } from "@lezer/common";
 import { highlightCode } from "@lezer/highlight";
+import { gherkinLanguage } from "#/components/app/code/gherkin";
 import { YAML_TOKENS, codeHighlighter, syntaxTree } from "#/components/app/code/syntax";
 import type { CodeLanguage } from "#/components/app/code/syntax";
 
@@ -23,6 +24,8 @@ const EDITOR = {
   toml: StreamLanguage.define(toml).parser,
   shell: StreamLanguage.define(shell).parser,
   yaml: StreamLanguage.define({ ...yaml, tokenTable: YAML_TOKENS }).parser,
+  gherkin: gherkinLanguage.parser,
+  feature: gherkinLanguage.parser,
 };
 
 function runs(code: string, tree: Tree): string[] {
@@ -114,6 +117,34 @@ jobs:
       - run: ferricheck deploy --dry-run
         timeout-minutes: 10
         enabled: true
+`,
+  gherkin: `# Homepage health checks
+@smoke @prod
+Feature: Homepage health
+  Background:
+    Given I navigate to "{{BASE_URL}}/login"
+
+  Rule: Authenticated access
+    Scenario Outline: User signs in
+      When I fill "Email" with "<email>"
+      And I fill "Password" with "{{APP_PASSWORD}}"
+      * I click "Sign in"
+      Then the response status should be 200
+      And I should see "Welcome"
+      """
+      Hello {{USER_NAME}} from <region>
+      """
+
+      Examples:
+        | email             | region |
+        | alice@example.com | eu     |
+`,
+  feature: `@regression
+Feature: Checkout
+  Scenario: Applies coupon
+    Given I navigate to "https://shop.example.com/cart"
+    When I click "Apply"
+    Then "Total" should contain text "$19"
 `,
 };
 
