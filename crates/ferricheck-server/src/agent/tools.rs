@@ -239,10 +239,11 @@ fn browser_definitions() -> Vec<Value> {
     }),
     json!({
       "name": "browser_page",
-      "description": "The browser's tabs: list them, select one by index, open a new_tab (with optional url), or go back, forward or reload.",
+      "description": "The browser's tabs: list them, select one by index, open a new_tab (with optional url), close_tab by page id (from get_session_evidence with kind: \"state\"), or go back, forward or reload.",
       "input_schema": { "type": "object", "properties": {
-        "action": { "type": "string", "enum": ["list", "select", "new_tab", "back", "forward", "reload"] },
+        "action": { "type": "string", "enum": ["list", "select", "new_tab", "close_tab", "back", "forward", "reload"] },
         "index": { "type": "integer", "description": "For select: the tab's index from list." },
+        "page": { "type": "string", "description": "For close_tab: the tab's page id (from get_session_evidence with kind: \"state\")." },
         "url": { "type": "string", "description": "For new_tab: optional http or https URL to open." } },
         "required": ["action"] },
     }),
@@ -472,6 +473,10 @@ pub fn session_command(name: &str, input: &Value) -> Option<Value> {
       }
       Some(Value::Object(out))
     },
+    "browser_page" if input["action"].as_str() == Some("close_tab") => {
+      let page = input.get("page").and_then(Value::as_str).map_or_default(str::trim);
+      Some(json!({ "type": "close_page", "page": page }))
+    },
     _ => None,
   }
 }
@@ -677,6 +682,10 @@ mod tests {
         &json!({ "action": "new_tab", "url": "https://example.com" })
       ),
       Some(json!({ "type": "new_tab", "url": "https://example.com" }))
+    );
+    assert_eq!(
+      session_command("browser_page", &json!({ "action": "close_tab", "page": "tab-2" })),
+      Some(json!({ "type": "close_page", "page": "tab-2" }))
     );
     assert_eq!(session_command("browser_page", &json!({ "action": "list" })), None);
     assert_eq!(class(Kind::Author, "browser_emulate"), Some(Class::Browser));

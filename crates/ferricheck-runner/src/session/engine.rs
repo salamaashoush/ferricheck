@@ -49,6 +49,17 @@ pub(crate) const GET_STATE: &str = "return await context.storageState();";
 const OPEN: &str = "await page.goto(args[0], { waitUntil: 'commit' });
 return true;";
 
+const SET_EXTRA_HEADERS: &str = "const [headers] = args;
+if (typeof context.setExtraHTTPHeaders === 'function') {
+  await context.setExtraHTTPHeaders(headers);
+  return true;
+}
+if (typeof page.setExtraHTTPHeaders === 'function') {
+  await page.setExtraHTTPHeaders(headers);
+  return true;
+}
+return false;";
+
 /// Browser chrome navigation on the watched tab or opening a new tab.
 const CHROME: &str = "const [action, url, index] = args;
 const tab = context.pages()[index] ?? page;
@@ -88,6 +99,18 @@ if (action === 'new_tab') {
   if (url) {
     await created.goto(url, { waitUntil: 'commit' });
   }
+  return { ok: true };
+}
+if (action === 'close_page') {
+  const pages = context.pages();
+  if (pages.length <= 1) {
+    return { ok: false, notice: 'Cannot close the last remaining tab' };
+  }
+  const target = pages[index];
+  if (!target) {
+    return { ok: false, notice: 'no open tab matches that id' };
+  }
+  await target.close();
   return { ok: true };
 }
 return { ok: false, notice: 'unsupported navigation action' };";
@@ -610,6 +633,8 @@ pub(crate) struct Watching<'a> {
   pub host: Option<&'a super::ferridriver::Session>,
   /// Initial emulation overrides configured on the session.
   pub emulation: AppliedEmulation,
+  /// Rendered extra HTTP headers configured on the session.
+  pub extra_headers: Arc<Vec<(String, String)>>,
 }
 
 /// Opens a dedicated second `Link::Host` connection for `LOGS` polling so 1 s
@@ -675,6 +700,16 @@ pub(crate) async fn watch(
     };
     if let Err(error) = link.run(EMULATE, json!([initial, 0])).await {
       tracing::debug!(error = %format!("{error:#}"), "could not apply initial engine emulation");
+    }
+  }
+  if !watching.extra_headers.is_empty() {
+    let headers: serde_json::Map<String, Value> = watching
+      .extra_headers
+      .iter()
+      .map(|(name, value)| (name.clone(), Value::String(value.clone())))
+      .collect();
+    if let Err(error) = link.run(SET_EXTRA_HEADERS, json!([Value::Object(headers)])).await {
+      tracing::debug!(error = %format!("{error:#}"), "could not apply initial engine extra HTTP headers");
     }
   }
   if let Some(url) = watching.url {
@@ -907,22 +942,12 @@ impl View {
         }
         let _ = answer.send(());
       },
-      Request::Select(id) => {
-        if self.native_cast.is_some()
-          && let Link::Host(connection) = &mut self.link
-        {
-          if let Err(error) = connection.select_page(&id).await {
-            tracing::debug!(error = %format!("{error:#}"), "could not select tab");
-          }
-        } else if let Ok(index) = id.parse::<usize>()
-          && index < self.tabs.len()
-        {
-          self.watched = Some(index);
-          self.report();
-          if self.viewers {
-            self.capture().await;
-          }
-        }
+      Request::Select(id, done) => {
+        self.select_tab(&id).await;
+        let _ = done.send(());
+      },
+      Request::ClosePage(page, answer) => {
+        let _ = answer.send(self.close_page(&page).await);
       },
       Request::PickerAt(x, y, answer) => {
         let index = self.shown();
@@ -937,12 +962,13 @@ impl View {
         self.picked = picker.as_ref().map(|_| (index, x, y));
         let _ = answer.send(picker);
       },
-      Request::Pick(choice) => {
+      Request::Pick(choice, done) => {
         if let Some((index, x, y)) = self.picked.take()
           && let Err(error) = self.link.run(PICK, json!([index, x, y, choice])).await
         {
           tracing::debug!(error = %format!("{error:#}"), "could not choose an option");
         }
+        let _ = done.send(());
       },
       Request::Navigate(url, answer) => {
         let _ = answer.send(self.chrome("navigate", Some(&url)).await);
@@ -983,6 +1009,82 @@ impl View {
       if self.viewers {
         self.capture().await;
       }
+    }
+    Ok(())
+  }
+
+  async fn select_tab(&mut self, id: &str) {
+    if self.native_cast.is_some()
+      && let Link::Host(connection) = &mut self.link
+    {
+      if let Err(error) = connection.select_page(id).await {
+        tracing::debug!(error = %format!("{error:#}"), "could not select tab");
+      }
+    } else if let Ok(index) = id.parse::<usize>()
+      && index < self.tabs.len()
+    {
+      self.watched = Some(index);
+      self.report();
+      if self.viewers {
+        self.capture().await;
+      }
+    }
+  }
+
+  async fn close_page(&mut self, page: &str) -> anyhow::Result<()> {
+    if self.native_cast.is_some() {
+      let current = self.pages.borrow().clone();
+      if current.pages.len() <= 1 {
+        anyhow::bail!("Cannot close the last remaining tab");
+      }
+      let Some(index) = current
+        .pages
+        .iter()
+        .position(|tab| tab.id == page)
+        .or_else(|| page.parse::<usize>().ok().filter(|&i| i < current.pages.len()))
+      else {
+        anyhow::bail!("no open tab matches {page}");
+      };
+      let was_watched = current.watched.as_deref() == Some(current.pages[index].id.as_str());
+      let next_id = if index > 0 {
+        current.pages[index - 1].id.clone()
+      } else {
+        current.pages[index + 1].id.clone()
+      };
+      let result = self.link.run(CHROME, json!(["close_page", null, index])).await?;
+      if result["ok"] == false {
+        let notice = result["notice"]
+          .as_str()
+          .unwrap_or("Cannot close the last remaining tab");
+        anyhow::bail!("{notice}");
+      }
+      if was_watched && let Link::Host(connection) = &mut self.link {
+        let _ = connection.select_page(&next_id).await;
+      }
+      return Ok(());
+    }
+    if self.tabs.len() <= 1 {
+      anyhow::bail!("Cannot close the last remaining tab");
+    }
+    let Some(index) = page.parse::<usize>().ok().filter(|&i| i < self.tabs.len()) else {
+      anyhow::bail!("no open tab matches {page}");
+    };
+    let prev_watched = self.shown();
+    let result = self.link.run(CHROME, json!(["close_page", null, index])).await?;
+    if result["ok"] == false {
+      let notice = result["notice"]
+        .as_str()
+        .unwrap_or("Cannot close the last remaining tab");
+      anyhow::bail!("{notice}");
+    }
+    if prev_watched == index {
+      self.watched = Some(index.saturating_sub(1));
+    } else if prev_watched > index {
+      self.watched = Some(prev_watched - 1);
+    }
+    self.refresh().await;
+    if self.viewers {
+      self.capture().await;
     }
     Ok(())
   }

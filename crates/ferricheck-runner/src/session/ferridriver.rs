@@ -86,7 +86,7 @@ pub(crate) enum Bind<'a> {
 
 /// The host's ferridriver config: the page it opens takes the session's
 /// viewport, as a check's would.
-pub(super) fn host_config(task: &SessionTask) -> serde_json::Value {
+pub(super) fn host_config(task: &SessionTask, extra_headers: &[(String, String)]) -> serde_json::Value {
   let mut browser = json!({ "headless": true });
   if let Some(viewport) = task.viewport {
     browser["viewport"] = json!({ "width": viewport.width, "height": viewport.height });
@@ -100,6 +100,13 @@ pub(super) fn host_config(task: &SessionTask) -> serde_json::Value {
   }
   if let Some(agent) = &task.user_agent {
     browser["userAgent"] = json!(agent);
+  }
+  if !extra_headers.is_empty() {
+    let headers: serde_json::Map<String, serde_json::Value> = extra_headers
+      .iter()
+      .map(|(name, value)| (name.clone(), json!(value)))
+      .collect();
+    browser["extraHTTPHeaders"] = serde_json::Value::Object(headers);
   }
   json!({ "mcp": { "browser": browser } })
 }
@@ -140,13 +147,14 @@ impl Session {
     ctx: &Context,
     job: Uuid,
     task: &SessionTask,
+    extra_headers: &[(String, String)],
     registry: &Path,
     bind: Bind<'_>,
   ) -> anyhow::Result<Self> {
     let dir = job_dir(ctx, job);
     let registry = registry.to_path_buf();
     tokio::fs::create_dir_all(&dir).await?;
-    tokio::fs::write(dir.join("recorder.json"), host_config(task).to_string()).await?;
+    tokio::fs::write(dir.join("recorder.json"), host_config(task, extra_headers).to_string()).await?;
     let mut session = Self {
       ctx: ctx.clone(),
       registry,
@@ -684,6 +692,7 @@ fn session_call(command: &RecorderCommand) -> Option<(&'static str, serde_json::
     | RecorderCommand::FillSecret { .. }
     | RecorderCommand::View { .. }
     | RecorderCommand::SelectPage { .. }
+    | RecorderCommand::ClosePage { .. }
     | RecorderCommand::Pick { .. }
     | RecorderCommand::Navigate { .. }
     | RecorderCommand::GoBack
@@ -794,7 +803,7 @@ async fn recorder(
             continue;
           };
           let mut history = history.lock();
-          history.mode = mode;
+          history.set_mode(mode);
           history.sequence += 1;
           (history.sequence, RunnerEvent::Mode { mode })
         },
@@ -1139,5 +1148,21 @@ mod tests {
     let args = start_args(&task);
     assert_eq!(args["language"], "gherkin");
     assert_eq!(args["target"], "script");
+  }
+
+  #[test]
+  fn host_config_includes_extra_http_headers_when_present() {
+    let task: SessionTask = serde_json::from_value(json!({
+      "sessionId": Uuid::nil(), "kind": "ferridriver", "maxSeconds": 900, "idleSeconds": 300,
+    }))
+    .unwrap();
+    let without = host_config(&task, &[]);
+    assert!(without["mcp"]["browser"].get("extraHTTPHeaders").is_none());
+
+    let with = host_config(&task, &[("X-WAF-Bypass".into(), "token-value".into())]);
+    assert_eq!(
+      with["mcp"]["browser"]["extraHTTPHeaders"]["X-WAF-Bypass"],
+      "token-value"
+    );
   }
 }

@@ -20,6 +20,7 @@ import {
   SunMoon,
   Tablet,
   Terminal,
+  X,
 } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, ReactNode, RefObject } from "react";
@@ -102,6 +103,7 @@ export type LiveControl = {
   goForward: () => void;
   reload: () => void;
   newTab: (url?: string) => void;
+  closePage: (page: string) => void;
   setEmulation: (patch: SetEmulation) => void;
   screen: RefObject<ScreenHandle | null>;
   viewport: Viewport | undefined;
@@ -179,6 +181,7 @@ export function LiveSession({
     goForward,
     reload,
     newTab,
+    closePage,
     setEmulation,
   } = useRecorderSocket({ org, project, id: session.id, active: isOpen(session), onFrame, onEnded });
 
@@ -202,6 +205,7 @@ export function LiveSession({
       goForward,
       reload,
       newTab,
+      closePage,
       setEmulation,
       screen,
       viewport,
@@ -225,6 +229,7 @@ export function LiveSession({
       goForward,
       reload,
       newTab,
+      closePage,
       setEmulation,
       viewport,
     ],
@@ -337,36 +342,60 @@ function DeviceKindIcon({ kind, className }: { kind: DeviceKind; className?: str
 }
 
 /**
- * The browser's tabs, the one shown selected, plus a New Tab (`+`) button.
- * Only the person in control switches or opens tabs, since every viewer sees the same tab.
+ * The browser's tabs, the one shown selected, plus close (`×`) and New Tab (`+`) buttons.
+ * Only the person in control switches, opens, or closes tabs, since every viewer sees the same tab.
  */
 function PageTabs({
   pages,
   driving,
   onSelect,
   onNewTab,
+  onClosePage,
 }: {
   pages: PageList;
   driving: boolean;
   onSelect: (id: string) => void;
   onNewTab: () => void;
+  onClosePage: (id: string) => void;
 }) {
   if (pages.pages.length === 0) return null;
+  const canClose = pages.pages.length > 1;
   return (
     <div className="flex items-center gap-1.5">
       <Tabs value={pages.watched ?? ""} onValueChange={onSelect} className="min-w-0 flex-1">
         <TabsList aria-label="The browser's tabs" className="max-w-full justify-start overflow-x-auto">
-          {pages.pages.map((tab) => (
-            <TabsTrigger
-              key={tab.id}
-              value={tab.id}
-              disabled={!driving}
-              title={driving ? tab.url : "Take control to switch tabs"}
-              className="max-w-56 flex-none justify-start"
-            >
-              <span className="truncate">{tabName(tab)}</span>
-            </TabsTrigger>
-          ))}
+          {pages.pages.map((tab) => {
+            const title = tabName(tab);
+            return (
+              <div key={tab.id} role="none" className="relative inline-flex h-full max-w-56 flex-none items-center">
+                <TabsTrigger
+                  value={tab.id}
+                  disabled={!driving}
+                  title={driving ? tab.url : "Take control to switch tabs"}
+                  className={cn("max-w-56 flex-none justify-start", canClose && "pr-7")}
+                >
+                  <span className="truncate">{title}</span>
+                </TabsTrigger>
+                {canClose && (
+                  <button
+                    type="button"
+                    disabled={!driving}
+                    aria-label={`Close tab ${title}`}
+                    title={driving ? `Close tab ${title}` : "Take control to close tabs"}
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onMouseDown={(event) => event.stopPropagation()}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onClosePage(tab.id);
+                    }}
+                    className="absolute right-1 inline-flex size-5 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
+                  >
+                    <X className="size-3" aria-hidden />
+                  </button>
+                )}
+              </div>
+            );
+          })}
         </TabsList>
       </Tabs>
       <Button
@@ -793,7 +822,13 @@ export function SessionScreen({
 
   return (
     <div ref={stageRef} className={cn("flex flex-col gap-2", fullscreen && "h-full justify-center bg-background p-4")}>
-      <PageTabs pages={live.pages} driving={driving} onSelect={select} onNewTab={() => live.newTab()} />
+      <PageTabs
+        pages={live.pages}
+        driving={driving}
+        onSelect={select}
+        onNewTab={() => live.newTab()}
+        onClosePage={live.closePage}
+      />
 
       <div
         role="toolbar"

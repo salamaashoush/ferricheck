@@ -640,6 +640,22 @@ export function SessionRail({ org, project, session }: { org: string; project: s
                     },
                   ]
                 : []),
+              ...(session.extraHeaders && session.extraHeaders.length > 0
+                ? [
+                    {
+                      label: "Extra headers",
+                      value: (
+                        <span className="flex flex-wrap gap-1">
+                          {session.extraHeaders.map((header, index) => (
+                            <Badge key={`${header.name}-${index}`} variant="outline" className="font-mono">
+                              {header.name}
+                            </Badge>
+                          ))}
+                        </span>
+                      ),
+                    },
+                  ]
+                : []),
               { label: "Time limit", value: ms(session.maxSeconds * 1000) },
               { label: "Idle timeout", value: ms(session.idleSeconds * 1000) },
               ...(session.startedAt

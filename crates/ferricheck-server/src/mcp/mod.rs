@@ -1408,6 +1408,13 @@ mod tests {
       serde_json::json!({ "type": "new_tab" })
     );
     assert!(super::tools::build_session_command(&base("select_page")).is_err());
+    assert!(super::tools::build_session_command(&base("close_tab")).is_err());
+    let mut close = base("close_tab");
+    close.page = Some("target-2".to_owned());
+    assert_eq!(
+      super::tools::build_session_command(&close).unwrap(),
+      serde_json::json!({ "type": "close_page", "page": "target-2" })
+    );
     let mut emu = base("set_emulation");
     emu.device = Some("iPhone 15".to_owned());
     emu.color_scheme = Some("dark".to_owned());

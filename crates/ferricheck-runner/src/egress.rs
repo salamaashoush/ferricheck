@@ -329,6 +329,8 @@ pub struct TunnelSocket {
   plane: ControlPlane,
   job: Uuid,
   live: tokio::sync::Mutex<Option<(Arc<Streams>, CancellationToken)>>,
+  /// Lock-free permanent close token cancelled unconditionally by [`Self::close`].
+  closed: CancellationToken,
   /// Connections the tunnel had no agent for.
   no_agent: std::sync::atomic::AtomicU32,
 }
@@ -340,6 +342,7 @@ impl TunnelSocket {
       plane,
       job,
       live: tokio::sync::Mutex::new(None),
+      closed: CancellationToken::new(),
       no_agent: std::sync::atomic::AtomicU32::new(0),
     })
   }
@@ -352,16 +355,29 @@ impl TunnelSocket {
   }
 
   async fn streams(&self) -> anyhow::Result<Arc<Streams>> {
+    if self.closed.is_cancelled() {
+      anyhow::bail!("the tunnel socket was closed");
+    }
     let mut live = self.live.lock().await;
+    if self.closed.is_cancelled() {
+      anyhow::bail!("the tunnel socket was closed");
+    }
     if let Some((streams, closed)) = live.as_ref()
       && !closed.is_cancelled()
     {
       return Ok(streams.clone());
     }
-    let socket = self.plane.tunnel_socket(self.job).await?;
+    let socket = tokio::select! {
+      biased;
+      () = self.closed.cancelled() => anyhow::bail!("the tunnel socket was closed"),
+      socket = self.plane.tunnel_socket(self.job) => socket?,
+    };
+    if self.closed.is_cancelled() {
+      anyhow::bail!("the tunnel socket was closed");
+    }
     let (out, outgoing) = mpsc::channel(1024);
     let streams = Streams::new(out, JOB_STREAMS);
-    let closed = CancellationToken::new();
+    let closed = self.closed.child_token();
     let (held, ended) = (streams.clone(), closed.clone());
     tokio::spawn(async move {
       let (_texts, texts) = mpsc::channel(1);
@@ -398,8 +414,9 @@ impl TunnelSocket {
     }
     opened
   }
-  /// Cancels any live tunnel WebSocket immediately.
+  /// Cancels this tunnel socket and any live tunnel WebSocket immediately.
   fn close(&self) {
+    self.closed.cancel();
     if let Ok(live) = self.live.try_lock()
       && let Some((_, closed)) = live.as_ref()
     {
@@ -615,6 +632,12 @@ impl Egress {
   #[must_use]
   pub fn missed_agent(&self) -> bool {
     self.tunnel.lock().as_ref().is_some_and(|tunnel| tunnel.missed_agent())
+  }
+
+  /// Whether the current upstream routes through a tunnel.
+  #[must_use]
+  pub fn is_tunnel(&self) -> bool {
+    self.tunnel.lock().is_some()
   }
 }
 
@@ -1491,5 +1514,52 @@ mod tests {
     egress.set_upstream(Upstream::Direct(ctx(false, Proxies::none())));
     let (answer, _) = through_egress(&settings, &target.to_string()).await;
     assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
+  }
+
+  #[tokio::test]
+  async fn tunnel_socket_close_cancels_concurrent_and_subsequent_connects() {
+    // A listener that accepts connections and stalls the HTTP upgrade forever.
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (accepted_tx, accepted_rx) = tokio::sync::oneshot::channel();
+    let _server = tokio::spawn(async move {
+      if let Ok((stream, _)) = listener.accept().await {
+        let _ = accepted_tx.send(());
+        // Hold the connection open until test finishes.
+        std::future::pending::<()>().await;
+        drop(stream);
+      }
+    });
+
+    let plane = ControlPlane::new(format!("http://{addr}").parse().unwrap(), "token", &[]).unwrap();
+    let socket = TunnelSocket::new(plane, Uuid::now_v7());
+
+    // Start `streams()` concurrently so it holds `self.live.lock()` while awaiting the stalled handshake.
+    let connecting = {
+      let socket = socket.clone();
+      tokio::spawn(async move { socket.streams().await })
+    };
+    tokio::time::timeout(Duration::from_secs(2), accepted_rx)
+      .await
+      .expect("runner must dial the stalled server")
+      .unwrap();
+
+    // `close()` must cancel the in-flight connect cleanly without waiting on `self.live`.
+    socket.close();
+    let result = tokio::time::timeout(Duration::from_secs(2), connecting)
+      .await
+      .expect("in-flight streams() must abort promptly on close()")
+      .unwrap();
+    let Err(error) = result else {
+      panic!("closed TunnelSocket must return error");
+    };
+    assert!(
+      error.to_string().contains("closed"),
+      "error must explain that the tunnel socket was closed: {error:#}"
+    );
+
+    // Subsequent calls also fail immediately.
+    let again = socket.streams().await;
+    assert!(again.is_err());
   }
 }

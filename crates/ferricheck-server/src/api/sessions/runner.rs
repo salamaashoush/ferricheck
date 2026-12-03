@@ -223,6 +223,7 @@ pub(crate) async fn task(state: &AppState, id: Uuid) -> anyhow::Result<SessionTa
     proxy,
     save_profile: row.profile_id.is_some() && row.profile_write,
     browser: row.browser.parse()?,
+    extra_headers: emulation.extra_headers,
   })
 }
 

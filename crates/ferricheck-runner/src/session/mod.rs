@@ -107,14 +107,15 @@ impl TunnelSwap {
     if enabled {
       let socket = TunnelSocket::new(self.plane.clone(), self.job);
       self.egress.set_upstream(Upstream::Tunnel(socket));
-    } else {
+    } else if self.egress.is_tunnel() {
       self.egress.set_upstream(Upstream::Direct(self.direct_ctx.clone()));
     }
   }
 }
 
 /// Hosts `task` and reports how it ended. `values` are the job's, of which
-/// the session holds the ones its task names for typing.
+/// the session holds the ones its task names for typing and renders any
+/// `{{NAME}}` placeholders in `task.extra_headers`.
 pub async fn host(
   ctx: &Context,
   direct_ctx: &Context,
@@ -135,7 +136,7 @@ pub async fn host(
     plane: plane.clone(),
     job,
   });
-  let (outcome, browser) = run(ctx, plane, job, task, fill, tunnel_swap).await;
+  let (outcome, browser) = run(ctx, plane, job, task, values, fill, tunnel_swap).await;
   // A recording's spec goes up before the browser is closed, so the person
   // sees it as soon as possible.
   if outcome.end != SessionEnd::Cancelled
@@ -169,11 +170,39 @@ async fn check_startup_target(url: &str, ctx: &Context) -> Result<(), String> {
   Ok(())
 }
 
+/// Renders `{{NAME}}` templates in `headers` using `secrets`, rejecting any
+/// entry whose rendered value contains ASCII control characters without ever
+/// logging header values.
+fn render_extra_headers(
+  headers: &[ferricheck_core::check::Header],
+  secrets: &crate::secrets::Secrets,
+) -> Vec<(String, String)> {
+  headers
+    .iter()
+    .filter_map(|header| {
+      let name = header.name.trim();
+      if name.is_empty() {
+        return None;
+      }
+      let value = secrets.render(&header.value);
+      if value.bytes().any(|byte| byte.is_ascii_control()) {
+        tracing::warn!(
+          header = name,
+          "skipping extra header with control characters in rendered value"
+        );
+        return None;
+      }
+      Some((name.to_owned(), value))
+    })
+    .collect()
+}
+
 async fn run(
   ctx: &Context,
   plane: &ControlPlane,
   job: Uuid,
   task: &SessionTask,
+  values: &[EnvVar],
   fill: Vec<EnvVar>,
   tunnel_swap: Option<TunnelSwap>,
 ) -> (SessionOutcome, Option<served::Served>) {
@@ -186,7 +215,18 @@ async fn run(
     Ok(client) => client,
     Err(error) => return (failed(format!("{error:#}")), None),
   };
-  let served = match served::Served::start(ctx, job, task).await {
+  // `session_secrets` holds every job variable for `{{NAME}}` rendering and
+  // automatically redacts all `secret: true` variables (including secrets
+  // interpolated into `extra_headers`). Any plain `fill` variables are also
+  // redacted so the model reading MCP answers or evidence never sees them.
+  let session_secrets = fill
+    .iter()
+    .filter(|value| !value.secret)
+    .fold(crate::secrets::Secrets::new(values.to_vec()), |secrets, value| {
+      secrets.redacting(&value.name, vec![value.value.clone()])
+    });
+  let extra_headers = Arc::new(render_extra_headers(&task.extra_headers, &session_secrets));
+  let served = match served::Served::start(ctx, job, task, &extra_headers).await {
     Ok(served) => served,
     Err(error) => return (failed(format!("{error:#}")), None),
   };
@@ -203,15 +243,9 @@ async fn run(
     Ok(values) => values,
     Err(error) => return (failed(format!("{error:#}")), Some(served)),
   };
-  // What the agent may type is redacted from the start, from the replay and
-  // from every answer of the session's MCP server, so the model reading
-  // them never sees it.
-  let typed_values = fill
-    .iter()
-    .fold(crate::secrets::Secrets::new(Vec::new()), |secrets, value| {
-      secrets.redacting(&value.name, vec![value.value.clone()])
-    });
-  let hidden = typed_values.hides_anything().then(|| Arc::new(typed_values.clone()));
+  let hidden = session_secrets
+    .hides_anything()
+    .then(|| Arc::new(session_secrets.clone()));
   let initial_emulation = cdp::AppliedEmulation::from_task(task);
   let history = Shared::default();
   if initial_emulation.has_any() {
@@ -226,7 +260,7 @@ async fn run(
     task,
     &served,
     &local,
-    typed_values.redacting("STORAGE_STATE", redacted),
+    session_secrets.redacting("STORAGE_STATE", redacted),
     make_live_sink(history.clone(), updates_tx.clone(), devtools.clone()),
   )
   .await;
@@ -244,7 +278,7 @@ async fn run(
     &local,
     recorder.as_ref(),
     (history, (updates_tx, updates), devtools),
-    initial_emulation,
+    (initial_emulation, extra_headers),
     (reader, link, tunnel_swap),
   )
   .await
@@ -467,7 +501,7 @@ async fn live(
   local: &reqwest::Client,
   recorder: Option<&evidence::Recorder>,
   (history, (updates_tx, updates), devtools): (Shared, Updates, Arc<DevtoolsQueue>),
-  emulation: cdp::AppliedEmulation,
+  (emulation, extra_headers): (cdp::AppliedEmulation, Arc<Vec<(String, String)>>),
   (state, link, tunnel_swap): (StateReader, Option<engine::Link>, Option<TunnelSwap>),
 ) -> anyhow::Result<Live> {
   if let Some(link) = link {
@@ -476,7 +510,7 @@ async fn live(
       task,
       recorder,
       (history, (updates_tx, updates), devtools),
-      emulation,
+      (emulation, extra_headers),
       (state, link, tunnel_swap),
     )
     .await;
@@ -489,6 +523,7 @@ async fn live(
   // A recording's page is the recorder's to open, so its spec starts with it.
   let url = task.url.as_deref().filter(|_| !task.recorder);
   let typed = ferridriver::Typed::new(Some(make_redactor(recorder, history.clone(), notices.clone())));
+  let asserting = history.lock().asserting.clone();
   let input = cdp::watch(
     &served.cdp_url,
     local,
@@ -499,8 +534,10 @@ async fn live(
       tap: recorder.and_then(evidence::Recorder::tap),
       pages: pages_tx,
       emulation,
+      extra_headers,
       pacer: pacer.clone(),
       emit: make_event_sink(history.clone(), notices.clone()),
+      asserting,
       // A sandbox's browser runs in a Linux container, whatever the host.
       mac: cfg!(target_os = "macos") && state.ctx.sandbox.is_none(),
     },
@@ -546,7 +583,7 @@ async fn watch_engine(
   task: &SessionTask,
   recorder: Option<&evidence::Recorder>,
   (history, (updates_tx, updates), devtools): (Shared, Updates, Arc<DevtoolsQueue>),
-  emulation: cdp::AppliedEmulation,
+  (emulation, extra_headers): (cdp::AppliedEmulation, Arc<Vec<(String, String)>>),
   (mut state, link, tunnel_swap): (StateReader, engine::Link, Option<TunnelSwap>),
 ) -> anyhow::Result<Live> {
   let (frames_tx, frames) = watch::channel(None);
@@ -565,6 +602,7 @@ async fn watch_engine(
       observer: recorder.map(evidence::Recorder::observer),
       host: served.host.as_ref(),
       emulation,
+      extra_headers,
     },
     watched_tx,
   )
@@ -787,6 +825,13 @@ fn terminate(pid: u32) {
 
 // ── the live session ──
 
+const fn is_asserting_mode(mode: RecorderMode) -> bool {
+  matches!(
+    mode,
+    RecorderMode::AssertingVisibility | RecorderMode::AssertingText | RecorderMode::AssertingValue
+  )
+}
+
 /// What was recorded so far, plus recent live `DevTools` entries and active
 /// emulation state, numbered so a reconnected socket's snapshot and the
 /// updates queued behind it never repeat an event.
@@ -794,6 +839,9 @@ fn terminate(pid: u32) {
 struct History {
   steps: Vec<RecordedStep>,
   mode: RecorderMode,
+  /// Shared with `cdp.rs` and `InputWorker` so `<select>` pickers do not
+  /// intercept clicks while the recorder is in an element-assertion mode.
+  asserting: Arc<AtomicBool>,
   console: VecDeque<ConsoleEntry>,
   network: VecDeque<NetworkEntry>,
   emulation: Option<EmulationState>,
@@ -801,6 +849,11 @@ struct History {
 }
 
 impl History {
+  fn set_mode(&mut self, mode: RecorderMode) {
+    self.mode = mode;
+    self.asserting.store(is_asserting_mode(mode), Ordering::Relaxed);
+  }
+
   fn push_console(&mut self, entry: ConsoleEntry) {
     if self.console.len() >= MAX_LIVE_CONSOLE {
       self.console.pop_front();
@@ -956,6 +1009,7 @@ const fn marks_replay(command: &RecorderCommand) -> bool {
       | RecorderCommand::GoForward
       | RecorderCommand::Reload
       | RecorderCommand::NewTab { .. }
+      | RecorderCommand::ClosePage { .. }
       | RecorderCommand::SetEmulation(_)
   )
 }
@@ -966,6 +1020,7 @@ struct InputWorker {
   driver: Driver,
   pages: watch::Receiver<PageList>,
   history: Shared,
+  asserting: Arc<AtomicBool>,
   notices: mpsc::UnboundedSender<(u64, RunnerEvent)>,
   mark: Option<evidence::InputMark>,
   ctx: Option<Context>,
@@ -1009,6 +1064,7 @@ impl InputWorker {
       | RecorderCommand::GoForward
       | RecorderCommand::Reload
       | RecorderCommand::NewTab { .. }
+      | RecorderCommand::ClosePage { .. }
       | RecorderCommand::SetEmulation(_) => self.chrome_or_emulate(command).await,
       // Firefox/WebKit still query `<select>` asynchronously here (off the WS
       // read loop). Chromium handles `<select>` at 0-RTT inside `ACTIVITY_SCRIPT`.
@@ -1017,7 +1073,7 @@ impl InputWorker {
         y,
         button: MouseButton::Left,
         ..
-      } if self.driver.scripted => {
+      } if self.driver.scripted && !self.asserting.load(Ordering::Relaxed) => {
         if let Some(picker) = self.driver.input.picker_at(x, y).await {
           self.released = true;
           self.event(RunnerEvent::Picker(picker));
@@ -1030,6 +1086,13 @@ impl InputWorker {
       },
       RecorderCommand::MouseUp { .. } if self.driver.scripted && self.released => {
         self.released = false;
+      },
+      command @ RecorderCommand::Mode { mode } => {
+        let shown = self.pages.borrow().watched.clone();
+        match self.driver.dispatch(&command, shown.as_deref()).await {
+          Ok(()) => self.asserting.store(is_asserting_mode(mode), Ordering::Relaxed),
+          Err(error) => self.notice(format!("{error:#}")),
+        }
       },
       command => {
         let shown = self.pages.borrow().watched.clone();
@@ -1077,6 +1140,11 @@ impl InputWorker {
           return;
         }
         if let Err(error) = self.driver.input.new_tab(url).await {
+          self.notice(format!("{error:#}"));
+        }
+      },
+      RecorderCommand::ClosePage { page } => {
+        if let Err(error) = self.driver.input.close_page(page).await {
           self.notice(format!("{error:#}"));
         }
       },
@@ -1183,10 +1251,12 @@ impl Live {
     let idle_for = Duration::from_secs(u64::from(task.idle_seconds));
     let input = driver.input.clone();
     let input_queue = Arc::new(InputQueue::default());
+    let asserting = history.lock().asserting.clone();
     let worker = InputWorker {
       driver,
       pages: pages.clone(),
       history: history.clone(),
+      asserting,
       notices: notices.clone(),
       mark: mark.clone(),
       ctx,
@@ -2140,17 +2210,22 @@ mod tests {
       String::from_utf8_lossy(&buf[..n]).into_owned()
     };
 
-    // Initial direct upstream refuses loopback (403 Forbidden).
+    // Initial direct upstream refuses loopback (403 Forbidden), and redundant `SetTunnel { enabled: false }` is a no-op.
+    assert!(!egress.is_tunnel());
+    assert!(live.command(RecorderCommand::SetTunnel { enabled: false }).is_none());
+    assert!(!egress.is_tunnel());
     let initial = probe(settings.clone()).await;
     assert!(initial.starts_with("HTTP/1.1 403"), "{initial}");
 
     // `SetTunnel { enabled: true }` swaps to TunnelSocket (fails connecting to unreachable plane with 503).
     assert!(live.command(RecorderCommand::SetTunnel { enabled: true }).is_none());
+    assert!(egress.is_tunnel());
     let via_tunnel = probe(settings.clone()).await;
     assert!(via_tunnel.starts_with("HTTP/1.1 503"), "{via_tunnel}");
 
     // `SetTunnel { enabled: false }` swaps back to Direct (403 Forbidden again).
     assert!(live.command(RecorderCommand::SetTunnel { enabled: false }).is_none());
+    assert!(!egress.is_tunnel());
     let back_direct = probe(settings).await;
     assert!(back_direct.starts_with("HTTP/1.1 403"), "{back_direct}");
 
@@ -2184,5 +2259,41 @@ mod tests {
       panic!("expected text message");
     };
     assert!(first.contains("msg-51"), "{first}");
+  }
+
+  #[test]
+  fn render_extra_headers_interpolates_secrets_and_drops_control_chars() {
+    let secrets = crate::secrets::Secrets::new(vec![
+      EnvVar {
+        name: "WAF_TOKEN".into(),
+        value: "super-secret-waf-token".into(),
+        secret: true,
+      },
+      EnvVar {
+        name: "BAD_VAR".into(),
+        value: "evil\r\nHeader: 1".into(),
+        secret: true,
+      },
+    ]);
+    let headers = vec![
+      ferricheck_core::check::Header {
+        name: " X-WAF-Bypass ".into(),
+        value: "Bearer {{WAF_TOKEN}}".into(),
+      },
+      ferricheck_core::check::Header {
+        name: "X-Injected".into(),
+        value: "{{BAD_VAR}}".into(),
+      },
+    ];
+    let rendered = render_extra_headers(&headers, &secrets);
+    assert_eq!(
+      rendered,
+      vec![("X-WAF-Bypass".to_owned(), "Bearer super-secret-waf-token".to_owned())]
+    );
+    assert_eq!(
+      secrets.redact(&rendered[0].1),
+      "Bearer <secret>WAF_TOKEN</secret>",
+      "secret values interpolated into extra headers are redacted"
+    );
   }
 }

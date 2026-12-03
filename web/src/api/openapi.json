@@ -62315,6 +62315,12 @@
                 "type": "null"
               }
             ]
+          },
+          "extraHeaders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Header"
+            }
           }
         }
       },
@@ -62473,6 +62479,13 @@
                 "type": "null"
               }
             ]
+          },
+          "extraHeaders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Header"
+            },
+            "description": "Extra HTTP headers added to every request of the agent's browser session (max 32).\nValues may reference project variables or secrets as `{{NAME}}`."
           }
         }
       },
@@ -64771,6 +64784,13 @@
                 "type": "null"
               }
             ]
+          },
+          "extraHeaders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Header"
+            },
+            "description": "Extra HTTP headers added to every browser request (values may contain `{{SECRET}}` references)."
           },
           "status": {
             "$ref": "#/components/schemas/SessionStatus"
@@ -84860,6 +84880,25 @@
           },
           {
             "type": "object",
+            "description": "Close this tab (`PageTab::id`). Refused on the last remaining tab.",
+            "required": [
+              "page",
+              "type"
+            ],
+            "properties": {
+              "page": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "close_page"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "Choose the option at `index` of the select the live view last offered\n(`RecorderUpdate::Picker`).",
             "required": [
               "index",
@@ -88743,6 +88782,24 @@
             }
           },
           {
+            "type": "object",
+            "required": [
+              "page",
+              "type"
+            ],
+            "properties": {
+              "page": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "close_page"
+                ]
+              }
+            }
+          },
+          {
             "allOf": [
               {
                 "$ref": "#/components/schemas/SetEmulation"
@@ -89135,6 +89192,13 @@
                 "type": "null"
               }
             ]
+          },
+          "extraHeaders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Header"
+            },
+            "description": "Extra HTTP headers added to every browser request (max 32, e.g. authorized\nWAF/firewall allowlist headers). Values may reference project variables or\nsecrets as `{{NAME}}`."
           }
         }
       },

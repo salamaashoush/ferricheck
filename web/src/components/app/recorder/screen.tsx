@@ -30,6 +30,9 @@ const MAX_DPR = 1.5;
 /** 60Hz cap for coalesced pointermove and wheel commands. */
 const INPUT_COALESCE_MS = 16;
 
+/** Maximum age of a cached canvas DOMRect before re-measuring during hover/wheel. */
+const RECT_TTL_MS = 250;
+
 /** Minimum interval between imperative FPS/RTT badge updates (zero React re-renders). */
 const STATS_UPDATE_MS = 500;
 const FPS_WINDOW_MS = 1_000;
@@ -79,6 +82,7 @@ export function Screen({
   onViewportChange?: (viewport: Viewport) => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const imeInput = useRef<HTMLTextAreaElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   const statsRef = useRef<HTMLSpanElement>(null);
   const [viewport, setViewport] = useState<Viewport>();
@@ -88,6 +92,7 @@ export function Screen({
   const ctxRef = useRef<CanvasRenderingContext2D | null>(null);
   const ctxCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const rectRef = useRef<DOMRect | null>(null);
+  const rectAtRef = useRef(0);
   const frameTimesRef = useRef<number[]>([]);
   const lastStatsUpdateRef = useRef(0);
   const heldModifiersRef = useRef<Set<string>>(new Set());
@@ -157,6 +162,7 @@ export function Screen({
             if (!seen || seen.width !== parsed.viewport.width || seen.height !== parsed.viewport.height) {
               current.current = parsed.viewport;
               rectRef.current = null;
+              rectAtRef.current = 0;
               setViewport(parsed.viewport);
               onViewportChangeRef.current?.(parsed.viewport);
             }
@@ -204,10 +210,16 @@ export function Screen({
     if (!target) return;
     const invalidateRect = () => {
       rectRef.current = null;
+      rectAtRef.current = 0;
     };
     const rectObserver = new ResizeObserver(() => {
       const measured = target.getBoundingClientRect();
-      rectRef.current = measured.width > 0 && measured.height > 0 ? measured : null;
+      if (measured.width > 0 && measured.height > 0) {
+        rectRef.current = measured;
+        rectAtRef.current = performance.now();
+      } else {
+        invalidateRect();
+      }
     });
     rectObserver.observe(target);
     window.addEventListener("resize", invalidateRect, { passive: true });
@@ -218,20 +230,33 @@ export function Screen({
       window.removeEventListener("resize", invalidateRect);
       window.removeEventListener("scroll", invalidateRect, { capture: true });
       document.removeEventListener("fullscreenchange", invalidateRect);
-      rectRef.current = null;
+      invalidateRect();
     };
   }, []);
 
   useEffect(() => {
     const target = canvas.current;
+    const ime = imeInput.current;
     if (!target || !enabled) return;
+
+    const refreshRect = (): DOMRect => {
+      const measured = target.getBoundingClientRect();
+      if (measured.width > 0 && measured.height > 0) {
+        rectRef.current = measured;
+        rectAtRef.current = performance.now();
+      } else {
+        rectRef.current = null;
+        rectAtRef.current = 0;
+      }
+      return measured;
+    };
 
     const getRect = (): DOMRect => {
       const cached = rectRef.current;
-      if (cached && cached.width > 0 && cached.height > 0) return cached;
-      const measured = target.getBoundingClientRect();
-      if (measured.width > 0 && measured.height > 0) rectRef.current = measured;
-      return measured;
+      if (cached && cached.width > 0 && cached.height > 0 && performance.now() - rectAtRef.current <= RECT_TTL_MS) {
+        return cached;
+      }
+      return refreshRect();
     };
 
     const at = (event: { clientX: number; clientY: number }): { x: number; y: number } | null => {
@@ -297,6 +322,10 @@ export function Screen({
       heldModifiersRef.current.clear();
     };
 
+    const onEnter = () => {
+      refreshRect();
+    };
+
     const onMove = (event: PointerEvent) => {
       const point = at(event);
       if (!point) return;
@@ -311,14 +340,28 @@ export function Screen({
     };
 
     const onDown = (event: PointerEvent) => {
+      const rect = refreshRect();
       const point = at(event);
       if (!point) return;
-      target.focus();
+      if (ime) {
+        const left = Math.min(Math.max(event.clientX - rect.left, 0), Math.max(0, rect.width - 1));
+        const top = Math.min(Math.max(event.clientY - rect.top, 0), Math.max(0, rect.height - 1));
+        ime.style.left = `${left}px`;
+        ime.style.top = `${top}px`;
+        ime.focus({ preventScroll: true });
+      } else {
+        target.focus({ preventScroll: true });
+      }
       target.setPointerCapture(event.pointerId);
       flushInput();
       lastSentMove = point;
       const clickCount = clicks.press(event.timeStamp, point.x, point.y, event.button);
       send({ type: "mouse_down", ...point, button: buttonOf(event.button), clickCount });
+    };
+
+    const onMouseDown = (event: MouseEvent) => {
+      // Prevent default mousedown focus from moving focus off the IME textarea back onto <canvas>.
+      event.preventDefault();
     };
 
     const onUp = (event: PointerEvent) => {
@@ -381,9 +424,21 @@ export function Screen({
 
     const onCompositionEnd = (event: CompositionEvent) => {
       composing = false;
+      if (ime) ime.value = "";
       if (!event.data) return;
       flushInput();
       send({ type: "insert_text", text: event.data });
+    };
+
+    const onInput = (event: Event) => {
+      if (!ime) return;
+      const inputEvent = event as InputEvent;
+      if (composing || inputEvent.isComposing) return;
+      const text = ime.value;
+      ime.value = "";
+      if (!text || inputEvent.inputType === "insertCompositionText") return;
+      flushInput();
+      send({ type: "insert_text", text });
     };
 
     const onPaste = (event: ClipboardEvent) => {
@@ -394,15 +449,20 @@ export function Screen({
       send({ type: "insert_text", text });
     };
 
-    const onBlur = () => {
+    const onBlur = (event: Event) => {
+      const related = event instanceof FocusEvent ? event.relatedTarget : null;
+      if (related !== null && (related === target || related === ime)) return;
       composing = false;
+      if (ime) ime.value = "";
       releaseModifiers();
     };
 
     const onContextMenu = (event: MouseEvent) => event.preventDefault();
 
+    target.addEventListener("pointerenter", onEnter);
     target.addEventListener("pointermove", onMove);
     target.addEventListener("pointerdown", onDown);
+    target.addEventListener("mousedown", onMouseDown);
     target.addEventListener("pointerup", onUp);
     target.addEventListener("wheel", onWheel, { passive: false });
     target.addEventListener("keydown", onKeyDown);
@@ -412,13 +472,25 @@ export function Screen({
     target.addEventListener("paste", onPaste);
     target.addEventListener("blur", onBlur);
     target.addEventListener("contextmenu", onContextMenu);
+    if (ime) {
+      ime.addEventListener("keydown", onKeyDown);
+      ime.addEventListener("keyup", onKeyUp);
+      ime.addEventListener("compositionstart", onCompositionStart);
+      ime.addEventListener("compositionend", onCompositionEnd);
+      ime.addEventListener("input", onInput);
+      ime.addEventListener("paste", onPaste);
+      ime.addEventListener("blur", onBlur);
+    }
     window.addEventListener("blur", onBlur);
     return () => {
       if (moveTimer !== undefined) clearTimeout(moveTimer);
       if (wheelTimer !== undefined) clearTimeout(wheelTimer);
+      if (ime) ime.value = "";
       releaseModifiers();
+      target.removeEventListener("pointerenter", onEnter);
       target.removeEventListener("pointermove", onMove);
       target.removeEventListener("pointerdown", onDown);
+      target.removeEventListener("mousedown", onMouseDown);
       target.removeEventListener("pointerup", onUp);
       target.removeEventListener("wheel", onWheel);
       target.removeEventListener("keydown", onKeyDown);
@@ -428,6 +500,15 @@ export function Screen({
       target.removeEventListener("paste", onPaste);
       target.removeEventListener("blur", onBlur);
       target.removeEventListener("contextmenu", onContextMenu);
+      if (ime) {
+        ime.removeEventListener("keydown", onKeyDown);
+        ime.removeEventListener("keyup", onKeyUp);
+        ime.removeEventListener("compositionstart", onCompositionStart);
+        ime.removeEventListener("compositionend", onCompositionEnd);
+        ime.removeEventListener("input", onInput);
+        ime.removeEventListener("paste", onPaste);
+        ime.removeEventListener("blur", onBlur);
+      }
       window.removeEventListener("blur", onBlur);
     };
   }, [enabled, send]);
@@ -439,6 +520,17 @@ export function Screen({
       className="relative mx-auto w-full overflow-hidden rounded-lg border bg-sunken"
       style={{ aspectRatio: ratio, maxWidth: `calc(70vh * ${ratio})` }}
     >
+      <textarea
+        ref={imeInput}
+        disabled={!enabled}
+        tabIndex={-1}
+        aria-label="Remote browser keyboard input"
+        autoComplete="off"
+        autoCorrect="off"
+        autoCapitalize="off"
+        spellCheck={false}
+        className="pointer-events-none absolute top-0 left-0 size-px resize-none overflow-hidden border-0 p-0 opacity-0"
+      />
       <canvas
         ref={canvas}
         tabIndex={enabled ? 0 : -1}
@@ -472,7 +564,7 @@ export function Screen({
           onPick={(index) => send({ type: "pick", index })}
           onClose={() => {
             onPickerClose();
-            canvas.current?.focus();
+            (imeInput.current ?? canvas.current)?.focus({ preventScroll: true });
           }}
         />
       )}

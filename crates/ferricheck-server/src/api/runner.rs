@@ -1364,8 +1364,9 @@ async fn task_for(state: &AppState, kind: JobKind, row: &Claimed) -> anyhow::Res
   })
 }
 
-/// A session's task, and the values it reads: its proxy's credentials, and
-/// for an agent's browser the variables the agent may have typed.
+/// A session's task, and the values it reads: its proxy's credentials,
+/// variables referenced in `extra_headers`, and for an agent's browser the
+/// variables the agent may have typed.
 async fn session_task(state: &AppState, row: &Claimed) -> anyhow::Result<(Task, Values)> {
   let session = row
     .browser_session_id
@@ -1377,6 +1378,7 @@ async fn session_task(state: &AppState, row: &Claimed) -> anyhow::Result<(Task, 
     .and_then(|proxy| proxy.credentials.clone())
     .into_iter()
     .chain(task.fill.iter().cloned())
+    .chain(task.extra_header_references())
     .collect();
   Ok((
     Task::Session(Box::new(task)),
@@ -1448,7 +1450,7 @@ async fn build_job(state: &AppState, row: &Claimed, location_tls: &TlsOptions) -
   if !received.missing.is_empty() {
     let whose = match &task {
       Task::Suite(_) => "this suite run",
-      Task::Session(_) => "this session's proxy",
+      Task::Session(_) => "this session",
       _ => "this check",
     };
     return Err(crate::api::variables::Unconfigured::missing(&received.missing, whose).into());

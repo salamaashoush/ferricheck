@@ -177,7 +177,12 @@ fn browser_switches(task: &SessionTask, operator: &[String]) -> Vec<String> {
 impl Served {
   /// Starts the session's processes; one that fails to start closes what
   /// it already started.
-  pub(crate) async fn start(ctx: &Context, job: Uuid, task: &SessionTask) -> anyhow::Result<Self> {
+  pub(crate) async fn start(
+    ctx: &Context,
+    job: Uuid,
+    task: &SessionTask,
+    extra_headers: &[(String, String)],
+  ) -> anyhow::Result<Self> {
     let dir = job_dir(ctx, job);
     tokio::fs::create_dir_all(&dir).await?;
     let mut served = Self {
@@ -191,7 +196,7 @@ impl Served {
       inside_url: String::new(),
       endpoint: None,
     };
-    match served.launch(ctx, job, &dir, task).await {
+    match served.launch(ctx, job, &dir, task, extra_headers).await {
       Ok(()) => Ok(served),
       Err(error) => {
         served.close().await;
@@ -206,15 +211,17 @@ impl Served {
     job: Uuid,
     dir: &std::path::Path,
     task: &SessionTask,
+    extra_headers: &[(String, String)],
   ) -> anyhow::Result<()> {
     if task.browser != BrowserName::Chromium {
       return match task.kind {
         SessionKind::Mcp => {
-          self.endpoint = Some(self.launch_engine(ctx, dir, task).await?);
+          self.endpoint = Some(self.launch_engine(ctx, dir, task, extra_headers).await?);
           Ok(())
         },
         SessionKind::Ferridriver => {
-          let host = super::ferridriver::Session::open(ctx, job, task, &self.registry, Bind::Launch).await?;
+          let host =
+            super::ferridriver::Session::open(ctx, job, task, extra_headers, &self.registry, Bind::Launch).await?;
           self.host = Some(host);
           Ok(())
         },
@@ -288,8 +295,17 @@ impl Served {
       SessionKind::Ferridriver => {},
     }
     if task.recorder {
-      self.host =
-        Some(super::ferridriver::Session::open(ctx, job, task, &self.registry, Bind::Connect(&self.inside_url)).await?);
+      self.host = Some(
+        super::ferridriver::Session::open(
+          ctx,
+          job,
+          task,
+          extra_headers,
+          &self.registry,
+          Bind::Connect(&self.inside_url),
+        )
+        .await?,
+      );
     }
     Ok(())
   }
@@ -304,9 +320,14 @@ impl Served {
     ctx: &Context,
     dir: &std::path::Path,
     task: &SessionTask,
+    extra_headers: &[(String, String)],
   ) -> anyhow::Result<Endpoint> {
     let token = session_token();
-    tokio::fs::write(dir.join("mcp.json"), super::ferridriver::host_config(task).to_string()).await?;
+    tokio::fs::write(
+      dir.join("mcp.json"),
+      super::ferridriver::host_config(task, extra_headers).to_string(),
+    )
+    .await?;
     let mut mcp = command(ctx, dir, &Secrets::default());
     mcp.env("FERRIDRIVER_MCP_TOKEN", &token).args([
       "mcp",

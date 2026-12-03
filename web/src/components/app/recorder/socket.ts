@@ -290,6 +290,7 @@ export function useRecorderSocket({
   const goForward = useCallback(() => send({ type: "go_forward" }), [send]);
   const reload = useCallback(() => send({ type: "reload" }), [send]);
   const newTab = useCallback((url?: string) => send(url ? { type: "new_tab", url } : { type: "new_tab" }), [send]);
+  const closePage = useCallback((page: string) => send({ type: "close_page", page }), [send]);
   const setEmulation = useCallback((patch: SetEmulation) => send({ type: "set_emulation", ...patch }), [send]);
 
   return {
@@ -313,6 +314,7 @@ export function useRecorderSocket({
     goForward,
     reload,
     newTab,
+    closePage,
     setEmulation,
   };
 }

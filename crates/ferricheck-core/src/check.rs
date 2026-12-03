@@ -772,7 +772,7 @@ pub(crate) fn http_url(text: &str) -> Result<(), String> {
   Ok(())
 }
 
-fn is_token(name: &str) -> bool {
+pub(crate) fn is_token(name: &str) -> bool {
   !name.is_empty()
     && name
       .bytes()
@@ -1369,7 +1369,7 @@ impl CheckConfig {
   }
 }
 
-fn collect_placeholders(mut rest: &str, names: &mut std::collections::BTreeSet<String>) {
+pub(crate) fn collect_placeholders(mut rest: &str, names: &mut std::collections::BTreeSet<String>) {
   while let Some(start) = rest.find("{{") {
     let after = &rest[start + 2..];
     let Some(end) = after.find("}}") else { break };

@@ -1,6 +1,6 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bot, Laptop, Monitor, MonitorPlay, Plug, Smartphone, Tablet, Video } from "lucide-react";
+import { Bot, Laptop, Monitor, MonitorPlay, Plug, Plus, Smartphone, Tablet, Trash2, Video } from "lucide-react";
 import { cn } from "cn";
 import { z } from "zod";
 import { api, unwrap } from "#/api/client";
@@ -15,6 +15,7 @@ import {
   tunnelsQuery,
 } from "#/api/queries";
 import { DevicePicker } from "#/components/app/check-form/browser-fields";
+import { CodeBlock } from "#/components/app/code-block";
 import { FormDialog } from "#/components/app/dialog";
 import { Disclosure } from "#/components/app/disclosure";
 import { useAppForm } from "#/components/app/form";
@@ -32,10 +33,12 @@ import {
 import type { DeviceKind } from "#/components/app/session/presets";
 import { SessionTunnelField } from "#/components/app/session/tunnel-connect";
 import { statusLabel } from "#/components/app/status";
+import { useRowKeys } from "#/hooks/use-row-keys";
 import { defaultTitle } from "#/lib/browser-sessions";
 import { useServerMeta } from "#/lib/meta";
 import { Button } from "#/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "#/components/ui/field";
+import { Input } from "#/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 
 const NONE = "none";
@@ -90,6 +93,110 @@ function parseCoordinate(raw: string, min: number, max: number): number | null {
   const num = Number(trimmed);
   if (!Number.isFinite(num) || num < min || num > max) return null;
   return num;
+}
+
+type ExtraHeaderRow = { name: string; value: string };
+
+const WAF_SNIPPETS = [
+  {
+    label: "Cloudflare WAF Skip Rule",
+    copyLabel: "Copy Cloudflare WAF snippet",
+    code: 'http.request.headers["x-ferricheck-token"][0] eq "<secret>"',
+  },
+  {
+    label: "AWS WAF",
+    copyLabel: "Copy AWS WAF snippet",
+    code: '{"ByteMatchStatement":{"FieldToMatch":{"SingleHeader":{"Name":"x-ferricheck-token"}},"PositionalConstraint":"EXACTLY","SearchString":"<secret>"}}',
+  },
+  {
+    label: "Nginx",
+    copyLabel: "Copy Nginx snippet",
+    code: 'if ($http_x_ferricheck_token != "<secret>") { return 403; }',
+  },
+] as const;
+
+function ExtraHeadersEditor({
+  headers,
+  onChange,
+}: {
+  headers: ExtraHeaderRow[];
+  onChange: (headers: ExtraHeaderRow[]) => void;
+}) {
+  const rowKeys = useRowKeys(headers);
+  const update = (index: number, patch: Partial<ExtraHeaderRow>) =>
+    onChange(headers.map((header, i) => (i === index ? { ...header, ...patch } : header)));
+
+  return (
+    <div className="flex flex-col gap-3">
+      <Field>
+        <FieldLabel>Extra HTTP Headers</FieldLabel>
+        <FieldDescription>
+          Sent on every request the browser makes. Values may reference project secrets with{" "}
+          <span className="font-mono text-foreground">{"{{VAR}}"}</span> syntax.
+        </FieldDescription>
+        <div className="flex flex-col gap-2">
+          {headers.map((header, index) => (
+            <div key={rowKeys[index]} className="flex items-center gap-2">
+              <Input
+                aria-label={`Header ${index + 1} name`}
+                placeholder="X-FerriCheck-Token"
+                autoComplete="off"
+                spellCheck={false}
+                className="w-2/5 font-mono text-xs"
+                value={header.name}
+                onChange={(event) => update(index, { name: event.target.value })}
+              />
+              <Input
+                aria-label={`Header ${index + 1} value`}
+                placeholder="{{WAF_BYPASS_TOKEN}}"
+                autoComplete="off"
+                spellCheck={false}
+                className="flex-1 font-mono text-xs"
+                value={header.value}
+                onChange={(event) => update(index, { value: event.target.value })}
+              />
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={`Remove header ${index + 1}`}
+                onClick={() => onChange(headers.filter((_, i) => i !== index))}
+              >
+                <Trash2 className="size-3.5" />
+              </Button>
+            </div>
+          ))}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="w-fit gap-1.5"
+            onClick={() => onChange([...headers, { name: "", value: "" }])}
+          >
+            <Plus className="size-3.5" />
+            Add header
+          </Button>
+        </div>
+      </Field>
+
+      <Disclosure label="Authorizing your own WAF / Cloudflare?">
+        <div className="flex flex-col gap-2.5 rounded-lg border bg-sunken/60 p-3">
+          <p className="type-meta text-muted-foreground">
+            Store a shared token as a project secret (such as{" "}
+            <span className="font-mono text-foreground">WAF_BYPASS_TOKEN</span>), send{" "}
+            <span className="font-mono text-foreground">X-FerriCheck-Token: {"{{WAF_BYPASS_TOKEN}}"}</span> above, and
+            match it in your edge or WAF rule to allowlist your own synthetic traffic:
+          </p>
+          {WAF_SNIPPETS.map((snippet) => (
+            <div key={snippet.label} className="flex flex-col gap-1">
+              <span className="type-label text-foreground">{snippet.label}</span>
+              <CodeBlock code={snippet.code} label={snippet.copyLabel} wrap />
+            </div>
+          ))}
+        </div>
+      </Disclosure>
+    </div>
+  );
 }
 
 /**
@@ -158,6 +265,7 @@ export function NewSessionDialog({
       geolocationLng: "",
       locale: "",
       timezone: "",
+      extraHeaders: [] as ExtraHeaderRow[],
     },
     validators: {
       onSubmit: z
@@ -183,6 +291,7 @@ export function NewSessionDialog({
           geolocationLng: z.string(),
           locale: z.string(),
           timezone: z.string(),
+          extraHeaders: z.array(z.object({ name: z.string(), value: z.string() })),
         })
         .refine((value) => value.proxyServer.trim() === "" || PROXY.test(value.proxyServer.trim()), {
           message: "Enter http://host:port or socks5://host:port",
@@ -230,6 +339,9 @@ export function NewSessionDialog({
         const presetGeo = GEOLOCATION_PRESETS.find((g) => g.id === value.geolocationPreset);
         if (presetGeo) geolocation = { latitude: presetGeo.latitude, longitude: presetGeo.longitude };
       }
+      const extraHeaders = value.extraHeaders
+        .map((header) => ({ name: header.name.trim(), value: header.value }))
+        .filter((header) => header.name.length > 0);
       const session = await unwrap(
         api.POST("/api/v1/orgs/{org}/projects/{project}/sessions", {
           params: { path: { org, project } },
@@ -254,6 +366,7 @@ export function NewSessionDialog({
             locale: value.locale || null,
             timezone: value.timezone || null,
             geolocation,
+            extraHeaders: extraHeaders.length > 0 ? extraHeaders : undefined,
           },
         }),
       );
@@ -633,6 +746,11 @@ export function NewSessionDialog({
               )}
             </form.Field>
           </div>
+        </Disclosure>
+        <Disclosure label="Custom Headers & WAF Allowlist">
+          <form.Field name="extraHeaders">
+            {(field) => <ExtraHeadersEditor headers={field.state.value} onChange={field.handleChange} />}
+          </form.Field>
         </Disclosure>
         <Disclosure label="More options">
           <div className="grid gap-4 sm:grid-cols-2">

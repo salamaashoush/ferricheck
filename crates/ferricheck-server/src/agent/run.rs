@@ -1524,6 +1524,9 @@ pub(super) async fn open_session(
   if let Some(geolocation) = options.geolocation {
     body["geolocation"] = json!(geolocation);
   }
+  if !options.extra_headers.is_empty() {
+    body["extraHeaders"] = json!(&options.extra_headers);
+  }
   let answer = inproc
     .call(
       Method::POST,

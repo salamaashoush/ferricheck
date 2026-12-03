@@ -2149,6 +2149,16 @@ impl Mcp {
         if let Some(geolocation) = &p.geolocation {
           body["geolocation"] = geolocation_json(geolocation);
         }
+        if let Some(headers) = &p.extra_headers
+          && !headers.is_empty()
+        {
+          body["extraHeaders"] = json!(
+            headers
+              .iter()
+              .map(|h| json!({ "name": h.name, "value": h.value }))
+              .collect::<Vec<_>>()
+          );
+        }
         let budget = Duration::from_secs(u64::from(p.timeout_seconds.unwrap_or(30)));
         let deadline = Instant::now() + budget;
         // One key for every attempt, so an answer lost on the way is not a
@@ -2296,6 +2306,16 @@ impl Mcp {
         }
         if let Some(geolocation) = &p.geolocation {
           body["geolocation"] = geolocation_json(geolocation);
+        }
+        if let Some(headers) = &p.extra_headers
+          && !headers.is_empty()
+        {
+          body["extraHeaders"] = json!(
+            headers
+              .iter()
+              .map(|h| json!({ "name": h.name, "value": h.value }))
+              .collect::<Vec<_>>()
+          );
         }
         self
           .send(
@@ -2472,7 +2492,7 @@ impl Mcp {
   }
 
   #[tool(
-    description = "Control a live browser session: navigate, go_back, go_forward, reload, open a new_tab, select_page, or update runtime emulation (device, viewport, color_scheme, locale, timezone, geolocation, clear_geolocation, user_agent).",
+    description = "Control a live browser session: navigate, go_back, go_forward, reload, open a new_tab, select_page, close_tab, or update runtime emulation (device, viewport, color_scheme, locale, timezone, geolocation, clear_geolocation, user_agent).",
     output_schema = session_command_result(),
     annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
   )]
@@ -3049,6 +3069,18 @@ pub(super) fn build_session_command(p: &ControlSession) -> Result<Value, Failure
         })?;
       Ok(json!({ "type": "select_page", "page": page }))
     },
+    "close_tab" => {
+      let page = p
+        .page
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| Failure {
+          field: Some("page".to_owned()),
+          ..Failure::new("invalid", "page is required for close_tab")
+        })?;
+      Ok(json!({ "type": "close_page", "page": page }))
+    },
     "set_emulation" => {
       let mut out = serde_json::Map::new();
       out.insert("type".to_owned(), json!("set_emulation"));
@@ -3082,7 +3114,7 @@ pub(super) fn build_session_command(p: &ControlSession) -> Result<Value, Failure
       field: Some("action".to_owned()),
       ..Failure::new(
         "invalid",
-        "action must be navigate, go_back, go_forward, reload, new_tab, select_page, or set_emulation",
+        "action must be navigate, go_back, go_forward, reload, new_tab, select_page, close_tab, or set_emulation",
       )
     }),
   }

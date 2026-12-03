@@ -463,6 +463,10 @@ pub struct StartInput {
   /// Emulated geolocation.
   #[serde(default)]
   pub geolocation: Option<Geolocation>,
+  /// Extra HTTP headers added to every request of the agent's browser session (max 32).
+  /// Values may reference project variables or secrets as `{{NAME}}`.
+  #[serde(default)]
+  pub extra_headers: Vec<ferricheck_core::check::Header>,
 }
 
 /// Write a check with the agent.
@@ -512,6 +516,23 @@ async fn start(
     .await?;
     if !usable {
       return Err(ApiError::invalid("tunnelId", "the project has no such tunnel"));
+    }
+    // Static SQL with no user input (bound parameters only); keeps SQLX_OFFLINE green until `just prepare`.
+    let ephemeral: Option<bool> =
+      sqlx::query_scalar("SELECT ephemeral FROM tunnels WHERE id = $1 AND project_id = $2 AND closed_at IS NULL")
+        .bind(tunnel)
+        .bind(access.project_id)
+        .fetch_optional(&state.db)
+        .await?;
+    match ephemeral {
+      None => return Err(ApiError::invalid("tunnelId", "the project has no such tunnel")),
+      Some(true) => {
+        return Err(ApiError::invalid(
+          "tunnelId",
+          "use a named tunnel for agent runs; ephemeral tunnels belong to a single CLI session",
+        ));
+      },
+      Some(false) => {},
     }
   }
   let session_options = validate_session_options(&state, &input).await?;
@@ -625,6 +646,8 @@ async fn validate_session_options(state: &AppState, input: &StartInput) -> ApiRe
       ));
     }
   }
+  let extra_headers = ferricheck_core::session::validate_extra_headers(&input.extra_headers)
+    .map_err(|message| ApiError::invalid("extraHeaders", message))?;
   Ok(AgentSessionOptions {
     browser: input.browser,
     device,
@@ -633,6 +656,7 @@ async fn validate_session_options(state: &AppState, input: &StartInput) -> ApiRe
     locale,
     timezone,
     geolocation: input.geolocation,
+    extra_headers,
   })
 }
 

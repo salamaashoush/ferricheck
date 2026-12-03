@@ -317,6 +317,9 @@ pub struct BrowserSession {
   pub timezone: Option<String>,
   /// Emulated geolocation, when chosen.
   pub geolocation: Option<Geolocation>,
+  /// Extra HTTP headers added to every browser request (values may contain `{{SECRET}}` references).
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub extra_headers: Vec<ferricheck_core::check::Header>,
   pub status: SessionStatus,
   /// Why it ended: `stopped`, `time_limit`, `idle`, `error`, `cancelled`,
   /// `runner_lost` or `no_runner`.
@@ -527,6 +530,7 @@ impl Row {
       locale: None,
       timezone: None,
       geolocation: None,
+      extra_headers: Vec::new(),
       status,
       ended_reason: self.ended_reason,
       error: self.error,
@@ -646,6 +650,7 @@ pub(super) struct RowEmulation {
   pub locale: Option<String>,
   pub timezone: Option<String>,
   pub geolocation: Option<Geolocation>,
+  pub extra_headers: Vec<ferricheck_core::check::Header>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -655,6 +660,7 @@ struct EmulationRow {
   locale: Option<String>,
   timezone: Option<String>,
   geolocation: Option<serde_json::Value>,
+  extra_headers: serde_json::Value,
 }
 
 fn parse_color_scheme(raw: Option<&str>) -> Option<ColorScheme> {
@@ -674,11 +680,12 @@ pub(super) async fn load_emulation(
     return Ok(out);
   }
   // Static SQL with no user input (bound parameter only); keeps SQLX_OFFLINE green until `just prepare`.
-  let rows: Vec<EmulationRow> =
-    sqlx::query_as("SELECT id, color_scheme, locale, timezone, geolocation FROM browser_sessions WHERE id = ANY($1)")
-      .bind(ids)
-      .fetch_all(db)
-      .await?;
+  let rows: Vec<EmulationRow> = sqlx::query_as(
+    "SELECT id, color_scheme, locale, timezone, geolocation, extra_headers FROM browser_sessions WHERE id = ANY($1)",
+  )
+  .bind(ids)
+  .fetch_all(db)
+  .await?;
   for row in rows {
     out.insert(
       row.id,
@@ -687,6 +694,7 @@ pub(super) async fn load_emulation(
         locale: row.locale,
         timezone: row.timezone,
         geolocation: row.geolocation.and_then(|value| serde_json::from_value(value).ok()),
+        extra_headers: serde_json::from_value(row.extra_headers).unwrap_or_default(),
       },
     );
   }
@@ -698,6 +706,7 @@ fn apply_emulation(session: &mut BrowserSession, emulation: RowEmulation) {
   session.locale = emulation.locale;
   session.timezone = emulation.timezone;
   session.geolocation = emulation.geolocation;
+  session.extra_headers = emulation.extra_headers;
 }
 
 pub(crate) async fn load(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<BrowserSession> {
@@ -1120,6 +1129,11 @@ pub struct SessionInput {
   /// The proxy every connection of the browser leaves through.
   #[serde(default)]
   pub proxy: Option<ProxyInput>,
+  /// Extra HTTP headers added to every browser request (max 32, e.g. authorized
+  /// WAF/firewall allowlist headers). Values may reference project variables or
+  /// secrets as `{{NAME}}`.
+  #[serde(default)]
+  pub extra_headers: Vec<ferricheck_core::check::Header>,
 }
 
 /// A session's outbound proxy: the customer's own.
@@ -1157,6 +1171,7 @@ pub(crate) struct NewSession {
   pub profile: Option<String>,
   pub profile_read_only: bool,
   pub proxy: Option<ProxyInput>,
+  pub extra_headers: Vec<ferricheck_core::check::Header>,
 }
 
 /// The starting URL and the device, checked.
@@ -1456,6 +1471,7 @@ struct Checked {
   /// The profile's name, and whether the session writes it back.
   profile: Option<(String, bool)>,
   proxy: Option<ferricheck_core::session::SessionProxy>,
+  extra_headers: Vec<ferricheck_core::check::Header>,
   max_seconds: u32,
   idle_seconds: u32,
   record: bool,
@@ -1599,6 +1615,8 @@ async fn check(state: &AppState, access: &ProjectAccess, new: &NewSession) -> Ap
     Some(proxy) => Some(proxy_of(state, access, proxy).await?),
     None => None,
   };
+  let extra_headers = ferricheck_core::session::validate_extra_headers(&new.extra_headers)
+    .map_err(|message| ApiError::invalid("extraHeaders", message))?;
   let (max_seconds, idle_seconds) = lifetime(state, new, &limits)?;
   let record = new.record.unwrap_or(true) && limits.session_replays;
   Ok(Checked {
@@ -1614,6 +1632,7 @@ async fn check(state: &AppState, access: &ProjectAccess, new: &NewSession) -> Ap
     browser_file,
     profile,
     proxy,
+    extra_headers,
     max_seconds,
     idle_seconds,
     record,
@@ -1770,7 +1789,8 @@ pub(crate) async fn open(state: &AppState, access: &ProjectAccess, new: NewSessi
             "record": checked.record, "browserFile": checked.browser_file.as_ref().map(|(_, name)| name),
             "profile": checked.profile.as_ref().map(|(name, _)| name),
             "profileReadOnly": checked.profile.as_ref().map(|(_, write)| !write),
-            "proxy": checked.proxy.as_ref().map(|proxy| proxy_shown(proxy).server) }),
+            "proxy": checked.proxy.as_ref().map(|proxy| proxy_shown(proxy).server),
+            "extraHeaderNames": checked.extra_headers.iter().map(|h| h.name.as_str()).collect::<Vec<_>>() }),
   )
   .await?;
   tx.commit().await?;
@@ -1840,16 +1860,18 @@ async fn insert_row(
     || checked.locale.is_some()
     || checked.timezone.is_some()
     || checked.geolocation.is_some()
+    || !checked.extra_headers.is_empty()
   {
     // Static SQL with no user input (bound parameters only); keeps SQLX_OFFLINE green until `just prepare`.
     sqlx::query(
-      "UPDATE browser_sessions SET color_scheme = $2, locale = $3, timezone = $4, geolocation = $5 WHERE id = $1",
+      "UPDATE browser_sessions SET color_scheme = $2, locale = $3, timezone = $4, geolocation = $5, extra_headers = $6 WHERE id = $1",
     )
     .bind(id)
     .bind(checked.color_scheme.map(ColorScheme::as_str))
     .bind(checked.locale.as_deref())
     .bind(checked.timezone.as_deref())
     .bind(checked.geolocation.map(|geo| json!(geo)))
+    .bind(json!(&checked.extra_headers))
     .execute(&mut *tx)
     .await?;
   }
@@ -1898,6 +1920,7 @@ async fn create(
       profile: input.profile,
       profile_read_only: input.profile_read_only,
       proxy: input.proxy,
+      extra_headers: input.extra_headers,
     },
   )
   .await?;
@@ -2387,6 +2410,9 @@ pub enum SessionCommandInput {
   SelectPage {
     page: String,
   },
+  ClosePage {
+    page: String,
+  },
   SetEmulation(ferricheck_core::recording::SetEmulation),
 }
 
@@ -2457,6 +2483,59 @@ fn resolve_emulation_device(
   Ok(())
 }
 
+fn validate_page_id(raw: &str) -> ApiResult<String> {
+  let page = raw.trim();
+  if page.is_empty() || page.len() > 128 || page.bytes().any(|b| b.is_ascii_control()) {
+    return Err(ApiError::invalid("page", "page must be 1 to 128 characters"));
+  }
+  Ok(page.to_owned())
+}
+
+async fn validate_emulation_command(
+  state: &AppState,
+  browser: BrowserName,
+  mut emulation: ferricheck_core::recording::SetEmulation,
+) -> ApiResult<(
+  &'static str,
+  ferricheck_core::recording::RecorderCommand,
+  serde_json::Value,
+)> {
+  resolve_emulation_device(browser, &mut emulation)?;
+  if let Some(tz) = emulation.timezone.as_deref().map(str::trim) {
+    if tz.is_empty()
+      || tz.len() > 64
+      || tz.contains(char::is_whitespace)
+      || !crate::api::types::known_time_zone(&state.db, tz).await?
+    {
+      return Err(ApiError::invalid(
+        "timezone",
+        format!("{tz} is not a known time zone such as Europe/Berlin"),
+      ));
+    }
+    emulation.timezone = Some(tz.to_owned());
+  }
+  if !emulation.is_valid() {
+    return Err(ApiError::invalid(
+      "emulation",
+      "provide at least one valid emulation override",
+    ));
+  }
+  let summary = json!({
+    "command": "set_emulation",
+    "device": emulation.device,
+    "viewport": emulation.viewport,
+    "colorScheme": emulation.color_scheme,
+    "locale": emulation.locale,
+    "timezone": emulation.timezone,
+    "clearGeolocation": emulation.clear_geolocation,
+  });
+  Ok((
+    "set_emulation",
+    ferricheck_core::recording::RecorderCommand::SetEmulation(emulation),
+    summary,
+  ))
+}
+
 /// Validates a [`SessionCommandInput`] against the session's browser and
 /// database timezone registry, returning `(command_name, recorder_command,
 /// sanitized_timeline_data)`.
@@ -2516,52 +2595,34 @@ async fn validate_session_command(
       ))
     },
     SessionCommandInput::SelectPage { page } => {
-      if page.is_empty() || page.len() > 128 || page.bytes().any(|b| b.is_ascii_control()) {
-        return Err(ApiError::invalid("page", "page must be 1 to 128 characters"));
-      }
+      let page = validate_page_id(&page)?;
       Ok((
         "select_page",
         ferricheck_core::recording::RecorderCommand::SelectPage { page: page.clone() },
         json!({ "command": "select_page", "page": page }),
       ))
     },
-    SessionCommandInput::SetEmulation(mut emulation) => {
-      resolve_emulation_device(browser, &mut emulation)?;
-      if let Some(tz) = emulation.timezone.as_deref().map(str::trim) {
-        if tz.is_empty()
-          || tz.len() > 64
-          || tz.contains(char::is_whitespace)
-          || !crate::api::types::known_time_zone(&state.db, tz).await?
-        {
-          return Err(ApiError::invalid(
-            "timezone",
-            format!("{tz} is not a known time zone such as Europe/Berlin"),
-          ));
-        }
-        emulation.timezone = Some(tz.to_owned());
-      }
-      if !emulation.is_valid() {
-        return Err(ApiError::invalid(
-          "emulation",
-          "provide at least one valid emulation override",
-        ));
-      }
-      let summary = json!({
-        "command": "set_emulation",
-        "device": emulation.device,
-        "viewport": emulation.viewport,
-        "colorScheme": emulation.color_scheme,
-        "locale": emulation.locale,
-        "timezone": emulation.timezone,
-        "clearGeolocation": emulation.clear_geolocation,
-      });
+    SessionCommandInput::ClosePage { page } => {
+      let page = validate_page_id(&page)?;
       Ok((
-        "set_emulation",
-        ferricheck_core::recording::RecorderCommand::SetEmulation(emulation),
-        summary,
+        "close_page",
+        ferricheck_core::recording::RecorderCommand::ClosePage { page: page.clone() },
+        json!({ "command": "close_page", "page": page }),
       ))
     },
+    SessionCommandInput::SetEmulation(emulation) => validate_emulation_command(state, browser, emulation).await,
   }
+}
+
+/// Whether `actor` (with `role`) is blocked from sending commands while a
+/// human `driver` holds live control of the session. Only a human `Actor::User`
+/// who is the active driver or a project admin may override live control;
+/// automated callers (`Actor::Agent`, `Actor::ApiKey`, `Actor::Share`) are
+/// always blocked while a person is driving.
+fn command_blocked_by_driver(actor: &Actor, role: ProjectRole, driver: &Driver) -> bool {
+  let is_driver_human = matches!(actor, Actor::User { user_id, .. } if *user_id == driver.user_id);
+  let is_admin_human = matches!(actor, Actor::User { .. }) && role == ProjectRole::Admin;
+  !is_driver_human && !is_admin_human
 }
 
 /// Send a live command to a browser session.
@@ -2584,8 +2645,7 @@ async fn send_command(
     return Err(ApiError::Conflict("the session is not live".to_owned()));
   }
   if let Some(driver) = &session.driver
-    && access.actor.user_id() != Some(driver.user_id)
-    && access.role != ProjectRole::Admin
+    && command_blocked_by_driver(&access.actor, access.role, driver)
   {
     let name = if driver.name.is_empty() {
       "Someone else"
@@ -3651,5 +3711,81 @@ mod tests {
     }))
     .unwrap();
     assert!(matches!(emu, SessionCommandInput::SetEmulation(_)));
+    let close: SessionCommandInput = serde_json::from_value(json!({
+      "type": "close_page",
+      "page": "tab-2"
+    }))
+    .unwrap();
+    assert!(matches!(close, SessionCommandInput::ClosePage { ref page } if page == "tab-2"));
+  }
+
+  #[test]
+  fn command_blocked_by_driver_only_allows_human_driver_or_human_admin() {
+    let driver_id = Uuid::now_v7();
+    let other_id = Uuid::now_v7();
+    let driver = Driver {
+      user_id: driver_id,
+      name: "Alice".to_owned(),
+      since: Utc::now(),
+    };
+
+    let human_driver = Actor::User {
+      user_id: driver_id,
+      session_id: Uuid::now_v7(),
+      is_staff: false,
+      method: crate::auth::SessionMethod::Password,
+      sso_org: None,
+      second_factor: false,
+    };
+    assert!(
+      !command_blocked_by_driver(&human_driver, ProjectRole::Member, &driver),
+      "human driver must be allowed"
+    );
+
+    let human_admin = Actor::User {
+      user_id: other_id,
+      session_id: Uuid::now_v7(),
+      is_staff: false,
+      method: crate::auth::SessionMethod::Password,
+      sso_org: None,
+      second_factor: false,
+    };
+    assert!(
+      !command_blocked_by_driver(&human_admin, ProjectRole::Admin, &driver),
+      "human project admin must be allowed to override"
+    );
+    assert!(
+      command_blocked_by_driver(&human_admin, ProjectRole::Member, &driver),
+      "another non-admin human must be blocked"
+    );
+
+    let oauth_agent_same_user = Actor::Agent {
+      grant_id: Uuid::now_v7(),
+      user_id: driver_id,
+      scopes: crate::scopes::Scopes::EVERYTHING,
+      client_id: "client".to_owned(),
+      client: "Claude".to_owned(),
+      sso_org: None,
+      second_factor: false,
+    };
+    assert!(
+      command_blocked_by_driver(&oauth_agent_same_user, ProjectRole::Admin, &driver),
+      "OAuth Actor::Agent with same user_id and admin role must be blocked while human drives"
+    );
+
+    let admin_api_key = Actor::ApiKey {
+      key_id: Uuid::now_v7(),
+      org_id: Uuid::now_v7(),
+      role: ferricheck_core::Role::Admin,
+      scopes: crate::scopes::Scopes::EVERYTHING,
+      reach: crate::access::Reach::Every(ProjectRole::Admin),
+      custom: crate::access::Custom::NONE,
+      federation: None,
+      agent_run: None,
+    };
+    assert!(
+      command_blocked_by_driver(&admin_api_key, ProjectRole::Admin, &driver),
+      "admin Actor::ApiKey must be blocked while human drives"
+    );
   }
 }

@@ -122,16 +122,24 @@ pub struct GetSessionEvidence {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct HeaderInput {
+  /// HTTP header name (RFC 7230 token, e.g. `X-WAF-Bypass`).
+  pub name: String,
+  /// HTTP header value; may reference project variables or secrets as `{{NAME}}`.
+  pub value: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct ControlSession {
   /// The project, by slug, from `list_projects`.
   pub project: String,
   /// The live session's id.
   pub id: String,
-  /// Action: `navigate`, `go_back`, `go_forward`, `reload`, `new_tab`, `select_page`, or `set_emulation`.
+  /// Action: `navigate`, `go_back`, `go_forward`, `reload`, `new_tab`, `select_page`, `close_tab`, or `set_emulation`.
   pub action: String,
   /// Target http(s) URL for `navigate`, or optional URL for `new_tab`.
   pub url: Option<String>,
-  /// Page id for `select_page` (from `get_session_evidence` with `kind: "state"`).
+  /// Page id for `select_page` or `close_tab` (from `get_session_evidence` with `kind: "state"`).
   pub page: Option<String>,
   /// For `set_emulation`: device preset name (e.g. `iPhone 15`, `Pixel 7`).
   pub device: Option<String>,
@@ -242,6 +250,10 @@ pub struct CreateSession {
   pub timezone: Option<String>,
   /// Emulated geolocation.
   pub geolocation: Option<GeolocationInput>,
+  /// Extra HTTP headers added to every browser request (max 32, e.g. authorized WAF/firewall
+  /// allowlist headers). Values may reference project variables or secrets as `{{NAME}}`.
+  #[serde(default)]
+  pub extra_headers: Option<Vec<HeaderInput>>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1085,6 +1097,10 @@ pub struct StartAgentRun {
   pub timezone: Option<String>,
   /// Emulated geolocation.
   pub geolocation: Option<GeolocationInput>,
+  /// Extra HTTP headers added to every request of the agent's browser session (max 32).
+  /// Values may reference project variables or secrets as `{{NAME}}`.
+  #[serde(default)]
+  pub extra_headers: Option<Vec<HeaderInput>>,
   /// Any unique string; send the same one when retrying a call that timed
   /// out, and the run is not started twice.
   pub idempotency_key: Option<String>,

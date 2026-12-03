@@ -168,10 +168,18 @@ async fn serve_runner(
     None => {
       session.command(RecorderCommand::Cancel).await;
     },
-    Some(true) => {
+    Some((true, _, _, _)) => {
       session.command(RecorderCommand::Stop).await;
     },
-    Some(false) => {},
+    Some((false, tunnel_id, has_proxy, tunnel_changed)) => {
+      if !has_proxy && tunnel_changed {
+        session
+          .command(RecorderCommand::SetTunnel {
+            enabled: tunnel_id.is_some(),
+          })
+          .await;
+      }
+    },
   }
   let (sink, mut stream) = socket.split();
   let writer = tokio::spawn(write_runner(sink, outbox, session.view(), session.ended.clone()));
@@ -369,9 +377,11 @@ async fn count_clients(state: AppState, (org, project): (Uuid, Uuid), session: s
 
 /// Names this replica as the session's relay, so its clients find it, and
 /// tells the webhooks subscribed to `session.started` the first time.
-/// `None` when the session has ended, else whether an end was already
-/// asked for.
-async fn hold(state: &AppState, org: Uuid, id: Uuid) -> anyhow::Result<Option<bool>> {
+/// `None` when the session has ended, else `(stop_requested, tunnel_id,
+/// has_proxy, tunnel_changed)` so a connecting or reconnecting runner can
+/// reconcile a mid-session tunnel change without emitting noise on normal
+/// sessions.
+async fn hold(state: &AppState, org: Uuid, id: Uuid) -> anyhow::Result<Option<(bool, Option<Uuid>, bool, bool)>> {
   let mut tx = state.db.begin().await?;
   let row = sqlx::query!(
     r#"UPDATE browser_sessions SET relay_replica = $2, relay_url = $3, status = 'active',
@@ -406,8 +416,22 @@ async fn hold(state: &AppState, org: Uuid, id: Uuid) -> anyhow::Result<Option<bo
     )
     .await?;
   }
+  let egress = if row.is_some() {
+    // Static SQL with no user input (bound parameter only); keeps SQLX_OFFLINE green until `just prepare`.
+    sqlx::query_as::<_, (Option<Uuid>, bool, bool)>(
+      "SELECT tunnel_id, proxy IS NOT NULL,
+              EXISTS (SELECT 1 FROM browser_session_events WHERE session_id = $1 AND kind = 'tunnel_changed')
+       FROM browser_sessions WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .unwrap_or((None, false, false))
+  } else {
+    (None, false, false)
+  };
   tx.commit().await?;
-  Ok(row.map(|row| row.stop_requested_at.is_some()))
+  Ok(row.map(|row| (row.stop_requested_at.is_some(), egress.0, egress.1, egress.2)))
 }
 
 /// Stops naming this replica as the relay, unless another took over.

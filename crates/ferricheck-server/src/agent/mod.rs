@@ -272,6 +272,8 @@ pub struct AgentSessionOptions {
   pub timezone: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub geolocation: Option<Geolocation>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub extra_headers: Vec<ferricheck_core::check::Header>,
 }
 
 impl AgentSessionOptions {
@@ -284,6 +286,7 @@ impl AgentSessionOptions {
       && self.locale.is_none()
       && self.timezone.is_none()
       && self.geolocation.is_none()
+      && self.extra_headers.is_empty()
   }
 }
 
@@ -376,6 +379,20 @@ pub fn session_options_from_browser_config(config: &BrowserConfig) -> AgentSessi
         .accuracy
         .is_none_or(|a| a.is_finite() && (0.0..=1_000_000.0).contains(&a))
   });
+  let extra_headers =
+    ferricheck_core::session::validate_extra_headers(&config.context.extra_headers).unwrap_or_else(|_| {
+      config
+        .context
+        .extra_headers
+        .iter()
+        .filter(|h| ferricheck_core::session::validate_extra_headers(std::slice::from_ref(h)).is_ok())
+        .take(ferricheck_core::session::MAX_EXTRA_HEADERS)
+        .map(|h| ferricheck_core::check::Header {
+          name: h.name.trim().to_owned(),
+          value: h.value.clone(),
+        })
+        .collect()
+    });
   AgentSessionOptions {
     browser: (browser != BrowserName::Chromium).then_some(browser),
     device,
@@ -384,6 +401,7 @@ pub fn session_options_from_browser_config(config: &BrowserConfig) -> AgentSessi
     locale,
     timezone,
     geolocation,
+    extra_headers,
   }
 }
 
@@ -1038,7 +1056,10 @@ mod tests {
         "colorScheme": "dark",
         "locale": "en-GB",
         "timezone": "Europe/Berlin",
-        "geolocation": { "latitude": 52.52, "longitude": 13.405, "accuracy": 20.0 }
+        "geolocation": { "latitude": 52.52, "longitude": 13.405, "accuracy": 20.0 },
+        "extraHeaders": [
+          { "name": "X-WAF-Bypass", "value": "{{WAF_TOKEN}}" }
+        ]
       }
     }))
     .unwrap();
@@ -1056,6 +1077,9 @@ mod tests {
     assert_eq!(opts.locale.as_deref(), Some("en-GB"));
     assert_eq!(opts.timezone.as_deref(), Some("Europe/Berlin"));
     assert!(opts.geolocation.is_some());
+    assert_eq!(opts.extra_headers.len(), 1);
+    assert_eq!(opts.extra_headers[0].name, "X-WAF-Bypass");
+    assert_eq!(opts.extra_headers[0].value, "{{WAF_TOKEN}}");
 
     // Mobile device is omitted on Firefox because Firefox cannot emulate mobile viewports.
     let ff: BrowserConfig = serde_json::from_value(json!({

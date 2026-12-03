@@ -53,6 +53,8 @@ describe("extractAllowlistEntry", () => {
     expect(extractAllowlistEntry("http://[::1]/test")).toBe("[::1]:80");
     expect(extractAllowlistEntry("https://[::1]/test")).toBe("[::1]:443");
     expect(extractAllowlistEntry("localhost:3000")).toBe("localhost:3000");
+    expect(extractAllowlistEntry("http://localhost.:3000/login")).toBe("localhost:3000");
+    expect(extractAllowlistEntry("https://app.local.:8443/v1")).toBe("app.local:8443");
   });
 
   test("returns null for empty or invalid URLs", () => {
@@ -81,9 +83,22 @@ describe("allowlistCovers", () => {
     expect(allowlistCovers(["*.local:3000"], "sub.app.local:3000")).toBe(true);
     expect(allowlistCovers(["*.local:3000"], "local:3000")).toBe(false);
     expect(allowlistCovers(["*.local:3000"], "app.local:4000")).toBe(false);
-    expect(allowlistCovers(["*:*"], "anything.internal:9999")).toBe(true);
     expect(allowlistCovers(["10.0.0.0/8:*"], "10.42.1.5:8080")).toBe(true);
     expect(allowlistCovers(["10.0.0.0/8:*"], "192.168.1.5:8080")).toBe(false);
+  });
+
+  test("wildcard host `*` covers public hosts only, matching Rust Host::Any", () => {
+    expect(allowlistCovers(["*:*"], "api.example.com:443")).toBe(true);
+    expect(allowlistCovers(["*:*"], "8.8.8.8:443")).toBe(true);
+    expect(allowlistCovers(["*:443"], "api.example.com:443")).toBe(true);
+    expect(allowlistCovers(["*:443"], "api.example.com:80")).toBe(false);
+    expect(allowlistCovers(["*:*"], "localhost:3000")).toBe(false);
+    expect(allowlistCovers(["*:*"], "127.0.0.1:8080")).toBe(false);
+    expect(allowlistCovers(["*:*"], "[::1]:3000")).toBe(false);
+    expect(allowlistCovers(["*:*"], "192.168.1.5:8080")).toBe(false);
+    expect(allowlistCovers(["*:*"], "10.0.0.1:8080")).toBe(false);
+    expect(allowlistCovers(["*:*"], "172.16.0.10:3000")).toBe(false);
+    expect(allowlistCovers(["*:*"], "anything.internal:9999")).toBe(false);
   });
 });
 

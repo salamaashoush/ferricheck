@@ -107,6 +107,8 @@ struct Cdp {
   screen: Arc<Mutex<Screen>>,
   /// Mutable emulation overrides applied to watched and newly attached tabs.
   emulation: Arc<Mutex<AppliedEmulation>>,
+  /// Extra HTTP headers applied via `Network.setExtraHTTPHeaders` on every attached tab.
+  extra_headers: Arc<Vec<(String, String)>>,
 }
 
 /// Active browser emulation overrides, mutable mid-session.
@@ -270,11 +272,13 @@ pub(super) enum Request {
   /// How large the viewers show the live view, 0 by 0 when nobody does.
   View(u32, u32),
   /// Show and drive this tab.
-  Select(String),
+  Select(String, oneshot::Sender<()>),
+  /// Close this tab (refused when it is the last remaining tab).
+  ClosePage(String, oneshot::Sender<anyhow::Result<()>>),
   /// The dropdown at this point of the watched page, if there is one.
   PickerAt(f64, f64, oneshot::Sender<Option<Picker>>),
   /// Choose this option of the dropdown last offered.
-  Pick(u32),
+  Pick(u32, oneshot::Sender<()>),
   /// Navigate the watched tab to `url`.
   Navigate(String, oneshot::Sender<anyhow::Result<()>>),
   /// Navigate the watched tab back in its history.
@@ -402,7 +406,21 @@ impl Input {
 
   /// Shows the tab `page` in the live view.
   pub(crate) async fn select(&self, page: String) {
-    let _ = self.requests.send(Request::Select(page)).await;
+    let (done, answer) = oneshot::channel();
+    if self.requests.send(Request::Select(page, done)).await.is_ok() {
+      let _ = answer.await;
+    }
+  }
+
+  /// Closes the tab `page`, refusing when it is the last remaining tab.
+  pub(crate) async fn close_page(&self, page: String) -> anyhow::Result<()> {
+    let (done, answer) = oneshot::channel();
+    self
+      .requests
+      .send(Request::ClosePage(page, done))
+      .await
+      .map_err(|_| anyhow::anyhow!("the browser is gone"))?;
+    answer.await.map_err(|_| anyhow::anyhow!("the browser is gone"))?
   }
 
   /// The dropdown a press at `x`, `y` would open, focused, for the viewer
@@ -417,7 +435,10 @@ impl Input {
 
   /// Chooses the option at `index` of the dropdown last offered.
   pub(crate) async fn pick(&self, index: u32) {
-    let _ = self.requests.send(Request::Pick(index)).await;
+    let (done, answer) = oneshot::channel();
+    if self.requests.send(Request::Pick(index, done)).await.is_ok() {
+      let _ = answer.await;
+    }
   }
 
   /// Navigates the watched tab to `url`.
@@ -780,6 +801,7 @@ async fn attach(cdp: &Cdp, target: &str, own: bool, context: Option<&str>) -> Op
   if let Err(error) = listened.await {
     tracing::debug!(error = %format!("{error:#}"), "could not listen for input on a page");
   }
+  apply_extra_headers(cdp, &session).await;
   if own {
     let emulation = cdp.emulation.lock().clone();
     if emulation.has_any() {
@@ -787,6 +809,33 @@ async fn attach(cdp: &Cdp, target: &str, own: bool, context: Option<&str>) -> Op
     }
   }
   Some(session)
+}
+
+/// Applies the session's configured extra HTTP headers (e.g. authorized WAF/firewall
+/// allowlist headers) to `session` via `Network.enable` + `Network.setExtraHTTPHeaders`.
+async fn apply_extra_headers(cdp: &Cdp, session: &str) {
+  if cdp.extra_headers.is_empty() {
+    return;
+  }
+  let headers: serde_json::Map<String, Value> = cdp
+    .extra_headers
+    .iter()
+    .map(|(name, value)| (name.clone(), Value::String(value.clone())))
+    .collect();
+  if let Err(error) = cdp.call("Network.enable", json!({}), Some(session)).await {
+    tracing::debug!(error = %format!("{error:#}"), "could not enable Network domain for extra headers");
+    return;
+  }
+  if let Err(error) = cdp
+    .call(
+      "Network.setExtraHTTPHeaders",
+      json!({ "headers": Value::Object(headers) }),
+      Some(session),
+    )
+    .await
+  {
+    tracing::debug!(error = %format!("{error:#}"), "could not set extra HTTP headers");
+  }
 }
 
 /// Applies every active override in `emulation` to `session` (best-effort per
@@ -977,10 +1026,15 @@ pub(crate) struct Watching<'a> {
   pub pages: watch::Sender<PageList>,
   /// Initial emulation overrides applied to the session's own pages.
   pub emulation: AppliedEmulation,
+  /// Rendered extra HTTP headers applied to every attached tab.
+  pub extra_headers: Arc<Vec<(String, String)>>,
   /// Adaptive screencast Ack pacer shared with the uplink uploader.
   pub pacer: Arc<FramePacer>,
   /// Asynchronous runner events (zero-RTT `<select>` pickers, discrete input notices).
   pub emit: EventSink,
+  /// True while the recorder is in an element-assertion mode (`Asserting*`),
+  /// suppressing the `<select>` picker overlay so clicks reach the recorder.
+  pub asserting: Arc<AtomicBool>,
   /// The browser runs on macOS.
   pub mac: bool,
 }
@@ -1062,8 +1116,10 @@ pub(crate) async fn watch(
     tap,
     pages,
     emulation,
+    extra_headers,
     pacer,
     emit,
+    asserting,
     mac,
   } = watching;
   let replay = tap.clone();
@@ -1082,6 +1138,7 @@ pub(crate) async fn watch(
       replay: tap.is_some(),
     })),
     emulation: Arc::new(Mutex::new(emulation)),
+    extra_headers,
   };
   let watched = Arc::new(Mutex::new(Watched::default()));
   let touching = Arc::new(AtomicBool::new(false));
@@ -1120,6 +1177,7 @@ pub(crate) async fn watch(
     replay,
     fast.clone(),
     emit,
+    asserting,
     events,
     commands,
     reader,
@@ -1141,6 +1199,7 @@ async fn run_watcher(
   replay: Option<super::evidence::FrameTap>,
   fast: Arc<FastInput>,
   emit: EventSink,
+  asserting: Arc<AtomicBool>,
   mut events: mpsc::Receiver<Value>,
   mut commands: mpsc::Receiver<Request>,
   mut reader: tokio::task::JoinHandle<()>,
@@ -1154,7 +1213,7 @@ async fn run_watcher(
     tokio::select! {
       event = events.recv() => match event {
         Some(event) => {
-          on_event(&cdp, &watched, &touching, &mut tabs, &mut picking, &mut contexts, &emit, &event).await;
+          on_event(&cdp, &watched, &touching, &mut tabs, &mut picking, &mut contexts, &emit, &asserting, &event).await;
           report(&pages, &tabs, &watched);
         },
         None => break anyhow::anyhow!("the browser closed"),
@@ -1220,20 +1279,27 @@ async fn handle_request(
       let _ = answer.send(());
     },
     Request::View(width, height) => resize(cdp, watched, (width, height)).await,
-    Request::Select(page) => {
+    Request::Select(page, done) => {
       if tabs.choose(&page) {
         follow(cdp, watched, touching, tabs, &page).await;
         report(pages, tabs, watched);
       }
+      let _ = done.send(());
+    },
+    Request::ClosePage(page, answer) => {
+      let result = close_page(cdp, watched, touching, tabs, &page).await;
+      report(pages, tabs, watched);
+      let _ = answer.send(result);
     },
     // Chromium uses zero-RTT `<select>` detection inside `ACTIVITY_SCRIPT`.
     Request::PickerAt(_, _, answer) => {
       let _ = answer.send(None);
     },
-    Request::Pick(index) => {
+    Request::Pick(index, done) => {
       if let Some(offered) = picking.take() {
         choose(cdp, &offered, index).await;
       }
+      let _ = done.send(());
     },
     Request::Navigate(url, answer) => {
       let _ = answer.send(navigate(cdp, watched, &url).await);
@@ -1505,7 +1571,7 @@ fn report(pages: &watch::Sender<PageList>, tabs: &Tabs, watched: &Mutex<Watched>
 /// Sizes the new page to `viewport` and sends it to `url`.
 async fn prepare(cdp: &Cdp, target: &str, url: Option<&str>, viewport: Option<Viewport>) -> anyhow::Result<()> {
   let emulation = cdp.emulation.lock().clone();
-  if url.is_none() && viewport.is_none() && !emulation.has_any() {
+  if url.is_none() && viewport.is_none() && !emulation.has_any() && cdp.extra_headers.is_empty() {
     return Ok(());
   }
   let attached = cdp
@@ -1518,6 +1584,7 @@ async fn prepare(cdp: &Cdp, target: &str, url: Option<&str>, viewport: Option<Vi
   let session = attached["sessionId"]
     .as_str()
     .ok_or_else(|| anyhow::anyhow!("the browser did not attach to the page"))?;
+  apply_extra_headers(cdp, session).await;
   if emulation.has_any() {
     apply_emulation_full(cdp, session, &emulation, None).await;
   } else if let Some(viewport) = viewport {
@@ -1626,6 +1693,40 @@ async fn new_tab(
     if let Some(error) = navigated["errorText"].as_str().filter(|text| !text.is_empty()) {
       anyhow::bail!("could not navigate new tab to {url}: {error}");
     }
+  }
+  Ok(())
+}
+
+async fn close_page(
+  cdp: &Cdp,
+  watched: &Mutex<Watched>,
+  touching: &AtomicBool,
+  tabs: &mut Tabs,
+  page: &str,
+) -> anyhow::Result<()> {
+  if tabs.open.len() <= 1 {
+    anyhow::bail!("Cannot close the last remaining tab");
+  }
+  let Some(index) = tabs.open.iter().position(|tab| tab.target == page) else {
+    anyhow::bail!("no open tab matches {page}");
+  };
+  let next_target = if index > 0 {
+    tabs.open[index - 1].target.clone()
+  } else {
+    tabs.open[index + 1].target.clone()
+  };
+  let closed = cdp
+    .call("Target.closeTarget", json!({ "targetId": page }), None)
+    .await?;
+  if closed["success"].as_bool() == Some(false) {
+    anyhow::bail!("could not close tab");
+  }
+  tabs.remove(page);
+  let was_watched = watched.lock().target.as_deref() == Some(page);
+  if was_watched {
+    *watched.lock() = Watched::default();
+    tabs.choose(&next_target);
+    follow(cdp, watched, touching, tabs, &next_target).await;
   }
   Ok(())
 }
@@ -2128,6 +2229,7 @@ async fn on_binding_called(
   picking: &mut Option<Picking>,
   contexts: &FxHashMap<(String, i64), String>,
   emit: &EventSink,
+  asserting: &AtomicBool,
   event: &Value,
 ) {
   let params = &event["params"];
@@ -2143,6 +2245,9 @@ async fn on_binding_called(
       tab.title = title.chars().take(MAX_TITLE).collect();
     }
   } else if let Some(raw_picker) = payload.strip_prefix("picker:") {
+    if asserting.load(Ordering::Relaxed) {
+      return;
+    }
     if watched.lock().session.as_deref() != Some(session) {
       return;
     }
@@ -2190,6 +2295,7 @@ async fn on_event(
   picking: &mut Option<Picking>,
   contexts: &mut FxHashMap<(String, i64), String>,
   emit: &EventSink,
+  asserting: &AtomicBool,
   event: &Value,
 ) {
   let params = &event["params"];
@@ -2215,7 +2321,7 @@ async fn on_event(
       }
     },
     Some("Runtime.bindingCalled") if params["name"] == ACTIVITY_BINDING => {
-      on_binding_called(cdp, watched, touching, tabs, picking, contexts, emit, event).await;
+      on_binding_called(cdp, watched, touching, tabs, picking, contexts, emit, asserting, event).await;
     },
     // A document written over the one there (`document.open`, a client's
     // `setContent`) erases the window's listeners and makes no new world
@@ -2424,6 +2530,7 @@ fn build_input_call(
     | RecorderCommand::FillSecret { .. }
     | RecorderCommand::View { .. }
     | RecorderCommand::SelectPage { .. }
+    | RecorderCommand::ClosePage { .. }
     | RecorderCommand::Pick { .. }
     | RecorderCommand::TreatAsSecret { .. }
     | RecorderCommand::Navigate { .. }
@@ -2625,6 +2732,7 @@ mod tests {
         user_agent: Some("CustomAgent/1.0".to_owned()),
         ..AppliedEmulation::default()
       })),
+      extra_headers: Arc::new(Vec::new()),
     };
     let responder = tokio::spawn(async move {
       let mut calls = Vec::new();
@@ -2655,5 +2763,269 @@ mod tests {
     assert_eq!(calls[0]["method"], "Emulation.setUserAgentOverride");
     assert_eq!(calls[0]["params"]["userAgent"], "");
     assert!(warnings.is_empty(), "{warnings:?}");
+  }
+
+  #[tokio::test]
+  async fn close_page_refuses_last_tab_and_switches_when_watched_tab_closes() {
+    let (writer, mut sent) = mpsc::channel(16);
+    let pending: Pending = Arc::new(Mutex::new(FxHashMap::default()));
+    let (frames, _) = watch::channel(None);
+    let cdp = Cdp {
+      writer,
+      pending: pending.clone(),
+      next: Arc::new(AtomicU64::new(1)),
+      frames: Arc::new(frames),
+      screen: Arc::new(Mutex::new(Screen {
+        view: (800, 600),
+        replay: false,
+      })),
+      emulation: Arc::new(Mutex::new(AppliedEmulation::default())),
+      extra_headers: Arc::new(Vec::new()),
+    };
+    let responder = tokio::spawn(async move {
+      let mut calls = Vec::new();
+      while let Some(Message::Text(text)) = sent.recv().await {
+        let msg: Value = serde_json::from_str(&text).unwrap();
+        let id = msg["id"].as_u64().unwrap();
+        let method = msg["method"].as_str().unwrap_or_default().to_owned();
+        calls.push(msg);
+        let reply = match method.as_str() {
+          "Target.closeTarget" => json!({ "success": true }),
+          "Page.getLayoutMetrics" => json!({ "cssLayoutViewport": { "clientWidth": 800, "clientHeight": 600 } }),
+          _ => json!({}),
+        };
+        if let Some(tx) = pending.lock().remove(&id) {
+          let _ = tx.send(Ok(reply));
+        }
+      }
+      calls
+    });
+
+    let mut tabs = Tabs::default();
+    tabs.add("t1", &json!({ "url": "https://example.com/1", "title": "One" }));
+    if let Some(tab) = tabs.get_mut("t1") {
+      tab.session = Some("s1".into());
+    }
+    let watched = Mutex::new(Watched {
+      target: Some("t1".into()),
+      session: Some("s1".into()),
+      viewport: None,
+      shown: true,
+      touch: false,
+    });
+    let touching = AtomicBool::new(false);
+
+    // Refuses closing the last remaining tab.
+    let err = close_page(&cdp, &watched, &touching, &mut tabs, "t1")
+      .await
+      .unwrap_err();
+    assert_eq!(err.to_string(), "Cannot close the last remaining tab");
+    assert_eq!(tabs.open.len(), 1);
+
+    // Add a second tab, make it watched, then close it: switches back to t1.
+    tabs.add("t2", &json!({ "url": "https://example.com/2", "title": "Two" }));
+    if let Some(tab) = tabs.get_mut("t2") {
+      tab.session = Some("s2".into());
+    }
+    *watched.lock() = Watched {
+      target: Some("t2".into()),
+      session: Some("s2".into()),
+      viewport: None,
+      shown: true,
+      touch: false,
+    };
+    let (pages_tx, pages_rx) = watch::channel(PageList::default());
+    close_page(&cdp, &watched, &touching, &mut tabs, "t2").await.unwrap();
+    report(&pages_tx, &tabs, &watched);
+
+    assert_eq!(tabs.open.len(), 1);
+    assert_eq!(watched.lock().target.as_deref(), Some("t1"));
+    let listed = pages_rx.borrow().clone();
+    assert_eq!(listed.pages.len(), 1);
+    assert_eq!(listed.pages[0].id, "t1");
+    assert_eq!(listed.watched.as_deref(), Some("t1"));
+
+    drop(cdp);
+    let calls = responder.await.unwrap();
+    assert!(
+      calls
+        .iter()
+        .any(|c| c["method"] == "Target.closeTarget" && c["params"]["targetId"] == "t2"),
+      "{calls:?}"
+    );
+  }
+
+  #[tokio::test]
+  async fn apply_extra_headers_enables_network_and_sets_headers() {
+    let (writer, mut sent) = mpsc::channel(8);
+    let pending: Pending = Arc::new(Mutex::new(FxHashMap::default()));
+    let (frames, _) = watch::channel(None);
+    let cdp = Cdp {
+      writer,
+      pending: pending.clone(),
+      next: Arc::new(AtomicU64::new(1)),
+      frames: Arc::new(frames),
+      screen: Arc::new(Mutex::new(Screen {
+        view: (800, 600),
+        replay: false,
+      })),
+      emulation: Arc::new(Mutex::new(AppliedEmulation::default())),
+      extra_headers: Arc::new(vec![
+        ("X-WAF-Bypass".into(), "secret-token".into()),
+        ("CF-Access-Client-Id".into(), "client-123".into()),
+      ]),
+    };
+    let responder = tokio::spawn(async move {
+      let mut calls = Vec::new();
+      while let Some(Message::Text(text)) = sent.recv().await {
+        let msg: Value = serde_json::from_str(&text).unwrap();
+        let id = msg["id"].as_u64().unwrap();
+        calls.push(msg);
+        if let Some(tx) = pending.lock().remove(&id) {
+          let _ = tx.send(Ok(json!({})));
+        }
+      }
+      calls
+    });
+
+    apply_extra_headers(&cdp, "sess-1").await;
+    drop(cdp);
+
+    let calls = responder.await.unwrap();
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert_eq!(calls[0]["method"], "Network.enable");
+    assert_eq!(calls[0]["sessionId"], "sess-1");
+    assert_eq!(calls[1]["method"], "Network.setExtraHTTPHeaders");
+    assert_eq!(calls[1]["sessionId"], "sess-1");
+    assert_eq!(calls[1]["params"]["headers"]["X-WAF-Bypass"], "secret-token");
+    assert_eq!(calls[1]["params"]["headers"]["CF-Access-Client-Id"], "client-123");
+  }
+
+  #[tokio::test]
+  async fn picker_binding_is_suppressed_while_asserting() {
+    let (writer, _sent) = mpsc::channel(8);
+    let (frames, _) = watch::channel(None);
+    let cdp = Cdp {
+      writer,
+      pending: Pending::default(),
+      next: Arc::new(AtomicU64::new(1)),
+      frames: Arc::new(frames),
+      screen: Arc::new(Mutex::new(Screen {
+        view: (800, 600),
+        replay: false,
+      })),
+      emulation: Arc::new(Mutex::new(AppliedEmulation::default())),
+      extra_headers: Arc::new(Vec::new()),
+    };
+    let mut tabs = Tabs::default();
+    tabs.add("t1", &json!({ "url": "https://example.com/" }));
+    if let Some(tab) = tabs.get_mut("t1") {
+      tab.session = Some("s1".into());
+    }
+    let watched = Mutex::new(Watched {
+      target: Some("t1".into()),
+      session: Some("s1".into()),
+      viewport: None,
+      shown: true,
+      touch: false,
+    });
+    let touching = AtomicBool::new(false);
+    let contexts = FxHashMap::default();
+    let emitted = Arc::new(Mutex::new(Vec::<RunnerEvent>::new()));
+    let emit: EventSink = {
+      let emitted = emitted.clone();
+      Arc::new(move |event| emitted.lock().push(event))
+    };
+    let event = json!({
+      "method": "Runtime.bindingCalled",
+      "sessionId": "s1",
+      "params": {
+        "name": ACTIVITY_BINDING,
+        "executionContextId": 42,
+        "payload": "picker:{\"options\":[{\"label\":\"One\",\"selected\":true,\"disabled\":false}],\"x\":10,\"y\":20,\"width\":100,\"height\":30,\"crossOriginFrame\":false}"
+      }
+    });
+
+    // While asserting is true, picker overlay must not open and picking stays None.
+    let mut picking = None;
+    let asserting = AtomicBool::new(true);
+    on_binding_called(
+      &cdp,
+      &watched,
+      &touching,
+      &mut tabs,
+      &mut picking,
+      &contexts,
+      &emit,
+      &asserting,
+      &event,
+    )
+    .await;
+    assert!(picking.is_none());
+    assert!(emitted.lock().is_empty());
+
+    // Once asserting returns to false, picker overlay opens normally.
+    asserting.store(false, Ordering::Relaxed);
+    on_binding_called(
+      &cdp,
+      &watched,
+      &touching,
+      &mut tabs,
+      &mut picking,
+      &contexts,
+      &emit,
+      &asserting,
+      &event,
+    )
+    .await;
+    assert!(picking.is_some());
+    assert_eq!(emitted.lock().len(), 1);
+    assert!(matches!(emitted.lock()[0], RunnerEvent::Picker(_)));
+  }
+
+  #[tokio::test]
+  async fn input_select_and_pick_await_watcher_completion() {
+    let (tx, mut rx) = mpsc::channel(4);
+    let input = Input::from_sender(tx);
+
+    let select_task = {
+      let input = input.clone();
+      tokio::spawn(async move { input.select("tab-2".into()).await })
+    };
+    let req = rx.recv().await.unwrap();
+    let Request::Select(page, done) = req else {
+      panic!("expected Request::Select");
+    };
+    assert_eq!(page, "tab-2");
+    tokio::task::yield_now().await;
+    assert!(
+      !select_task.is_finished(),
+      "select() must wait until watcher signals completion"
+    );
+    let _ = done.send(());
+    tokio::time::timeout(Duration::from_secs(1), select_task)
+      .await
+      .unwrap()
+      .unwrap();
+
+    let pick_task = {
+      let input = input.clone();
+      tokio::spawn(async move { input.pick(2).await })
+    };
+    let req = rx.recv().await.unwrap();
+    let Request::Pick(index, done) = req else {
+      panic!("expected Request::Pick");
+    };
+    assert_eq!(index, 2);
+    tokio::task::yield_now().await;
+    assert!(
+      !pick_task.is_finished(),
+      "pick() must wait until watcher signals completion"
+    );
+    let _ = done.send(());
+    tokio::time::timeout(Duration::from_secs(1), pick_task)
+      .await
+      .unwrap()
+      .unwrap();
   }
 }

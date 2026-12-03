@@ -781,6 +781,12 @@
                 "null"
               ]
             },
+            "extraHeaders": {
+              "items": {
+                "$ref": "#/$defs/Header"
+              },
+              "type": "array"
+            },
             "geolocation": {
               "oneOf": [
                 {
@@ -917,6 +923,21 @@
           "required": [
             "latitude",
             "longitude"
+          ],
+          "type": "object"
+        },
+        "Header": {
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "value"
           ],
           "type": "object"
         },
@@ -1471,7 +1492,7 @@
     "scope": "sessions:run"
   },
   {
-    "description": "Control a live browser session: navigate, go_back, go_forward, reload, open a new_tab, select_page, or update runtime emulation (device, viewport, color_scheme, locale, timezone, geolocation, clear_geolocation, user_agent).",
+    "description": "Control a live browser session: navigate, go_back, go_forward, reload, open a new_tab, select_page, close_tab, or update runtime emulation (device, viewport, color_scheme, locale, timezone, geolocation, clear_geolocation, user_agent).",
     "destructive": false,
     "idempotent": false,
     "inputSchema": {
@@ -1528,7 +1549,7 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "action": {
-          "description": "Action: `navigate`, `go_back`, `go_forward`, `reload`, `new_tab`, `select_page`, or `set_emulation`.",
+          "description": "Action: `navigate`, `go_back`, `go_forward`, `reload`, `new_tab`, `select_page`, `close_tab`, or `set_emulation`.",
           "type": "string"
         },
         "clear_geolocation": {
@@ -1582,7 +1603,7 @@
           ]
         },
         "page": {
-          "description": "Page id for `select_page` (from `get_session_evidence` with `kind: \"state\"`).",
+          "description": "Page id for `select_page` or `close_tab` (from `get_session_evidence` with `kind: \"state\"`).",
           "type": [
             "string",
             "null"
@@ -5909,6 +5930,23 @@
           ],
           "type": "object"
         },
+        "HeaderInput": {
+          "properties": {
+            "name": {
+              "description": "HTTP header name (RFC 7230 token, e.g. `X-WAF-Bypass`).",
+              "type": "string"
+            },
+            "value": {
+              "description": "HTTP header value; may reference project variables or secrets as `{{NAME}}`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "value"
+          ],
+          "type": "object"
+        },
         "ViewportInput": {
           "properties": {
             "height": {
@@ -5958,6 +5996,16 @@
           "description": "Device preset name (e.g. `iPhone 15`, `Pixel 7`).",
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "extra_headers": {
+          "description": "Extra HTTP headers added to every browser request (max 32, e.g. authorized WAF/firewall\nallowlist headers). Values may reference project variables or secrets as `{{NAME}}`.",
+          "items": {
+            "$ref": "#/$defs/HeaderInput"
+          },
+          "type": [
+            "array",
             "null"
           ]
         },
@@ -6253,6 +6301,21 @@
           "required": [
             "latitude",
             "longitude"
+          ],
+          "type": "object"
+        },
+        "Header": {
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "value"
           ],
           "type": "object"
         },
@@ -6668,6 +6731,13 @@
             "string",
             "null"
           ]
+        },
+        "extraHeaders": {
+          "description": "Extra HTTP headers added to every browser request (values may contain `{{SECRET}}` references).",
+          "items": {
+            "$ref": "#/$defs/Header"
+          },
+          "type": "array"
         },
         "geolocation": {
           "oneOf": [
@@ -9267,6 +9337,21 @@
           ],
           "type": "object"
         },
+        "Header": {
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "value"
+          ],
+          "type": "object"
+        },
         "HumanRequest": {
           "description": "An agent asked for a person to do something in the browser, such as a\nsign-in with a one-time code.",
           "properties": {
@@ -9679,6 +9764,13 @@
             "string",
             "null"
           ]
+        },
+        "extraHeaders": {
+          "description": "Extra HTTP headers added to every browser request (values may contain `{{SECRET}}` references).",
+          "items": {
+            "$ref": "#/$defs/Header"
+          },
+          "type": "array"
         },
         "geolocation": {
           "oneOf": [
@@ -10154,6 +10246,21 @@
           ],
           "type": "object"
         },
+        "Header": {
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "value"
+          ],
+          "type": "object"
+        },
         "HumanRequest": {
           "description": "An agent asked for a person to do something in the browser, such as a\nsign-in with a one-time code.",
           "properties": {
@@ -10566,6 +10673,13 @@
             "string",
             "null"
           ]
+        },
+        "extraHeaders": {
+          "description": "Extra HTTP headers added to every browser request (values may contain `{{SECRET}}` references).",
+          "items": {
+            "$ref": "#/$defs/Header"
+          },
+          "type": "array"
         },
         "geolocation": {
           "oneOf": [
@@ -10981,6 +11095,12 @@
                 "null"
               ]
             },
+            "extraHeaders": {
+              "items": {
+                "$ref": "#/$defs/Header"
+              },
+              "type": "array"
+            },
             "geolocation": {
               "oneOf": [
                 {
@@ -11117,6 +11237,21 @@
           "required": [
             "latitude",
             "longitude"
+          ],
+          "type": "object"
+        },
+        "Header": {
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "value"
           ],
           "type": "object"
         },
@@ -20784,6 +20919,21 @@
           ],
           "type": "object"
         },
+        "Header": {
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "value"
+          ],
+          "type": "object"
+        },
         "HumanRequest": {
           "description": "An agent asked for a person to do something in the browser, such as a\nsign-in with a one-time code.",
           "properties": {
@@ -21196,6 +21346,13 @@
             "string",
             "null"
           ]
+        },
+        "extraHeaders": {
+          "description": "Extra HTTP headers added to every browser request (values may contain `{{SECRET}}` references).",
+          "items": {
+            "$ref": "#/$defs/Header"
+          },
+          "type": "array"
         },
         "geolocation": {
           "oneOf": [
@@ -26989,6 +27146,13 @@
                 "null"
               ]
             },
+            "extraHeaders": {
+              "description": "Extra HTTP headers added to every browser request (values may contain `{{SECRET}}` references).",
+              "items": {
+                "$ref": "#/$defs/Header"
+              },
+              "type": "array"
+            },
             "geolocation": {
               "oneOf": [
                 {
@@ -27318,6 +27482,21 @@
           "required": [
             "latitude",
             "longitude"
+          ],
+          "type": "object"
+        },
+        "Header": {
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "value"
           ],
           "type": "object"
         },
@@ -33595,6 +33774,23 @@
           ],
           "type": "object"
         },
+        "HeaderInput": {
+          "properties": {
+            "name": {
+              "description": "HTTP header name (RFC 7230 token, e.g. `X-WAF-Bypass`).",
+              "type": "string"
+            },
+            "value": {
+              "description": "HTTP header value; may reference project variables or secrets as `{{NAME}}`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "value"
+          ],
+          "type": "object"
+        },
         "ViewportInput": {
           "properties": {
             "height": {
@@ -33645,6 +33841,16 @@
           "description": "Device preset name (e.g. `iPhone 15`, `Pixel 7`).",
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "extra_headers": {
+          "description": "Extra HTTP headers added to every request of the agent's browser session (max 32).\nValues may reference project variables or secrets as `{{NAME}}`.",
+          "items": {
+            "$ref": "#/$defs/HeaderInput"
+          },
+          "type": [
+            "array",
             "null"
           ]
         },
@@ -33868,6 +34074,12 @@
                 "null"
               ]
             },
+            "extraHeaders": {
+              "items": {
+                "$ref": "#/$defs/Header"
+              },
+              "type": "array"
+            },
             "geolocation": {
               "oneOf": [
                 {
@@ -34004,6 +34216,21 @@
           "required": [
             "latitude",
             "longitude"
+          ],
+          "type": "object"
+        },
+        "Header": {
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "value"
           ],
           "type": "object"
         },

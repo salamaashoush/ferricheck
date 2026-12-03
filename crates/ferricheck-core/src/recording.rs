@@ -204,6 +204,10 @@ pub enum RecorderCommand {
   SelectPage {
     page: String,
   },
+  /// Close this tab (`PageTab::id`). Refused on the last remaining tab.
+  ClosePage {
+    page: String,
+  },
   /// Choose the option at `index` of the select the live view last offered
   /// (`RecorderUpdate::Picker`).
   Pick {
@@ -469,7 +473,9 @@ impl RecorderCommand {
       | Self::Reload
       | Self::Ping { .. } => true,
       Self::View { width, height } => *width <= MAX_VIEW && *height <= MAX_VIEW,
-      Self::SelectPage { page } => !page.is_empty() && page.len() <= MAX_KEY * 4,
+      Self::SelectPage { page } | Self::ClosePage { page } => {
+        !page.is_empty() && page.len() <= MAX_KEY * 4 && !page.bytes().any(|byte| byte.is_ascii_control())
+      },
       Self::TreatAsSecret { name, .. } => is_secret_name(name),
       Self::Navigate { url } => is_http_url(url),
       Self::NewTab { url } => url.as_deref().is_none_or(is_http_url),
@@ -504,6 +510,7 @@ impl RecorderCommand {
       Self::FillSecret { .. } => "fill_secret",
       Self::View { .. } => "view",
       Self::SelectPage { .. } => "select_page",
+      Self::ClosePage { .. } => "close_page",
       Self::Pick { .. } => "pick",
       Self::TreatAsSecret { .. } => "treat_as_secret",
       Self::Navigate { .. } => "navigate",
@@ -877,6 +884,25 @@ mod tests {
     assert!(ok(RecorderCommand::GoBack));
     assert!(ok(RecorderCommand::GoForward));
     assert!(ok(RecorderCommand::Reload));
+    assert!(ok(RecorderCommand::ClosePage {
+      page: "target-1".into()
+    }));
+    assert!(!ok(RecorderCommand::ClosePage { page: String::new() }));
+    assert!(!ok(RecorderCommand::ClosePage {
+      page: "x".repeat(MAX_KEY * 4 + 1)
+    }));
+    assert!(!ok(RecorderCommand::ClosePage { page: "bad\nid".into() }));
+    let encoded = serde_json::to_value(RecorderCommand::ClosePage {
+      page: "target-2".into(),
+    })
+    .unwrap();
+    assert_eq!(encoded, serde_json::json!({ "type": "close_page", "page": "target-2" }));
+    assert_eq!(
+      serde_json::from_value::<RecorderCommand>(encoded).unwrap(),
+      RecorderCommand::ClosePage {
+        page: "target-2".into()
+      }
+    );
   }
 
   #[test]

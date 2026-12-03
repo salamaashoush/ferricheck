@@ -7840,6 +7840,7 @@ export interface components {
             locale?: string | null;
             timezone?: string | null;
             geolocation?: components["schemas"]["Geolocation"] | null;
+            extraHeaders?: components["schemas"]["Header"][];
         };
         /** @description A project's agent settings. */
         AgentSettings: {
@@ -7895,6 +7896,11 @@ export interface components {
             /** @description IANA time zone such as `Europe/Berlin`. */
             timezone?: string | null;
             geolocation?: components["schemas"]["Geolocation"] | null;
+            /**
+             * @description Extra HTTP headers added to every request of the agent's browser session (max 32).
+             *     Values may reference project variables or secrets as `{{NAME}}`.
+             */
+            extraHeaders?: components["schemas"]["Header"][];
         };
         /**
          * @description How an agent stands.
@@ -8783,6 +8789,8 @@ export interface components {
             /** @description Emulated IANA time zone, when chosen. */
             timezone?: string | null;
             geolocation?: components["schemas"]["Geolocation"] | null;
+            /** @description Extra HTTP headers added to every browser request (values may contain `{{SECRET}}` references). */
+            extraHeaders?: components["schemas"]["Header"][];
             status: components["schemas"]["SessionStatus"];
             /**
              * @description Why it ended: `stopped`, `time_limit`, `idle`, `error`, `cancelled`,
@@ -16150,6 +16158,10 @@ export interface components {
             /** @enum {string} */
             type: "select_page";
         } | {
+            page: string;
+            /** @enum {string} */
+            type: "close_page";
+        } | {
             /** Format: int32 */
             index: number;
             /** @enum {string} */
@@ -17433,6 +17445,10 @@ export interface components {
             page: string;
             /** @enum {string} */
             type: "select_page";
+        } | {
+            page: string;
+            /** @enum {string} */
+            type: "close_page";
         } | (components["schemas"]["SetEmulation"] & {
             /** @enum {string} */
             type: "set_emulation";
@@ -17579,6 +17595,12 @@ export interface components {
              */
             profileReadOnly?: boolean;
             proxy?: components["schemas"]["ProxyInput"] | null;
+            /**
+             * @description Extra HTTP headers added to every browser request (max 32, e.g. authorized
+             *     WAF/firewall allowlist headers). Values may reference project variables or
+             *     secrets as `{{NAME}}`.
+             */
+            extraHeaders?: components["schemas"]["Header"][];
         };
         /**
          * @description What a session offers whoever drives it: ferridriver's session

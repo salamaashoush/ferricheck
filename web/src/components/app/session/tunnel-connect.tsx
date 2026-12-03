@@ -64,14 +64,8 @@ function ipv4ToInt(octets: [number, number, number, number]): number {
   return ((octets[0] << 24) | (octets[1] << 16) | (octets[2] << 8) | octets[3]) >>> 0;
 }
 
-/**
- * Returns true when `raw` points at a loopback, mDNS/dev TLD, or RFC1918 private
- * network target that a remote runner cannot reach without a tunnel.
- */
-export function isLocalTargetUrl(raw: string): boolean {
-  const parsed = parseUrlLoose(raw);
-  if (!parsed) return false;
-  const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
+function isLocalHost(rawHost: string): boolean {
+  const host = rawHost.toLowerCase().replace(/\.$/, "");
   const unbracketed = host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
 
   if (unbracketed === "localhost" || unbracketed === "::1" || unbracketed === "0.0.0.0") {
@@ -99,13 +93,23 @@ export function isLocalTargetUrl(raw: string): boolean {
 }
 
 /**
+ * Returns true when `raw` points at a loopback, mDNS/dev TLD, or RFC1918 private
+ * network target that a remote runner cannot reach without a tunnel.
+ */
+export function isLocalTargetUrl(raw: string): boolean {
+  const parsed = parseUrlLoose(raw);
+  if (!parsed) return false;
+  return isLocalHost(parsed.hostname);
+}
+
+/**
  * Extracts a normalized `host:port` allowlist entry from a URL (defaulting to
  * `80` for `http` and `443` for `https`, preserving IPv6 brackets `[::1]:3000`).
  */
 export function extractAllowlistEntry(raw: string): string | null {
   const parsed = parseUrlLoose(raw);
   if (!parsed) return null;
-  const hostLower = parsed.hostname.toLowerCase();
+  const hostLower = parsed.hostname.toLowerCase().replace(/\.$/, "");
   const formattedHost = hostLower.includes(":") && !hostLower.startsWith("[") ? `[${hostLower}]` : hostLower;
   const port = parsed.port || (parsed.protocol === "https:" ? "443" : "80");
   return `${formattedHost}:${port}`;
@@ -117,13 +121,13 @@ function splitHostPort(spec: string): { host: string; portSpec: string } | null 
   if (trimmed.startsWith("[")) {
     const close = trimmed.indexOf("]:");
     if (close <= 1) return null;
-    const host = trimmed.slice(1, close);
+    const host = trimmed.slice(1, close).replace(/\.$/, "");
     const portSpec = trimmed.slice(close + 2);
     return host && portSpec ? { host, portSpec } : null;
   }
   const colon = trimmed.lastIndexOf(":");
   if (colon <= 0 || colon === trimmed.length - 1) return null;
-  const host = trimmed.slice(0, colon);
+  const host = trimmed.slice(0, colon).replace(/\.$/, "");
   const portSpec = trimmed.slice(colon + 1);
   return host && portSpec ? { host, portSpec } : null;
 }
@@ -160,7 +164,11 @@ function ipv4CidrMatches(ruleHost: string, targetHost: string): boolean {
 }
 
 function hostMatches(ruleHost: string, targetHost: string): boolean {
-  if (ruleHost === "*" || ruleHost === targetHost) return true;
+  if (ruleHost === targetHost) return true;
+  if (ruleHost === "*") {
+    // Rust's Host::Any (`*`) only allows public IPs and always refuses loopback/private hosts.
+    return !isLocalHost(targetHost);
+  }
   if (ruleHost.startsWith("*.")) {
     const suffix = ruleHost.slice(1);
     return targetHost.endsWith(suffix) && targetHost.length > suffix.length;
@@ -174,7 +182,8 @@ function hostMatches(ruleHost: string, targetHost: string): boolean {
 /**
  * Checks whether any entry in `allowlist` permits reaching `entry` (`host:port`),
  * supporting case-insensitive exact match, port wildcards/ranges (`localhost:*`,
- * `localhost:3000-3010`), subdomain wildcards (`*.local:3000`), `*:*`, and IPv4 CIDRs.
+ * `localhost:3000-3010`), subdomain wildcards (`*.local:3000`), public-only `*:*`,
+ * and IPv4 CIDRs.
  */
 export function allowlistCovers(allowlist: readonly string[], entry: string): boolean {
   const normalizedEntry = entry.trim().toLowerCase();

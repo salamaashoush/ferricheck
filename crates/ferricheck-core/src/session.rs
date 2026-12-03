@@ -13,7 +13,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::check::{ColorScheme, Geolocation, Viewport};
+use crate::check::{ColorScheme, Geolocation, Header, Viewport};
 use crate::model::SessionKind;
 #[cfg(test)]
 use crate::mux::encode_data;
@@ -97,6 +97,65 @@ pub struct SessionTask {
   /// ferridriver's MCP server or its session host.
   #[serde(default)]
   pub browser: crate::BrowserName,
+  /// Extra HTTP headers added to every request the session's browser makes
+  /// (e.g. authorized WAF/firewall allowlist headers). Values may reference
+  /// project variables or secrets as `{{NAME}}`.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub extra_headers: Vec<Header>,
+}
+
+/// Most extra HTTP headers a browser session may carry.
+pub const MAX_EXTRA_HEADERS: usize = 32;
+/// Longest HTTP header name accepted in a session's `extra_headers`.
+pub const MAX_EXTRA_HEADER_NAME: usize = 256;
+/// Longest HTTP header value accepted in a session's `extra_headers`.
+pub const MAX_EXTRA_HEADER_VALUE: usize = 4096;
+
+/// Validates and normalizes `extra_headers` for a browser session: at most
+/// [`MAX_EXTRA_HEADERS`] entries, each with a non-empty RFC 7230 token name
+/// and a value free of ASCII control characters (including `\r` and `\n`).
+pub fn validate_extra_headers(headers: &[Header]) -> Result<Vec<Header>, String> {
+  if headers.len() > MAX_EXTRA_HEADERS {
+    return Err(format!("a session takes at most {MAX_EXTRA_HEADERS} extra headers"));
+  }
+  let mut checked = Vec::with_capacity(headers.len());
+  for header in headers {
+    let name = header.name.trim();
+    if name.is_empty() || name.len() > MAX_EXTRA_HEADER_NAME || !crate::check::is_token(name) {
+      return Err(format!("{:?} is not a valid HTTP header name", header.name));
+    }
+    if header.value.len() > MAX_EXTRA_HEADER_VALUE {
+      return Err(format!(
+        "the header {name} value is longer than {MAX_EXTRA_HEADER_VALUE} bytes"
+      ));
+    }
+    if header.value.bytes().any(|byte| byte.is_ascii_control()) {
+      return Err(format!("the header {name} value cannot contain control characters"));
+    }
+    checked.push(Header {
+      name: name.to_owned(),
+      value: header.value.clone(),
+    });
+  }
+  Ok(checked)
+}
+
+/// Variable and secret names referenced via `{{NAME}}` in `headers`.
+#[must_use]
+pub fn extra_header_references(headers: &[Header]) -> std::collections::BTreeSet<String> {
+  let mut names = std::collections::BTreeSet::new();
+  for header in headers {
+    crate::check::collect_placeholders(&header.value, &mut names);
+  }
+  names
+}
+
+impl SessionTask {
+  /// Variable and secret names referenced via `{{NAME}}` in `extra_headers`.
+  #[must_use]
+  pub fn extra_header_references(&self) -> std::collections::BTreeSet<String> {
+    extra_header_references(&self.extra_headers)
+  }
 }
 
 /// How a proxy is spoken to.
@@ -508,5 +567,61 @@ mod tests {
       "too short for its header"
     );
     assert_eq!(decode_binary(&[9, 1, 2]), None, "an unknown tag");
+  }
+
+  #[test]
+  fn extra_headers_validate_and_extract_placeholders() {
+    let valid = vec![
+      Header {
+        name: " X-WAF-Bypass ".into(),
+        value: "Bearer {{WAF_TOKEN}}".into(),
+      },
+      Header {
+        name: "CF-Access-Client-Id".into(),
+        value: "{{CF_CLIENT_ID}}".into(),
+      },
+    ];
+    let normalized = validate_extra_headers(&valid).unwrap();
+    assert_eq!(normalized[0].name, "X-WAF-Bypass");
+    assert_eq!(normalized[0].value, "Bearer {{WAF_TOKEN}}");
+    let refs: Vec<String> = extra_header_references(&normalized).into_iter().collect();
+    assert_eq!(refs, vec!["CF_CLIENT_ID", "WAF_TOKEN"]);
+
+    // Reject empty name, invalid token chars, CR/LF/control chars, and > MAX_EXTRA_HEADERS.
+    assert!(
+      validate_extra_headers(&[Header {
+        name: "   ".into(),
+        value: "ok".into(),
+      }])
+      .is_err()
+    );
+    assert!(
+      validate_extra_headers(&[Header {
+        name: "Bad Header".into(),
+        value: "ok".into(),
+      }])
+      .is_err()
+    );
+    assert!(
+      validate_extra_headers(&[Header {
+        name: "X-Test".into(),
+        value: "val\r\nInjected: 1".into(),
+      }])
+      .is_err()
+    );
+    assert!(
+      validate_extra_headers(&[Header {
+        name: "X-Test".into(),
+        value: "val\0null".into(),
+      }])
+      .is_err()
+    );
+    let too_many: Vec<Header> = (0..=MAX_EXTRA_HEADERS)
+      .map(|i| Header {
+        name: format!("X-Header-{i}"),
+        value: "v".into(),
+      })
+      .collect();
+    assert!(validate_extra_headers(&too_many).is_err());
   }
 }

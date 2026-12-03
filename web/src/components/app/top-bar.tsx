@@ -327,11 +327,10 @@ function CreateMenu({ org, project }: { org: string; project?: string }) {
     <>
       <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
         <DropdownMenuTrigger asChild>
-          <Button size="sm">
-            <Plus />
-            <span className="hidden sm:inline">Create</span>
-            <ChevronDown className="-mr-0.5 hidden sm:block" />
-            <span className="sr-only sm:hidden">Create</span>
+          <Button variant="outline" size="sm" className="gap-1 px-2" aria-label="Create" title="Create new…">
+            <Plus className="size-3.5" />
+            <ChevronDown className="size-3 text-muted-foreground" />
+            <span className="sr-only">Create</span>
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="min-w-60">
