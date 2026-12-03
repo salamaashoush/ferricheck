@@ -411,8 +411,7 @@ export function FormSection({
           tone === "bad" && "border-bad/40",
         )}
       >
-        {/* Fields keep the form's measure in a wide form; a part that needs the width carries data-wide. */}
-        <div className="flex flex-col gap-5 p-6 [&>*:not([data-wide])]:max-w-[42rem]">
+        <div className="flex flex-col gap-5 p-6">
           <div className="flex flex-col gap-1">
             <h2 id={id ? `${id}-title` : undefined} className="type-heading">
               {title}
@@ -485,8 +484,7 @@ export function FormSection({
           />
         </div>
         <CollapsibleContent forceMount className="data-[state=closed]:hidden">
-          {/* Fields keep the form's measure in a wide form; a part that needs the width carries data-wide. */}
-          <div className="flex flex-col gap-5 border-t px-6 py-5 [&>*:not([data-wide])]:max-w-[42rem]">{children}</div>
+          <div className="flex flex-col gap-5 border-t px-6 py-5">{children}</div>
           {(actions || hint) && (
             <div className="flex min-h-14 flex-wrap items-center justify-end gap-x-4 gap-y-2 border-t bg-sunken px-6 py-3">
               {hint && <div className="mr-auto text-muted-foreground">{hint}</div>}

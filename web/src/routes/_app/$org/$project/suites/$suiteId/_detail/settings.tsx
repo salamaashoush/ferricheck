@@ -165,7 +165,7 @@ function Notifications({ org, suite, readOnly }: { org: string; suite: Suite; re
       error={save.error}
       errorTitle="Notifications not saved"
     >
-      <div className="flex max-w-[42rem] flex-col gap-5">
+      <div className="flex flex-col gap-5">
         <FieldSet>
           <FieldLegend variant="label">Channels</FieldLegend>
           {known.length === 0 ? (

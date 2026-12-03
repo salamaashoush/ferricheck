@@ -624,11 +624,11 @@ columns, not wider cards.
 
 Settings pages and full-page forms run to the same end edge: settings
 beside their 200px menu, forms under their header, and every card, table
-and SettingsCard fills its column. What stays narrow is text and fields,
-never a container: descriptions and help stop at 72 characters (PageHeader,
-Section, SettingsCard and, by one base rule in `styles.css`, every
-FieldDescription), and a form's fields at 42rem inside their full-width
-card. `navigation.test.ts` measures every page the declaration names at
+and SettingsCard fills its column. Form fields fill their card alongside
+their editors and multi-column rows; what stays narrow is prose text:
+descriptions and help stop at 72 characters (PageHeader, Section,
+SettingsCard and, by one base rule in `styles.css`, every
+FieldDescription). `navigation.test.ts` measures every page the declaration names at
 1280 and 2560: one `Page` (marked `data-page`), its content 32px from the
 sidebar and 32px from the window's edge, nothing overflowing.
 
@@ -1078,7 +1078,7 @@ maintenance window, the identity provider, a CI trust policy.
   SettingsCards, each saving on its own, instead of one ActionBar, grouped
   into the tabs of a detail page (Reports, Components, Subscribers, Settings) rather
   than stacked. Such a page is a detail page at the default width; its
-  form fields keep the 42rem form measure inside their cards, and deleting
+  form fields fill their cards, and deleting
   the object is in the header's overflow menu, not a danger card.
 
 ### The check form
@@ -1102,9 +1102,8 @@ the options considered are in research.md section 12.
      section whose heading has passed the top bar;
    - the form, one column of FormSections filling the page (Details, the kind's
      own section, Variables, Evidence and Visual comparisons where they
-     apply, Schedule, Alerting). Fields keep the 42rem measure inside the
-     cards, and only the parts marked `data-wide` (a browser check's
-     script editor) span the card;
+     apply, Schedule, Alerting). Fields, multi-column rows, and editors
+     fill their cards cleanly, while descriptions and help stay at 72ch;
    - the ActionBar across the bottom: Unsaved changes, then Cancel, Run
      test (outline) and the primary.
 3. **Test results.** Nothing is reserved for them until a test runs. Run
@@ -2051,8 +2050,8 @@ Before merging a change to a route:
 18. One heading per level: a card or table never repeats the H1 or the
     heading above it; a list page's table has no heading of its own.
 19. Table rows are 44px or 36px, one line per cell; headers 36px.
-20. Text measures: descriptions and help at most 72 characters wide; form
-    fields 42rem; containers (cards, tables, columns) never capped.
+20. Text measures: descriptions and help at most 72 characters wide;
+    containers (cards, tables, columns) and form fields fill their column.
 21. A row of fields either all have descriptions or none do.
 22. One way to do each thing: one table, one filter bar, one date range
     control, one detail sheet, one place for each action.

@@ -839,11 +839,7 @@ export function CheckForm({
                       onValueChange={(value) => field.handleChange(value === NO_TUNNEL ? "" : value)}
                       disabled={!canTunnel(kind)}
                     >
-                      <SelectTrigger
-                        aria-label="Tunnel"
-                        aria-invalid={field.state.meta.errors.length > 0}
-                        className="@xl:max-w-sm"
-                      >
+                      <SelectTrigger aria-label="Tunnel" aria-invalid={field.state.meta.errors.length > 0}>
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
