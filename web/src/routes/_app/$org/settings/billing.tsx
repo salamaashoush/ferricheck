@@ -4,7 +4,7 @@ import { useState } from "react";
 import { z } from "zod";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { billingQuery, keys, orgQuery, plansQuery, usageQuery } from "#/api/queries";
+import { billingQuery, keys, orgQuery, plansQuery, serverMetaQueryOptions, usageQuery } from "#/api/queries";
 import { BillingNotice, BrowserMinutes, PlanComparison, endsOn, usageLine } from "#/components/app/billing";
 import type { BillingSummary } from "#/components/app/billing";
 import { ConfirmDialog } from "#/components/app/dialog";
@@ -19,7 +19,6 @@ import { Button } from "#/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { count, interval } from "#/lib/format";
-import { serverMetaQueryOptions } from "#/lib/meta";
 import { amount, basePrice, everyRun, money } from "#/lib/plans";
 import type { PlanCatalogue, PlanEntry } from "#/lib/plans";
 

@@ -1,8 +1,14 @@
 import { createFileRoute, notFound } from "@tanstack/react-router";
-import { billingQuery, meteredUsageQuery, orgQuery, projectsUsageQuery, usageQuery } from "#/api/queries";
+import {
+  billingQuery,
+  meteredUsageQuery,
+  orgQuery,
+  projectsUsageQuery,
+  serverMetaQueryOptions,
+  usageQuery,
+} from "#/api/queries";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { OrganizationUsage } from "#/components/app/usage";
-import { serverMetaQueryOptions } from "#/lib/meta";
 
 export const Route = createFileRoute("/_app/$org/usage")({
   loader: async ({ context, params }) => {

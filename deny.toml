@@ -22,6 +22,7 @@ ignore = [
   { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5 has no fixed release. It comes only through webauthn_rp's p256 and p384 0.13, which ferricheck uses to verify passkey signatures: every value involved (the public key, the signature, the signed bytes) is public, so a timing difference leaks nothing secret." },
   { id = "RUSTSEC-2026-0543", reason = "chrono is reported unmaintained, with no known flaw. Beyond ferricheck's own crates it comes through sqlx-postgres, croner, object_store, oauth2 and openidconnect, rmcp, schemars and tsp-ltv, none of which has a release without it, so replacing it in ferricheck alone would not take it out of the build." },
   { id = "RUSTSEC-2026-0542", reason = "humantime is reported unmaintained because it wraps chrono, with no known flaw of its own. It comes only through object_store, whose latest release (0.14.2) still depends on it." },
+  { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.1.3 comes only through ed25519-dalek 2.2 -> bergshamra -> saml-rs 0.8.0 (pinned to ^4). On 4.0-4.1.3 the AVX-512 backend is only enabled on nightly Rust; ferricheck builds exclusively on stable Rust where the bug is unreachable." },
 ]
 
 [licenses]

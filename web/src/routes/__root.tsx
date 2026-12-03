@@ -4,7 +4,6 @@ import { ThemeProvider } from "next-themes";
 import type { QueryClient } from "@tanstack/react-query";
 import { clockChanges, rememberTimeZone } from "#/lib/clock";
 import { customHost } from "#/lib/custom-host";
-import { serverMetaQueryOptions } from "#/lib/meta";
 import appCss from "../styles.css?url";
 
 interface RouterContext {
@@ -12,9 +11,6 @@ interface RouterContext {
 }
 
 export const Route = createRootRouteWithContext<RouterContext>()({
-  beforeLoad: async ({ context }) => {
-    await context.queryClient.ensureQueryData(serverMetaQueryOptions);
-  },
   head: () => ({
     meta: [
       { charSet: "utf-8" },

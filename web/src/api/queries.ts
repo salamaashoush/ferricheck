@@ -14,6 +14,55 @@ export const meQuery = queryOptions({
   staleTime: 60_000,
 });
 
+export interface ServerMeta {
+  version: string;
+  edition: "self_hosted" | "cloud";
+  billing: boolean;
+  plans: boolean;
+  signup: "open" | "invite";
+  needsSetup: boolean;
+  email: boolean;
+  ai: boolean;
+  phonePaging: boolean;
+}
+
+export const DEFAULT_SERVER_META: ServerMeta = {
+  version: "",
+  edition: "self_hosted",
+  billing: false,
+  plans: false,
+  signup: "open",
+  needsSetup: false,
+  email: true,
+  ai: false,
+  phonePaging: false,
+};
+
+export const serverMetaQueryOptions = queryOptions({
+  queryKey: ["server", "meta"] as const,
+  queryFn: async (): Promise<ServerMeta> => {
+    try {
+      const { data } = await api.GET("/api/v1/meta");
+      if (!data) return DEFAULT_SERVER_META;
+      return {
+        version: typeof data.version === "string" ? data.version : DEFAULT_SERVER_META.version,
+        edition: data.edition === "cloud" ? "cloud" : "self_hosted",
+        billing: Boolean(data.billing),
+        plans: Boolean(data.plans),
+        signup: data.signup === "invite" ? "invite" : "open",
+        needsSetup: Boolean(data.needsSetup),
+        email: typeof data.email === "boolean" ? data.email : DEFAULT_SERVER_META.email,
+        ai: Boolean(data.ai),
+        phonePaging: Boolean(data.phonePaging),
+      };
+    } catch {
+      return DEFAULT_SERVER_META;
+    }
+  },
+  staleTime: Infinity,
+  retry: false,
+});
+
 export const orgQuery = (org: string) =>
   queryOptions({
     queryKey: [...keys.org(org), "detail"],
