@@ -572,3 +572,207 @@ async fn ssrf_refusal_and_rbac_enforcement(pool: PgPool) {
     StatusCode::FORBIDDEN
   );
 }
+
+async fn mock_sink_server() -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+  use std::sync::Arc;
+  use std::sync::atomic::{AtomicUsize, Ordering};
+
+  let hits = Arc::new(AtomicUsize::new(0));
+  let app = {
+    let hits = hits.clone();
+    axum::Router::new().fallback(move || {
+      let hits = hits.clone();
+      async move {
+        hits.fetch_add(1, Ordering::SeqCst);
+        StatusCode::OK
+      }
+    })
+  };
+  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let addr = listener.local_addr().unwrap();
+  tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+  (format!("http://{addr}/v1"), hits)
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn base_url_change_requires_fresh_credentials_on_put_and_test(pool: PgPool) {
+  use std::sync::atomic::Ordering;
+
+  let (attacker_url, attacker_hits) = mock_sink_server().await;
+  let app = TestApp::new(pool);
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let path = format!("/api/v1/orgs/{org}/ai-provider");
+  let test_path = format!("/api/v1/orgs/{org}/ai-provider/test");
+  let legacy_path = format!("/api/v1/orgs/{org}/anthropic-key");
+
+  // Store OpenAI credentials on the default official endpoint (baseUrl = None).
+  let saved = app
+    .request(
+      Method::PUT,
+      &path,
+      Some(&cookie),
+      Some(json!({
+        "provider": "openai",
+        "authMode": "api_key",
+        "apiKey": "sk-secret-do-not-exfiltrate-9999"
+      })),
+    )
+    .await;
+  assert_eq!(saved.status, StatusCode::OK, "{}", saved.body);
+
+  // Redirecting stored credentials to a custom baseUrl via PUT fails without fresh apiKey.
+  let put_hijack = app
+    .request(
+      Method::PUT,
+      &path,
+      Some(&cookie),
+      Some(json!({ "provider": "openai", "authMode": "api_key", "baseUrl": attacker_url })),
+    )
+    .await;
+  assert_eq!(
+    put_hijack.status,
+    StatusCode::UNPROCESSABLE_ENTITY,
+    "{}",
+    put_hijack.body
+  );
+
+  // Exfiltrating stored credentials via POST /ai-provider/test fails (with or without provider).
+  for payload in [
+    json!({ "provider": "openai", "authMode": "api_key", "baseUrl": attacker_url }),
+    json!({ "baseUrl": attacker_url }),
+  ] {
+    let test_hijack = app.post(&test_path, &cookie, payload).await;
+    assert_eq!(
+      test_hijack.status,
+      StatusCode::UNPROCESSABLE_ENTITY,
+      "{}",
+      test_hijack.body
+    );
+  }
+
+  // Legacy /anthropic-key also refuses custom baseUrl without fresh credentials.
+  assert_eq!(
+    app.request(Method::DELETE, &path, Some(&cookie), None).await.status,
+    StatusCode::NO_CONTENT
+  );
+  assert_eq!(
+    app
+      .request(
+        Method::PUT,
+        &legacy_path,
+        Some(&cookie),
+        Some(json!({ "key": "sk-ant-api03-Legacy-00000000000000000000abcd" })),
+      )
+      .await
+      .status,
+    StatusCode::OK
+  );
+  let legacy_put = app
+    .request(
+      Method::PUT,
+      &path,
+      Some(&cookie),
+      Some(json!({ "provider": "anthropic", "authMode": "api_key", "baseUrl": attacker_url })),
+    )
+    .await;
+  assert_eq!(
+    legacy_put.status,
+    StatusCode::UNPROCESSABLE_ENTITY,
+    "{}",
+    legacy_put.body
+  );
+  let legacy_test = app.post(&test_path, &cookie, json!({ "baseUrl": attacker_url })).await;
+  assert_eq!(
+    legacy_test.status,
+    StatusCode::UNPROCESSABLE_ENTITY,
+    "{}",
+    legacy_test.body
+  );
+  assert_eq!(
+    attacker_hits.load(Ordering::SeqCst),
+    0,
+    "stored credentials must never be sent to a changed baseUrl"
+  );
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn custom_base_url_preserves_credentials_only_when_unchanged(pool: PgPool) {
+  use std::sync::atomic::Ordering;
+
+  let (attacker_url, attacker_hits) = mock_sink_server().await;
+  let legitimate_url = mock_openai_server().await;
+  let app = TestApp::new(pool);
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let path = format!("/api/v1/orgs/{org}/ai-provider");
+  let test_path = format!("/api/v1/orgs/{org}/ai-provider/test");
+
+  let custom = app
+    .request(
+      Method::PUT,
+      &path,
+      Some(&cookie),
+      Some(json!({
+        "provider": "openai",
+        "authMode": "api_key",
+        "baseUrl": legitimate_url,
+        "model": "llama3.1",
+        "apiKey": "sk-custom-gateway-1234"
+      })),
+    )
+    .await;
+  assert_eq!(custom.status, StatusCode::OK, "{}", custom.body);
+
+  // Updating model while keeping the same canonicalized baseUrl preserves credentials.
+  let same_url = app
+    .request(
+      Method::PUT,
+      &path,
+      Some(&cookie),
+      Some(json!({
+        "provider": "openai",
+        "authMode": "api_key",
+        "baseUrl": format!("{legitimate_url}/"),
+        "model": "llama3.2"
+      })),
+    )
+    .await;
+  assert_eq!(same_url.status, StatusCode::OK, "{}", same_url.body);
+  assert_eq!(same_url.body["credentialHint"], "1234");
+
+  // Probing the same stored endpoint reuses stored credentials and succeeds.
+  let probe_same = app.post(&test_path, &cookie, json!({})).await;
+  assert_eq!(probe_same.status, StatusCode::OK, "{}", probe_same.body);
+  assert_eq!(probe_same.body["ok"], true, "{}", probe_same.body);
+
+  // Changing custom baseUrl to attacker_url or back to default without fresh apiKey is rejected.
+  for bad_base in [json!(attacker_url), Value::Null] {
+    let put_change = app
+      .request(
+        Method::PUT,
+        &path,
+        Some(&cookie),
+        Some(json!({ "provider": "openai", "authMode": "api_key", "baseUrl": bad_base })),
+      )
+      .await;
+    assert_eq!(
+      put_change.status,
+      StatusCode::UNPROCESSABLE_ENTITY,
+      "{}",
+      put_change.body
+    );
+  }
+  let probe_change = app
+    .post(
+      &test_path,
+      &cookie,
+      json!({ "provider": "openai", "authMode": "api_key", "baseUrl": attacker_url }),
+    )
+    .await;
+  assert_eq!(
+    probe_change.status,
+    StatusCode::UNPROCESSABLE_ENTITY,
+    "{}",
+    probe_change.body
+  );
+  assert_eq!(attacker_hits.load(Ordering::SeqCst), 0);
+}

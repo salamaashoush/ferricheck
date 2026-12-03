@@ -2029,6 +2029,12 @@ fn validate_issue_url(value: Option<String>) -> ApiResult<Option<String>> {
       "issueUrl must be at most 2000 characters",
     ));
   }
+  if trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+    return Err(ApiError::invalid(
+      "issueUrl",
+      "issueUrl must not contain whitespace or control characters",
+    ));
+  }
   let after_scheme = trimmed
     .split_once("://")
     .map(|(_, rest)| rest)
@@ -3066,10 +3072,15 @@ mod tests {
       "https://",
       "https:///no-host",
       "not-a-url",
+      "https://github.com/org/repo/issues/1\nfoo",
+      "https://github.com/org/repo/issues/1\tfoo",
+      "https://github.com/org/repo/issues/1\r\nfoo",
+      "https://github.com/org/repo/issues/1 foo",
+      "https://github.com/org/repo/issues/1\x00",
     ] {
       assert!(
         validate_issue_url(Some(bad.to_owned())).is_err(),
-        "expected {bad} to fail"
+        "expected {bad:?} to fail"
       );
     }
 

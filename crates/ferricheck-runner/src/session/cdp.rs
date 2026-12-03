@@ -1402,10 +1402,8 @@ async fn apply_device_patch(
     )
     .await;
   }
-  if patch.user_agent.is_some()
-    && let Some(user_agent) = &next.user_agent
-  {
-    let mut params = json!({ "userAgent": user_agent });
+  if patch.user_agent.is_some() {
+    let mut params = json!({ "userAgent": next.user_agent.as_deref().unwrap_or("") });
     if let Some(locale) = &next.locale {
       params["acceptLanguage"] = json!(locale);
     }
@@ -2101,5 +2099,56 @@ mod tests {
     let (viewport, jpeg) = ferricheck_core::recording::decode_frame(untagged).unwrap();
     assert_eq!((viewport.width, viewport.height), (800, 600));
     assert_eq!(jpeg, b"\xff\xd8jpeg");
+  }
+
+  #[tokio::test]
+  async fn clearing_user_agent_dispatches_empty_override() {
+    let (writer, mut sent) = mpsc::channel(8);
+    let pending: Pending = Arc::new(Mutex::new(FxHashMap::default()));
+    let (frames, _) = watch::channel(None);
+    let cdp = Cdp {
+      writer,
+      pending: pending.clone(),
+      next: Arc::new(AtomicU64::new(1)),
+      frames: Arc::new(frames),
+      screen: Arc::new(Mutex::new(Screen {
+        view: (800, 600),
+        replay: false,
+      })),
+      emulation: Arc::new(Mutex::new(AppliedEmulation {
+        user_agent: Some("CustomAgent/1.0".to_owned()),
+        ..AppliedEmulation::default()
+      })),
+      mac: false,
+    };
+    let responder = tokio::spawn(async move {
+      let mut calls = Vec::new();
+      while let Some(Message::Text(text)) = sent.recv().await {
+        let msg: Value = serde_json::from_str(&text).unwrap();
+        let id = msg["id"].as_u64().unwrap();
+        calls.push(msg);
+        if let Some(tx) = pending.lock().remove(&id) {
+          let _ = tx.send(Ok(json!({})));
+        }
+      }
+      calls
+    });
+
+    let patch = SetEmulation {
+      user_agent: Some(String::new()),
+      ..SetEmulation::default()
+    };
+    let mut next = cdp.emulation.lock().clone();
+    next.apply_patch(&patch);
+    assert_eq!(next.user_agent, None);
+    let mut warnings = Vec::new();
+    apply_device_patch(&cdp, "s1", &patch, &next, &mut warnings).await;
+    drop(cdp);
+
+    let calls = responder.await.unwrap();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(calls[0]["method"], "Emulation.setUserAgentOverride");
+    assert_eq!(calls[0]["params"]["userAgent"], "");
+    assert!(warnings.is_empty(), "{warnings:?}");
   }
 }

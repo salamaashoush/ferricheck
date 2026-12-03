@@ -307,13 +307,33 @@ fn make_live_sink(history: Shared, updates: mpsc::UnboundedSender<(u64, RunnerEv
   })
 }
 
-fn make_redactor(recorder: Option<&evidence::Recorder>, history: Shared) -> evidence::Redact {
+fn make_redactor(
+  recorder: Option<&evidence::Recorder>,
+  history: Shared,
+  updates: mpsc::UnboundedSender<(u64, RunnerEvent)>,
+) -> evidence::Redact {
   let inner = recorder.map(evidence::Recorder::redactor);
   Arc::new(move |name: &str, value: &str| {
     if let Some(redact) = &inner {
       redact(name, value);
     }
-    history.lock().redact_devtools(name, value);
+    let snapshot = {
+      let mut history = history.lock();
+      history.redact_devtools(name, value);
+      (!value.is_empty() && (!history.console.is_empty() || !history.network.is_empty())).then(|| {
+        history.sequence += 1;
+        (
+          history.sequence,
+          RunnerEvent::Devtools {
+            console: history.console.iter().cloned().collect(),
+            network: history.network.iter().cloned().collect(),
+          },
+        )
+      })
+    };
+    if let Some(update) = snapshot {
+      let _ = updates.send(update);
+    }
   })
 }
 
@@ -348,7 +368,7 @@ async fn live(
   let notices = updates_tx.clone();
   // A recording's page is the recorder's to open, so its spec starts with it.
   let url = task.url.as_deref().filter(|_| !task.recorder);
-  let typed = ferridriver::Typed::new(Some(make_redactor(recorder, history.clone())));
+  let typed = ferridriver::Typed::new(Some(make_redactor(recorder, history.clone(), notices.clone())));
   let input = cdp::watch(
     &served.cdp_url,
     local,
@@ -409,7 +429,7 @@ async fn watch_engine(
   let (pages_tx, pages) = watch::channel(PageList::default());
   let (watched_tx, watched) = oneshot::channel();
   let notices = updates_tx.clone();
-  let typed = ferridriver::Typed::new(Some(make_redactor(recorder, history.clone())));
+  let typed = ferridriver::Typed::new(Some(make_redactor(recorder, history.clone(), notices.clone())));
   let (input, scripts) = engine::watch(
     link,
     (frames_tx, pages_tx),
@@ -1386,8 +1406,8 @@ mod tests {
   #[test]
   fn history_ring_buffers_cap_at_200_and_re_redact_on_typed_keep() {
     let history = Shared::default();
-    let (updates_tx, _updates_rx) = mpsc::unbounded_channel();
-    let sink = make_live_sink(history.clone(), updates_tx);
+    let (updates_tx, mut updates_rx) = mpsc::unbounded_channel();
+    let sink = make_live_sink(history.clone(), updates_tx.clone());
 
     for i in 0..(MAX_LIVE_CONSOLE + 15) {
       sink(RunnerEvent::Console {
@@ -1442,12 +1462,29 @@ mod tests {
         response_headers: Vec::new(),
       },
     });
+    let mut last_seq = 0;
+    while let Ok((seq, _)) = updates_rx.try_recv() {
+      last_seq = seq;
+    }
 
-    let typed = ferridriver::Typed::new(Some(make_redactor(None, history.clone())));
+    let typed = ferridriver::Typed::new(Some(make_redactor(None, history.clone(), updates_tx)));
     typed.keep(RecordedSecret {
       name: "PASSWORD".into(),
       value: "hunter2-typed".into(),
     });
+
+    let (snapshot_seq, event) = updates_rx
+      .try_recv()
+      .expect("redactor must emit a refreshed Devtools snapshot");
+    assert!(snapshot_seq > last_seq, "snapshot sequence must advance");
+    let RunnerEvent::Devtools { console, network } = event else {
+      panic!("expected Devtools snapshot, got {event:?}");
+    };
+    assert_eq!(console.len(), MAX_LIVE_CONSOLE);
+    assert_eq!(network.len(), MAX_LIVE_NETWORK);
+    let snapshot_json = serde_json::to_string(&(&console, &network)).unwrap();
+    assert!(!snapshot_json.contains("hunter2-typed"), "{snapshot_json}");
+    assert!(snapshot_json.contains("<secret>PASSWORD</secret>"), "{snapshot_json}");
 
     let guard = history.lock();
     assert_eq!(guard.console.len(), MAX_LIVE_CONSOLE);
@@ -1457,6 +1494,15 @@ mod tests {
     let dumped = serde_json::to_string(&(&guard.console, &guard.network)).unwrap();
     assert!(!dumped.contains("hunter2-typed"), "{dumped}");
     assert!(dumped.contains("<secret>PASSWORD</secret>"), "{dumped}");
+  }
+
+  #[test]
+  fn make_redactor_skips_devtools_snapshot_when_history_is_empty() {
+    let history = Shared::default();
+    let (updates_tx, mut updates_rx) = mpsc::unbounded_channel();
+    let redact = make_redactor(None, history, updates_tx);
+    redact("TOKEN", "super-secret");
+    assert!(updates_rx.try_recv().is_err());
   }
 
   #[tokio::test]

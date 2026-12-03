@@ -859,6 +859,14 @@ struct StartedLeg {
   started: Value,
 }
 
+fn started_slot_ids(slots: &[Option<(String, Value)>]) -> Vec<String> {
+  slots
+    .iter()
+    .flatten()
+    .filter_map(|(_, run)| run["id"].as_str().map(str::to_owned))
+    .collect()
+}
+
 /// Starts all matrix browser legs concurrently; if any fails to start, cancels
 /// the legs that did start so nothing is orphaned.
 async fn start_matrix_legs(
@@ -903,25 +911,29 @@ async fn start_matrix_legs(
     }
   }
   if let Some(error) = start_error {
-    let ids: Vec<String> = started_slots
-      .iter()
-      .flatten()
-      .filter_map(|(_, run)| run["id"].as_str().map(str::to_owned))
-      .collect();
+    let ids = started_slot_ids(&started_slots);
     if !ids.is_empty() {
       cancel_runs(&args.remote, project, &ids, false).await;
     }
     return Err(error);
   }
 
+  if let Some((browser, _)) = started_slots
+    .iter()
+    .flatten()
+    .find(|(_, started)| started["id"].as_str().is_none())
+  {
+    let ids = started_slot_ids(&started_slots);
+    if !ids.is_empty() {
+      cancel_runs(&args.remote, project, &ids, false).await;
+    }
+    bail!("the control plane returned no suite run for {browser}");
+  }
+
   let mut legs: Vec<StartedLeg> = Vec::with_capacity(browsers.len());
   for (browser, started) in started_slots.into_iter().flatten() {
     let Some(id) = started["id"].as_str().map(str::to_owned) else {
-      let ids: Vec<String> = legs.iter().map(|leg| leg.id.clone()).collect();
-      if !ids.is_empty() {
-        cancel_runs(&args.remote, project, &ids, false).await;
-      }
-      bail!("the control plane returned no suite run for {browser}");
+      continue;
     };
     legs.push(StartedLeg { browser, id, started });
   }
@@ -1882,5 +1894,16 @@ mod tests {
       assert_eq!(super::config_file(&dir, None), Some(path));
       std::fs::remove_dir_all(&dir).unwrap();
     }
+  }
+
+  #[test]
+  fn started_slot_ids_collects_all_valid_ids_even_when_first_slot_lacks_id() {
+    let slots = vec![
+      Some(("chromium".to_owned(), json!({ "status": "running" }))),
+      Some(("firefox".to_owned(), json!({ "id": "run-firefox" }))),
+      None,
+      Some(("webkit".to_owned(), json!({ "id": "run-webkit" }))),
+    ];
+    assert_eq!(super::started_slot_ids(&slots), vec!["run-firefox", "run-webkit"]);
   }
 }

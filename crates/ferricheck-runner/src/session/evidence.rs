@@ -39,6 +39,10 @@ use crate::secrets::Secrets;
 const MAX_REQUESTS: usize = 5000;
 const MAX_CONSOLE: usize = 2000;
 const MAX_PAGES: usize = 1000;
+/// Maximum transient in-flight requests retained for live `DevTools`
+/// correlation when not persisting to `kept.network` (live-only mode or
+/// beyond `MAX_REQUESTS` in replay mode).
+const MAX_IN_FLIGHT_REQUESTS: usize = 512;
 const MAX_TEXT: usize = 4000;
 /// Maximum byte length of a single header value streamed in live `DevTools` events.
 const MAX_LIVE_HEADER_VALUE: usize = 256;
@@ -52,9 +56,66 @@ const SEGMENT_BYTES: u64 = 8 * 1024 * 1024;
 /// The longest an upload waits for the writer to close a segment.
 const CLOSE_TIME: Duration = Duration::from_secs(10);
 
+/// Where an in-flight request's entry lives: persisted in `Kept::network` for
+/// replay upload, or held transiently for live `DevTools` correlation only.
+enum InFlightTarget {
+  Kept(usize),
+  Live(Box<NetworkEntry>),
+}
+
+impl InFlightTarget {
+  fn entry_mut<'a>(&'a mut self, network: &'a mut [NetworkEntry]) -> Option<&'a mut NetworkEntry> {
+    match self {
+      Self::Kept(index) => network.get_mut(*index),
+      Self::Live(entry) => Some(entry),
+    }
+  }
+
+  const fn is_live(&self) -> bool {
+    matches!(self, Self::Live(_))
+  }
+}
+
+struct InFlightRequest {
+  target: InFlightTarget,
+  began: f64,
+  seq: u64,
+}
+
+struct FetchedRequest {
+  target: InFlightTarget,
+  seq: u64,
+}
+
+fn evict_oldest_live<V>(map: &mut FxHashMap<String, V>, live_seq: impl Fn(&V) -> Option<u64>) {
+  if map.len() < MAX_IN_FLIGHT_REQUESTS {
+    return;
+  }
+  let mut live_count = 0usize;
+  let mut oldest: Option<(u64, String)> = None;
+  for (key, value) in map.iter() {
+    if let Some(seq) = live_seq(value) {
+      live_count += 1;
+      if oldest.as_ref().is_none_or(|(min_seq, _)| seq < *min_seq) {
+        oldest = Some((seq, key.clone()));
+      }
+    }
+  }
+  if live_count >= MAX_IN_FLIGHT_REQUESTS
+    && let Some((_, key)) = oldest
+  {
+    map.remove(&key);
+  }
+}
+
 /// What the recorder has kept so far.
 #[derive(Default)]
 struct Kept {
+  /// Live-only mode (`replay.is_none()`): stream live `DevTools` events
+  /// without retaining completed console, network, or page history in RAM.
+  live_only: bool,
+  /// Monotonic counter for `NetworkEntry::id` across kept and live-only entries.
+  next_request_id: u64,
   frames: Vec<Frame>,
   frame_bytes: u64,
   last_frame: Option<Instant>,
@@ -76,17 +137,24 @@ struct Kept {
   sessions: FxHashMap<String, String>,
   console: Vec<ConsoleEntry>,
   network: Vec<NetworkEntry>,
-  /// Requests under way: their place in `network` and when they began on
+  /// Requests under way: where their entry lives and when they began on
   /// the browser's clock.
-  requests: FxHashMap<String, (usize, f64)>,
+  requests: FxHashMap<String, InFlightRequest>,
   /// The tabs a script last read, in order: each one's page number and
   /// the URL it showed.
   tabs: Vec<(u32, String)>,
   /// Pages numbered from the tabs scripts read.
   tabs_opened: u32,
-  /// The requests scripts read, by the key the script names each by, and
-  /// their place in `network`.
-  fetched: FxHashMap<String, usize>,
+  /// In-flight requests scripts read, by the key the script names each by.
+  fetched: FxHashMap<String, FetchedRequest>,
+}
+
+impl Kept {
+  fn next_req_id(&mut self) -> (u64, String) {
+    let seq = self.next_request_id;
+    self.next_request_id = self.next_request_id.saturating_add(1);
+    (seq, format!("req-{seq}"))
+  }
 }
 
 /// What the zip writer is asked to do.
@@ -451,7 +519,10 @@ impl Recorder {
     secrets: Secrets,
     live: Option<LiveSink>,
   ) -> anyhow::Result<Self> {
-    let kept = Arc::new(Mutex::new(Kept::default()));
+    let kept = Arc::new(Mutex::new(Kept {
+      live_only: replay.is_none(),
+      ..Kept::default()
+    }));
     let started = Instant::now();
     let started_at = chrono::Utc::now();
     let secrets = Arc::new(RwLock::new(secrets));
@@ -783,6 +854,9 @@ impl Observer {
     let at_ms = ms_since(self.started);
     let secrets = self.secrets.read();
     let mut kept = self.kept.lock();
+    if kept.live_only {
+      return;
+    }
     let before = std::mem::take(&mut kept.tabs);
     let mut now: Vec<(u32, String)> = Vec::with_capacity(tabs.len());
     let mut was = 0;
@@ -861,10 +935,8 @@ impl Observer {
     {
       let secrets = self.secrets.read();
       let mut kept = self.kept.lock();
+      let kept = &mut *kept;
       for entry in read["console"].as_array().into_iter().flatten() {
-        if kept.console.len() >= MAX_CONSOLE {
-          break;
-        }
         let level = match entry["level"].as_str() {
           Some("warning" | "warn") => "warning",
           Some("error" | "assert") => "error",
@@ -888,58 +960,19 @@ impl Observer {
             entry: clip_live_console(&console_entry),
           });
         }
-        kept.console.push(console_entry);
+        if !kept.live_only && kept.console.len() < MAX_CONSOLE {
+          kept.console.push(console_entry);
+        }
       }
       for entry in read["requests"].as_array().into_iter().flatten() {
-        let Some(key) = entry["key"].as_str() else {
-          continue;
-        };
-        let (index, is_new) = match kept.fetched.get(key) {
-          Some(index) => (*index, false),
-          None if kept.network.len() < MAX_REQUESTS => {
-            let index = kept.network.len();
-            kept.network.push(NetworkEntry {
-              id: format!("req-{index}"),
-              method: entry["method"].as_str().unwrap_or("GET").to_owned(),
-              url: secrets.redact(entry["url"].as_str().unwrap_or_default()),
-              status: 0,
-              failure: None,
-              mime_type: String::new(),
-              size_bytes: None,
-              start_ms: since(entry["start"].as_f64()),
-              duration_ms: 0.0,
-              phases: RequestPhases::default(),
-              protocol: None,
-              server_ip: None,
-              step_id: None,
-              request_headers: headers(&entry["requestHeaders"], &secrets),
-              response_headers: Vec::new(),
-            });
-            kept.fetched.insert(key.to_owned(), index);
-            (index, true)
-          },
-          None => continue,
-        };
-        let network = &mut kept.network[index];
-        let prev_status = network.status;
-        let prev_failure = network.failure.clone();
-        network.status = u16::try_from(entry["status"].as_u64().unwrap_or(0)).unwrap_or(0);
-        network.failure = entry["failure"].as_str().map(|failure| secrets.redact(failure));
-        entry["mime"]
-          .as_str()
-          .unwrap_or_default()
-          .split(';')
-          .next()
-          .unwrap_or_default()
-          .trim()
-          .clone_into(&mut network.mime_type);
-        network.response_headers = headers(&entry["responseHeaders"], &secrets);
-        let done =
-          entry["done"].as_bool() == Some(true) || network.status != prev_status || network.failure != prev_failure;
-        if self.live.is_some() && (is_new || done) {
-          emitted.push(RunnerEvent::Network {
-            entry: clip_live_network(network),
-          });
+        if let Some(event) = record_observer_request(
+          kept,
+          entry,
+          since(entry["start"].as_f64()),
+          &secrets,
+          self.live.is_some(),
+        ) {
+          emitted.push(event);
         }
       }
     }
@@ -951,8 +984,96 @@ impl Observer {
   }
 }
 
+fn apply_observer_response(network: &mut NetworkEntry, entry: &Value, secrets: &Secrets) -> (bool, bool) {
+  let prev_status = network.status;
+  let prev_failure = network.failure.clone();
+  network.status = u16::try_from(entry["status"].as_u64().unwrap_or(0)).unwrap_or(0);
+  network.failure = entry["failure"].as_str().map(|failure| secrets.redact(failure));
+  entry["mime"]
+    .as_str()
+    .unwrap_or_default()
+    .split(';')
+    .next()
+    .unwrap_or_default()
+    .trim()
+    .clone_into(&mut network.mime_type);
+  network.response_headers = headers(&entry["responseHeaders"], secrets);
+  let changed = network.status != prev_status || network.failure != prev_failure;
+  let finished = entry["done"].as_bool() == Some(true) || network.status != 0 || network.failure.is_some();
+  (changed, finished)
+}
+
+fn record_observer_request(
+  kept: &mut Kept,
+  entry: &Value,
+  start_ms: u32,
+  secrets: &Secrets,
+  emit_live: bool,
+) -> Option<RunnerEvent> {
+  let key = entry["key"].as_str()?;
+  if let Some(fetched) = kept.fetched.get_mut(key) {
+    let Some(network) = fetched.target.entry_mut(&mut kept.network) else {
+      kept.fetched.remove(key);
+      return None;
+    };
+    let (changed, finished) = apply_observer_response(network, entry, secrets);
+    let event = (emit_live && (changed || finished)).then(|| RunnerEvent::Network {
+      entry: clip_live_network(network),
+    });
+    if finished {
+      kept.fetched.remove(key);
+    }
+    return event;
+  }
+  let (seq, id) = kept.next_req_id();
+  let mut network = NetworkEntry {
+    id,
+    method: entry["method"].as_str().unwrap_or("GET").to_owned(),
+    url: secrets.redact(entry["url"].as_str().unwrap_or_default()),
+    status: 0,
+    failure: None,
+    mime_type: String::new(),
+    size_bytes: None,
+    start_ms,
+    duration_ms: 0.0,
+    phases: RequestPhases::default(),
+    protocol: None,
+    server_ip: None,
+    step_id: None,
+    request_headers: headers(&entry["requestHeaders"], secrets),
+    response_headers: Vec::new(),
+  };
+  let (_, finished) = apply_observer_response(&mut network, entry, secrets);
+  let event = emit_live.then(|| RunnerEvent::Network {
+    entry: clip_live_network(&network),
+  });
+  if !kept.live_only && kept.network.len() < MAX_REQUESTS {
+    let index = kept.network.len();
+    kept.network.push(network);
+    if !finished {
+      kept.fetched.insert(
+        key.to_owned(),
+        FetchedRequest {
+          target: InFlightTarget::Kept(index),
+          seq,
+        },
+      );
+    }
+  } else if !finished {
+    evict_oldest_live(&mut kept.fetched, |req| req.target.is_live().then_some(req.seq));
+    kept.fetched.insert(
+      key.to_owned(),
+      FetchedRequest {
+        target: InFlightTarget::Live(Box::new(network)),
+        seq,
+      },
+    );
+  }
+  event
+}
+
 fn push_page(kept: &mut Kept, event: PageEvent) {
-  if kept.pages.len() < MAX_PAGES {
+  if !kept.live_only && kept.pages.len() < MAX_PAGES {
     kept.pages.push(event);
   }
 }
@@ -1042,9 +1163,10 @@ fn take(value: &Value, kept: &Mutex<Kept>, started: Instant, secrets: &Secrets) 
       return (attached(&mut kept, params, at_ms, secrets), Vec::new());
     },
     Some("Target.targetDestroyed") => {
-      if let Some(page) = params["targetId"]
-        .as_str()
-        .and_then(|target| kept.targets.get(target).copied())
+      if !kept.live_only
+        && let Some(page) = params["targetId"]
+          .as_str()
+          .and_then(|target| kept.targets.get(target).copied())
         && kept.pages.len() < MAX_PAGES
       {
         kept.pages.push(PageEvent {
@@ -1062,6 +1184,9 @@ fn take(value: &Value, kept: &Mutex<Kept>, started: Instant, secrets: &Secrets) 
       }
     },
     Some("Target.targetInfoChanged") => {
+      if kept.live_only {
+        return (Vec::new(), Vec::new());
+      }
       let info = &params["targetInfo"];
       let url = info["url"].as_str().unwrap_or_default();
       // The browser names an untitled page by its URL; that is no title.
@@ -1079,7 +1204,8 @@ fn take(value: &Value, kept: &Mutex<Kept>, started: Instant, secrets: &Secrets) 
     // The browser tells no connection when a page's title changes, so the
     // page is asked once its document is in.
     Some("Page.domContentEventFired" | "Page.loadEventFired") => {
-      if page_of(&kept, value).is_some()
+      if !kept.live_only
+        && page_of(&kept, value).is_some()
         && let Some(session) = value["sessionId"].as_str()
       {
         return (
@@ -1093,7 +1219,9 @@ fn take(value: &Value, kept: &Mutex<Kept>, started: Instant, secrets: &Secrets) 
       }
     },
     Some("Page.frameNavigated") if params["frame"]["parentId"].is_null() => {
-      if let Some(page) = page_of(&kept, value) {
+      if !kept.live_only
+        && let Some(page) = page_of(&kept, value)
+      {
         let url = secrets.redact(params["frame"]["url"].as_str().unwrap_or_default());
         navigated(&mut kept, page, url, at_ms);
       }
@@ -1110,6 +1238,9 @@ const TITLE_EXPRESSION: &str = "({ replayTitle: document.title })";
 /// Names the page `page` shows now `title`, if it still shows `url` (when
 /// given): a title that arrives after the page moved on is the old page's.
 fn titled(kept: &mut Kept, page: u32, url: Option<&str>, title: &str, secrets: &Secrets) {
+  if kept.live_only {
+    return;
+  }
   if let Some(last) = kept
     .pages
     .iter_mut()
@@ -1133,6 +1264,12 @@ fn attached(kept: &mut Kept, params: &Value, at_ms: u32, secrets: &Secrets) -> V
     return vec![("Target.detachFromTarget", json!({ "sessionId": session }), None)];
   }
   kept.sessions.insert(session.to_owned(), target.to_owned());
+  if kept.live_only {
+    return ["Network.enable", "Runtime.enable"]
+      .into_iter()
+      .map(|method| (method, json!({}), Some(session.to_owned())))
+      .collect();
+  }
   if !kept.targets.contains_key(target) {
     let page = u32::try_from(kept.targets.len()).unwrap_or(u32::MAX);
     kept.targets.insert(target.to_owned(), page);
@@ -1157,7 +1294,7 @@ fn attached(kept: &mut Kept, params: &Value, at_ms: u32, secrets: &Secrets) -> V
 /// it once more, and so does a reload; neither is a new page on the
 /// replay's ruler.
 fn navigated(kept: &mut Kept, page: u32, url: String, at_ms: u32) {
-  if kept.pages.len() >= MAX_PAGES {
+  if kept.live_only || kept.pages.len() >= MAX_PAGES {
     return;
   }
   let last = kept
@@ -1180,7 +1317,7 @@ fn navigated(kept: &mut Kept, page: u32, url: String, at_ms: u32) {
 /// A page's console message or uncaught error.
 fn console(kept: &mut Kept, method: &str, params: &Value, at_ms: u32, secrets: &Secrets) -> Option<RunnerEvent> {
   let entry = match method {
-    "Runtime.consoleAPICalled" if kept.console.len() < MAX_CONSOLE => {
+    "Runtime.consoleAPICalled" => {
       let text = params["args"]
         .as_array()
         .into_iter()
@@ -1217,7 +1354,7 @@ fn console(kept: &mut Kept, method: &str, params: &Value, at_ms: u32, secrets: &
         location,
       }
     },
-    "Runtime.exceptionThrown" if kept.console.len() < MAX_CONSOLE => {
+    "Runtime.exceptionThrown" => {
       let details = &params["exceptionDetails"];
       let text = details["exception"]["description"]
         .as_str()
@@ -1236,65 +1373,88 @@ fn console(kept: &mut Kept, method: &str, params: &Value, at_ms: u32, secrets: &
   let live = RunnerEvent::Console {
     entry: clip_live_console(&entry),
   };
-  kept.console.push(entry);
+  if !kept.live_only && kept.console.len() < MAX_CONSOLE {
+    kept.console.push(entry);
+  }
   Some(live)
+}
+
+fn network_request_started(
+  kept: &mut Kept,
+  params: &Value,
+  at_ms: u32,
+  secrets: &Secrets,
+  emitted: &mut Vec<RunnerEvent>,
+) {
+  let id = params["requestId"].as_str().unwrap_or_default().to_owned();
+  let time = params["timestamp"].as_f64().unwrap_or(0.0);
+  // A redirect answers the request before it with the hop's status.
+  if let Some(redirect) = params.get("redirectResponse").filter(|redirect| redirect.is_object())
+    && let Some(mut inflight) = kept.requests.remove(&id)
+    && let Some(entry) = inflight.target.entry_mut(&mut kept.network)
+  {
+    entry.status = u16::try_from(redirect["status"].as_u64().unwrap_or(0)).unwrap_or(0);
+    entry.duration_ms = ((time - inflight.began) * 1000.0).max(0.0);
+    entry.response_headers = headers(&redirect["headers"], secrets);
+    emitted.push(RunnerEvent::Network {
+      entry: clip_live_network(entry),
+    });
+  }
+  let request = &params["request"];
+  let (seq, req_id) = kept.next_req_id();
+  // Each hop of a redirect is an entry of its own under the browser's one
+  // request id, so the entry is named by its monotonic counter instead.
+  let entry = NetworkEntry {
+    id: req_id,
+    method: request["method"].as_str().unwrap_or("GET").to_owned(),
+    url: secrets.redact(request["url"].as_str().unwrap_or_default()),
+    status: 0,
+    failure: None,
+    mime_type: String::new(),
+    size_bytes: None,
+    start_ms: at_ms,
+    duration_ms: 0.0,
+    phases: RequestPhases::default(),
+    protocol: None,
+    server_ip: None,
+    step_id: None,
+    request_headers: headers(&request["headers"], secrets),
+    response_headers: Vec::new(),
+  };
+  emitted.push(RunnerEvent::Network {
+    entry: clip_live_network(&entry),
+  });
+  let target = if !kept.live_only && kept.network.len() < MAX_REQUESTS {
+    let index = kept.network.len();
+    kept.network.push(entry);
+    InFlightTarget::Kept(index)
+  } else {
+    evict_oldest_live(&mut kept.requests, |req| req.target.is_live().then_some(req.seq));
+    InFlightTarget::Live(Box::new(entry))
+  };
+  kept.requests.insert(
+    id,
+    InFlightRequest {
+      target,
+      began: time,
+      seq,
+    },
+  );
 }
 
 /// A step of one of the pages' requests.
 fn network(kept: &mut Kept, method: &str, params: &Value, at_ms: u32, secrets: &Secrets) -> Vec<RunnerEvent> {
   let mut emitted = Vec::new();
   match method {
-    "Network.requestWillBeSent" => {
-      let id = params["requestId"].as_str().unwrap_or_default().to_owned();
-      let time = params["timestamp"].as_f64().unwrap_or(0.0);
-      // A redirect answers the request before it with the hop's status.
-      if let Some(redirect) = params.get("redirectResponse").filter(|redirect| redirect.is_object())
-        && let Some((index, began)) = kept.requests.remove(&id)
-      {
-        let entry = &mut kept.network[index];
-        entry.status = u16::try_from(redirect["status"].as_u64().unwrap_or(0)).unwrap_or(0);
-        entry.duration_ms = ((time - began) * 1000.0).max(0.0);
-        entry.response_headers = headers(&redirect["headers"], secrets);
-        emitted.push(RunnerEvent::Network {
-          entry: clip_live_network(entry),
-        });
-      }
-      if kept.network.len() >= MAX_REQUESTS {
-        return emitted;
-      }
-      let request = &params["request"];
-      let index = kept.network.len();
-      // Each hop of a redirect is an entry of its own under the browser's one
-      // request id, so the entry is named by its place in the log instead.
-      let entry = NetworkEntry {
-        id: format!("req-{index}"),
-        method: request["method"].as_str().unwrap_or("GET").to_owned(),
-        url: secrets.redact(request["url"].as_str().unwrap_or_default()),
-        status: 0,
-        failure: None,
-        mime_type: String::new(),
-        size_bytes: None,
-        start_ms: at_ms,
-        duration_ms: 0.0,
-        phases: RequestPhases::default(),
-        protocol: None,
-        server_ip: None,
-        step_id: None,
-        request_headers: headers(&request["headers"], secrets),
-        response_headers: Vec::new(),
-      };
-      emitted.push(RunnerEvent::Network {
-        entry: clip_live_network(&entry),
-      });
-      kept.network.push(entry);
-      kept.requests.insert(id, (index, time));
-    },
+    "Network.requestWillBeSent" => network_request_started(kept, params, at_ms, secrets, &mut emitted),
     "Network.responseReceived" => {
       let response = &params["response"];
-      let Some(&(index, _)) = params["requestId"].as_str().and_then(|id| kept.requests.get(id)) else {
+      let Some(inflight) = params["requestId"].as_str().and_then(|id| kept.requests.get_mut(id)) else {
         return emitted;
       };
-      let entry = &mut kept.network[index];
+      let Some(entry) = inflight.target.entry_mut(&mut kept.network) else {
+        return emitted;
+      };
       entry.status = u16::try_from(response["status"].as_u64().unwrap_or(0)).unwrap_or(0);
       response["mimeType"]
         .as_str()
@@ -1306,21 +1466,25 @@ fn network(kept: &mut Kept, method: &str, params: &Value, at_ms: u32, secrets: &
       entry.phases = phases(&response["timing"]);
     },
     "Network.loadingFinished" => {
-      if let Some((index, began)) = params["requestId"].as_str().and_then(|id| kept.requests.remove(id)) {
-        let entry = &mut kept.network[index];
+      if let Some(mut inflight) = params["requestId"].as_str().and_then(|id| kept.requests.remove(id))
+        && let Some(entry) = inflight.target.entry_mut(&mut kept.network)
+      {
         entry.size_bytes = params["encodedDataLength"].as_u64();
-        entry.duration_ms = ((params["timestamp"].as_f64().unwrap_or(began) - began) * 1000.0).max(0.0);
+        entry.duration_ms =
+          ((params["timestamp"].as_f64().unwrap_or(inflight.began) - inflight.began) * 1000.0).max(0.0);
         emitted.push(RunnerEvent::Network {
           entry: clip_live_network(entry),
         });
       }
     },
     "Network.loadingFailed" => {
-      if let Some((index, began)) = params["requestId"].as_str().and_then(|id| kept.requests.remove(id)) {
-        let entry = &mut kept.network[index];
+      if let Some(mut inflight) = params["requestId"].as_str().and_then(|id| kept.requests.remove(id))
+        && let Some(entry) = inflight.target.entry_mut(&mut kept.network)
+      {
         entry.failure = params["errorText"].as_str().map(|text| secrets.redact(text));
         entry.status = 0;
-        entry.duration_ms = ((params["timestamp"].as_f64().unwrap_or(began) - began) * 1000.0).max(0.0);
+        entry.duration_ms =
+          ((params["timestamp"].as_f64().unwrap_or(inflight.began) - inflight.began) * 1000.0).max(0.0);
         emitted.push(RunnerEvent::Network {
           entry: clip_live_network(entry),
         });
@@ -2039,5 +2203,239 @@ mod tests {
     assert!(serialized.contains("<secret>TOK</secret>"), "{serialized}");
 
     assert!(recorder.finish().await.is_none(), "live-only mode uploads no replay");
+  }
+
+  #[test]
+  fn live_only_cdp_streams_past_caps_and_keeps_history_empty() {
+    let live_kept = Mutex::new(Kept {
+      live_only: true,
+      ..Kept::default()
+    });
+    let started = Instant::now();
+    let secrets = Secrets::default();
+    let calls = attached(&live_kept, "s1", "t1");
+    let methods: Vec<&str> = calls.iter().map(|(m, _, _)| *m).collect();
+    assert_eq!(methods, ["Network.enable", "Runtime.enable"]);
+
+    let mut console_emitted = 0usize;
+    for i in 0..(MAX_CONSOLE + 25) {
+      let (_, events) = take(
+        &event(
+          "Runtime.consoleAPICalled",
+          Some("s1"),
+          &json!({ "type": "log", "args": [{ "type": "string", "value": format!("msg-{i}") }] }),
+        ),
+        &live_kept,
+        started,
+        &secrets,
+      );
+      console_emitted += events.len();
+    }
+    assert_eq!(console_emitted, MAX_CONSOLE + 25);
+
+    // Request start -> response -> finish correlates under one id and leaves kept empty.
+    let (_, start_ev) = take(
+      &event(
+        "Network.requestWillBeSent",
+        Some("s1"),
+        &json!({ "requestId": "req-live", "timestamp": 1.0, "request": { "method": "GET", "url": "https://a.example/ok" } }),
+      ),
+      &live_kept,
+      started,
+      &secrets,
+    );
+    take(
+      &event(
+        "Network.responseReceived",
+        Some("s1"),
+        &json!({ "requestId": "req-live", "response": { "status": 200, "mimeType": "text/plain", "headers": {} } }),
+      ),
+      &live_kept,
+      started,
+      &secrets,
+    );
+    let (_, finish_ev) = take(
+      &event(
+        "Network.loadingFinished",
+        Some("s1"),
+        &json!({ "requestId": "req-live", "timestamp": 1.2, "encodedDataLength": 99 }),
+      ),
+      &live_kept,
+      started,
+      &secrets,
+    );
+    let (RunnerEvent::Network { entry: started_req }, RunnerEvent::Network { entry: finished_req }) =
+      (&start_ev[0], &finish_ev[0])
+    else {
+      panic!("expected Network events");
+    };
+    assert_eq!(started_req.id, finished_req.id);
+    assert_eq!(finished_req.status, 200);
+    assert_eq!(finished_req.size_bytes, Some(99));
+    {
+      let guard = live_kept.lock();
+      assert_eq!(guard.console.len(), 0);
+      assert_eq!(guard.network.len(), 0);
+      assert_eq!(guard.pages.len(), 0);
+      assert_eq!(guard.requests.len(), 0);
+    }
+
+    // Never-finishing requests stay bounded at MAX_IN_FLIGHT_REQUESTS.
+    for i in 0..(MAX_IN_FLIGHT_REQUESTS + 30) {
+      take(
+        &event(
+          "Network.requestWillBeSent",
+          Some("s1"),
+          &json!({ "requestId": format!("hang-{i}"), "timestamp": 2.0, "request": { "method": "GET", "url": "https://a.example/hang" } }),
+        ),
+        &live_kept,
+        started,
+        &secrets,
+      );
+    }
+    {
+      let guard = live_kept.lock();
+      assert_eq!(guard.network.len(), 0);
+      assert_eq!(guard.requests.len(), MAX_IN_FLIGHT_REQUESTS);
+    }
+  }
+
+  #[tokio::test]
+  async fn live_only_observer_streams_past_caps_and_keeps_history_empty() {
+    let streamed = Arc::new(Mutex::new(Vec::<RunnerEvent>::new()));
+    let sink: LiveSink = {
+      let streamed = streamed.clone();
+      Arc::new(move |ev| streamed.lock().push(ev))
+    };
+    let client = reqwest::Client::new();
+    let recorder = Recorder::start(None, &client, None, Secrets::default(), Some(sink))
+      .await
+      .unwrap();
+    let observer = recorder.observer();
+    observer.tabs(&[Tab {
+      url: "https://example.com/",
+      title: "Example",
+    }]);
+    let console_batch: Vec<Value> = (0..(MAX_CONSOLE + 10))
+      .map(|i| json!({ "level": "log", "text": format!("obs-{i}"), "url": "", "line": 0, "at": 0 }))
+      .collect();
+    observer.logs(&json!({
+      "console": console_batch,
+      "requests": [{
+        "key": "k-pending",
+        "method": "GET",
+        "url": "https://example.com/data",
+        "start": 1.0,
+        "status": null,
+        "failure": null,
+        "mime": null,
+        "requestHeaders": {},
+        "responseHeaders": {},
+        "done": false
+      }]
+    }));
+    observer.logs(&json!({
+      "console": [],
+      "requests": [{
+        "key": "k-pending",
+        "method": "GET",
+        "url": "https://example.com/data",
+        "start": 1.0,
+        "status": 201,
+        "failure": null,
+        "mime": "application/json",
+        "requestHeaders": {},
+        "responseHeaders": {},
+        "done": true
+      }]
+    }));
+    let events = streamed.lock().clone();
+    assert_eq!(events.len(), MAX_CONSOLE + 10 + 2);
+    let (RunnerEvent::Network { entry: obs_start }, RunnerEvent::Network { entry: obs_done }) =
+      (&events[MAX_CONSOLE + 10], &events[MAX_CONSOLE + 11])
+    else {
+      panic!("expected two correlated Observer network events");
+    };
+    assert_eq!(obs_start.id, obs_done.id);
+    assert_eq!(obs_done.status, 201);
+    {
+      let guard = recorder.kept.lock();
+      assert_eq!(guard.console.len(), 0);
+      assert_eq!(guard.network.len(), 0);
+      assert_eq!(guard.pages.len(), 0);
+      assert_eq!(guard.fetched.len(), 0);
+    }
+    assert!(recorder.finish().await.is_none());
+  }
+
+  #[test]
+  fn replay_mode_keeps_artifact_caps_while_continuing_live_streaming() {
+    let kept = kept();
+    let started = Instant::now();
+    let secrets = Secrets::default();
+    attached(&kept, "s1", "t1");
+
+    let mut console_streamed = 0usize;
+    for i in 0..(MAX_CONSOLE + 5) {
+      let (_, events) = take(
+        &event(
+          "Runtime.consoleAPICalled",
+          Some("s1"),
+          &json!({ "type": "log", "args": [{ "type": "string", "value": format!("c-{i}") }] }),
+        ),
+        &kept,
+        started,
+        &secrets,
+      );
+      console_streamed += events.len();
+    }
+    assert_eq!(console_streamed, MAX_CONSOLE + 5);
+    assert_eq!(kept.lock().console.len(), MAX_CONSOLE);
+
+    let mut finished_ids = Vec::new();
+    for i in 0..(MAX_REQUESTS + 3) {
+      let rid = format!("r-{i}");
+      let (_, s_ev) = take(
+        &event(
+          "Network.requestWillBeSent",
+          Some("s1"),
+          &json!({ "requestId": rid, "timestamp": 1.0, "request": { "method": "GET", "url": "https://a.example/" } }),
+        ),
+        &kept,
+        started,
+        &secrets,
+      );
+      assert_eq!(s_ev.len(), 1);
+      take(
+        &event(
+          "Network.responseReceived",
+          Some("s1"),
+          &json!({ "requestId": rid, "response": { "status": 200, "mimeType": "text/plain", "headers": {} } }),
+        ),
+        &kept,
+        started,
+        &secrets,
+      );
+      let (_, f_ev) = take(
+        &event(
+          "Network.loadingFinished",
+          Some("s1"),
+          &json!({ "requestId": rid, "timestamp": 1.1, "encodedDataLength": 10 }),
+        ),
+        &kept,
+        started,
+        &secrets,
+      );
+      assert_eq!(f_ev.len(), 1);
+      if let RunnerEvent::Network { entry } = &f_ev[0] {
+        assert_eq!(entry.status, 200);
+        finished_ids.push(entry.id.clone());
+      }
+    }
+    assert_eq!(kept.lock().network.len(), MAX_REQUESTS);
+    assert!(kept.lock().requests.is_empty());
+    assert_eq!(finished_ids.len(), MAX_REQUESTS + 3);
+    assert_eq!(finished_ids[MAX_REQUESTS], format!("req-{MAX_REQUESTS}"));
+    assert_eq!(finished_ids[MAX_REQUESTS + 2], format!("req-{}", MAX_REQUESTS + 2));
   }
 }

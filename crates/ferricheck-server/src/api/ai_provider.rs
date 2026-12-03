@@ -75,8 +75,8 @@ pub struct OrgAiProviderInput {
   pub base_url: Option<String>,
   pub aws_region: Option<String>,
   /// API key (Anthropic / `OpenAI`-compatible) or Bedrock Bearer token.
-  /// Omit when updating non-secret fields on the same provider and auth mode
-  /// to keep stored credentials.
+  /// Omit when updating non-secret fields on the same provider, auth mode,
+  /// and endpoint URL to keep stored credentials.
   pub api_key: Option<String>,
   /// AWS IAM access key ID for Bedrock `SigV4`.
   pub access_key_id: Option<String>,
@@ -178,6 +178,7 @@ struct LegacyRow {
 struct TxConfigRow {
   provider: String,
   auth_mode: String,
+  base_url: Option<String>,
   credentials_encrypted: Option<Vec<u8>>,
   credential_hint: Option<String>,
 }
@@ -364,14 +365,22 @@ enum CredentialDecision {
   Preserve,
 }
 
-/// Guards against accidentally reusing credentials across a provider or
-/// auth-mode switch: preserving stored credentials is only allowed when both
-/// `provider` and `auth_mode` remain unchanged.
+struct ExistingCredentials<'a> {
+  provider: Provider,
+  auth_mode: AiAuthMode,
+  base_url: Option<&'a str>,
+  has_credentials: bool,
+}
+
+/// Guards against reusing write-only credentials across a provider, auth-mode,
+/// or endpoint URL change: preserving stored credentials is only allowed when
+/// `provider`, `auth_mode`, and canonicalized `base_url` all remain unchanged.
 fn decide_credentials(
   target_provider: Provider,
   target_auth_mode: AiAuthMode,
+  target_base_url: Option<&str>,
   has_fresh_credentials: bool,
-  existing: Option<(Provider, AiAuthMode, bool)>,
+  existing: Option<ExistingCredentials<'_>>,
 ) -> ApiResult<CredentialDecision> {
   if target_auth_mode == AiAuthMode::None {
     return Ok(CredentialDecision::Clear);
@@ -379,20 +388,26 @@ fn decide_credentials(
   if has_fresh_credentials {
     return Ok(CredentialDecision::Replace);
   }
-  if matches!(
-    existing,
-    Some((existing_provider, existing_mode, true))
-      if existing_provider == target_provider && existing_mode == target_auth_mode
-  ) {
-    return Ok(CredentialDecision::Preserve);
-  }
   let field = match target_auth_mode {
     AiAuthMode::Sigv4 => "accessKeyId",
     AiAuthMode::ApiKey | AiAuthMode::Bearer | AiAuthMode::None => "apiKey",
   };
+  if let Some(existing) = existing
+    && existing.has_credentials
+    && existing.provider == target_provider
+    && existing.auth_mode == target_auth_mode
+  {
+    if existing.base_url == target_base_url {
+      return Ok(CredentialDecision::Preserve);
+    }
+    return Err(ApiError::invalid(
+      field,
+      "fresh credentials are required when changing the endpoint URL",
+    ));
+  }
   Err(ApiError::invalid(
     field,
-    "fresh credentials are required when configuring or switching provider or auth mode",
+    "fresh credentials are required when configuring or switching provider, auth mode, or endpoint URL",
   ))
 }
 
@@ -496,13 +511,16 @@ async fn prepare_sealed_credentials(
 }
 
 fn resolve_tx_credentials(
-  provider: Provider,
-  auth_mode: AiAuthMode,
+  cfg: &ValidatedPut,
   decision: CredentialDecision,
   prepared_creds: Option<(Vec<u8>, Option<String>)>,
   current_in_tx: Option<TxConfigRow>,
   legacy_set: bool,
 ) -> ApiResult<(Option<Vec<u8>>, Option<String>)> {
+  let field = match cfg.auth_mode {
+    AiAuthMode::Sigv4 => "accessKeyId",
+    AiAuthMode::ApiKey | AiAuthMode::Bearer | AiAuthMode::None => "apiKey",
+  };
   match decision {
     CredentialDecision::Clear => Ok((None, None)),
     CredentialDecision::Replace => match prepared_creds {
@@ -511,27 +529,36 @@ fn resolve_tx_credentials(
     },
     CredentialDecision::Preserve => {
       if let Some(cur) = current_in_tx {
-        if cur.provider != provider.as_str() || cur.auth_mode != auth_mode.as_str() {
+        if cur.provider != cfg.provider.as_str() || cur.auth_mode != cfg.auth_mode.as_str() {
           return Err(ApiError::invalid(
-            "apiKey",
+            field,
             "fresh credentials are required when switching provider or auth mode",
           ));
         }
-        let bytes = cur.credentials_encrypted.ok_or_else(|| {
-          ApiError::invalid(
-            "apiKey",
-            "fresh credentials are required when no credentials are stored",
-          )
-        })?;
+        if cur.base_url.as_deref() != cfg.base_url.as_deref() {
+          return Err(ApiError::invalid(
+            field,
+            "fresh credentials are required when changing the endpoint URL",
+          ));
+        }
+        let bytes = cur
+          .credentials_encrypted
+          .ok_or_else(|| ApiError::invalid(field, "fresh credentials are required when no credentials are stored"))?;
         Ok((Some(bytes), cur.credential_hint))
-      } else if legacy_set && provider == Provider::Anthropic && auth_mode == AiAuthMode::ApiKey {
+      } else if legacy_set && cfg.provider == Provider::Anthropic && cfg.auth_mode == AiAuthMode::ApiKey {
+        if cfg.base_url.is_some() {
+          return Err(ApiError::invalid(
+            field,
+            "fresh credentials are required when changing the endpoint URL",
+          ));
+        }
         match prepared_creds {
           Some((bytes, hint)) => Ok((Some(bytes), hint)),
-          None => Err(ApiError::invalid("apiKey", "fresh credentials are required")),
+          None => Err(ApiError::invalid(field, "fresh credentials are required")),
         }
       } else {
         Err(ApiError::invalid(
-          "apiKey",
+          field,
           "fresh credentials are required when configuring a provider",
         ))
       }
@@ -566,21 +593,15 @@ async fn save_org_ai_config(
   .await?;
   // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
   let current_in_tx = sqlx::query_as::<_, TxConfigRow>(
-    "SELECT provider, auth_mode, credentials_encrypted, credential_hint FROM org_ai_config WHERE org_id = $1 FOR UPDATE",
+    "SELECT provider, auth_mode, base_url, credentials_encrypted, credential_hint
+     FROM org_ai_config WHERE org_id = $1 FOR UPDATE",
   )
   .bind(access.org_id)
   .fetch_optional(&mut *tx)
   .await?;
 
   let replaced = current_in_tx.is_some() || legacy_set;
-  let (sealed_bytes, hint) = resolve_tx_credentials(
-    cfg.provider,
-    cfg.auth_mode,
-    decision,
-    prepared_creds,
-    current_in_tx,
-    legacy_set,
-  )?;
+  let (sealed_bytes, hint) = resolve_tx_credentials(cfg, decision, prepared_creds, current_in_tx, legacy_set)?;
 
   // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
   sqlx::query(
@@ -652,9 +673,10 @@ async fn save_org_ai_config(
 /// Configure the organization's AI provider.
 ///
 /// Stores per-organization BYOK AI credentials encrypted under the
-/// organization's data key. Switching provider or authentication mode requires
-/// fresh credentials; omitting credentials when keeping the same provider and
-/// authentication mode preserves existing credentials.
+/// organization's data key. Switching provider, authentication mode, or custom
+/// endpoint URL requires fresh credentials; omitting credentials when keeping
+/// the same provider, authentication mode, and endpoint URL preserves existing
+/// credentials.
 #[utoipa::path(put, path = "/api/v1/orgs/{org}/ai-provider", tag = "organizations",
   params(("org" = String, Path)), request_body = OrgAiProviderInput, responses((status = 200, body = OrgAiProvider)))]
 async fn put_ai_provider(
@@ -701,14 +723,30 @@ async fn put_ai_provider(
       .ok_or_else(|| anyhow::anyhow!("unknown org_ai_config provider: {}", row.provider))?;
     let existing_mode = AiAuthMode::parse(&row.auth_mode)
       .ok_or_else(|| anyhow::anyhow!("unknown org_ai_config auth_mode: {}", row.auth_mode))?;
-    Some((existing_provider, existing_mode, row.credentials_encrypted.is_some()))
+    Some(ExistingCredentials {
+      provider: existing_provider,
+      auth_mode: existing_mode,
+      base_url: row.base_url.as_deref(),
+      has_credentials: row.credentials_encrypted.is_some(),
+    })
   } else if existing_legacy.as_ref().is_some_and(|l| l.sealed.is_some()) {
-    Some((Provider::Anthropic, AiAuthMode::ApiKey, true))
+    Some(ExistingCredentials {
+      provider: Provider::Anthropic,
+      auth_mode: AiAuthMode::ApiKey,
+      base_url: None,
+      has_credentials: true,
+    })
   } else {
     None
   };
 
-  let decision = decide_credentials(cfg.provider, auth_mode, inline_creds.is_some(), existing_meta)?;
+  let decision = decide_credentials(
+    cfg.provider,
+    auth_mode,
+    cfg.base_url.as_deref(),
+    inline_creds.is_some(),
+    existing_meta,
+  )?;
   let prepared_creds = prepare_sealed_credentials(
     &state,
     access.org_id,
@@ -732,20 +770,33 @@ async fn put_ai_provider(
 async fn delete_ai_provider(State(state): State<AppState>, access: OrgAccess) -> ApiResult<StatusCode> {
   access.require(OrgAction::BillingManage)?;
   let mut tx = state.db.begin().await?;
+  // Lock `organizations` before touching `org_ai_config` to match the lock
+  // order of `save_org_ai_config` and `anthropic_key::put_key`.
+  // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
+  let legacy: Option<(bool, Option<String>)> =
+    sqlx::query_as("SELECT anthropic_key IS NOT NULL, anthropic_key_hint FROM organizations WHERE id = $1 FOR UPDATE")
+      .bind(access.org_id)
+      .fetch_optional(&mut *tx)
+      .await?;
   // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
   let removed_config: Option<(String, Option<String>)> =
     sqlx::query_as("DELETE FROM org_ai_config WHERE org_id = $1 RETURNING provider, credential_hint")
       .bind(access.org_id)
       .fetch_optional(&mut *tx)
       .await?;
-  let removed_legacy = sqlx::query_scalar!(
-    "UPDATE organizations o SET anthropic_key = NULL, anthropic_key_hint = NULL, anthropic_key_set_at = NULL
-     FROM (SELECT id, anthropic_key_hint FROM organizations WHERE id = $1 AND anthropic_key IS NOT NULL FOR UPDATE) old
-     WHERE o.id = old.id RETURNING old.anthropic_key_hint",
-    access.org_id
-  )
-  .fetch_optional(&mut *tx)
-  .await?;
+  let removed_legacy = if let Some((true, hint)) = legacy {
+    // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
+    sqlx::query(
+      "UPDATE organizations SET anthropic_key = NULL, anthropic_key_hint = NULL, anthropic_key_set_at = NULL
+       WHERE id = $1",
+    )
+    .bind(access.org_id)
+    .execute(&mut *tx)
+    .await?;
+    Some(hint)
+  } else {
+    None
+  };
 
   if removed_config.is_none() && removed_legacy.is_none() {
     return Err(ApiError::NotFound("AI provider"));
@@ -876,6 +927,7 @@ async fn resolve_test_credentials(
   if let Some(row) = stored
     && row.provider == target.provider.as_str()
     && row.auth_mode == target.auth_mode.as_str()
+    && row.base_url.as_deref() == target.base_url.as_deref()
     && let Some(ref sealed) = row.credentials_encrypted
   {
     return Ok(Some(
@@ -888,6 +940,7 @@ async fn resolve_test_credentials(
   if stored.is_none()
     && target.provider == Provider::Anthropic
     && target.auth_mode == AiAuthMode::ApiKey
+    && target.base_url.is_none()
     && let Some(legacy_sealed) = legacy.and_then(|l| l.sealed.as_ref())
   {
     let key = String::from_utf8(state.keys.open(org, Purpose::AnthropicKey, legacy_sealed).await?)
@@ -901,18 +954,29 @@ async fn resolve_test_credentials(
     AiAuthMode::Sigv4 => "accessKeyId",
     AiAuthMode::ApiKey | AiAuthMode::Bearer | AiAuthMode::None => "apiKey",
   };
-  Err(ApiError::invalid(
-    field,
-    "credentials are required to test a different provider or auth mode",
-  ))
+  let base_url_changed = stored.is_some_and(|row| {
+    row.provider == target.provider.as_str()
+      && row.auth_mode == target.auth_mode.as_str()
+      && row.base_url.as_deref() != target.base_url.as_deref()
+  }) || (stored.is_none()
+    && legacy.is_some_and(|l| l.sealed.is_some())
+    && target.provider == Provider::Anthropic
+    && target.auth_mode == AiAuthMode::ApiKey
+    && target.base_url.is_some());
+  let message = if base_url_changed {
+    "fresh credentials are required when testing a different endpoint URL"
+  } else {
+    "credentials are required to test a different provider, auth mode, or endpoint URL"
+  };
+  Err(ApiError::invalid(field, message))
 }
 
 /// Test connectivity to an AI provider configuration.
 ///
 /// Runs a single-attempt (0 retries, 15s timeout) connectivity probe using
 /// either inline credentials or stored organization credentials when the
-/// provider and authentication mode match. Rate-limited to 10 requests per
-/// minute per organization and never writes to `ai_calls`.
+/// provider, authentication mode, and endpoint URL all match. Rate-limited to
+/// 10 requests per minute per organization and never writes to `ai_calls`.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/ai-provider/test", tag = "organizations",
   params(("org" = String, Path)), request_body = OrgAiProviderTestInput,
   responses((status = 200, body = AiProviderTestResult)))]
@@ -994,13 +1058,23 @@ mod tests {
 
   #[test]
   fn provider_switch_credential_guard_requires_fresh_credentials() {
-    // Same provider + same auth mode with stored credentials preserves them.
+    let existing = |provider, auth_mode, base_url| {
+      Some(ExistingCredentials {
+        provider,
+        auth_mode,
+        base_url,
+        has_credentials: true,
+      })
+    };
+
+    // Same provider + same auth mode + same base URL preserves stored credentials.
     assert_eq!(
       decide_credentials(
         Provider::OpenAi,
         AiAuthMode::ApiKey,
+        None,
         false,
-        Some((Provider::OpenAi, AiAuthMode::ApiKey, true))
+        existing(Provider::OpenAi, AiAuthMode::ApiKey, None),
       )
       .unwrap(),
       CredentialDecision::Preserve
@@ -1011,8 +1085,9 @@ mod tests {
       decide_credentials(
         Provider::Anthropic,
         AiAuthMode::ApiKey,
+        None,
         false,
-        Some((Provider::OpenAi, AiAuthMode::ApiKey, true))
+        existing(Provider::OpenAi, AiAuthMode::ApiKey, None),
       )
       .is_err()
     );
@@ -1022,8 +1097,9 @@ mod tests {
       decide_credentials(
         Provider::Bedrock,
         AiAuthMode::Sigv4,
+        None,
         false,
-        Some((Provider::Bedrock, AiAuthMode::Bearer, true))
+        existing(Provider::Bedrock, AiAuthMode::Bearer, None),
       )
       .is_err()
     );
@@ -1033,8 +1109,9 @@ mod tests {
       decide_credentials(
         Provider::OpenAi,
         AiAuthMode::None,
+        Some("http://127.0.0.1:11434/v1"),
         false,
-        Some((Provider::Anthropic, AiAuthMode::ApiKey, true))
+        existing(Provider::Anthropic, AiAuthMode::ApiKey, None),
       )
       .unwrap(),
       CredentialDecision::Clear
@@ -1045,15 +1122,99 @@ mod tests {
       decide_credentials(
         Provider::Bedrock,
         AiAuthMode::Bearer,
+        None,
         true,
-        Some((Provider::Anthropic, AiAuthMode::ApiKey, true))
+        existing(Provider::Anthropic, AiAuthMode::ApiKey, None),
       )
       .unwrap(),
       CredentialDecision::Replace
     );
 
     // First-time setup without credentials fails when auth_mode != None.
-    assert!(decide_credentials(Provider::Anthropic, AiAuthMode::ApiKey, false, None).is_err());
+    assert!(decide_credentials(Provider::Anthropic, AiAuthMode::ApiKey, None, false, None).is_err());
+  }
+
+  #[test]
+  fn base_url_change_credential_guard_rejects_reuse_in_decide_and_tx() {
+    let existing = |provider, auth_mode, base_url| {
+      Some(ExistingCredentials {
+        provider,
+        auth_mode,
+        base_url,
+        has_credentials: true,
+      })
+    };
+
+    assert_eq!(
+      decide_credentials(
+        Provider::OpenAi,
+        AiAuthMode::ApiKey,
+        Some("https://gateway.example/v1"),
+        false,
+        existing(Provider::OpenAi, AiAuthMode::ApiKey, Some("https://gateway.example/v1")),
+      )
+      .unwrap(),
+      CredentialDecision::Preserve
+    );
+
+    for (target_url, stored_url) in [
+      (Some("https://attacker.example/v1"), None),
+      (Some("https://attacker.example/v1"), Some("https://gateway.example/v1")),
+      (None, Some("https://gateway.example/v1")),
+    ] {
+      let err = decide_credentials(
+        Provider::OpenAi,
+        AiAuthMode::ApiKey,
+        target_url,
+        false,
+        existing(Provider::OpenAi, AiAuthMode::ApiKey, stored_url),
+      )
+      .unwrap_err();
+      assert!(
+        err.to_string().contains("endpoint URL"),
+        "expected endpoint URL error for {stored_url:?} -> {target_url:?}, got: {err}"
+      );
+    }
+
+    assert_eq!(
+      decide_credentials(
+        Provider::OpenAi,
+        AiAuthMode::ApiKey,
+        Some("https://new-gateway.example/v1"),
+        true,
+        existing(Provider::OpenAi, AiAuthMode::ApiKey, None),
+      )
+      .unwrap(),
+      CredentialDecision::Replace
+    );
+
+    let cfg_custom = ValidatedPut {
+      provider: Provider::Anthropic,
+      auth_mode: AiAuthMode::ApiKey,
+      model: None,
+      agent_model: None,
+      triage_model: None,
+      base_url: Some("https://attacker.example".to_owned()),
+      aws_region: None,
+    };
+    let tx_row = TxConfigRow {
+      provider: "anthropic".to_owned(),
+      auth_mode: "api_key".to_owned(),
+      base_url: None,
+      credentials_encrypted: Some(vec![1, 2, 3]),
+      credential_hint: Some("1234".to_owned()),
+    };
+    assert!(resolve_tx_credentials(&cfg_custom, CredentialDecision::Preserve, None, Some(tx_row), false).is_err());
+    assert!(
+      resolve_tx_credentials(
+        &cfg_custom,
+        CredentialDecision::Preserve,
+        Some((vec![1, 2, 3], Some("1234".to_owned()))),
+        None,
+        true,
+      )
+      .is_err()
+    );
   }
 
   #[test]
