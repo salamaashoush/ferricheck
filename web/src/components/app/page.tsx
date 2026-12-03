@@ -10,7 +10,7 @@ import { Hydrated } from "#/components/app/hydrated";
  */
 export function Page({ children }: { children: ReactNode }) {
   return (
-    <div data-page className="w-full px-4 pt-8 pb-16 md:px-8">
+    <div data-page className="w-full px-4 pt-5 pb-12 md:px-8">
       {children}
     </div>
   );
@@ -36,7 +36,7 @@ export function PageHeader({
 }) {
   const facts = meta?.filter(Boolean);
   return (
-    <header className="mb-8 flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+    <header className="mb-5 flex flex-wrap items-start justify-between gap-x-6 gap-y-2.5">
       {/* Here rather than in Page, which layouts such as settings render
           around a child route that hydrates in a boundary of its own. */}
       <Hydrated />
@@ -81,9 +81,9 @@ export function Section({
   id?: string;
 }) {
   return (
-    <section id={id} className="mt-10 first:mt-0" aria-labelledby={id && title ? `${id}-title` : undefined}>
+    <section id={id} className="mt-6 first:mt-0" aria-labelledby={id && title ? `${id}-title` : undefined}>
       {(title || actions) && (
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <div className="min-w-0">
             {title && (
               <h2 id={id ? `${id}-title` : undefined} className="type-heading">
@@ -103,7 +103,7 @@ export function Section({
 /** Detail pages: the story in the main column, the object's metadata in a rail at `lg`. */
 export function DetailLayout({ children }: { children: ReactNode }) {
   return (
-    <div className="grid grid-cols-1 gap-x-10 gap-y-8 max-lg:[--detail-panel-min:0px] lg:grid-cols-[minmax(0,1fr)_300px]">
+    <div className="grid grid-cols-1 gap-x-8 gap-y-6 max-lg:[--detail-panel-min:0px] lg:grid-cols-[minmax(0,1fr)_300px]">
       {children}
     </div>
   );

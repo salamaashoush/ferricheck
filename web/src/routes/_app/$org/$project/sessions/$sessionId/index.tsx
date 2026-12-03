@@ -6,7 +6,7 @@ import { api, unwrap } from "#/api/client";
 import { browserSessionQuery, keys, meQuery } from "#/api/queries";
 import { PanelSkeleton, PanelToolbar } from "#/components/app/detail-tabs";
 import { InlineAlert } from "#/components/app/inline-alert";
-import { LiveSteps, RecorderControls } from "#/components/app/recorder/panel";
+import { RecorderControls } from "#/components/app/recorder/panel";
 import { SessionReplay, SessionScreen, useLive } from "#/components/app/session/live";
 import { Button } from "#/components/ui/button";
 import { isOpen, may } from "#/lib/browser-sessions";
@@ -98,12 +98,9 @@ function LiveOrReplay() {
   }
   const driving = session.driver?.userId !== undefined && session.driver.userId === me;
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-2.5">
       {session.recorder && (
-        <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-          <RecorderControls mode={live.mode} send={live.send} disabled={!driving || live.connection !== "live"} />
-          <LiveSteps steps={live.steps} send={live.send} driving={driving && live.connection === "live"} />
-        </div>
+        <RecorderControls mode={live.mode} send={live.send} disabled={!driving || live.connection !== "live"} />
       )}
       <SessionScreen org={org} project={project} session={session} me={me} />
     </div>

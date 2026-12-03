@@ -580,8 +580,9 @@ export function SessionRail({ org, project, session }: { org: string; project: s
   return (
     <>
       <Section id="details" title="Details">
-        <Panel className="p-4">
+        <Panel className="p-3.5">
           <KeyValue
+            className="gap-y-2.5"
             items={[
               { label: "Started by", value: startedBy(session) },
               { label: "Location", value: session.locationName },
@@ -693,7 +694,10 @@ export function SessionRail({ org, project, session }: { org: string; project: s
                     },
                   ]
                 : []),
-              { label: "Session ID", value: <span className="font-mono type-meta break-all">{session.id}</span> },
+              {
+                label: "Session ID",
+                value: <span className="font-mono text-[11px] text-muted-foreground break-all">{session.id}</span>,
+              },
             ]}
           />
         </Panel>

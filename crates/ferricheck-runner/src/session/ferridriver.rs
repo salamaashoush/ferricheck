@@ -640,6 +640,21 @@ impl Connection {
     Ok(serde_json::from_str(&reply.text)?)
   }
 
+  /// Records an explicit address-bar navigation on the active recorder.
+  pub(crate) async fn record_navigate(&mut self, url: &str) -> anyhow::Result<()> {
+    let reply = tokio::time::timeout(
+      COMMAND_TIMEOUT,
+      self.call("recorder.navigate", json!({ "url": url })),
+    )
+    .await
+    .map_err(|_| anyhow::anyhow!("the browser did not answer in time"))??;
+    if reply.ok {
+      Ok(())
+    } else {
+      anyhow::bail!("{}", reply.error.unwrap_or_else(|| "recorder.navigate failed".to_owned()));
+    }
+  }
+
   /// Stops the recorder and returns what it wrote: the spec, its actions
   /// and the secrets the spec reads.
   pub(crate) async fn stop_recorder(&mut self) -> anyhow::Result<Recorded> {

@@ -1,10 +1,12 @@
-import { Outlet, createFileRoute, notFound } from "@tanstack/react-router";
+import { Outlet, createFileRoute, notFound, useLocation } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { browserSessionQuery, meQuery } from "#/api/queries";
 import { DetailTabs } from "#/components/app/detail-tabs";
 import { DetailLayout, DetailMain, DetailRail, Page } from "#/components/app/page";
+import { LiveSteps } from "#/components/app/recorder/panel";
 import { SessionCondition, SessionHeader, SessionRail } from "#/components/app/session/header";
 import { LiveSession, useLive } from "#/components/app/session/live";
+import { Badge } from "#/components/ui/badge";
 import { NotFound } from "#/components/app/route-states";
 import { SectionPage } from "#/components/app/section-page";
 import { PageSkeleton } from "#/components/app/skeletons";
@@ -65,11 +67,31 @@ function SessionPage() {
             <SessionTabs session={session} params={params} open={open} connectable={connectable} />
           </DetailMain>
           <DetailRail>
+            <LiveRecordingStepsRail session={session} me={me} open={open} />
             <SessionRail org={org} project={project} session={session} />
           </DetailRail>
         </DetailLayout>
       </Page>
     </LiveSession>
+  );
+}
+
+function LiveRecordingStepsRail({ session, me, open }: { session: BrowserSession; me?: string; open: boolean }) {
+  const live = useLive();
+  const location = useLocation();
+  // Show live recorded steps right beside the browser on the Live tab (never duplicating the Steps tab).
+  if (!open || !session.recorder || location.pathname.endsWith("/steps")) return null;
+  const driving = session.driver?.userId !== undefined && session.driver.userId === me;
+  return (
+    <div className="mb-5 flex flex-col gap-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="type-heading">Recorded steps</h2>
+        <Badge variant="secondary" className="font-mono text-[11px] tabular-nums">
+          {live.steps.length}
+        </Badge>
+      </div>
+      <LiveSteps steps={live.steps} send={live.send} driving={driving && live.connection === "live"} />
+    </div>
   );
 }
 

@@ -1,6 +1,6 @@
-import { Link, createFileRoute, notFound } from "@tanstack/react-router";
+import { createFileRoute, notFound } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { Check, Copy, Download, Save } from "lucide-react";
+import { Check, Copy, Download } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { api, unwrap } from "#/api/client";
@@ -66,32 +66,30 @@ function StepsTab() {
   }
   const spec = session.recording?.spec;
   const secrets = session.recording?.secrets ?? [];
+  if (!spec) {
+    return (
+      <Panel>
+        <EmptyState
+          variant="inline"
+          title="Nothing was recorded."
+          description="The recording was discarded, or ended before it wrote a step."
+        />
+      </Panel>
+    );
+  }
   return (
     <>
-      <PanelToolbar description="Export the recorded journey as runnable test code or turn it directly into a scheduled check." />
-      {spec ? (
-        <>
-          {secrets.length > 0 && (
-            <Section
-              id="secrets"
-              title="Kept out of the spec"
-              description="Typed into secret fields, so the spec reads them from process.env. Use as check saves each as a secret or maps it to one."
-            >
-              <KeptSecrets secrets={secrets} />
-            </Section>
-          )}
-          {may(session, "edit_recording") && <TypedValues org={org} project={project} session={session} />}
-          <CodegenExportSection org={org} project={project} sessionId={sessionId} fallbackSpec={spec} />
-        </>
-      ) : (
-        <Panel>
-          <EmptyState
-            variant="inline"
-            title="Nothing was recorded."
-            description="The recording was discarded, or ended before it wrote a step."
-          />
-        </Panel>
+      <CodegenExportSection org={org} project={project} sessionId={sessionId} fallbackSpec={spec} />
+      {secrets.length > 0 && (
+        <Section
+          id="secrets"
+          title="Kept out of the spec"
+          description="Typed into secret fields, so the spec reads them from process.env. Use as check saves each as a secret or maps it to one."
+        >
+          <KeptSecrets secrets={secrets} />
+        </Section>
       )}
+      {may(session, "edit_recording") && <TypedValues org={org} project={project} session={session} />}
     </>
   );
 }
@@ -137,36 +135,34 @@ function CodegenExportSection({
   };
 
   return (
-    <Section id="spec" title="Export recorded code">
-      <div className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <SegmentedControl
-            label="Export target"
-            size="sm"
-            value={format}
-            onChange={setFormat}
-            items={EXPORT_TARGETS.map((item) => ({ value: item.value, label: item.label }))}
-          />
-          <div className="flex flex-wrap items-center gap-1.5">
-            {filename && (
-              <Badge variant="outline" className="font-mono text-[11px] font-normal text-muted-foreground">
-                {filename}
-              </Badge>
-            )}
-            <Button type="button" variant="outline" size="sm" disabled={!code} onClick={handleCopy}>
-              {copied ? <Check /> : <Copy />}
-              {copied ? "Copied" : "Copy"}
-            </Button>
-            <Button type="button" variant="outline" size="sm" disabled={!code} onClick={handleDownload}>
-              <Download /> Download
-            </Button>
-            <Button size="sm" asChild>
-              <Link to="/$org/$project/checks/new" params={{ org, project }} search={{ recording: sessionId }}>
-                <Save /> Use as check
-              </Link>
-            </Button>
-          </div>
+    <Section
+      id="spec"
+      title="Spec"
+      actions={
+        <div className="flex flex-wrap items-center gap-1.5">
+          {filename && (
+            <Badge variant="outline" className="font-mono text-[11px] font-normal text-muted-foreground">
+              {filename}
+            </Badge>
+          )}
+          <Button type="button" variant="outline" size="sm" disabled={!code} onClick={handleCopy}>
+            {copied ? <Check /> : <Copy />}
+            {copied ? "Copied" : "Copy"}
+          </Button>
+          <Button type="button" variant="outline" size="sm" disabled={!code} onClick={handleDownload}>
+            <Download /> Download
+          </Button>
         </div>
+      }
+    >
+      <div className="flex flex-col gap-2.5">
+        <SegmentedControl
+          label="Export target"
+          size="sm"
+          value={format}
+          onChange={setFormat}
+          items={EXPORT_TARGETS.map((item) => ({ value: item.value, label: item.label }))}
+        />
         {exported.isError && (
           <InlineAlert tone="bad" title="Couldn't generate code for this target">
             {exported.error.message}

@@ -102,9 +102,16 @@ function NewCheck() {
     initial.browser.script = recording.recording.spec;
     initial.browser.style = recording.recording.style;
     initial.name = `Journey on ${recording.url ? new URL(recording.url).host : "the site"}`;
+    initial.browser.browsers = [recording.browser];
     initial.browser.context.device = recording.device ?? "";
     initial.browser.context.viewportWidth = recording.viewport?.width;
     initial.browser.context.viewportHeight = recording.viewport?.height;
+    initial.browser.context.colorScheme = recording.colorScheme ?? "";
+    initial.browser.context.locale = recording.locale ?? "";
+    initial.browser.context.timezone = recording.timezone ?? "";
+    initial.browser.context.latitude = recording.geolocation?.latitude;
+    initial.browser.context.longitude = recording.geolocation?.longitude;
+    initial.browser.context.extraHeaders = recording.extraHeaders ?? [];
     if (recording.tunnel && !recording.tunnel.ephemeral) {
       initial.tunnelId = recording.tunnel.id;
     }

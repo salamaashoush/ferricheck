@@ -1113,8 +1113,13 @@ impl InputWorker {
           self.notice(error);
           return;
         }
-        if let Err(error) = self.driver.input.navigate(url).await {
+        if let Err(error) = self.driver.input.navigate(url.clone()).await {
           self.notice(format!("{error:#}"));
+        } else if let Some(connection) = &mut self.driver.session
+          && self.history.lock().mode == RecorderMode::Recording
+          && let Err(error) = connection.record_navigate(&url).await
+        {
+          tracing::debug!(error = %format!("{error:#}"), "recorder did not record explicit navigation");
         }
       },
       RecorderCommand::GoBack => {

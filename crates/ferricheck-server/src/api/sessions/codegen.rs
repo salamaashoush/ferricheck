@@ -170,6 +170,10 @@ enum Action {
     locator: String,
     options: ClickOptions,
   },
+  Hover {
+    selector: String,
+    locator: String,
+  },
   Fill {
     selector: String,
     locator: String,
@@ -388,6 +392,10 @@ fn parse_action(value: &Value) -> Option<RecordedAction> {
           options: ClickOptions::from_value(obj.get("options")),
         }
       },
+      "hover" => {
+        let (selector, locator) = target_of(obj);
+        Action::Hover { selector, locator }
+      },
       "fill" | "type" => {
         let (selector, locator) = target_of(obj);
         let secret = secret_of(obj);
@@ -597,6 +605,7 @@ fn js_statement(page: &str, action: &Action) -> String {
     Action::Dblclick { locator, options, .. } => {
       format!("await {page}.{locator}.dblclick({});", js_click_options(options))
     },
+    Action::Hover { locator, .. } => format!("await {page}.{locator}.hover();"),
     Action::Fill {
       locator, value, secret, ..
     } => format!(
@@ -750,6 +759,7 @@ fn rust_call(page: &str, action: &Action) -> Option<String> {
     Action::Dblclick { selector, options, .. } => {
       format!("{}.dblclick(){}", locator(selector), rust_click_options(options, true))
     },
+    Action::Hover { selector, .. } => format!("{}.hover()", locator(selector)),
     Action::Fill {
       selector,
       value,
@@ -880,6 +890,7 @@ fn gherkin_step(action: &Action) -> Option<String> {
     },
     Action::Click { selector, .. } => format!("I click \"{}\"", escape_gherkin(selector)),
     Action::Dblclick { selector, .. } => format!("I double click \"{}\"", escape_gherkin(selector)),
+    Action::Hover { selector, .. } => format!("I hover over \"{}\"", escape_gherkin(selector)),
     Action::Fill {
       selector,
       value,
@@ -1329,6 +1340,38 @@ mod tests {
       bdd
         .code
         .contains("    Then the page title should be \"Popup \\\"Window\\\"\"")
+    );
+  }
+
+  #[test]
+  fn hover_action_exports_across_all_targets() {
+    let actions = json!([
+      { "type": "navigate", "url": "https://www.box.com/" },
+      {
+        "type": "hover",
+        "selector": "internal:role=button[name=\"Solutions\"i]",
+        "locator": "getByRole('button', { name: 'Solutions' })"
+      },
+      {
+        "type": "click",
+        "selector": "internal:role=link[name=\"Retail\"i]",
+        "locator": "getByRole('link', { name: 'Retail' })"
+      }
+    ]);
+    let fd = emit(CodegenFormat::Ferridriver, &actions, &[], None, None);
+    assert!(fd.code.contains("await page.getByRole('button', { name: 'Solutions' }).hover();"));
+    let pw = emit(CodegenFormat::Playwright, &actions, &[], None, None);
+    assert!(pw.code.contains("await page.getByRole('button', { name: 'Solutions' }).hover();"));
+    let rs = emit(CodegenFormat::Rust, &actions, &[], None, None);
+    assert!(
+      rs.code
+        .contains("page.locator(\"internal:role=button[name=\\\"Solutions\\\"i]\").hover().await?;")
+    );
+    let bdd = emit(CodegenFormat::Gherkin, &actions, &[], None, None);
+    assert!(
+      bdd
+        .code
+        .contains("I hover over \"internal:role=button[name=\\\"Solutions\\\"i]\"")
     );
   }
 }
