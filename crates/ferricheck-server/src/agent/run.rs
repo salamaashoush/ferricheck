@@ -227,6 +227,8 @@ struct Pending {
   state: String,
   #[serde(default)]
   content: String,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  images: Vec<(String, String)>,
   #[serde(default)]
   is_error: bool,
 }
@@ -598,6 +600,7 @@ impl Driver {
         input: block["input"].clone(),
         state: "pending".to_owned(),
         content: String::new(),
+        images: Vec::new(),
         is_error: false,
       })
       .collect();
@@ -682,12 +685,7 @@ impl Driver {
   /// Every tool call of the turn answered: they go back as one user turn,
   /// with anything a person said meanwhile after them.
   async fn answer_tools(&self, row: &Row, pending: &[Pending]) -> anyhow::Result<Next> {
-    let mut content: Vec<Value> = pending
-      .iter()
-      .map(|call| {
-        json!({ "type": "tool_result", "tool_use_id": call.id, "content": call.content, "is_error": call.is_error })
-      })
-      .collect();
+    let mut content: Vec<Value> = pending.iter().map(tool_result_block).collect();
     for note in row.notes.as_array().into_iter().flatten() {
       if let Some(note) = note.as_str() {
         content.push(json!({ "type": "text", "text": format!("Note from ferricheck: {note}") }));
@@ -739,6 +737,7 @@ impl Driver {
     };
     "done".clone_into(&mut pending[at].state);
     pending[at].content = brief(&result.text);
+    pending[at].images = result.images;
     pending[at].is_error = result.is_error;
     self.save(json!({ "pending": pending })).await?;
     Ok(())
@@ -1295,6 +1294,43 @@ fn camel(field: &str) -> String {
   out
 }
 
+/// Formats a completed tool call as an Anthropic `tool_result` block.
+/// Plain-text results keep `"content"` as a string; results carrying inline
+/// images (e.g. `browser_screenshot`) emit a multimodal content block array.
+fn tool_result_block(call: &Pending) -> Value {
+  if call.images.is_empty() {
+    return json!({
+      "type": "tool_result",
+      "tool_use_id": call.id,
+      "content": call.content,
+      "is_error": call.is_error,
+    });
+  }
+  let mut blocks = Vec::with_capacity(call.images.len() + 1);
+  let text = if call.content.is_empty() {
+    "Screenshot captured."
+  } else {
+    call.content.as_str()
+  };
+  blocks.push(json!({ "type": "text", "text": text }));
+  for (media_type, data) in &call.images {
+    blocks.push(json!({
+      "type": "image",
+      "source": {
+        "type": "base64",
+        "media_type": media_type,
+        "data": data,
+      }
+    }));
+  }
+  json!({
+    "type": "tool_result",
+    "tool_use_id": call.id,
+    "content": blocks,
+    "is_error": call.is_error,
+  })
+}
+
 /// A tool result as the model reads it, cut where it is very long.
 fn brief(text: &str) -> String {
   if text.chars().count() <= MAX_RESULT_CHARS {
@@ -1473,5 +1509,56 @@ mod tests {
     assert!(cut.ends_with("(browser_search_page, a smaller page)."));
     assert_eq!(brief("short"), "short");
     assert_eq!(camel("interval_seconds"), "intervalSeconds");
+  }
+
+  #[test]
+  fn formats_plain_and_multimodal_tool_results() {
+    let plain = Pending {
+      id: "call_1".to_owned(),
+      name: "browser_snapshot".to_owned(),
+      input: json!({}),
+      state: "done".to_owned(),
+      content: "button 'Sign in'".to_owned(),
+      images: Vec::new(),
+      is_error: false,
+    };
+    assert_eq!(
+      tool_result_block(&plain),
+      json!({
+        "type": "tool_result",
+        "tool_use_id": "call_1",
+        "content": "button 'Sign in'",
+        "is_error": false,
+      })
+    );
+
+    let shot = Pending {
+      id: "call_2".to_owned(),
+      name: "browser_screenshot".to_owned(),
+      input: json!({ "format": "png" }),
+      state: "done".to_owned(),
+      content: String::new(),
+      images: vec![("image/png".to_owned(), "iVBORw==".to_owned())],
+      is_error: false,
+    };
+    assert_eq!(
+      tool_result_block(&shot),
+      json!({
+        "type": "tool_result",
+        "tool_use_id": "call_2",
+        "content": [
+          { "type": "text", "text": "Screenshot captured." },
+          {
+            "type": "image",
+            "source": {
+              "type": "base64",
+              "media_type": "image/png",
+              "data": "iVBORw=="
+            }
+          }
+        ],
+        "is_error": false,
+      })
+    );
   }
 }

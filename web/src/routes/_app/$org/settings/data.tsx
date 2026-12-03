@@ -16,6 +16,7 @@ import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Switch } from "#/components/ui/switch";
+import { useServerMeta } from "#/lib/meta";
 
 export const Route = createFileRoute("/_app/$org/settings/data")({
   loader: ({ context, params }) =>
@@ -102,6 +103,7 @@ function useSaveControls<T extends Partial<Controls>>(
 }
 
 function Retention({ org, settings, admin }: { org: string; settings: Settings; admin: boolean }) {
+  const { plans } = useServerMeta();
   const { controls, plan, effective } = settings;
   const { draft, update, dirty, commit } = useDraft(daysOf(controls));
   const save = useSaveControls<Days>(org, controls, "Retention saved", (saved) => commit(daysOf(saved)));
@@ -118,7 +120,11 @@ function Retention({ org, settings, admin }: { org: string; settings: Settings; 
   return (
     <SettingsCard
       title="Retention"
-      description="Anything older is deleted every hour. Blank keeps the plan's maximum."
+      description={
+        plans
+          ? "Anything older is deleted every hour. Blank keeps the plan's maximum."
+          : "Anything older is deleted every hour. Blank keeps the server limit."
+      }
       hint={admin ? undefined : READ_ONLY}
       readOnly={!admin}
       save={{ dirty, pending: save.isPending, onSave: () => save.mutate(draft) }}
@@ -145,7 +151,7 @@ function Retention({ org, settings, admin }: { org: string; settings: Settings; 
           <FieldDescription>
             {hint}
             {key === "runRetentionDays" && ` Every run is kept for the first ${effective.runDetailDays} days.`} Now{" "}
-            {nowOf[key]} days; your plan allows {limitOf[key]}.
+            {nowOf[key]} days; {plans ? `your plan allows ${limitOf[key]}` : `maximum allowed is ${limitOf[key]}`}.
           </FieldDescription>
         </Field>
       ))}
@@ -154,6 +160,7 @@ function Retention({ org, settings, admin }: { org: string; settings: Settings; 
 }
 
 function CaptureLimits({ org, settings, admin }: { org: string; settings: Settings; admin: boolean }) {
+  const { plans } = useServerMeta();
   const { controls, plan } = settings;
   const { draft, update, dirty, commit } = useDraft(captureOf(controls));
   const save = useSaveControls<Capture>(org, controls, "Capture limits saved", (saved) => commit(captureOf(saved)));
@@ -185,7 +192,8 @@ function CaptureLimits({ org, settings, admin }: { org: string; settings: Settin
             </SelectTrigger>
             <SelectContent>
               <SelectItem value={PLAN}>
-                As the plan allows ({ALLOWANCES.find((a) => a.value === max)?.label.toLowerCase()})
+                {plans ? "As the plan allows" : "Maximum allowed"} (
+                {ALLOWANCES.find((a) => a.value === max)?.label.toLowerCase()})
               </SelectItem>
               {ALLOWANCES.filter((a) => RANK[a.value] <= RANK[max]).map((a) => (
                 <SelectItem key={a.value} value={a.value}>
@@ -286,6 +294,7 @@ function Encryption({ org }: { org: string }) {
 
 function Data() {
   const { org } = Route.useParams();
+  const { plans } = useServerMeta();
   const { data: settings } = useSuspenseQuery(dataControlsQuery(org));
   const { data: organization } = useSuspenseQuery(orgQuery(org));
   const admin = organization.can.includes("organization.edit");
@@ -293,7 +302,11 @@ function Data() {
     <>
       <PageHeader
         title="Data"
-        description="What ferricheck keeps for this organization and for how long, within what your plan allows."
+        description={
+          plans
+            ? "What ferricheck keeps for this organization and for how long, within what your plan allows."
+            : "What ferricheck keeps for this organization and for how long, within the server limit."
+        }
       />
       <Retention org={org} settings={settings} admin={admin} />
       <CaptureLimits org={org} settings={settings} admin={admin} />

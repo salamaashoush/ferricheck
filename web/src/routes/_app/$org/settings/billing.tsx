@@ -1,4 +1,4 @@
-import { Link, createFileRoute } from "@tanstack/react-router";
+import { Link, createFileRoute, redirect } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { z } from "zod";
@@ -19,11 +19,16 @@ import { Button } from "#/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { count, interval } from "#/lib/format";
+import { serverMetaQueryOptions } from "#/lib/meta";
 import { amount, basePrice, everyRun, money } from "#/lib/plans";
 import type { PlanCatalogue, PlanEntry } from "#/lib/plans";
 
 export const Route = createFileRoute("/_app/$org/settings/billing")({
   validateSearch: z.object({ billing: z.enum(["success"]).optional() }),
+  beforeLoad: async ({ context, params }) => {
+    const meta = await context.queryClient.ensureQueryData(serverMetaQueryOptions);
+    if (!meta.billing && !meta.plans) throw redirect({ to: "/$org/settings", params });
+  },
   loader: ({ context, params }) =>
     Promise.all([
       context.queryClient.ensureQueryData(usageQuery(params.org)),

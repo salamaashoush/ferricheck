@@ -178,7 +178,7 @@ pub(crate) async fn task(state: &AppState, id: Uuid) -> anyhow::Result<SessionTa
     .and_then(|url| url::Url::parse(url).ok())
     .and_then(|url| url.host_str().map(str::to_owned))
     .unwrap_or_else(|| "page".to_owned());
-  let limits = crate::api::data::effective(&state.db, row.org_id).await?;
+  let limits = crate::api::data::effective_for(state, &state.db, row.org_id).await?;
   let replay = row.record.then(|| ReplayLimits {
     max_bytes: limits.max_video_bytes(),
     frame_interval_ms: FRAME_INTERVAL_MS,

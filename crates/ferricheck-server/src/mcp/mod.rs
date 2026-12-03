@@ -39,7 +39,10 @@ use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, Stream
 use rmcp::{ErrorData, ServerHandler};
 use serde_json::{Value, json};
 
-use self::client::{Failure, WARNINGS, for_version, plain, tool_allowed};
+use self::client::{
+  Failure, WARNINGS, for_version, is_valid_artifact_name, percent_decode_path_segment, percent_encode_path_segment,
+  plain, tool_allowed,
+};
 pub use self::client::{offered_scopes, tool_route};
 pub use self::params::*;
 use self::schema::{compact_description, compact_input_schema, compact_output_schema, strip_metadata};
@@ -152,14 +155,22 @@ struct ListQuery {
 }
 
 fn parse_list_query(query: Option<&str>) -> ListQuery {
-  let mut toolsets = None;
+  let mut saw_toolsets = false;
+  let mut all_toolsets = false;
+  let mut merged_toolsets: Vec<&'static str> = Vec::new();
   let mut compact: Option<bool> = None;
   let mut verbose = false;
   if let Some(raw) = query {
     for (key, value) in url::form_urlencoded::parse(raw.as_bytes()) {
       match key.as_ref() {
         "toolsets" | "toolset" => {
-          toolsets = parse_toolsets(&value);
+          if value.split(',').any(|token| !token.trim().is_empty()) {
+            saw_toolsets = true;
+            match parse_toolsets(&value) {
+              None => all_toolsets = true,
+              Some(sets) => merged_toolsets.extend(sets),
+            }
+          }
         },
         "compact" => {
           compact = parse_bool_param(&value);
@@ -171,6 +182,13 @@ fn parse_list_query(query: Option<&str>) -> ListQuery {
       }
     }
   }
+  let toolsets = if !saw_toolsets || all_toolsets {
+    None
+  } else {
+    merged_toolsets.sort_unstable();
+    merged_toolsets.dedup();
+    Some(merged_toolsets)
+  };
   let mode = if verbose || compact == Some(false) {
     SchemaMode::Verbose
   } else if compact == Some(true) {
@@ -406,15 +424,19 @@ impl ServerHandler for Mcp {
         ResourceContents::text(text, request.uri).with_mime_type("application/json")
       },
       RunResource::Artifact { run_id, name } => {
-        let encoded: String = url::form_urlencoded::byte_serialize(name.as_bytes()).collect();
+        let encoded = percent_encode_path_segment(&name);
         let (bytes, mime) = self
           .fetch_bytes(parts, &format!("{base}/runs/{run_id}/artifacts/{encoded}"))
           .await
           .map_err(|err| failure_to_mcp_error(&err))?;
-        if is_text_mime(&mime)
-          && let Ok(text) = String::from_utf8(bytes.clone())
-        {
-          ResourceContents::text(text, request.uri).with_mime_type(mime)
+        if is_text_mime(&mime) {
+          match String::from_utf8(bytes) {
+            Ok(text) => ResourceContents::text(text, request.uri).with_mime_type(mime),
+            Err(err) => {
+              let b64 = base64::engine::general_purpose::STANDARD.encode(err.into_bytes());
+              ResourceContents::blob(b64, request.uri).with_mime_type(mime)
+            },
+          }
         } else {
           let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
           ResourceContents::blob(b64, request.uri).with_mime_type(mime)
@@ -515,8 +537,10 @@ fn parse_resource_uri(uri: &str) -> Result<RunResource, ErrorData> {
     ("network", None) => Ok(RunResource::Network {
       run_id: run_id.to_owned(),
     }),
-    ("artifacts", Some(name)) => {
-      if name.is_empty() || name.contains('/') || name.contains('\\') || name.contains("..") {
+    ("artifacts", Some(raw_name)) => {
+      let name = percent_decode_path_segment(raw_name)
+        .map_err(|()| ErrorData::invalid_params(format!("invalid percent-encoding in artifact name: {uri}"), None))?;
+      if !is_valid_artifact_name(&name) {
         return Err(ErrorData::invalid_params(
           format!("invalid artifact name in resource URI: {uri}"),
           None,
@@ -524,7 +548,7 @@ fn parse_resource_uri(uri: &str) -> Result<RunResource, ErrorData> {
       }
       Ok(RunResource::Artifact {
         run_id: run_id.to_owned(),
-        name: name.to_owned(),
+        name,
       })
     },
     _ => Err(ErrorData::invalid_params(
@@ -1076,6 +1100,16 @@ mod tests {
     let all = super::parse_list_query(Some("toolsets=triage,all&compact=false"));
     assert_eq!(all.mode, super::SchemaMode::Verbose);
     assert!(all.toolsets.is_none());
+
+    // Repeated ?toolsets= parameters merge instead of overwriting.
+    let merged = super::parse_list_query(Some("toolsets=checks&toolsets=runs&toolset=incidents"));
+    assert_eq!(merged.toolsets.unwrap(), vec!["checks", "incidents", "runs"]);
+
+    // Explicit unknown toolset fails closed to an empty list rather than exposing all tools.
+    let unknown = super::parse_list_query(Some("toolsets=nonexistent"));
+    assert_eq!(unknown.toolsets, Some(Vec::new()));
+    assert_eq!(super::parse_toolsets("bogus,unknown"), Some(Vec::new()));
+    assert_eq!(super::parse_toolsets(""), None);
   }
 
   #[test]
@@ -1163,8 +1197,113 @@ mod tests {
     );
     assert!(super::parse_resource_uri(&format!("ferricheck://runs/{id}/artifacts/../secret")).is_err());
     assert!(super::parse_resource_uri(&format!("ferricheck://runs/{id}/artifacts/a/b.png")).is_err());
+    assert!(super::parse_resource_uri(&format!("ferricheck://runs/{id}/artifacts/%2e%2e")).is_err());
+    assert!(super::parse_resource_uri(&format!("ferricheck://runs/{id}/artifacts/%2e%2e%2fsecret")).is_err());
+    assert!(super::parse_resource_uri(&format!("ferricheck://runs/{id}/artifacts/a%2fb.png")).is_err());
+    assert!(super::parse_resource_uri(&format!("ferricheck://runs/{id}/artifacts/a%5cb.png")).is_err());
+    assert!(super::parse_resource_uri(&format!("ferricheck://runs/{id}/artifacts/foo%00.png")).is_err());
+    assert!(super::parse_resource_uri(&format!("ferricheck://runs/{id}/artifacts/bad%ZZ.png")).is_err());
     assert!(super::parse_resource_uri("ferricheck://runs/not-a-uuid/context").is_err());
     assert!(super::parse_resource_uri("https://example.com/foo").is_err());
+
+    // RFC 3986 percent-decoding keeps `+` literal and decodes `%20` to space;
+    // path-segment encoding turns spaces into `%20` (never `+`).
+    assert_eq!(
+      super::parse_resource_uri(&format!("ferricheck://runs/{id}/artifacts/step%201+fail.png")).unwrap(),
+      super::RunResource::Artifact {
+        run_id: id.to_owned(),
+        name: "step 1+fail.png".to_owned(),
+      }
+    );
+    assert_eq!(
+      super::percent_encode_path_segment("step 1+fail.png"),
+      "step%201%2Bfail.png"
+    );
+    assert_eq!(super::percent_encode_path_segment("trace.zip"), "trace.zip");
+  }
+
+  #[test]
+  fn get_run_screenshot_rejects_non_image_mime_types() {
+    let run_id = "01950000-0000-7000-8000-000000000001";
+    assert_eq!(
+      super::tools::ensure_image_mime("failure.png", run_id, "failure.png", "image/png").unwrap(),
+      "image/png"
+    );
+    assert_eq!(
+      super::tools::ensure_image_mime("shot.webp", run_id, "shot.webp", "image/webp").unwrap(),
+      "image/webp"
+    );
+    for (name, mime) in [("trace.zip", "application/zip"), ("video.webm", "video/webm")] {
+      let err = super::tools::ensure_image_mime(name, run_id, name, mime).unwrap_err();
+      assert_eq!(err.code, "invalid");
+      assert!(err.message.contains("not an image"), "{}", err.message);
+    }
+  }
+
+  #[tokio::test]
+  async fn fetch_bytes_enforces_16_mib_cap() {
+    use axum::Router;
+    use axum::body::Body;
+    use axum::http::{HeaderValue, Request, header};
+    use axum::response::Response;
+    use axum::routing::get;
+
+    let app = Router::new()
+      .route(
+        "/too-big-header",
+        get(|| async {
+          Response::builder()
+            .header(header::CONTENT_TYPE, "image/png")
+            .header(
+              header::CONTENT_LENGTH,
+              HeaderValue::from(super::client::MAX_ARTIFACT_BYTES + 1),
+            )
+            .body(Body::empty())
+            .unwrap()
+        }),
+      )
+      .route(
+        "/too-big-stream",
+        get(|| async {
+          let chunk = bytes::Bytes::from(vec![0u8; 1024 * 1024]);
+          let stream = futures::stream::iter(std::iter::repeat_n(chunk, 17).map(Ok::<_, std::io::Error>));
+          Response::builder()
+            .header(header::CONTENT_TYPE, "application/octet-stream")
+            .body(Body::from_stream(stream))
+            .unwrap()
+        }),
+      )
+      .route(
+        "/ok",
+        get(|| async {
+          Response::builder()
+            .header(header::CONTENT_TYPE, "image/png; charset=binary")
+            .body(Body::from(vec![1u8, 2, 3]))
+            .unwrap()
+        }),
+      );
+    let mcp = Mcp {
+      api: app,
+      base: std::sync::Arc::from("https://example.com"),
+      tool_router: super::TOOL_ROUTER.clone(),
+    };
+    let (parts, ()) = Request::builder()
+      .header(header::AUTHORIZATION, "Bearer fck_test")
+      .body(())
+      .unwrap()
+      .into_parts();
+
+    let (bytes, mime) = mcp.fetch_bytes(&parts, "/ok").await.unwrap();
+    assert_eq!(bytes, vec![1, 2, 3]);
+    assert_eq!(mime, "image/png");
+
+    let err = mcp.fetch_bytes(&parts, "/too-big-header").await.unwrap_err();
+    assert_eq!(err.code, "invalid");
+    assert!(err.message.contains("16 MiB"), "{}", err.message);
+
+    let err = mcp.fetch_bytes(&parts, "/too-big-stream").await.unwrap_err();
+    assert_eq!(err.code, "invalid");
+    assert!(err.message.contains("16 MiB"), "{}", err.message);
   }
 
   #[test]

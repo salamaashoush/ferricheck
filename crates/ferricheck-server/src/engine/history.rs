@@ -974,10 +974,20 @@ where
 /// Reconciles `target` with `sources` BEFORE taking `ACCESS EXCLUSIVE` on
 /// `runs`, returning per-source watermarks so the subsequent lock phase only
 /// copies rows created after the watermark or modified via `run_compaction_changes`.
-async fn sync_before_swap(state: &AppState, compaction: &Compaction) -> sqlx::Result<SwapWatermark> {
+/// Returns `Ok(None)` if another replica holds the compaction or already swapped it.
+async fn sync_before_swap(state: &AppState, compaction: &Compaction) -> sqlx::Result<Option<SwapWatermark>> {
   let target = &compaction.target;
   let (plans, days) = retentions_for(state);
   let mut tx = state.db.begin().await?;
+  let held = sqlx::query_scalar!(
+    "SELECT target FROM run_compactions WHERE target = $1 AND swapped_at IS NULL FOR UPDATE SKIP LOCKED",
+    compaction.target
+  )
+  .fetch_optional(&mut *tx)
+  .await?;
+  if held.is_none() {
+    return Ok(None);
+  }
   let retention_fingerprint = retention_fingerprint(&mut *tx).await?;
   let mut watermarks = Vec::with_capacity(compaction.sources.len());
   for source in &compaction.sources {
@@ -1041,10 +1051,10 @@ async fn sync_before_swap(state: &AppState, compaction: &Compaction) -> sqlx::Re
     }
   }
   tx.commit().await?;
-  Ok(SwapWatermark {
+  Ok(Some(SwapWatermark {
     sources: watermarks,
     retention_fingerprint,
-  })
+  }))
 }
 
 /// Puts the target in the sources' place in one transaction: first reconciles
@@ -1054,7 +1064,9 @@ async fn sync_before_swap(state: &AppState, compaction: &Compaction) -> sqlx::Re
 /// `false` when `runs` stayed busy past the lock timeout, for the next pass
 /// to retry.
 async fn swap(state: &AppState, compaction: &Compaction) -> anyhow::Result<bool> {
-  let watermark = sync_before_swap(state, compaction).await?;
+  let Some(watermark) = sync_before_swap(state, compaction).await? else {
+    return Ok(false);
+  };
   let mut tx = state.db.begin().await?;
   sqlx::query!("SELECT FROM set_config('lock_timeout', $1, true)", LOCK_TIMEOUT)
     .execute(&mut *tx)

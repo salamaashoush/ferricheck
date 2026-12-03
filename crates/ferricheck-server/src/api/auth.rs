@@ -475,12 +475,25 @@ async fn signup(
   let password_hash = hash_blocking(body.password).await?;
 
   let mut tx = state.db.begin().await?;
+  // Static SQL with no user input: serialize first-user check and bootstrap
+  // so concurrent first signups cannot race on invite enforcement or staff grant.
+  sqlx::query("SELECT pg_advisory_xact_lock(hashtext('ferricheck.first_user_signup'))")
+    .execute(&mut *tx)
+    .await?;
+  let first_user = !sqlx::query_scalar!(r#"SELECT EXISTS (SELECT 1 FROM users) AS "exists!""#)
+    .fetch_one(&mut *tx)
+    .await?;
+  if invitation.is_none() && !first_user && state.config.signup == crate::config::Signup::Invite {
+    return Err(ApiError::Forbidden("signup is by invitation only"));
+  }
   // An invited address is verified by the invitation having reached it.
   // When email is disabled on a self-hosted install (FERRICHECK_EMAIL=off
-  // with no SMTP server), the first user is auto-verified and made staff so
-  // the operator is not locked out of initial setup.
+  // with no SMTP server and commercial plans/billing inactive), the first
+  // user is auto-verified and made staff so the operator is not locked out
+  // of initial setup.
   let email_disabled = state.config.email == crate::config::Email::Off && !state.mailer.configured();
-  let bootstrap_first_admin = first_user && email_disabled;
+  let self_hosted = !state.config.plans_active() && !state.billing.configured();
+  let bootstrap_first_admin = first_user && email_disabled && self_hosted;
   let verified = invitation.is_some() || bootstrap_first_admin;
   let user_id = sqlx::query_scalar!(
     r#"INSERT INTO users (email, name, password_hash, email_verified_at)

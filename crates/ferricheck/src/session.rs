@@ -364,16 +364,26 @@ async fn profiles(command: ProfilesCommand, out: Output) -> anyhow::Result<Value
   }
 }
 
+/// Resolves a location by id or slug, preferring the organization's own private
+/// location over a public one when both share a slug.
+fn find_location_id(entries: &[Value], wanted: &str) -> Option<Value> {
+  entries
+    .iter()
+    .find(|entry| entry["id"] == wanted)
+    .or_else(|| {
+      entries
+        .iter()
+        .find(|entry| entry["slug"] == wanted && entry["private"].as_bool().unwrap_or(false))
+    })
+    .or_else(|| entries.iter().find(|entry| entry["slug"] == wanted))
+    .map(|entry| entry["id"].clone())
+}
+
 /// The id of the `listing`'s entry whose slug or id is `wanted`.
 async fn resolve(remote: &Remote, listing: &str, wanted: &str, what: &str) -> anyhow::Result<Value> {
   let all = remote.every(listing).await?;
-  all
-    .as_array()
-    .into_iter()
-    .flatten()
-    .find(|entry| entry["slug"] == wanted || entry["id"] == wanted)
-    .map(|entry| entry["id"].clone())
-    .with_context(|| format!("there is no {what} {wanted}"))
+  let entries = all.as_array().map_or(&[][..], Vec::as_slice);
+  find_location_id(entries, wanted).with_context(|| format!("there is no {what} {wanted}"))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -668,5 +678,26 @@ mod tests {
       panic!("expected session open");
     };
     assert_eq!(open.tunnel.as_deref(), Some("http://127.0.0.1:3000"));
+  }
+
+  #[test]
+  fn location_slug_resolution_prefers_private_over_public() {
+    let entries = vec![
+      serde_json::json!({ "id": "pub-1", "slug": "eu-west", "private": false }),
+      serde_json::json!({ "id": "priv-1", "slug": "eu-west", "private": true }),
+      serde_json::json!({ "id": "pub-2", "slug": "us-east", "private": false }),
+    ];
+    assert_eq!(
+      super::find_location_id(&entries, "eu-west"),
+      Some(serde_json::json!("priv-1"))
+    );
+    assert_eq!(
+      super::find_location_id(&entries, "us-east"),
+      Some(serde_json::json!("pub-2"))
+    );
+    assert_eq!(
+      super::find_location_id(&entries, "pub-1"),
+      Some(serde_json::json!("pub-1"))
+    );
   }
 }

@@ -1,4 +1,4 @@
-import { createContext, useContext, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { useParams } from "@tanstack/react-router";
 import { CodeBlock } from "#/components/app/code-block";
@@ -194,6 +194,12 @@ export function ConnectAgentDialog({ open, onOpenChange }: { open: boolean; onOp
   const [compact, setCompact] = useState(true);
   const [auth, setAuth] = useState<McpAuthMode>("oauth");
 
+  useEffect(() => {
+    if (open) {
+      setScope(project ? "project" : org ? "org" : "all");
+    }
+  }, [open, org, project]);
+
   const effectiveScope: McpScopeChoice =
     scope === "project" && (!org || !project) ? (org ? "org" : "all") : scope === "org" && !org ? "all" : scope;
 
@@ -205,6 +211,8 @@ export function ConnectAgentDialog({ open, onOpenChange }: { open: boolean; onOp
     compact,
     auth,
   });
+  const [client, setClient] = useState(all[0]!.key);
+  const isCli = client === "cli";
 
   return (
     <Modal
@@ -220,71 +228,7 @@ export function ConnectAgentDialog({ open, onOpenChange }: { open: boolean; onOp
         </>
       }
     >
-      <div className="mb-4 grid gap-3 rounded-lg border bg-muted/30 p-3 sm:grid-cols-2">
-        {org && (
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="mcp-scope" className="type-label text-muted-foreground">
-              Endpoint scope
-            </Label>
-            <Select value={effectiveScope} onValueChange={(value) => setScope(value as McpScopeChoice)}>
-              <SelectTrigger id="mcp-scope" size="sm">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All orgs (/mcp)</SelectItem>
-                <SelectItem value="org">Current org (/mcp/{org})</SelectItem>
-                {project && (
-                  <SelectItem value="project">
-                    Current project (/mcp/{org}/{project})
-                  </SelectItem>
-                )}
-              </SelectContent>
-            </Select>
-          </div>
-        )}
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="mcp-toolsets" className="type-label text-muted-foreground">
-            Toolset profile
-          </Label>
-          <Select value={toolsets} onValueChange={(value) => setToolsets(value as McpToolsetProfile)}>
-            <SelectTrigger id="mcp-toolsets" size="sm">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {(Object.keys(TOOLSET_LABELS) as McpToolsetProfile[]).map((profile) => (
-                <SelectItem key={profile} value={profile}>
-                  {TOOLSET_LABELS[profile]}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="mcp-auth" className="type-label text-muted-foreground">
-            Authentication
-          </Label>
-          <Select value={auth} onValueChange={(value) => setAuth(value as McpAuthMode)}>
-            <SelectTrigger id="mcp-auth" size="sm">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="oauth">OAuth (browser sign-in)</SelectItem>
-              <SelectItem value="api-key">API key (Bearer fck_…)</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="flex items-center justify-between gap-3 rounded-md border bg-background px-3 py-2 sm:self-end">
-          <div className="flex flex-col">
-            <Label htmlFor="mcp-compact" className="text-sm font-medium">
-              Compact schemas
-            </Label>
-            <span className="type-meta text-muted-foreground">Appends ?compact=true for lean context</span>
-          </div>
-          <Switch id="mcp-compact" checked={compact} onCheckedChange={setCompact} />
-        </div>
-      </div>
-
-      <Tabs defaultValue={all[0]!.key}>
+      <Tabs value={client} onValueChange={setClient}>
         <TabsList variant="line" className="-mx-1 max-w-full overflow-x-auto">
           {all.map((setup) => (
             <TabsTrigger key={setup.key} value={setup.key}>
@@ -292,6 +236,71 @@ export function ConnectAgentDialog({ open, onOpenChange }: { open: boolean; onOp
             </TabsTrigger>
           ))}
         </TabsList>
+        {!isCli && (
+          <div className="mt-4 grid gap-3 rounded-lg border bg-muted/30 p-3 sm:grid-cols-2">
+            {org && (
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="mcp-scope" className="type-label text-muted-foreground">
+                  Endpoint scope
+                </Label>
+                <Select value={effectiveScope} onValueChange={(value) => setScope(value as McpScopeChoice)}>
+                  <SelectTrigger id="mcp-scope" size="sm">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All orgs (/mcp)</SelectItem>
+                    <SelectItem value="org">Current org (/mcp/{org})</SelectItem>
+                    {project && (
+                      <SelectItem value="project">
+                        Current project (/mcp/{org}/{project})
+                      </SelectItem>
+                    )}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="mcp-toolsets" className="type-label text-muted-foreground">
+                Toolset profile
+              </Label>
+              <Select value={toolsets} onValueChange={(value) => setToolsets(value as McpToolsetProfile)}>
+                <SelectTrigger id="mcp-toolsets" size="sm">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {(Object.keys(TOOLSET_LABELS) as McpToolsetProfile[]).map((profile) => (
+                    <SelectItem key={profile} value={profile}>
+                      {TOOLSET_LABELS[profile]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="mcp-auth" className="type-label text-muted-foreground">
+                Authentication
+              </Label>
+              <Select value={auth} onValueChange={(value) => setAuth(value as McpAuthMode)}>
+                <SelectTrigger id="mcp-auth" size="sm">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="oauth">OAuth (browser sign-in)</SelectItem>
+                  <SelectItem value="api-key">API key (Bearer fck_…)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex items-center justify-between gap-3 rounded-md border bg-background px-3 py-2 sm:self-end">
+              <div className="flex flex-col">
+                <Label htmlFor="mcp-compact" className="text-sm font-medium">
+                  Compact schemas
+                </Label>
+                <span className="type-meta text-muted-foreground">Appends ?compact=true for lean context</span>
+              </div>
+              <Switch id="mcp-compact" checked={compact} onCheckedChange={setCompact} />
+            </div>
+          </div>
+        )}
         {all.map((setup) => (
           <TabsContent key={setup.key} value={setup.key} className="mt-4 flex flex-col gap-3">
             <p className="type-prose text-muted-foreground">{setup.intro}</p>

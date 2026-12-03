@@ -302,34 +302,41 @@ async fn open_inner(
     agent: tokio::spawn(std::future::ready(Ok(()))),
     servers: Vec::new(),
   };
-  let connected = async {
-    let mut agent = ferricheck_runner::tunnel::start(
-      ferricheck_runner::tunnel::TunnelConfig {
-        url: remote.base()?,
-        key,
-        name: Some(name),
-        connections: 2,
-        allow: entries.to_vec(),
-        ca_file: None,
-        health_addr: None,
-      },
-      stop.clone(),
-    )
-    .await?;
-    tokio::time::timeout(CONNECT, agent.ready())
-      .await
-      .context("the tunnel's agent did not connect in time")??;
-    ephemeral.agent = tokio::spawn(agent.wait());
-    if let Some((dir, out)) = web_server_ctx {
-      for server in servers {
-        if let Some(started) = start_server(server, dir, out).await? {
-          ephemeral.servers.push(started);
+  let connected = {
+    let startup = async {
+      let mut agent = ferricheck_runner::tunnel::start(
+        ferricheck_runner::tunnel::TunnelConfig {
+          url: remote.base()?,
+          key,
+          name: Some(name),
+          connections: 2,
+          allow: entries.to_vec(),
+          ca_file: None,
+          health_addr: None,
+        },
+        stop.clone(),
+      )
+      .await?;
+      tokio::time::timeout(CONNECT, agent.ready())
+        .await
+        .context("the tunnel's agent did not connect in time")??;
+      ephemeral.agent = tokio::spawn(agent.wait());
+      if let Some((dir, out)) = web_server_ctx {
+        for server in servers {
+          if let Some(started) = start_server(server, dir, out).await? {
+            ephemeral.servers.push(started);
+          }
         }
       }
+      anyhow::Ok(())
+    };
+    tokio::select! {
+      result = startup => result,
+      () = ferricheck_core::shutdown::signal() => {
+        Err(crate::output::Failure::new("interrupted", "interrupted while opening the tunnel").into())
+      },
     }
-    anyhow::Ok(())
-  }
-  .await;
+  };
   if let Err(error) = connected {
     ephemeral.close().await;
     return Err(error);

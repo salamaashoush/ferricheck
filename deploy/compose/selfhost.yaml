@@ -50,6 +50,13 @@ services:
       FERRICHECK_TRUST_PROXY: ${FERRICHECK_TRUST_PROXY:-false}
       FERRICHECK_RETENTION_DAYS: ${FERRICHECK_RETENTION_DAYS:-90}
       ANTHROPIC_API_KEY:
+      OPENAI_API_KEY:
+      FERRICHECK_AI_PROVIDER:
+      FERRICHECK_AI_BASE_URL:
+      FERRICHECK_AI_API_KEY:
+      FERRICHECK_AI_MODEL:
+      FERRICHECK_AI_AGENT_MODEL:
+      FERRICHECK_AI_TRIAGE_MODEL:
       OTEL_EXPORTER_OTLP_ENDPOINT:
       OTEL_EXPORTER_OTLP_HEADERS:
       OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-ferricheck}
@@ -70,7 +77,7 @@ services:
       server:
         condition: service_healthy
     ports:
-      - "${FERRICHECK_PORT:-3000}:3000"
+      - "${FERRICHECK_BIND:-127.0.0.1}:${FERRICHECK_PORT:-3000}:3000"
     environment:
       FERRICHECK_API_URL: http://server:8080
       FERRICHECK_PUBLIC_URL: ${FERRICHECK_PUBLIC_URL:-http://localhost:3000}
@@ -89,8 +96,8 @@ services:
       - "${HTTPS_PORT:-443}:443"
       - "${HTTPS_PORT:-443}:443/udp"
     environment:
-      FERRICHECK_DOMAIN: ${FERRICHECK_DOMAIN:?set FERRICHECK_DOMAIN for the tls profile}
-      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL for the tls profile}
+      FERRICHECK_DOMAIN: ${FERRICHECK_DOMAIN:-localhost}
+      ACME_EMAIL: ${ACME_EMAIL:-}
     configs:
       - source: caddyfile
         target: /etc/caddy/Caddyfile
@@ -102,10 +109,16 @@ configs:
   caddyfile:
     content: |
       {
-        email {$ACME_EMAIL}
+        email {$$ACME_EMAIL}
       }
-      {$FERRICHECK_DOMAIN} {
+      {$$FERRICHECK_DOMAIN} {
         encode zstd gzip
+        @sessions path_regexp sessions ^/(api/v1/orgs/[^/]+/projects/[^/]+/sessions/[^/]+/(cdp|mcp|socket)|runner/v1/sessions/[^/]+/socket)$
+        handle @sessions {
+          reverse_proxy server:8080 {
+            header_up X-Forwarded-For {client_ip}
+          }
+        }
         @agents path /runner/* /tunnel/*
         handle @agents {
           reverse_proxy server:8080 {

@@ -21,8 +21,9 @@ summary: The pieces of an install: the control plane, embedded or distributed ru
   location, rather than failing the check. Runners only make outbound HTTPS
   requests to the control plane.
 - **Web app**: the `web/` image, with `FERRICHECK_API_URL` pointing at the
-  control plane. It proxies `/api`, `/ping`, `/mcp`, `/llms.txt` and the
-  OAuth metadata under `/.well-known/`, and relays a browser session's live
+  control plane. It serves `/llms.txt` and `/llms-full.txt` directly, proxies
+  `/api`, `/ping`, `/mcp` and the OAuth metadata under `/.well-known/`, and
+  relays a browser session's live
   view and CDP socket from `/sockets/sessions/{org}/{project}/{id}`, so put
   the web app on the public hostname, with `/runner/` and `/tunnel/` going to
   the control plane for runners and tunnel agents outside your network (a

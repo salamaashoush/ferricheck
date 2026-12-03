@@ -5255,7 +5255,7 @@ export interface paths {
         put?: never;
         /**
          * Open a tunnel for one run
-         * @description Opens an ephemeral tunnel for one run, as `ferricheck run --tunnel` does: scoped to what the run's tests reach, its key shown once, and closed when the run ends. Refused with 429 when the plan's tunnels are all connected.
+         * @description Opens an ephemeral tunnel for one run or session, as `ferricheck run --tunnel` and `ferricheck session open --tunnel` do: scoped to what the run's tests or session reach, its key shown once, and closed when it ends. Refused with 429 when the plan's tunnels are all connected.
          */
         post: operations["tunnels_create_ephemeral"];
         delete?: never;

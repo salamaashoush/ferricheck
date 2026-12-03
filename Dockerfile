@@ -90,6 +90,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl \
 ARG FERRICHECK_BUILD_SHA=
 ARG FERRICHECK_CLI_RELEASE=
 ENV FERRICHECK_BUILD_SHA=$FERRICHECK_BUILD_SHA FERRICHECK_CLI_RELEASE=$FERRICHECK_CLI_RELEASE
+RUN install -d -o ferricheck -g ferricheck /home/ferricheck/artifacts
 USER ferricheck
 ENV FERRICHECK_BIND=0.0.0.0:8080 FERRICHECK_STORAGE=file:///home/ferricheck/artifacts
 EXPOSE 8080

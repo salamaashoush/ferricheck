@@ -201,7 +201,7 @@ pub async fn run(
   // audit's URL.
   let url = secrets.render(&config.url);
   if let Err(error) = allowed_target(&url, ctx).await {
-    return Outcome::failed(0, error, RunDetail::default());
+    return Outcome::failed(0, secrets.redact(&error), RunDetail::default());
   }
   let dir = job_dir(ctx, job);
   let files = match async {
@@ -215,7 +215,7 @@ pub async fn run(
     Err(error) => return Outcome::platform_error(0, format!("Could not prepare the run: {error}")),
   };
   let options = script_options(config, timeout, ctx.egress.as_ref(), capture).to_string();
-  let mut child = command(ctx, &dir, &Secrets::default());
+  let mut child = command(ctx, &dir, secrets);
   child.args([
     "run",
     "--no-inherit",
@@ -227,17 +227,17 @@ pub async fn run(
   ]);
   let finished = match run_child(child, timeout + Duration::from_secs(30), MAX_OUTPUT).await {
     Ok(finished) => finished,
-    Err((cause, error)) => return Outcome::error_from(cause, elapsed_ms(started), error),
+    Err((cause, error)) => return Outcome::error_from(cause, elapsed_ms(started), secrets.redact(&error)),
   };
   let duration = elapsed_ms(started);
   let loaded = match read_output(&finished.stdout, &finished.stderr) {
     Ok(loaded) => loaded,
-    Err(unjudged) => return unjudged.outcome(duration),
+    Err(unjudged) => return unjudged.outcome(duration, secrets),
   };
   if let Some(error) = loaded.load_error {
     return Outcome::failed(
       duration,
-      format!("Could not load the page: {error}"),
+      secrets.redact(&format!("Could not load the page: {error}")),
       RunDetail::default(),
     );
   }
@@ -245,7 +245,8 @@ pub async fn run(
     config,
     loaded.accessibility.unwrap_or_default(),
     loaded.quality,
-    loaded.url,
+    &loaded.url,
+    secrets,
   );
   let judged = if loaded.status >= 400 {
     Some(format!("The page answered {}", loaded.status))
@@ -294,10 +295,10 @@ enum Unjudged {
 }
 
 impl Unjudged {
-  fn outcome(self, duration_ms: u32) -> Outcome {
+  fn outcome(self, duration_ms: u32, secrets: &Secrets) -> Outcome {
     match self {
-      Self::Platform(error) => Outcome::platform_error(duration_ms, error),
-      Self::Failed(error) => Outcome::failed(duration_ms, error, RunDetail::default()),
+      Self::Platform(error) => Outcome::platform_error(duration_ms, secrets.redact(&error)),
+      Self::Failed(error) => Outcome::failed(duration_ms, secrets.redact(&error), RunDetail::default()),
     }
   }
 }
@@ -334,7 +335,8 @@ fn audit(
   config: &AccessibilityConfig,
   report: RawReport,
   quality: Option<RawQuality>,
-  url: String,
+  url: &str,
+  secrets: &Secrets,
 ) -> AccessibilityAudit {
   let ignored = |id: &str| config.ignore_rules.iter().any(|rule| rule == id);
   let mut skipped = Vec::new();
@@ -343,7 +345,7 @@ fn audit(
     if ignored(&rule.id) {
       skipped.push(rule.id);
     } else if violations.len() < MAX_RULES {
-      violations.push(violation(rule));
+      violations.push(violation(rule, secrets));
     }
   }
   sort_violations(&mut violations);
@@ -362,14 +364,18 @@ fn audit(
     .collect();
   AccessibilityAudit {
     engine: report.engine,
-    url,
+    url: secrets.redact(url),
     tags: config.tags.clone(),
     counts: ImpactCounts::of(&violations),
     violations,
     ignored: skipped,
     needs_review,
     page_quality: quality.map(|quality| {
-      let audits: Vec<PageQualityAudit> = quality.audits.into_iter().map(page_audit).collect();
+      let audits: Vec<PageQualityAudit> = quality
+        .audits
+        .into_iter()
+        .map(|entry| page_audit(entry, secrets))
+        .collect();
       match quality.scores {
         Some(scores) => PageQualityResult::with_scores(audits, scores.seo, scores.best_practices, scores.security),
         None => PageQualityResult::scored(audits),
@@ -383,7 +389,7 @@ fn count(len: usize) -> u32 {
   u32::try_from(len).unwrap_or(u32::MAX)
 }
 
-fn violation(rule: RawRule) -> AccessibilityViolation {
+fn violation(rule: RawRule, secrets: &Secrets) -> AccessibilityViolation {
   AccessibilityViolation {
     impact: rule.impact.as_deref().and_then(Impact::parse),
     node_count: count(rule.nodes.len()),
@@ -395,10 +401,10 @@ fn violation(rule: RawRule) -> AccessibilityViolation {
         target: node
           .target
           .iter()
-          .map(|selector| clip(selector, MAX_SNIPPET_CHARS))
+          .map(|selector| clip(&secrets.redact_cow(selector), MAX_SNIPPET_CHARS))
           .collect(),
-        html: clip(&node.html, MAX_SNIPPET_CHARS),
-        failure_summary: clip(&node.failure_summary, MAX_SUMMARY_CHARS),
+        html: clip(&secrets.redact_cow(&node.html), MAX_SNIPPET_CHARS),
+        failure_summary: clip(&secrets.redact_cow(&node.failure_summary), MAX_SUMMARY_CHARS),
       })
       .collect(),
     tags: rule
@@ -413,7 +419,7 @@ fn violation(rule: RawRule) -> AccessibilityViolation {
   }
 }
 
-fn page_audit(audit: RawAudit) -> PageQualityAudit {
+fn page_audit(audit: RawAudit, secrets: &Secrets) -> PageQualityAudit {
   PageQualityAudit {
     category: if audit.category == "seo" {
       QualityCategory::Seo
@@ -426,15 +432,18 @@ fn page_audit(audit: RawAudit) -> PageQualityAudit {
       .into_iter()
       .take(MAX_ITEMS_PER_AUDIT)
       .map(|item| PageQualityItem {
-        selector: clip(&item.selector, MAX_SNIPPET_CHARS),
-        snippet: clip(&item.snippet, MAX_SNIPPET_CHARS),
-        detail: clip(&item.detail, MAX_SNIPPET_CHARS),
+        selector: clip(&secrets.redact_cow(&item.selector), MAX_SNIPPET_CHARS),
+        snippet: clip(&secrets.redact_cow(&item.snippet), MAX_SNIPPET_CHARS),
+        detail: clip(&secrets.redact_cow(&item.detail), MAX_SNIPPET_CHARS),
       })
       .collect(),
     id: audit.id,
     title: audit.title,
     passed: audit.passed,
-    explanation: audit.explanation.filter(|text| !text.is_empty()),
+    explanation: audit
+      .explanation
+      .filter(|text| !text.is_empty())
+      .map(|text| secrets.redact(&text)),
     score_display_mode: audit.score_display_mode.filter(|mode| !mode.is_empty()),
     help_url: audit.help_url.filter(|url| !url.is_empty()),
   }
@@ -480,10 +489,20 @@ mod tests {
     config
   }
 
+  fn audit_plain(config: &AccessibilityConfig, loaded: Loaded) -> AccessibilityAudit {
+    audit(
+      config,
+      loaded.accessibility.unwrap(),
+      loaded.quality,
+      &loaded.url,
+      &Secrets::default(),
+    )
+  }
+
   fn unjudged(stdout: &str, stderr: &str) -> Outcome {
     match read_output(stdout, stderr) {
       Ok(_) => panic!("nothing to judge"),
-      Err(unjudged) => unjudged.outcome(0),
+      Err(unjudged) => unjudged.outcome(0, &Secrets::default()),
     }
   }
 
@@ -538,7 +557,7 @@ mod tests {
     })
     .to_string();
     let loaded = read_output(&output, "").unwrap();
-    let found = audit(&config, loaded.accessibility.unwrap(), loaded.quality, loaded.url);
+    let found = audit_plain(&config, loaded);
     let ids: Vec<&str> = found.violations.iter().map(|v| v.id.as_str()).collect();
     assert_eq!(ids, ["image-alt", "color-contrast"]);
     assert_eq!(found.ignored, ["region"]);
@@ -622,7 +641,7 @@ mod tests {
     .to_string();
 
     let loaded = read_output(&output, "").unwrap();
-    let found = audit(&config, loaded.accessibility.unwrap(), loaded.quality, loaded.url);
+    let found = audit_plain(&config, loaded);
     assert_eq!(found.lighthouse_score, Some(94));
 
     let pq = found.page_quality.as_ref().unwrap();
@@ -652,12 +671,7 @@ mod tests {
     })
     .to_string();
     let loaded_fallback = read_output(&fallback_output, "").unwrap();
-    let found_fallback = audit(
-      &config,
-      loaded_fallback.accessibility.unwrap(),
-      loaded_fallback.quality,
-      loaded_fallback.url,
-    );
+    let found_fallback = audit_plain(&config, loaded_fallback);
     assert_eq!(found_fallback.lighthouse_score, None);
     let pq_fallback = found_fallback.page_quality.as_ref().unwrap();
     // 6 of 7 binary SEO audits passed -> 86; 8 of 8 binary BP audits passed -> 100; 3 of 5 security -> 60.
@@ -682,5 +696,51 @@ mod tests {
     assert!(SCRIPT.contains("a11yOptions.include"));
     assert!(SCRIPT.contains("a11yOptions.exclude"));
     assert!(SCRIPT.contains("a11yOptions.disableRules"));
+  }
+
+  #[test]
+  fn redacts_secrets_in_audit_url_and_unjudged_errors() {
+    use ferricheck_core::protocol::EnvVar;
+    let secrets = Secrets::new(vec![EnvVar {
+      name: "ACCESS_TOKEN".into(),
+      value: "s3cr3t-token-xyz".into(),
+      secret: true,
+    }]);
+    let config = config(&json!({ "url": "https://example.com/?token={{ACCESS_TOKEN}}" }));
+    let found = audit(
+      &config,
+      RawReport {
+        violations: vec![RawRule {
+          id: "image-alt".into(),
+          impact: Some("critical".into()),
+          help: "alt".into(),
+          help_url: String::new(),
+          tags: vec![],
+          nodes: vec![RawNode {
+            target: vec!["img".into()],
+            html: "<img src=\"/p?t=s3cr3t-token-xyz\">".into(),
+            failure_summary: "failed with s3cr3t-token-xyz".into(),
+          }],
+        }],
+        ..RawReport::default()
+      },
+      None,
+      "https://example.com/?token=s3cr3t-token-xyz",
+      &secrets,
+    );
+    assert!(!found.url.contains("s3cr3t-token-xyz"), "{}", found.url);
+    assert!(found.url.contains("<secret>ACCESS_TOKEN</secret>"), "{}", found.url);
+    assert!(!found.violations[0].nodes[0].html.contains("s3cr3t-token-xyz"));
+    assert!(
+      !found.violations[0].nodes[0]
+        .failure_summary
+        .contains("s3cr3t-token-xyz")
+    );
+
+    let failed = Unjudged::Failed("navigation failed for https://example.com/?t=s3cr3t-token-xyz".to_owned())
+      .outcome(10, &secrets);
+    let err = failed.error.unwrap();
+    assert!(!err.contains("s3cr3t-token-xyz"), "{err}");
+    assert!(err.contains("<secret>ACCESS_TOKEN</secret>"), "{err}");
   }
 }

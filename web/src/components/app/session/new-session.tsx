@@ -20,6 +20,7 @@ import { RadioCards } from "#/components/app/radio-cards";
 import type { RadioCardOption } from "#/components/app/radio-cards";
 import { statusLabel } from "#/components/app/status";
 import { defaultTitle } from "#/lib/browser-sessions";
+import { useServerMeta } from "#/lib/meta";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "#/components/ui/field";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 
@@ -56,7 +57,6 @@ const BROWSERS = [
 type Browser = (typeof BROWSERS)[number]["value"];
 
 const LIMITS = [
-  { value: "", label: "The plan's longest" },
   { value: "900", label: "15 minutes" },
   { value: "1800", label: "30 minutes" },
   { value: "3600", label: "1 hour" },
@@ -84,6 +84,8 @@ export function NewSessionDialog({
 }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const { plans } = useServerMeta();
+  const limits = [{ value: "", label: plans ? "The plan's longest" : "Maximum allowed" }, ...LIMITS];
   const locations = useQuery({ ...projectLocationsQuery(org, project), enabled: open }).data ?? [];
   const tunnels = (useQuery({ ...tunnelsQuery(org, project), enabled: open }).data ?? []).filter((t) => !t.ephemeral);
   const files = (useQuery({ ...browserFilesQuery(org, project), enabled: open }).data ?? []).filter(
@@ -409,8 +411,8 @@ export function NewSessionDialog({
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      {LIMITS.map((limit) => (
-                        <SelectItem key={limit.label} value={limit.value || NONE}>
+                      {limits.map((limit) => (
+                        <SelectItem key={limit.value || NONE} value={limit.value || NONE}>
                           {limit.label}
                         </SelectItem>
                       ))}

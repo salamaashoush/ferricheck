@@ -696,7 +696,7 @@ async fn start_incident(
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/agent-settings", tag = "agent",
   params(("org" = String, Path), ("project" = String, Path)), responses((status = 200, body = Settings)))]
 async fn get_settings(State(state): State<AppState>, access: ProjectAccess) -> ApiResult<Json<Settings>> {
-  Ok(Json(agent::settings(&state.db, access.project_id).await?))
+  Ok(Json(agent::settings_for(&state, access.project_id).await?))
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -723,7 +723,7 @@ async fn put_settings(
   Json(input): Json<SettingsInput>,
 ) -> ApiResult<Json<Settings>> {
   access.allow(ProjectAction::ProjectEdit)?;
-  let before = agent::settings(&state.db, access.project_id).await?;
+  let before = agent::settings_for(&state, access.project_id).await?;
   for (field, budget) in [
     ("authorBudget", input.author_budget),
     ("incidentBudget", input.incident_budget),
@@ -764,5 +764,5 @@ async fn put_settings(
   )
   .await?;
   tx.commit().await?;
-  Ok(Json(agent::settings(&state.db, access.project_id).await?))
+  Ok(Json(agent::settings_for(&state, access.project_id).await?))
 }

@@ -368,6 +368,21 @@ async fn trigger(args: TriggerArgs, out: Output) -> anyhow::Result<Value> {
   Ok(queued)
 }
 
+/// Resolves a location by id or slug, preferring the organization's own private
+/// location over a public one when both share a slug (matching `deploy`/`test`).
+fn find_location_id(entries: &[Value], wanted: &str) -> Option<Value> {
+  entries
+    .iter()
+    .find(|loc| loc["id"] == wanted)
+    .or_else(|| {
+      entries
+        .iter()
+        .find(|loc| loc["slug"] == wanted && loc["private"].as_bool().unwrap_or(false))
+    })
+    .or_else(|| entries.iter().find(|loc| loc["slug"] == wanted))
+    .map(|loc| loc["id"].clone())
+}
+
 async fn resolve_locations(remote: &Remote, wanted: &[String]) -> anyhow::Result<Option<Vec<Value>>> {
   if wanted.is_empty() {
     return Ok(None);
@@ -376,11 +391,7 @@ async fn resolve_locations(remote: &Remote, wanted: &[String]) -> anyhow::Result
   let entries = all.as_array().map_or(&[][..], Vec::as_slice);
   let mut ids = Vec::with_capacity(wanted.len());
   for item in wanted {
-    let found = entries
-      .iter()
-      .find(|loc| loc["slug"] == item.as_str() || loc["id"] == item.as_str())
-      .map(|loc| loc["id"].clone())
-      .with_context(|| format!("there is no location `{item}`"))?;
+    let found = find_location_id(entries, item).with_context(|| format!("there is no location `{item}`"))?;
     ids.push(found);
   }
   Ok(Some(ids))
@@ -443,5 +454,18 @@ mod tests {
     assert_eq!(format_interval(3600), "1h");
     assert_eq!(format_uptime(&json!(99.95)), "99.95%");
     assert_eq!(format_uptime(&Value::Null), "-");
+  }
+
+  #[test]
+  fn location_slug_resolution_prefers_private_over_public() {
+    let entries = vec![
+      json!({ "id": "pub-1", "slug": "eu-west", "private": false }),
+      json!({ "id": "priv-1", "slug": "eu-west", "private": true }),
+      json!({ "id": "pub-2", "slug": "us-east", "private": false }),
+    ];
+    assert_eq!(find_location_id(&entries, "eu-west"), Some(json!("priv-1")));
+    assert_eq!(find_location_id(&entries, "us-east"), Some(json!("pub-2")));
+    assert_eq!(find_location_id(&entries, "pub-1"), Some(json!("pub-1")));
+    assert_eq!(find_location_id(&entries, "missing"), None);
   }
 }

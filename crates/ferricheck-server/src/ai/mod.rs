@@ -26,6 +26,9 @@ use messages::{Client, Content, Effort, Fallbacks, Format, Message, OutputConfig
 /// Room for a diagnosis with a repaired script, and the thinking before it.
 const MAX_TOKENS: u32 = 16_000;
 const DEFAULT_ANTHROPIC_URL: &str = "https://api.anthropic.com";
+const DEFAULT_ANTHROPIC_MODEL: &str = "claude-sonnet-5-5";
+const DEFAULT_ANTHROPIC_AGENT_MODEL: &str = "claude-sonnet-5-5";
+const DEFAULT_ANTHROPIC_TRIAGE_MODEL: &str = "claude-haiku-5-5";
 const DEFAULT_OPENAI_URL: &str = "https://api.openai.com/v1";
 const DEFAULT_OPENAI_MODEL: &str = "gpt-4o-mini";
 
@@ -341,13 +344,22 @@ pub(crate) fn resolve_provider(
         .or_else(|| custom_ai_url.then(|| config.ai_url.clone()))
         .unwrap_or(default_openai);
       let has_custom_base_url = url.as_str().trim_end_matches('/') != DEFAULT_OPENAI_URL;
-      let api_key = non_empty(env("FERRICHECK_AI_API_KEY"))
-        .or_else(|| non_empty(env("OPENAI_API_KEY")))
-        .or_else(|| non_empty(config.anthropic_api_key.clone()));
+      let api_key = non_empty(env("FERRICHECK_AI_API_KEY")).or_else(|| non_empty(env("OPENAI_API_KEY")));
       let server_configured = api_key.is_some() || has_custom_base_url;
-      let model = non_empty(env("FERRICHECK_AI_MODEL")).unwrap_or_else(|| DEFAULT_OPENAI_MODEL.to_owned());
-      let agent_model = non_empty(env("FERRICHECK_AI_AGENT_MODEL")).unwrap_or_else(|| model.clone());
-      let triage_model = non_empty(env("FERRICHECK_AI_TRIAGE_MODEL")).unwrap_or_else(|| model.clone());
+      let cli_model = non_empty(Some(config.ai_model.clone())).filter(|m| m != DEFAULT_ANTHROPIC_MODEL);
+      let cli_agent_model =
+        non_empty(Some(config.ai_agent_model.clone())).filter(|m| m != DEFAULT_ANTHROPIC_AGENT_MODEL);
+      let cli_triage_model =
+        non_empty(Some(config.ai_triage_model.clone())).filter(|m| m != DEFAULT_ANTHROPIC_TRIAGE_MODEL);
+      let model = non_empty(env("FERRICHECK_AI_MODEL"))
+        .or(cli_model)
+        .unwrap_or_else(|| DEFAULT_OPENAI_MODEL.to_owned());
+      let agent_model = non_empty(env("FERRICHECK_AI_AGENT_MODEL"))
+        .or(cli_agent_model)
+        .unwrap_or_else(|| model.clone());
+      let triage_model = non_empty(env("FERRICHECK_AI_TRIAGE_MODEL"))
+        .or(cli_triage_model)
+        .unwrap_or_else(|| model.clone());
       ResolvedProvider {
         provider,
         url,
@@ -578,13 +590,22 @@ impl Ai {
     Ok(())
   }
 
+  fn cost_micros(&self, model: &str, tokens: &messages::Tokens, own: bool) -> i64 {
+    let keyless_local = !own
+      && self
+        .server
+        .as_ref()
+        .is_some_and(|client| client.provider() == Provider::OpenAi && !client.has_api_key());
+    pricing::cost_micros(model, tokens, keyless_local)
+  }
+
   /// A row per model that ran, with the part of its cost past the credit
   /// that is billed, and for an agent's call what its run has spent. A
   /// failure to record is logged, not raised: the answer was paid for
   /// either way.
   pub async fn record(&self, caller: &Caller, call: &Recorded<'_>) -> i64 {
     let latency = i32::try_from(call.took.as_millis()).unwrap_or(i32::MAX);
-    let cost = pricing::price(call.model).micros(&call.tokens);
+    let cost = self.cost_micros(call.model, &call.tokens, call.own);
     let count = |n: u64| i64::try_from(n).unwrap_or(i64::MAX);
     let recorded = sqlx::query!(
       "WITH call AS (
@@ -1067,6 +1088,44 @@ mod tests {
       ai.server.as_ref().map(Client::endpoint),
       Some("http://127.0.0.1:11434/v1/chat/completions")
     );
+    // Keyless local Ollama charges 0 even for arbitrary custom model names,
+    // while BYOK Anthropic (own = true) still uses list pricing.
+    let sample_tokens = messages::Tokens {
+      input: 10_000,
+      output: 1_000,
+      ..messages::Tokens::default()
+    };
+    assert_eq!(ai.cost_micros("my-private-finetune", &sample_tokens, false), 0);
+    assert_eq!(
+      ai.cost_micros("claude-sonnet-5-5", &sample_tokens, true),
+      pricing::price("claude-sonnet-5-5").micros(&sample_tokens)
+    );
+  }
+
+  #[test]
+  fn openai_provider_never_reuses_anthropic_key_and_honors_cli_model_overrides() {
+    let mut config = base_config();
+    config.anthropic_api_key = Some("sk-ant-do-not-leak".to_owned());
+    config.ai_model = "gpt-4.1".to_owned();
+    config.ai_agent_model = "gpt-5-mini".to_owned();
+    config.ai_triage_model = "gpt-4.1-nano".to_owned();
+
+    let resolved = resolve_provider(&config, env_from(&[("FERRICHECK_AI_PROVIDER", "openai")]));
+    assert_eq!(resolved.provider, Provider::OpenAi);
+    assert_eq!(resolved.api_key, None, "Anthropic key must never be sent to OpenAI");
+    assert!(!resolved.server_configured);
+    assert_eq!(resolved.model, "gpt-4.1");
+    assert_eq!(resolved.agent_model, "gpt-5-mini");
+    assert_eq!(resolved.triage_model, "gpt-4.1-nano");
+
+    // Env FERRICHECK_AI_MODEL still takes precedence over CLI --ai-model.
+    let env_override = resolve_provider(
+      &config,
+      env_from(&[("FERRICHECK_AI_PROVIDER", "openai"), ("FERRICHECK_AI_MODEL", "o4-mini")]),
+    );
+    assert_eq!(env_override.model, "o4-mini");
+    assert_eq!(env_override.agent_model, "gpt-5-mini");
+    assert_eq!(env_override.triage_model, "gpt-4.1-nano");
   }
 
   #[test]

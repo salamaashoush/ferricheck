@@ -250,12 +250,7 @@ pub fn spawn_all(state: &AppState) -> BackgroundTasks {
     spawn_billing_reporter(&mut tasks, state);
   }
   spawn_platform_checks(&mut tasks, state);
-  spawn_until_shutdown(
-    &mut tasks,
-    "notifier",
-    state,
-    crate::notify::run_notifier(state.clone()),
-  );
+  tasks.spawn("notifier", crate::notify::run_notifier(state.clone()));
   crate::agent::spawn(state);
   tasks
 }

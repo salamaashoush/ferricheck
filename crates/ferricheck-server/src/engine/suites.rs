@@ -459,7 +459,12 @@ fn record(events: Vec<ForwardedEvent>, from: u64, tests: &BTreeMap<String, Uuid>
 
 /// A suite's videos are kept for the organization's video retention, the
 /// heaviest of its files; the rest go with the run.
-async fn expire_videos(conn: &mut PgConnection, org: Uuid, results: &mut [NewResult]) -> sqlx::Result<()> {
+async fn expire_videos(
+  state: &AppState,
+  conn: &mut PgConnection,
+  org: Uuid,
+  results: &mut [NewResult],
+) -> sqlx::Result<()> {
   let mut videos: Vec<&mut Value> = results
     .iter_mut()
     .flat_map(NewResult::artifacts_mut)
@@ -468,7 +473,9 @@ async fn expire_videos(conn: &mut PgConnection, org: Uuid, results: &mut [NewRes
   if videos.is_empty() {
     return Ok(());
   }
-  let days = crate::api::data::effective(&mut *conn, org).await?.video_days;
+  let days = crate::api::data::effective_for(state, &mut *conn, org)
+    .await?
+    .video_days;
   let expires_at = chrono::Utc::now() + chrono::Days::new(u64::from(days));
   for video in &mut videos {
     video["expiresAt"] = json!(expires_at);
@@ -574,7 +581,7 @@ pub async fn ingest(state: &AppState, job: UnitJob, mut batch: EventBatch) -> Ap
   let prefix = Storage::suite_artifact_key(job.org, job.run, job.job, "");
   let from = u64::try_from(unit.events_seq).unwrap_or(0);
   let mut recorded = record(batch.events, from, &tests, &prefix);
-  expire_videos(&mut tx, job.org, &mut recorded.results).await?;
+  expire_videos(state, &mut tx, job.org, &mut recorded.results).await?;
   if !recorded.lines.is_empty() {
     sqlx::query!(
       "INSERT INTO suite_unit_events (suite_unit_id, seq, line) SELECT $1, * FROM unnest($2::bigint[], $3::text[])

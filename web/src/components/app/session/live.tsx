@@ -13,6 +13,7 @@ import { Tabs, TabsList, TabsTrigger } from "#/components/ui/tabs";
 import type { Mark, Segment } from "#/components/app/run/browser";
 import { isOpen } from "#/lib/browser-sessions";
 import type { BrowserSession } from "#/lib/browser-sessions";
+import { useServerMeta } from "#/lib/meta";
 
 type Live = ReturnType<typeof useRecorderSocket> & { screen: RefObject<ScreenHandle | null> };
 
@@ -154,6 +155,7 @@ function segments(pages: { atMs: number; kind: string; url: string; title?: stri
 
 /** What the session showed, kept after it ended: frames on the session's clock. */
 export function SessionReplay({ org, project, session }: { org: string; project: string; session: BrowserSession }) {
+  const { plans } = useServerMeta();
   const replay = useQuery(sessionReplayQuery(org, project, session.id));
   const logged = useQuery(sessionConsoleQuery(org, project, session.id));
   const [atMs, setAtMs] = useState(0);
@@ -198,7 +200,11 @@ export function SessionReplay({ org, project, session }: { org: string; project:
         noun="page"
       />
       {kept.truncated && (
-        <p className="type-meta text-faint">The frames stop where they reached the plan's size limit for a replay.</p>
+        <p className="type-meta text-faint">
+          {plans
+            ? "The frames stop where they reached the plan's size limit for a replay."
+            : "The frames stop where they reached the server limit for a replay."}
+        </p>
       )}
       {session.endedReason === "runner_lost" && (
         <p className="type-meta text-faint">

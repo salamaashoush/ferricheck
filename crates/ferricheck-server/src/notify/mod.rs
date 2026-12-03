@@ -38,7 +38,8 @@ pub const HEARTBEAT: &str = "operator.heartbeat";
 
 /// Keeps up to `CONCURRENCY` deliveries going, claiming more as they end
 /// rather than once a whole batch has, so a slow endpoint delays only its
-/// own messages.
+/// own messages. On shutdown, stops claiming new rows and drains every
+/// in-flight delivery cleanly before returning.
 pub async fn run_notifier(state: AppState) {
   let mut tick = tokio::time::interval(Duration::from_secs(1));
   tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -47,6 +48,8 @@ pub async fn run_notifier(state: AppState) {
   let mut held: FxHashMap<Uuid, i64> = FxHashMap::default();
   loop {
     let ticked = tokio::select! {
+      biased;
+      () = state.shutdown.cancelled() => break,
       _ = tick.tick() => true,
       Some(done) = sending.join_next_with_id() => {
         release(&mut endpoints, &mut held, &done);
@@ -55,6 +58,9 @@ pub async fn run_notifier(state: AppState) {
     };
     while let Some(done) = sending.try_join_next_with_id() {
       release(&mut endpoints, &mut held, &done);
+    }
+    if state.shutdown.is_cancelled() {
+      break;
     }
     let room = CONCURRENCY - sending.len();
     // A freed slot alone waits for company, so a busy outbox claims in
@@ -78,6 +84,9 @@ pub async fn run_notifier(state: AppState) {
         endpoints.insert(task.id(), endpoint);
       }
     }
+  }
+  while let Some(done) = sending.join_next_with_id().await {
+    release(&mut endpoints, &mut held, &done);
   }
 }
 

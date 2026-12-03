@@ -5,9 +5,31 @@ import { fill, markdownPath } from "#/docs/shared";
 /** Docs change only with a build, so a reader's browser and any cache keep a page five minutes. */
 export const CACHE_CONTROL = "public, max-age=300, stale-while-revalidate=86400";
 
+/** The public origin for generated docs/llms links: `FERRICHECK_PUBLIC_URL`, forwarded proxy headers, or `request.url`. */
+function originFor(request: Request): string {
+  const configured = process.env.FERRICHECK_PUBLIC_URL?.trim().replace(/\/+$/, "");
+  if (configured) return configured;
+  const url = new URL(request.url);
+  const forwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
+  const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+  if (forwardedProto || forwardedHost) {
+    const proto =
+      forwardedProto && /^https?$/i.test(forwardedProto)
+        ? forwardedProto.toLowerCase()
+        : url.protocol.replace(/:$/, "");
+    const host = forwardedHost || url.host;
+    try {
+      return new URL(`${proto}://${host}`).origin;
+    } catch {
+      return url.origin;
+    }
+  }
+  return url.origin;
+}
+
 /** The values a page's Markdown is served with: this server's origin, the example organization and project. */
 function valuesFor(request: Request) {
-  return { ...DEFAULT_VALUES, origin: new URL(request.url).origin };
+  return { ...DEFAULT_VALUES, origin: originFor(request) };
 }
 
 /** Whether `request` asks for Markdown: a `.md` path, or `Accept: text/markdown`. */
@@ -39,7 +61,7 @@ export async function markdownOf(path: string, request: Request): Promise<Respon
 
 /** `llms.txt`: every page with its summary, linking to its Markdown. */
 export function llmsIndex(request: Request): Response {
-  const { origin } = new URL(request.url);
+  const origin = originFor(request);
   const groups = new Map<string, typeof summaries>();
   for (const summary of summaries.filter((entry) => entry.path !== "/docs"))
     groups.set(summary.group, [...(groups.get(summary.group) ?? []), summary]);

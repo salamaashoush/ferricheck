@@ -618,12 +618,22 @@ pub struct EphemeralInput {
   pub allowlist: Vec<String>,
 }
 
+/// An ephemeral tunnel serves either a suite run (`ferricheck run --tunnel`)
+/// or a browser session (`ferricheck session open --tunnel`).
+fn allow_ephemeral(access: &ProjectAccess) -> ApiResult<()> {
+  if let Err(err) = access.allow(ProjectAction::SuitesRun) {
+    access.allow(ProjectAction::SessionsRun).map_err(|_| err)?;
+  }
+  Ok(())
+}
+
 /// Open a tunnel for one run.
 ///
-/// Opens an ephemeral tunnel for one run, as `ferricheck run --tunnel`
-/// does: scoped to what the run's tests reach, its key shown once, and
-/// closed when the run ends. Refused with 429 when the plan's tunnels are
-/// all connected.
+/// Opens an ephemeral tunnel for one run or session, as
+/// `ferricheck run --tunnel` and `ferricheck session open --tunnel` do:
+/// scoped to what the run's tests or session reach, its key shown once, and
+/// closed when it ends. Refused with 429 when the plan's tunnels are all
+/// connected.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/tunnels/ephemeral", tag = "tunnels", params(("org" = String, Path), ("project" = String, Path)),
   request_body = EphemeralInput, responses((status = 201, body = TunnelCreated), (status = 429)))]
 async fn create_ephemeral(
@@ -631,7 +641,7 @@ async fn create_ephemeral(
   access: ProjectAccess,
   Json(input): Json<EphemeralInput>,
 ) -> ApiResult<(StatusCode, Json<TunnelCreated>)> {
-  access.allow(ProjectAction::SuitesRun)?;
+  allow_ephemeral(&access)?;
   let list = allowlist(&input.allowlist)?;
   if list.is_empty() {
     return Err(ApiError::invalid(
@@ -913,7 +923,11 @@ async fn close(state: &AppState, access: &ProjectAccess, tunnel: &Tunnel) -> Api
   let own = opener_of(state, tunnel.id)
     .await?
     .is_some_and(|(_, opener)| Opener::of(&access.actor).opened(opener));
-  if !own {
+  if own {
+    if let Err(err) = allow_ephemeral(access) {
+      access.allow(ProjectAction::TunnelsEdit).map_err(|_| err)?;
+    }
+  } else {
     access.allow(ProjectAction::TunnelsEdit)?;
   }
   let mut tx = state.db.begin().await?;

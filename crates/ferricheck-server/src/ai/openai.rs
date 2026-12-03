@@ -25,6 +25,27 @@ pub fn endpoint(base: &url::Url) -> String {
   }
 }
 
+/// Whether an `OpenAI` model expects `max_completion_tokens` instead of the
+/// legacy `max_tokens` parameter (`o1`, `o3`, `o4`, `gpt-5` families).
+fn uses_max_completion_tokens(model: &str) -> bool {
+  let lower = model.trim().to_ascii_lowercase();
+  let base = lower.rsplit('/').next().unwrap_or(lower.as_str());
+  ["o1", "o3", "o4", "gpt-5"].iter().any(|prefix| {
+    base == *prefix
+      || base
+        .strip_prefix(prefix)
+        .is_some_and(|rest| rest.starts_with('-') || rest.starts_with('.'))
+  })
+}
+
+fn max_tokens_key(model: &str) -> &'static str {
+  if uses_max_completion_tokens(model) {
+    "max_completion_tokens"
+  } else {
+    "max_tokens"
+  }
+}
+
 /// Translates a typed [`Request`] (system prompt, turns with text/image/tool
 /// blocks, optional JSON-schema output format) into an `OpenAI`
 /// `/chat/completions` request body.
@@ -41,7 +62,7 @@ pub fn translate_request(request: &Request<'_>) -> Value {
 
   let mut body = Map::new();
   body.insert("model".to_owned(), Value::String(request.model.to_owned()));
-  body.insert("max_tokens".to_owned(), json!(request.max_tokens));
+  body.insert(max_tokens_key(request.model).to_owned(), json!(request.max_tokens));
   body.insert("messages".to_owned(), Value::Array(messages));
   if let Some(Format::JsonSchema { schema }) = &request.output_config.format {
     body.insert("response_format".to_owned(), json_schema_format(schema));
@@ -69,11 +90,12 @@ pub fn translate_raw_request(raw: &Value) -> Value {
   }
 
   let mut body = Map::new();
+  let model_name = raw.get("model").and_then(Value::as_str).unwrap_or_default();
   if let Some(model) = raw.get("model") {
     body.insert("model".to_owned(), model.clone());
   }
   if let Some(max_tokens) = raw.get("max_tokens") {
-    body.insert("max_tokens".to_owned(), max_tokens.clone());
+    body.insert(max_tokens_key(model_name).to_owned(), max_tokens.clone());
   }
   body.insert("messages".to_owned(), Value::Array(messages));
 
@@ -180,12 +202,12 @@ fn translate_turn(role: Role, content: &[Content<'_>], out: &mut Vec<Value>) {
           Content::ToolResult {
             tool_use_id,
             content,
-            is_error: _,
+            is_error,
           } => {
             out.push(json!({
               "role": "tool",
               "tool_call_id": tool_use_id,
-              "content": content,
+              "content": format_tool_result_text(content.as_ref().to_owned(), *is_error),
             }));
           },
           Content::Text { text, .. } => {
@@ -298,12 +320,15 @@ fn translate_raw_message(message: &Value, out: &mut Vec<Value>) {
         match block.get("type").and_then(Value::as_str) {
           Some("tool_result") => {
             let id = block.get("tool_use_id").and_then(Value::as_str).unwrap_or_default();
-            let result_text = extract_tool_result_content(block.get("content"));
+            let is_error = block.get("is_error").and_then(Value::as_bool).unwrap_or(false);
+            let (result_text, result_images) = extract_tool_result_parts(block.get("content"));
+            let content = format_tool_result_text(result_text, is_error);
             out.push(json!({
               "role": "tool",
               "tool_call_id": id,
-              "content": result_text,
+              "content": content,
             }));
+            parts.extend(result_images);
           },
           Some("text") => {
             if let Some(text) = block.get("text").and_then(Value::as_str) {
@@ -348,20 +373,45 @@ fn translate_raw_image(block: &Value) -> Option<Value> {
   }
 }
 
-fn extract_tool_result_content(content: Option<&Value>) -> String {
+fn format_tool_result_text(text: String, is_error: bool) -> String {
+  if !is_error {
+    return text;
+  }
+  if text.trim_start().starts_with("Error") {
+    text
+  } else if text.is_empty() {
+    "Error".to_owned()
+  } else {
+    format!("Error: {text}")
+  }
+}
+
+fn extract_tool_result_parts(content: Option<&Value>) -> (String, Vec<Value>) {
   match content {
-    Some(Value::String(text)) => text.clone(),
-    Some(Value::Array(items)) => items
-      .iter()
-      .filter_map(|item| match item {
-        Value::String(text) => Some(text.as_str()),
-        Value::Object(obj) => obj.get("text").and_then(Value::as_str),
-        _ => None,
-      })
-      .collect::<Vec<_>>()
-      .join("\n"),
-    Some(other) if !other.is_null() => other.to_string(),
-    _ => String::new(),
+    Some(Value::String(text)) => (text.clone(), Vec::new()),
+    Some(Value::Array(items)) => {
+      let mut texts = Vec::new();
+      let mut images = Vec::new();
+      for item in items {
+        match item {
+          Value::String(text) => texts.push(text.as_str()),
+          Value::Object(obj) if obj.get("type").and_then(Value::as_str) == Some("image") => {
+            if let Some(part) = translate_raw_image(item) {
+              images.push(part);
+            }
+          },
+          Value::Object(obj) => {
+            if let Some(text) = obj.get("text").and_then(Value::as_str) {
+              texts.push(text);
+            }
+          },
+          _ => {},
+        }
+      }
+      (texts.join("\n"), images)
+    },
+    Some(other) if !other.is_null() => (other.to_string(), Vec::new()),
+    _ => (String::new(), Vec::new()),
   }
 }
 
@@ -406,13 +456,13 @@ struct AssistantMessage {
   #[serde(default)]
   refusal: Option<String>,
   #[serde(default)]
-  tool_calls: Vec<ToolCall>,
+  tool_calls: Option<Vec<ToolCall>>,
 }
 
 #[derive(Debug, Deserialize)]
 struct ToolCall {
   #[serde(default)]
-  id: String,
+  id: Option<String>,
   function: ToolCallFunction,
 }
 
@@ -440,22 +490,34 @@ struct PromptTokensDetails {
   cached_tokens: Option<u64>,
 }
 
-fn parse_tool_arguments(arguments: &Value, request_id: Option<&str>) -> Result<Value, Error> {
+fn synthetic_tool_call_id(id: Option<String>) -> String {
+  id.filter(|value| !value.trim().is_empty())
+    .unwrap_or_else(|| format!("call_{}", uuid::Uuid::now_v7()))
+}
+
+fn parse_tool_arguments(tool_name: &str, arguments: &Value) -> Value {
   match arguments {
     Value::String(text) => {
       let trimmed = text.trim();
       if trimmed.is_empty() {
-        Ok(json!({}))
+        json!({})
       } else {
-        serde_json::from_str(trimmed).map_err(|error| Error::Decode {
-          message: format!("invalid tool call arguments JSON: {error}"),
-          request_id: request_id.map(str::to_owned),
-        })
+        match serde_json::from_str(trimmed) {
+          Ok(parsed) => parsed,
+          Err(error) => {
+            tracing::warn!(
+              tool = tool_name,
+              %error,
+              "model emitted malformed JSON in tool call arguments; passing raw payload for tool validation"
+            );
+            json!({ "_malformed_arguments": trimmed })
+          },
+        }
       }
     },
-    Value::Object(_) => Ok(arguments.clone()),
-    Value::Null => Ok(json!({})),
-    other => Ok(other.clone()),
+    Value::Object(_) => arguments.clone(),
+    Value::Null => json!({}),
+    other => other.clone(),
   }
 }
 
@@ -521,7 +583,8 @@ pub fn parse_message(body: &[u8], requested_model: &str, request_id: Option<Stri
       request_id,
     });
   };
-  let has_tool_calls = !choice.message.tool_calls.is_empty();
+  let tool_calls = choice.message.tool_calls.unwrap_or_default();
+  let has_tool_calls = !tool_calls.is_empty();
   let (stop_reason, stop_details) = map_stop(
     choice.finish_reason.as_deref(),
     choice.message.refusal.as_deref(),
@@ -533,13 +596,9 @@ pub fn parse_message(body: &[u8], requested_model: &str, request_id: Option<Stri
   {
     content.push(Block::Text { text });
   }
-  for (index, call) in choice.message.tool_calls.into_iter().enumerate() {
-    let id = if call.id.is_empty() {
-      format!("call_{index}")
-    } else {
-      call.id
-    };
-    let input = parse_tool_arguments(&call.function.arguments, request_id.as_deref())?;
+  for call in tool_calls {
+    let id = synthetic_tool_call_id(call.id);
+    let input = parse_tool_arguments(&call.function.name, &call.function.arguments);
     content.push(Block::ToolUse {
       id,
       name: call.function.name,
@@ -574,7 +633,8 @@ pub fn parse_raw(body: &[u8], requested_model: &str, request_id: Option<String>)
       request_id,
     });
   };
-  let has_tool_calls = !choice.message.tool_calls.is_empty();
+  let tool_calls = choice.message.tool_calls.unwrap_or_default();
+  let has_tool_calls = !tool_calls.is_empty();
   let (stop_reason, stop_details) = map_stop(
     choice.finish_reason.as_deref(),
     choice.message.refusal.as_deref(),
@@ -586,13 +646,9 @@ pub fn parse_raw(body: &[u8], requested_model: &str, request_id: Option<String>)
   {
     content.push(json!({ "type": "text", "text": text }));
   }
-  for (index, call) in choice.message.tool_calls.into_iter().enumerate() {
-    let id = if call.id.is_empty() {
-      format!("call_{index}")
-    } else {
-      call.id
-    };
-    let input = parse_tool_arguments(&call.function.arguments, request_id.as_deref())?;
+  for call in tool_calls {
+    let id = synthetic_tool_call_id(call.id);
+    let input = parse_tool_arguments(&call.function.name, &call.function.arguments);
     content.push(json!({
       "type": "tool_use",
       "id": id,
@@ -899,6 +955,176 @@ mod tests {
     assert_eq!(
       msg.stop_details.as_ref().and_then(|d| d.explanation.as_deref()),
       Some("cannot comply")
+    );
+  }
+
+  #[test]
+  fn handles_null_tool_calls_null_id_unique_synthetic_ids_and_malformed_args() {
+    // Explicit `"tool_calls": null` from vLLM / LiteLLM / OpenRouter / Groq must not crash.
+    let null_calls = serde_json::to_vec(&json!({
+      "id": "chatcmpl-null",
+      "model": "qwen2.5",
+      "choices": [{
+        "message": { "role": "assistant", "content": "All good", "tool_calls": null },
+        "finish_reason": "stop"
+      }]
+    }))
+    .unwrap();
+    let msg = parse_message(&null_calls, "qwen2.5", None).unwrap();
+    assert_eq!(msg.stop_reason, Some(StopReason::EndTurn));
+    assert_eq!(msg.text(1000).unwrap(), "All good");
+    let raw = parse_raw(&null_calls, "qwen2.5", None).unwrap();
+    assert_eq!(raw.stop_reason, Some(StopReason::EndTurn));
+
+    // Missing / null / empty `id` produces unique UUIDv7 synthetic IDs across calls and turns,
+    // and malformed JSON arguments degrade gracefully instead of aborting with Decode error.
+    let missing_ids = serde_json::to_vec(&json!({
+      "choices": [{
+        "message": {
+          "role": "assistant",
+          "content": null,
+          "tool_calls": [
+            { "id": null, "type": "function", "function": { "name": "get_check", "arguments": "{\"id\":\"1\"}" } },
+            { "id": "", "type": "function", "function": { "name": "test_check", "arguments": "{bad json" } }
+          ]
+        },
+        "finish_reason": "tool_calls"
+      }]
+    }))
+    .unwrap();
+    let first_turn = parse_raw(&missing_ids, "llama3.1", None).unwrap();
+    let second_turn = parse_raw(&missing_ids, "llama3.1", None).unwrap();
+    let id1 = first_turn.content[0]["id"].as_str().unwrap();
+    let id2 = first_turn.content[1]["id"].as_str().unwrap();
+    let id3 = second_turn.content[0]["id"].as_str().unwrap();
+    assert!(id1.starts_with("call_"));
+    assert!(id2.starts_with("call_"));
+    assert_ne!(id1, id2, "tool call IDs within a turn must be unique");
+    assert_ne!(id1, id3, "synthetic tool call IDs across turns must never collide");
+    assert_eq!(first_turn.content[1]["input"]["_malformed_arguments"], "{bad json");
+  }
+
+  #[test]
+  fn emits_max_completion_tokens_for_reasoning_and_gpt5_models() {
+    for model in [
+      "o1",
+      "o1-mini",
+      "o3",
+      "o3-mini",
+      "o4-mini-2025-04-16",
+      "gpt-5",
+      "gpt-5-mini",
+    ] {
+      let typed = Request {
+        model,
+        max_tokens: 4096,
+        system: vec![],
+        messages: vec![Turn {
+          role: Role::User,
+          content: vec![Content::text("hi")],
+        }],
+        output_config: OutputConfig {
+          effort: Effort::Low,
+          format: None,
+        },
+        cache_control: None,
+        fallbacks: None,
+      };
+      let body = translate_request(&typed);
+      assert_eq!(body["max_completion_tokens"], 4096, "{model}");
+      assert!(body.get("max_tokens").is_none(), "{model}");
+
+      let raw = translate_raw_request(&json!({
+        "model": model,
+        "max_tokens": 8192,
+        "messages": [{ "role": "user", "content": "hi" }]
+      }));
+      assert_eq!(raw["max_completion_tokens"], 8192, "{model}");
+      assert!(raw.get("max_tokens").is_none(), "{model}");
+    }
+
+    let legacy = translate_raw_request(&json!({
+      "model": "gpt-4o-mini",
+      "max_tokens": 4096,
+      "messages": [{ "role": "user", "content": "hi" }]
+    }));
+    assert_eq!(legacy["max_tokens"], 4096);
+    assert!(legacy.get("max_completion_tokens").is_none());
+  }
+
+  #[test]
+  fn preserves_tool_result_errors_and_multimodal_images() {
+    // Typed request with is_error: true
+    let typed = Request {
+      model: "gpt-4o-mini",
+      max_tokens: 1024,
+      system: vec![],
+      messages: vec![Turn {
+        role: Role::User,
+        content: vec![
+          Content::ToolResult {
+            tool_use_id: "call_err".into(),
+            content: "selector not found".into(),
+            is_error: true,
+          },
+          Content::ToolResult {
+            tool_use_id: "call_prefixed".into(),
+            content: "Error: already prefixed".into(),
+            is_error: true,
+          },
+        ],
+      }],
+      output_config: OutputConfig {
+        effort: Effort::Low,
+        format: None,
+      },
+      cache_control: None,
+      fallbacks: None,
+    };
+    let typed_body = translate_request(&typed);
+    assert_eq!(typed_body["messages"][0]["content"], "Error: selector not found");
+    assert_eq!(typed_body["messages"][1]["content"], "Error: already prefixed");
+
+    // Raw agent request with multimodal screenshot tool_result and an error tool_result
+    let raw = json!({
+      "model": "gpt-4o-mini",
+      "max_tokens": 4096,
+      "messages": [{
+        "role": "user",
+        "content": [
+          {
+            "type": "tool_result",
+            "tool_use_id": "call_shot",
+            "is_error": false,
+            "content": [
+              { "type": "text", "text": "Captured viewport" },
+              { "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "iVBORw==" } }
+            ]
+          },
+          {
+            "type": "tool_result",
+            "tool_use_id": "call_fail",
+            "is_error": true,
+            "content": "permission denied"
+          }
+        ]
+      }]
+    });
+    let translated = translate_raw_request(&raw);
+    let msgs = translated["messages"].as_array().unwrap();
+    assert_eq!(msgs.len(), 3);
+    assert_eq!(
+      msgs[0],
+      json!({ "role": "tool", "tool_call_id": "call_shot", "content": "Captured viewport" })
+    );
+    assert_eq!(
+      msgs[1],
+      json!({ "role": "tool", "tool_call_id": "call_fail", "content": "Error: permission denied" })
+    );
+    assert_eq!(msgs[2]["role"], "user");
+    assert_eq!(
+      msgs[2]["content"][0],
+      json!({ "type": "image_url", "image_url": { "url": "data:image/png;base64,iVBORw==" } })
     );
   }
 }

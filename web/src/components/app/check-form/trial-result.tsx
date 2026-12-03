@@ -6,12 +6,13 @@ import type { Job } from "#/api/queries";
 import type { Assertion } from "#/components/app/check-form/values";
 import { Disclosure } from "#/components/app/disclosure";
 import { Panel } from "#/components/app/page";
-import { FailureText, Insights, Tests, Timings, VitalsStrip } from "#/components/app/run-result";
+import { FailureText, Insights, Tests, Timings } from "#/components/app/run-result";
 import { ConsoleList, FramePlayer, NetworkWaterfall, Recorded, StepList, stepAt } from "#/components/app/run/browser";
 import { Verdict } from "#/components/app/run/common";
 import { AssertionTable, Body, Exchange, Headers, TlsDetails, contentTypeOf } from "#/components/app/run/http";
 import { AccessibilityEvidence } from "#/components/app/run/accessibility";
 import { ApiSteps, DnsRecords, TcpConversation } from "#/components/app/run/kinds";
+import { PerformanceDiagnostics } from "#/components/app/run/performance";
 import { VideoPlayer } from "#/components/app/run/video-player";
 import type { Frame, Step } from "#/components/app/run/types";
 import type { CheckKind } from "#/components/app/status";
@@ -331,7 +332,7 @@ export function TrialResult({
               <Timings timings={report.detail.timings} />
             </Panel>
           )}
-          {vitals && <VitalsStrip vitals={vitals} />}
+          {vitals && <PerformanceDiagnostics vitals={vitals} />}
           {insights.length > 0 && (
             <Panel className="p-4">
               <Insights insights={insights} />

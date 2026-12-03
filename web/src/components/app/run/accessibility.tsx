@@ -12,19 +12,11 @@ import { TEXT } from "#/components/app/status";
 import type { Tone } from "#/components/app/status";
 
 type Audit = Schemas["AccessibilityAudit"];
-type ExtendedAudit = Audit & {
-  lighthouseScore?: number | null;
-};
 type Violation = Schemas["AccessibilityViolation"];
 type Impact = Schemas["Impact"];
 type Diff = Schemas["AccessibilityDiff"];
-type Quality = Schemas["PageQualityResult"] & {
-  security?: number | null;
-};
-type ExtendedQualityAudit = Schemas["PageQualityAudit"] & {
-  scoreDisplayMode?: string | null;
-  helpUrl?: string | null;
-};
+type Quality = Schemas["PageQualityResult"];
+type QualityAudit = Schemas["PageQualityAudit"];
 
 /** Accepts only `http:` / `https:` URLs before rendering an external link. */
 function safeHttpUrl(raw: string | null | undefined): string | null {
@@ -234,7 +226,7 @@ export function AccessibilityViolations({ audit, diff }: { audit: Audit; diff?: 
   );
 }
 
-function PageQualityAuditRow({ audit, nonFailure = false }: { audit: ExtendedQualityAudit; nonFailure?: boolean }) {
+function PageQualityAuditRow({ audit, nonFailure = false }: { audit: QualityAudit; nonFailure?: boolean }) {
   const helpHref = safeHttpUrl(audit.helpUrl);
   const mode = audit.scoreDisplayMode;
   return (
@@ -290,7 +282,7 @@ const MODE_ORDER: Record<string, number> = {
   notApplicable: 2,
 };
 
-function nonFailureSummary(audits: ExtendedQualityAudit[]): string {
+function nonFailureSummary(audits: QualityAudit[]): string {
   const counts = { informative: 0, manual: 0, notApplicable: 0 };
   for (const audit of audits) {
     const mode = normalizeDisplayMode(audit.scoreDisplayMode);
@@ -307,7 +299,7 @@ function nonFailureSummary(audits: ExtendedQualityAudit[]): string {
 }
 
 function PageQuality({ quality }: { quality: Quality }) {
-  const audits = quality.audits as ExtendedQualityAudit[];
+  const { audits } = quality;
   const failing = audits.filter((audit) => !audit.passed && !isNonFailureMode(audit.scoreDisplayMode));
   const nonFailures = audits
     .filter((audit) => isNonFailureMode(audit.scoreDisplayMode))
@@ -359,7 +351,6 @@ export function auditScope(audit: Audit): string {
 }
 
 export function AccessibilityAudit({ audit, diff }: { audit: Audit; diff?: Diff | null }) {
-  const extended = audit as ExtendedAudit;
   const stats: StatItem[] = IMPACTS.map(({ impact, label, tone }) => {
     const count = audit.counts[impact];
     return {
@@ -374,14 +365,14 @@ export function AccessibilityAudit({ audit, diff }: { audit: Audit; diff?: Diff 
   const fixed = diff?.fixedRules ?? [];
   return (
     <div className="flex flex-col gap-4">
-      {extended.lighthouseScore != null && (
+      {audit.lighthouseScore != null && (
         <Panel className="flex items-center gap-3.5 px-4 py-3.5">
-          <ScoreRing score={extended.lighthouseScore} label="Lighthouse accessibility" />
+          <ScoreRing score={audit.lighthouseScore} label="Lighthouse accessibility" />
           <div className="flex flex-col gap-0.5">
             <div className="flex flex-wrap items-center gap-2">
               <span className="type-subheading">Lighthouse accessibility</span>
-              <span className={cn("type-meta font-medium", TEXT[lighthouseScoreTone(extended.lighthouseScore)])}>
-                {lighthouseScoreLabel(extended.lighthouseScore)}
+              <span className={cn("type-meta font-medium", TEXT[lighthouseScoreTone(audit.lighthouseScore)])}>
+                {lighthouseScoreLabel(audit.lighthouseScore)}
               </span>
             </div>
             <p className="type-meta text-muted-foreground">Lighthouse category score (0–100).</p>
@@ -434,33 +425,32 @@ function qualityTone(score: number | null | undefined): "bad" | "warn" | undefin
 }
 
 export function PageQualityScores({ quality }: { quality: NonNullable<Audit["pageQuality"]> }) {
-  const extended = quality as Quality;
   const items: StatItem[] = [
     {
       label: "SEO",
-      value: extended.seo == null ? "—" : String(extended.seo),
+      value: quality.seo == null ? "—" : String(quality.seo),
       sub: "of 100",
-      tone: qualityTone(extended.seo),
+      tone: qualityTone(quality.seo),
     },
     {
       label: "Best practices",
-      value: extended.bestPractices == null ? "—" : String(extended.bestPractices),
+      value: quality.bestPractices == null ? "—" : String(quality.bestPractices),
       sub: "of 100",
-      tone: qualityTone(extended.bestPractices),
+      tone: qualityTone(quality.bestPractices),
     },
   ];
-  if (extended.security != null) {
+  if (quality.security != null) {
     items.push({
       label: "Security",
-      value: String(extended.security),
+      value: String(quality.security),
       sub: "of 100",
-      tone: qualityTone(extended.security),
+      tone: qualityTone(quality.security),
     });
   }
   return (
     <div className="flex flex-col gap-3">
       <StatStrip items={items} />
-      <PageQuality quality={extended} />
+      <PageQuality quality={quality} />
     </div>
   );
 }

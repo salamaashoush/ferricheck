@@ -203,9 +203,11 @@ pub struct Settings {
   pub ceiling: Budget,
 }
 
-/// A project's settings as stored, each budget the project's own or the
-/// default, held to the plan.
-pub async fn settings(db: &sqlx::PgPool, project: Uuid) -> sqlx::Result<Settings> {
+async fn load_settings(
+  db: &sqlx::PgPool,
+  project: Uuid,
+  limits_for: impl FnOnce(&str) -> crate::plans::Limits,
+) -> sqlx::Result<Settings> {
   let row = sqlx::query!(
     "SELECT p.agent_incidents, p.agent_autonomy, p.agent_budgets, o.plan
      FROM projects p JOIN organizations o ON o.id = p.org_id WHERE p.id = $1",
@@ -213,11 +215,7 @@ pub async fn settings(db: &sqlx::PgPool, project: Uuid) -> sqlx::Result<Settings
   )
   .fetch_one(db)
   .await?;
-  let limits = if cfg!(feature = "cloud") {
-    crate::plans::limits(&row.plan)
-  } else {
-    crate::plans::unrestricted(90)
-  };
+  let limits = limits_for(&row.plan);
   let ceiling = Budget::ceiling(&limits);
   let budget = |kind: Kind| {
     <Budget as serde::Deserialize>::deserialize(&row.agent_budgets[kind.as_str()])
@@ -231,6 +229,27 @@ pub async fn settings(db: &sqlx::PgPool, project: Uuid) -> sqlx::Result<Settings
     incident_budget: budget(Kind::Incident),
     ceiling,
   })
+}
+
+/// A project's settings as stored, each budget the project's own or the
+/// default, held to the server's effective limits (`state.effective_limits`).
+pub async fn settings_for(state: &AppState, project: Uuid) -> sqlx::Result<Settings> {
+  load_settings(&state.db, project, |plan| state.effective_limits(plan)).await
+}
+
+/// A project's settings as stored, each budget the project's own or the
+/// default, held to the plan. Prefer [`settings_for`] where [`AppState`] is
+/// available so self-hosted installs running a `cloud`-compiled binary are not
+/// capped at Free plan limits.
+pub async fn settings(db: &sqlx::PgPool, project: Uuid) -> sqlx::Result<Settings> {
+  load_settings(db, project, |plan| {
+    if cfg!(feature = "cloud") {
+      crate::plans::limits(plan)
+    } else {
+      crate::plans::unrestricted(90)
+    }
+  })
+  .await
 }
 
 /// A run to start.
@@ -258,7 +277,7 @@ pub async fn insert(
   new: &NewRun,
   who: Option<&ProjectAccess>,
 ) -> ApiResult<(Uuid, Uuid)> {
-  let settings = settings(&state.db, project).await?;
+  let settings = settings_for(state, project).await?;
   let budget = match new.kind {
     Kind::Author => settings.author_budget,
     Kind::Incident => settings.incident_budget,
@@ -786,4 +805,43 @@ pub async fn decide(
   .await?;
   tx.commit().await?;
   Ok(outcome)
+}
+
+#[cfg(test)]
+mod tests {
+  use clap::Parser as _;
+
+  use super::*;
+  use crate::config::ServerConfig;
+
+  #[tokio::test]
+  async fn self_hosted_effective_limits_do_not_cap_agent_budget_at_free_plan() {
+    #[derive(clap::Parser)]
+    struct Wrapper {
+      #[command(flatten)]
+      server: ServerConfig,
+    }
+    let mut config = Wrapper::try_parse_from([
+      "ferricheck-server",
+      "--database-url",
+      "postgres://unused/unused",
+      "--secret-key",
+      "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+      "--storage",
+      "file:///tmp/ferricheck-agent-mod-test",
+    ])
+    .unwrap()
+    .server;
+    config.stripe_secret_key = None;
+    config.plans_enabled = None;
+    let pool = sqlx::PgPool::connect_lazy("postgres://unused/unused").unwrap();
+    let state = AppState::new(pool, config).unwrap();
+
+    let ceiling = Budget::ceiling(&state.effective_limits("free"));
+    assert!(
+      ceiling.cents > crate::plans::Plan::Free.limits().agent_monthly_cents,
+      "self-hosted agent ceiling ({} cents) must exceed Free plan cap",
+      ceiling.cents
+    );
+  }
 }

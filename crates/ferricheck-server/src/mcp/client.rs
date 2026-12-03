@@ -88,6 +88,68 @@ const MAX_INLINE_TOTAL: usize = 4 * 1024 * 1024;
 /// Long text a run carries inline (a page snapshot, executor output) is cut
 /// to this many characters; the run's own URL has the rest.
 const MAX_INLINE_CHARS: usize = 4000;
+/// Hard cap on raw artifact bytes read in-process by MCP resources and
+/// `get_run_screenshot`, preventing multi-hundred-MiB traces or videos from
+/// exhausting server memory.
+pub(super) const MAX_ARTIFACT_BYTES: usize = 16 * 1024 * 1024;
+
+/// RFC 3986 path-segment percent-encoding: keeps unreserved characters
+/// (`A-Za-z0-9-._~`) literal and encodes all other bytes as `%XX` (spaces
+/// become `%20`, never `+`).
+pub(super) fn percent_encode_path_segment(input: &str) -> String {
+  let mut out = String::with_capacity(input.len());
+  for byte in input.bytes() {
+    if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+      out.push(char::from(byte));
+    } else {
+      let _ = write!(out, "%{byte:02X}");
+    }
+  }
+  out
+}
+
+/// Strict RFC 3986 percent-decoding for a URI path segment (`+` stays literal
+/// `+`, never space). Returns `Err(())` on malformed `%XX` or invalid UTF-8.
+pub(super) fn percent_decode_path_segment(input: &str) -> Result<String, ()> {
+  let bytes = input.as_bytes();
+  let mut out = Vec::with_capacity(bytes.len());
+  let mut i = 0;
+  while i < bytes.len() {
+    if bytes[i] == b'%' {
+      if i + 2 >= bytes.len() {
+        return Err(());
+      }
+      let hi = hex_nibble(bytes[i + 1]).ok_or(())?;
+      let lo = hex_nibble(bytes[i + 2]).ok_or(())?;
+      out.push((hi << 4) | lo);
+      i += 3;
+    } else {
+      out.push(bytes[i]);
+      i += 1;
+    }
+  }
+  String::from_utf8(out).map_err(|_| ())
+}
+
+const fn hex_nibble(byte: u8) -> Option<u8> {
+  match byte {
+    b'0'..=b'9' => Some(byte - b'0'),
+    b'a'..=b'f' => Some(byte - b'a' + 10),
+    b'A'..=b'F' => Some(byte - b'A' + 10),
+    _ => None,
+  }
+}
+
+/// Whether a decoded artifact filename is a plain single path segment with no
+/// traversal, directory separators, or NUL bytes.
+pub(super) fn is_valid_artifact_name(name: &str) -> bool {
+  !name.is_empty()
+    && name != "."
+    && !name.contains('/')
+    && !name.contains('\\')
+    && !name.contains("..")
+    && !name.contains('\0')
+}
 
 /// An API answer other than success, as a tool error the model can act on.
 #[derive(Debug)]
@@ -982,17 +1044,44 @@ impl Mcp {
         || "application/octet-stream".to_owned(),
         |value| value.split(';').next().unwrap_or(value).trim().to_owned(),
       );
-    let bytes = response
-      .into_body()
-      .collect()
-      .await
-      .map_err(|e| internal(&e))?
-      .to_bytes();
+    if status.is_success()
+      && let Some(len) = response
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok())
+      && len > MAX_ARTIFACT_BYTES as u64
+    {
+      return Err(Failure::new(
+        "invalid",
+        format!(
+          "artifact is too large to read inline ({len} bytes; maximum is {} MiB)",
+          MAX_ARTIFACT_BYTES / (1024 * 1024)
+        ),
+      ));
+    }
+    let mut body = response.into_body();
+    let mut bytes = Vec::new();
+    while let Some(frame) = body.frame().await {
+      let frame = frame.map_err(|e| internal(&e))?;
+      if let Ok(chunk) = frame.into_data() {
+        if bytes.len().saturating_add(chunk.len()) > MAX_ARTIFACT_BYTES {
+          return Err(Failure::new(
+            "invalid",
+            format!(
+              "artifact exceeds the {} MiB inline read limit",
+              MAX_ARTIFACT_BYTES / (1024 * 1024)
+            ),
+          ));
+        }
+        bytes.extend_from_slice(&chunk);
+      }
+    }
     if !status.is_success() {
       let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
       return Err(Failure::from_api(status, &body));
     }
-    Ok((bytes.to_vec(), content_type))
+    Ok((bytes, content_type))
   }
 
   /// Resolves the API project base path (`/api/v1/orgs/{org}/projects/{project}`)
@@ -1424,7 +1513,8 @@ impl Mcp {
       let Some(name) = artifact["name"].as_str().map(str::to_owned) else {
         continue;
       };
-      let url = format!("{owner_url}/artifacts/{name}");
+      let encoded = percent_encode_path_segment(&name);
+      let url = format!("{owner_url}/artifacts/{encoded}");
       let mut link = Resource::new(url.clone(), name.clone())
         .with_description("A run artifact; fetch it with the same API key as a bearer token.");
       if let Some(content_type) = artifact["contentType"].as_str() {

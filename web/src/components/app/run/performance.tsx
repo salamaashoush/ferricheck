@@ -7,33 +7,6 @@ import type { StatItem } from "#/components/app/stat";
 import { DOT, TEXT } from "#/components/app/status";
 import { ms } from "#/lib/format";
 
-export type BootupScript = {
-  url: string;
-  totalMs: number;
-  scriptingMs: number;
-  scriptParseCompileMs: number;
-};
-
-/**
- * Extends `WebVitals` with optional Lighthouse 13.7.0 diagnostic fields so the
- * UI reads them cleanly both before and after OpenAPI schema regeneration.
- */
-export type ExtendedWebVitals = Schemas["WebVitals"] & {
-  score?: number | null;
-  observedScore?: number | null;
-  tbtMs?: number | null;
-  inpMs?: number | null;
-  ttiMs?: number | null;
-  speedIndexMs?: number | null;
-  simulatedFcpMs?: number | null;
-  simulatedLcpMs?: number | null;
-  simulatedTbtMs?: number | null;
-  simulatedTtiMs?: number | null;
-  longTasksCount?: number | null;
-  mainThreadMs?: number | null;
-  bootupScripts?: BootupScript[] | null;
-};
-
 export type ScoreTone = "ok" | "warn" | "bad";
 
 export function clampScore(score: number): number {
@@ -189,21 +162,20 @@ function scriptLabel(rawUrl: string): string {
 
 /** Whether `vitals` carries any Lighthouse 13.7.0 diagnostic fields beyond base Web Vitals. */
 export function hasLighthouseDiagnostics(vitals: Schemas["WebVitals"]): boolean {
-  const v = vitals as ExtendedWebVitals;
   return (
-    v.score != null ||
-    v.observedScore != null ||
-    v.tbtMs != null ||
-    v.inpMs != null ||
-    v.ttiMs != null ||
-    v.speedIndexMs != null ||
-    v.simulatedFcpMs != null ||
-    v.simulatedLcpMs != null ||
-    v.simulatedTbtMs != null ||
-    v.simulatedTtiMs != null ||
-    v.mainThreadMs != null ||
-    v.longTasksCount != null ||
-    (v.bootupScripts?.length ?? 0) > 0
+    vitals.score != null ||
+    vitals.observedScore != null ||
+    vitals.tbtMs != null ||
+    vitals.inpMs != null ||
+    vitals.ttiMs != null ||
+    vitals.speedIndexMs != null ||
+    vitals.simulatedFcpMs != null ||
+    vitals.simulatedLcpMs != null ||
+    vitals.simulatedTbtMs != null ||
+    vitals.simulatedTtiMs != null ||
+    vitals.mainThreadMs != null ||
+    vitals.longTasksCount != null ||
+    (vitals.bootupScripts?.length ?? 0) > 0
   );
 }
 
@@ -213,7 +185,7 @@ export function hasLighthouseDiagnostics(vitals: Schemas["WebVitals"]): boolean 
  * observed comparison, and collapsible main-thread / bootup script diagnostics.
  */
 export function PerformanceDiagnostics({ vitals }: { vitals: Schemas["WebVitals"] }) {
-  const v = vitals as ExtendedWebVitals;
+  const v = vitals;
 
   const stat = (key: string, label: string, raw: number | null | undefined, formatted: string): StatItem => {
     const tone = rateMetric(key, raw);
@@ -242,11 +214,6 @@ export function PerformanceDiagnostics({ vitals }: { vitals: Schemas["WebVitals"
     { label: "Requests", value: String(v.requests), sub: formatTransfer(v.transferBytes) },
   );
 
-  const primaryScore = v.score ?? v.observedScore;
-  const primaryIsSimulated = v.score != null;
-  const showObservedBeside =
-    v.score != null && v.observedScore != null && clampScore(v.observedScore) !== clampScore(v.score);
-
   const simulatedRows = [
     { label: "FCP", simulated: v.simulatedFcpMs, observed: v.fcpMs },
     { label: "LCP", simulated: v.simulatedLcpMs, observed: v.lcpMs },
@@ -255,6 +222,11 @@ export function PerformanceDiagnostics({ vitals }: { vitals: Schemas["WebVitals"
   ].filter(
     (row): row is { label: string; simulated: number; observed: number | null | undefined } => row.simulated != null,
   );
+
+  const primaryScore = v.score ?? v.observedScore;
+  const primaryIsSimulated = v.score != null && simulatedRows.length > 0;
+  const showObservedBeside =
+    v.score != null && v.observedScore != null && clampScore(v.observedScore) !== clampScore(v.score);
 
   const bootupScripts = v.bootupScripts ?? [];
   const hasMainThread = v.mainThreadMs != null || v.longTasksCount != null || bootupScripts.length > 0;

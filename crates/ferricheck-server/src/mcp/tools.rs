@@ -13,8 +13,8 @@ use serde_json::{Value, json};
 use tokio::time::Instant;
 
 use super::client::{
-  Failure, NO_CAPACITY_RETRY, SESSION_END_WAIT, answer, brief_job, items, plain, query, session_settled, window_body,
-  with_query,
+  Failure, NO_CAPACITY_RETRY, SESSION_END_WAIT, answer, brief_job, is_valid_artifact_name, items,
+  percent_encode_path_segment, plain, query, session_settled, window_body, with_query,
 };
 use super::params::{
   AddFollowUp, ApproveAgentAction, CheckHistory, CommentOnIncident, ConnectSession, CreateCheck, CreateEnvironment,
@@ -307,7 +307,7 @@ impl Mcp {
       async {
         let base = self.in_project(&parts, &p.project).await?;
         let artifact_name = if let Some(name) = p.name {
-          if name.is_empty() || name.contains('/') || name.contains('\\') || name.contains("..") {
+          if !is_valid_artifact_name(&name) {
             return Err(Failure {
               field: Some("name".to_owned()),
               ..Failure::new("invalid", "artifact name must be a plain filename")
@@ -325,15 +325,11 @@ impl Mcp {
             )
           })?
         };
-        let encoded: String = url::form_urlencoded::byte_serialize(artifact_name.as_bytes()).collect();
+        let encoded = percent_encode_path_segment(&artifact_name);
         let path = format!("{base}/runs/{}/artifacts/{encoded}", p.id);
         let (bytes, mime_type) = self.fetch_bytes(&parts, &path).await?;
+        let mime = ensure_image_mime(&artifact_name, &p.id, &encoded, &mime_type)?;
         let encoded_image = base64::engine::general_purpose::STANDARD.encode(&bytes);
-        let mime = if mime_type.starts_with("image/") {
-          mime_type
-        } else {
-          "image/png".to_owned()
-        };
         let meta = json!({
           "runId": p.id,
           "name": artifact_name,
@@ -2864,6 +2860,30 @@ fn is_failed_network_entry(entry: &Value) -> bool {
   false
 }
 
+/// Ensures `get_run_screenshot` only returns genuine `image/*` artifacts,
+/// rejecting non-image blobs such as `trace.zip` or `video.webm`.
+pub(super) fn ensure_image_mime(
+  artifact_name: &str,
+  run_id: &str,
+  encoded_name: &str,
+  mime_type: &str,
+) -> Result<String, Failure> {
+  if mime_type.to_ascii_lowercase().starts_with("image/") {
+    Ok(mime_type.to_owned())
+  } else {
+    Err(Failure {
+      field: Some("name".to_owned()),
+      ..Failure::new(
+        "invalid",
+        format!(
+          "artifact `{artifact_name}` has media type `{mime_type}`, not an image; read it via MCP resource \
+           ferricheck://runs/{run_id}/artifacts/{encoded_name} instead"
+        ),
+      )
+    })
+  }
+}
+
 fn pick_screenshot_artifact(run: &Value) -> Option<String> {
   let screenshots: Vec<&Value> = run["artifacts"]
     .as_array()
@@ -2950,13 +2970,20 @@ pub(super) fn toolset_of(name: &str) -> Option<&'static str> {
 }
 
 /// Expands a comma-separated `?toolsets=` query parameter into the set of
-/// allowed logical toolsets. Returns `None` when all toolsets are allowed.
+/// allowed logical toolsets.
+///
+/// - Returns `None` when no non-empty tokens were supplied or when `"all"` is
+///   present (unfiltered).
+/// - Returns `Some(Vec::new())` when non-empty tokens were supplied but none
+///   were recognized (fail-closed rather than silently exposing all tools).
 pub(super) fn parse_toolsets(raw: &str) -> Option<Vec<&'static str>> {
+  let mut saw_token = false;
   let mut selected: Vec<&'static str> = Vec::new();
   for token in raw.split(',').map(|item| item.trim().to_ascii_lowercase()) {
     if token.is_empty() {
       continue;
     }
+    saw_token = true;
     match token.as_str() {
       "all" => return None,
       "triage" => selected.extend(["checks", "runs", "incidents", "sessions"]),
@@ -2975,11 +3002,10 @@ pub(super) fn parse_toolsets(raw: &str) -> Option<Vec<&'static str>> {
       _ => {},
     }
   }
-  if selected.is_empty() {
-    None
-  } else {
-    selected.sort_unstable();
-    selected.dedup();
-    Some(selected)
+  if !saw_token {
+    return None;
   }
+  selected.sort_unstable();
+  selected.dedup();
+  Some(selected)
 }

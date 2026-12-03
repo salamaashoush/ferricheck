@@ -567,6 +567,11 @@ impl Client {
   }
 
   #[must_use]
+  pub const fn has_api_key(&self) -> bool {
+    self.key.is_some()
+  }
+
+  #[must_use]
   pub fn endpoint(&self) -> &str {
     &self.url
   }

@@ -29,6 +29,7 @@ import { useAction } from "#/hooks/use-action";
 import { clientsText, endedWhy, isOpen, kindLabel, may, sessionTitle, startedBy } from "#/lib/browser-sessions";
 import type { BrowserSession } from "#/lib/browser-sessions";
 import { ms } from "#/lib/format";
+import { useServerMeta } from "#/lib/meta";
 import { toast } from "sonner";
 
 const EXTEND = [
@@ -294,6 +295,7 @@ export function SessionCondition({
   session: BrowserSession;
   me: string | undefined;
 }) {
+  const { plans } = useServerMeta();
   const path = { params: { path: { org, project, id: session.id } } };
   const invalidates = [keys.sessions(org)];
   const keep = useAction(
@@ -379,7 +381,9 @@ export function SessionCondition({
         >
           {idle
             ? "A session ends once it has gone unused for its idle timeout. Watching does not count; a client or your input does."
-            : "Extend it within your plan's longest session."}
+            : plans
+              ? "Extend it within your plan's longest session."
+              : "Extend it within the maximum allowed session length."}
         </InlineAlert>
       );
     }

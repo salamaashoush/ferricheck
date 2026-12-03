@@ -348,8 +348,12 @@ fn in_project(segments: &[&str], read: bool) -> Option<Need> {
     // Connecting to a session, whatever the method, drives its browser.
     ["sessions", "{id}", "socket" | "cdp" | "mcp"] => Need::Scope(SessionsRun),
     ["sessions" | "browser-profiles", ..] => pick(ChecksRead, SessionsRun),
-    // A run's own tunnel opens with the run, as CI's `ferricheck run --tunnel` does.
-    ["tunnels", "ephemeral", ..] if !read => Need::Scope(SuitesRun),
+    // An ephemeral tunnel opens for either a suite run (`suites:run`) or a
+    // browser session (`sessions:run`), and can be closed by its opener or a
+    // tunnel admin (`tunnels:write`). All three imply `checks:read`; the
+    // handler enforces `ProjectAction::SuitesRun`, `ProjectAction::SessionsRun`,
+    // or `ProjectAction::TunnelsEdit`.
+    ["tunnels", "ephemeral", ..] if !read => Need::Scope(ChecksRead),
     ["tunnels", ..] => pick(ChecksRead, TunnelsWrite),
     // Export also marks the project's checks as managed by deploy.
     ["checks" | "agent-runs" | "share-links", ..] | ["deploy" | "export"] => pick(ChecksRead, ChecksWrite),
@@ -563,15 +567,17 @@ mod tests {
     );
     assert_eq!(
       need(Method::POST, "/api/v1/orgs/{org}/projects/{project}/tunnels/ephemeral"),
-      Some(Need::Scope(Scope::SuitesRun))
+      Some(Need::Scope(Scope::ChecksRead))
     );
     assert_eq!(
       need(
         Method::DELETE,
         "/api/v1/orgs/{org}/projects/{project}/tunnels/ephemeral/{id}"
       ),
-      Some(Need::Scope(Scope::SuitesRun))
+      Some(Need::Scope(Scope::ChecksRead))
     );
+    assert!(Scopes::of(&[Scope::SuitesRun]).allows(Scope::ChecksRead));
+    assert!(Scopes::of(&[Scope::SessionsRun]).allows(Scope::ChecksRead));
     let tunnels = Scopes::of(&[Scope::TunnelsWrite]);
     assert!(tunnels.allows(Scope::ChecksRead));
     assert_eq!(tunnels.role(), Role::Admin, "a project admin's work");

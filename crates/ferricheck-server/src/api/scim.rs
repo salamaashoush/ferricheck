@@ -320,12 +320,16 @@ impl FromRequestParts<AppState> for Scim {
 
     let client = Client::of(parts, state);
     let ip_key = format!("scim-ip:{}", limiter::address(client.ip));
+    let ip_decision = limiter::take(&state.db, &[(ip_key, SCIM_IP_QUOTA)]).await?;
+    if !ip_decision.allowed {
+      let retry_after = ip_decision.retry_after;
+      if let Some(slot) = parts.extensions.get::<limiter::Slot>() {
+        slot.fill(ip_decision);
+      }
+      return Err(ScimError::rate_limited(retry_after));
+    }
     let unauthenticated = || ScimError::from(ApiError::Unauthenticated);
     let Some(token) = bearer(parts).filter(|token| token.starts_with(SCIM_TOKEN_PREFIX)) else {
-      let decision = limiter::take(&state.db, &[(ip_key, SCIM_IP_QUOTA)]).await?;
-      if !decision.allowed {
-        return Err(ScimError::rate_limited(decision.retry_after));
-      }
       return Err(unauthenticated());
     };
     // Static SQL with bound token hash; joins organizations to refuse tokens
@@ -342,17 +346,9 @@ impl FromRequestParts<AppState> for Scim {
     .fetch_optional(&state.db)
     .await?;
     let Some(row) = row else {
-      let decision = limiter::take(&state.db, &[(ip_key, SCIM_IP_QUOTA)]).await?;
-      if !decision.allowed {
-        return Err(ScimError::rate_limited(decision.retry_after));
-      }
       return Err(unauthenticated());
     };
-    let buckets = [
-      (format!("scim:{}", row.org_id), SCIM_ORG_QUOTA),
-      (ip_key, SCIM_IP_QUOTA),
-    ];
-    let decision = limiter::take(&state.db, &buckets).await?;
+    let decision = limiter::take(&state.db, &[(format!("scim:{}", row.org_id), SCIM_ORG_QUOTA)]).await?;
     let allowed = decision.allowed;
     let retry_after = decision.retry_after;
     if let Some(slot) = parts.extensions.get::<limiter::Slot>() {

@@ -221,6 +221,30 @@ fn show(args: &TestArgs, out: Output, test: &Test) {
   }
 }
 
+/// Ensures an explicit `--environment` passed to `test --local` exists in
+/// `declaration.environments`, bailing with the declared names otherwise.
+fn validate_local_environment(requested: Option<&str>, declaration: &Declaration) -> anyhow::Result<()> {
+  let Some(name) = requested else {
+    return Ok(());
+  };
+  let declared = declaration.environments.as_ref().and_then(Value::as_object);
+  if declared.is_some_and(|envs| envs.contains_key(name)) {
+    return Ok(());
+  }
+  let mut available: Vec<&str> = declared
+    .into_iter()
+    .flat_map(|envs| envs.keys().map(String::as_str))
+    .collect();
+  if available.is_empty() {
+    bail!("unknown environment `{name}`; no [environments.<name>] sections are declared in this file");
+  }
+  available.sort_unstable();
+  bail!(
+    "unknown environment `{name}`; declared environments: {}",
+    available.join(", ")
+  );
+}
+
 /// Runs each selected check directly through `ferricheck-runner` on this
 /// machine, without contacting a control plane.
 async fn run_local(
@@ -229,6 +253,7 @@ async fn run_local(
   declaration: &Declaration,
   selected: &[&Declared],
 ) -> anyhow::Result<Vec<Test>> {
+  validate_local_environment(args.environment.as_deref(), declaration)?;
   let work_dir = std::env::temp_dir().join(format!("ferricheck-local-{}", uuid::Uuid::now_v7()));
   tokio::fs::create_dir_all(&work_dir)
     .await
@@ -1183,6 +1208,91 @@ assertions = [
     assert_eq!(failure.data.as_ref().unwrap()["results"][0]["status"], "failed");
 
     server.abort();
+    std::fs::remove_dir_all(&dir).unwrap();
+  }
+
+  #[tokio::test]
+  async fn local_mode_rejects_unknown_environment() {
+    use clap::Parser as _;
+    use ferricheck_cli_common::output::Format;
+
+    let parse = |argv: &[&str]| {
+      let cli = crate::Cli::try_parse_from(argv).unwrap();
+      let crate::Command::Test(args) = cli.command else {
+        panic!("expected Test command");
+      };
+      args
+    };
+
+    let dir = std::env::temp_dir().join(format!("ferricheck-local-env-test-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let no_envs = dir.join("no-envs.toml");
+    std::fs::write(
+      &no_envs,
+      r#"
+[[check]]
+key = "health"
+name = "Local health"
+kind = "http"
+[check.config]
+url = "http://127.0.0.1:9/ok"
+"#,
+    )
+    .unwrap();
+    let err = run(
+      parse(&[
+        "ferricheck",
+        "test",
+        "--local",
+        "--file",
+        no_envs.to_str().unwrap(),
+        "--environment",
+        "staging",
+      ]),
+      Output::new(Format::Json),
+    )
+    .await
+    .unwrap_err();
+    assert!(err.to_string().contains("unknown environment `staging`"), "{err}");
+
+    let with_envs = dir.join("with-envs.toml");
+    std::fs::write(
+      &with_envs,
+      r#"
+[environments.staging.variables]
+BASE_URL = "http://127.0.0.1:9"
+
+[environments.prod.variables]
+BASE_URL = "http://127.0.0.1:9"
+
+[[check]]
+key = "health"
+name = "Local health"
+kind = "http"
+[check.config]
+url = "{{BASE_URL}}/ok"
+"#,
+    )
+    .unwrap();
+    let typo = run(
+      parse(&[
+        "ferricheck",
+        "test",
+        "--local",
+        "--file",
+        with_envs.to_str().unwrap(),
+        "--environment",
+        "stagng",
+      ]),
+      Output::new(Format::Json),
+    )
+    .await
+    .unwrap_err();
+    let msg = typo.to_string();
+    assert!(msg.contains("unknown environment `stagng`"), "{msg}");
+    assert!(msg.contains("prod, staging"), "{msg}");
+
     std::fs::remove_dir_all(&dir).unwrap();
   }
 }

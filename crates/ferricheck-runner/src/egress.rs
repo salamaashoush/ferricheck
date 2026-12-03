@@ -726,6 +726,21 @@ const HOP_BY_HOP: &[&str] = &[
   "upgrade",
 ];
 
+/// Formats a `Host` header value, bracketing IPv6 literals per RFC 9110.
+fn host_header(host: &str, port: u16) -> String {
+  if host.contains(':') {
+    if port == 80 {
+      format!("[{host}]")
+    } else {
+      format!("[{host}]:{port}")
+    }
+  } else if port == 80 {
+    host.to_owned()
+  } else {
+    format!("{host}:{port}")
+  }
+}
+
 /// A plain HTTP request in the absolute form: sent on to its host over a
 /// connection the upstream opened, kept for the client's next request to
 /// the same host.
@@ -765,11 +780,7 @@ async fn forward(
     headers.remove(name.as_str());
   }
   if !headers.contains_key(header::HOST) {
-    let authority = if port == 80 {
-      host.clone()
-    } else {
-      format!("{host}:{port}")
-    };
+    let authority = host_header(&host, port);
     if let Ok(value) = HeaderValue::from_str(&authority) {
       headers.insert(header::HOST, value);
     }
@@ -1400,5 +1411,16 @@ mod tests {
       !format!("{settings:?}").contains("\"p\""),
       "the password stays out of logs"
     );
+  }
+
+  #[test]
+  fn host_header_brackets_ipv6_literals() {
+    assert_eq!(host_header("example.com", 80), "example.com");
+    assert_eq!(host_header("example.com", 8080), "example.com:8080");
+    assert_eq!(host_header("127.0.0.1", 80), "127.0.0.1");
+    assert_eq!(host_header("127.0.0.1", 3000), "127.0.0.1:3000");
+    assert_eq!(host_header("::1", 80), "[::1]");
+    assert_eq!(host_header("::1", 8080), "[::1]:8080");
+    assert_eq!(host_header("2001:db8::1", 8080), "[2001:db8::1]:8080");
   }
 }

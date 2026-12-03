@@ -19,6 +19,8 @@ export const Route = createFileRoute("/robots.txt")({
           "Allow: /self-hosting",
           "Allow: /pricing",
           "Allow: /docs",
+          "Allow: /llms.txt",
+          "Allow: /llms-full.txt",
           "Allow: /site/",
           "Allow: /status/",
           "Disallow: /",

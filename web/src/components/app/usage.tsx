@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { BarChart3 } from "lucide-react";
 import { cn } from "cn";
 import type { Schemas } from "#/api/client";
@@ -103,7 +103,7 @@ export function OrganizationUsage({ org }: { org: string }) {
   const { data: organization } = useSuspenseQuery(orgQuery(org));
   const { data: usage } = useSuspenseQuery(usageQuery(org));
   const { data: metered } = useSuspenseQuery(meteredUsageQuery(org));
-  const { data: billing } = useSuspenseQuery(billingQuery(org));
+  const { data: billing } = useQuery({ ...billingQuery(org), enabled: meta.plans || meta.billing });
   const { data: projects } = useSuspenseQuery(projectsUsageQuery(org));
   const days = everyDay(metered.from, metered.to, usage.days);
   const runs = days.reduce((sum, day) => sum + day.apiRuns + day.browserRuns, 0);
@@ -147,7 +147,7 @@ export function OrganizationUsage({ org }: { org: string }) {
           { label: "Test results", value: count(metered.testResults), sub: "Counted each hour" },
         ]}
       />
-      {meta.plans && billing.usage.includedSeconds != null && (
+      {meta.plans && billing?.usage.includedSeconds != null && (
         <Section
           id="browser-minutes"
           title="Browser minutes this billing period"
