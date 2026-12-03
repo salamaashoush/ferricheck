@@ -22,6 +22,11 @@ const SPECIAL = new Set([
 
 const MODIFIERS = new Set(["Shift", "Control", "Alt", "Meta"]);
 
+/** Whether a DOM key name is one of the held modifier keys tracked across blur. */
+export function isModifierKey(key: string): boolean {
+  return MODIFIERS.has(key);
+}
+
 /** Whether the person's own computer is a Mac, whose shortcuts take Meta. */
 const onMac = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
@@ -120,6 +125,22 @@ export class ClickCounter {
   get current(): number {
     return this.last?.count ?? 1;
   }
+}
+
+/** Rounds a CSS-pixel coordinate or delta to 0.5px precision for compact payloads. */
+export function roundCoord(value: number): number {
+  const rounded = Math.round(value * 2) / 2;
+  return rounded === 0 ? 0 : rounded;
+}
+
+/** The viewport from a binary frame's 8-byte header, without allocating a Blob. */
+export function readFrameViewport(message: ArrayBuffer): Viewport | null {
+  if (message.byteLength < 8) return null;
+  const header = new DataView(message, 0, 8);
+  const width = header.getUint32(0);
+  const height = header.getUint32(4);
+  if (width === 0 || height === 0) return null;
+  return { width, height };
 }
 
 /** The viewport and JPEG of a binary frame message: an 8-byte header of two

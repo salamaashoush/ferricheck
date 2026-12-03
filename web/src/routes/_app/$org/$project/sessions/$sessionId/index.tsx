@@ -46,7 +46,7 @@ function LiveOrReplay() {
   const driving = session.driver?.userId !== undefined && session.driver.userId === me;
   return (
     <div className="flex flex-col gap-4">
-      <SessionScreen session={session} me={me} />
+      <SessionScreen org={org} project={project} session={session} me={me} />
       {session.recorder && (
         <div className="grid gap-4 lg:grid-cols-2">
           <RecorderControls mode={live.mode} send={live.send} disabled={!driving || live.connection !== "live"} />

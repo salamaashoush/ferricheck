@@ -141,6 +141,7 @@ const LABEL: Record<string, string> = {
   "run.recovered": "Run recovered",
   "runner.outdated": "Runner out of date",
   "session.connect_url": "Opened browser session",
+  "session.tunnel_updated": "Updated session tunnel",
   "sso.signed_in": "Signed in with SSO",
   "status_page.components_set": "Changed status page components",
   "status_page.notice_created": "Posted status notice",

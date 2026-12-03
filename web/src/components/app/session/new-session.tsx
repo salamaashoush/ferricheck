@@ -30,6 +30,7 @@ import {
   matchDeviceName,
 } from "#/components/app/session/presets";
 import type { DeviceKind } from "#/components/app/session/presets";
+import { SessionTunnelField } from "#/components/app/session/tunnel-connect";
 import { statusLabel } from "#/components/app/status";
 import { defaultTitle } from "#/lib/browser-sessions";
 import { useServerMeta } from "#/lib/meta";
@@ -116,7 +117,14 @@ export function NewSessionDialog({
   const { plans } = useServerMeta();
   const limits = [{ value: "", label: plans ? "The plan's longest" : "Maximum allowed" }, ...LIMITS];
   const locations = useQuery({ ...projectLocationsQuery(org, project), enabled: open }).data ?? [];
-  const tunnels = (useQuery({ ...tunnelsQuery(org, project), enabled: open }).data ?? []).filter((t) => !t.ephemeral);
+  const tunnels = (
+    useQuery({
+      ...tunnelsQuery(org, project),
+      enabled: open,
+      refetchInterval: (query) =>
+        open && (query.state.data ?? []).some((t) => !t.closedAt && t.agentsOnline === 0) ? 3000 : false,
+    }).data ?? []
+  ).filter((t) => !t.closedAt);
   const files = (useQuery({ ...browserFilesQuery(org, project), enabled: open }).data ?? []).filter(
     (file) => file.kind === "storage_state",
   );
@@ -232,7 +240,7 @@ export function NewSessionDialog({
             recorder: recording,
             name: value.name.trim() || null,
             url: value.url.trim() || null,
-            tunnelId: value.tunnelId || null,
+            tunnelId: value.proxyServer.trim() ? null : value.tunnelId || null,
             browserFile: value.browserFile || null,
             profile: value.profile.trim() || null,
             profileReadOnly: value.profileReadOnly,
@@ -457,33 +465,23 @@ export function NewSessionDialog({
             </form.AppField>
           )}
         </form.Subscribe>
-        {tunnels.length > 0 && (
-          <form.Field name="tunnelId">
-            {(field) => (
-              <Field>
-                <FieldLabel>Tunnel</FieldLabel>
-                <Select
-                  value={field.state.value || NONE}
-                  onValueChange={(v) => field.handleChange(v === NONE ? "" : v)}
-                >
-                  <SelectTrigger aria-label="Tunnel">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={NONE}>None, straight from the location</SelectItem>
-                    {tunnels.map((tunnel) => (
-                      <SelectItem key={tunnel.id} value={tunnel.id}>
-                        {tunnel.name}
-                        {tunnel.agentsOnline === 0 && " (no agent connected)"}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <FieldDescription>For a site only one of the project's networks reaches.</FieldDescription>
-              </Field>
-            )}
-          </form.Field>
-        )}
+        <form.Subscribe selector={(state) => [state.values.url, state.values.proxyServer] as const}>
+          {([url, proxyServer]) => (
+            <form.Field name="tunnelId">
+              {(field) => (
+                <SessionTunnelField
+                  org={org}
+                  project={project}
+                  tunnels={tunnels}
+                  value={field.state.value}
+                  onChange={field.handleChange}
+                  url={url}
+                  proxyServer={proxyServer}
+                />
+              )}
+            </form.Field>
+          )}
+        </form.Subscribe>
         {files.length > 0 && (
           <form.Field name="browserFile">
             {(field) => (

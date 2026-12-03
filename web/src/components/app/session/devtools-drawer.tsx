@@ -1,5 +1,5 @@
 import { Check, ChevronRight, Copy, Search, Terminal, Trash2, Wifi, X } from "lucide-react";
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, memo, useMemo, useState } from "react";
 import { cn } from "cn";
 import { toast } from "sonner";
 import { EmptyState } from "#/components/app/empty-state";
@@ -56,16 +56,31 @@ function statusBadge(entry: NetworkEntry): { label: string; className: string } 
   return { label: String(entry.status), className: "bg-ok-subtle text-ok-foreground" };
 }
 
-function splitUrl(raw: string): { host: string; path: string } {
+type ParsedUrl = { host: string; path: string; pathnameLower: string };
+
+const MAX_PARSED_URLS = 1_000;
+const parsedUrlCache = new Map<string, ParsedUrl>();
+
+function splitUrl(raw: string): ParsedUrl {
+  const cached = parsedUrlCache.get(raw);
+  if (cached) return cached;
+  let parsed: ParsedUrl;
   try {
-    const parsed = new URL(raw);
-    return {
-      host: parsed.host,
-      path: `${parsed.pathname}${parsed.search}` || "/",
+    const url = new URL(raw);
+    parsed = {
+      host: url.host,
+      path: `${url.pathname}${url.search}` || "/",
+      pathnameLower: url.pathname.toLowerCase(),
     };
   } catch {
-    return { host: "", path: raw };
+    parsed = { host: "", path: raw, pathnameLower: "" };
   }
+  if (parsedUrlCache.size >= MAX_PARSED_URLS) {
+    const oldest = parsedUrlCache.keys().next().value;
+    if (oldest !== undefined) parsedUrlCache.delete(oldest);
+  }
+  parsedUrlCache.set(raw, parsed);
+  return parsed;
 }
 
 function resourceType(entry: NetworkEntry): string {
@@ -78,14 +93,12 @@ function resourceType(entry: NetworkEntry): string {
   if (mime.startsWith("font/") || mime.includes("woff") || mime.includes("ttf")) return "Font";
   if (mime.startsWith("audio/") || mime.startsWith("video/")) return "Media";
   if (mime.includes("xml") || mime.includes("text/plain")) return "XHR";
-  try {
-    const pathname = new URL(entry.url).pathname.toLowerCase();
+  const pathname = splitUrl(entry.url).pathnameLower;
+  if (pathname) {
     if (pathname.endsWith(".js") || pathname.endsWith(".mjs")) return "Script";
     if (pathname.endsWith(".css")) return "Stylesheet";
     if (/\.(png|jpe?g|gif|webp|svg|ico|avif)$/.test(pathname)) return "Image";
     if (/\.(woff2?|ttf|otf|eot)$/.test(pathname)) return "Font";
-  } catch {
-    // Unparseable URL falls back to Other.
   }
   return "Other";
 }
@@ -225,7 +238,7 @@ const CONSOLE_FILTERS: readonly { value: ConsoleFilter; label: string }[] = [
  * console output and network requests from the runner without affecting the
  * live viewport's pointer coordinate mapping.
  */
-export function SessionDevtoolsDrawer({
+export const SessionDevtoolsDrawer = memo(function SessionDevtoolsDrawer({
   consoleEntries,
   networkEntries,
   onClearConsole,
@@ -640,4 +653,4 @@ export function SessionDevtoolsDrawer({
       )}
     </section>
   );
-}
+});

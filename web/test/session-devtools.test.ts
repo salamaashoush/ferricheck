@@ -1,11 +1,14 @@
 import { describe, expect, test } from "bun:test";
+import { readFrameViewport, roundCoord } from "#/components/app/recorder/input";
 import {
   DEVICE_PRESETS,
   GEOLOCATION_PRESETS,
   LOCALE_PRESETS,
   MAX_DEVTOOLS_ENTRIES,
   TIMEZONE_PRESETS,
+  applyConsoleBatch,
   applyConsoleEntry,
+  applyNetworkBatch,
   applyNetworkEntry,
   buildCurlCommand,
   findDevicePreset,
@@ -100,6 +103,109 @@ describe("applyConsoleEntry", () => {
     expect(next.map((e) => e.text)).toEqual(["one", "two"]);
     expect(trimmed.map((e) => e.text)).toEqual(["two", "three"]);
     expect(applyConsoleEntry(trimmed, log("four"), 0)).toEqual([]);
+  });
+});
+
+describe("applyConsoleBatch", () => {
+  test("appends a batch in one pass without mutating input", () => {
+    const initial = [log("one"), log("two")];
+    const batch = [log("three"), log("four"), log("five")];
+    const next = applyConsoleBatch(initial, batch);
+    expect(initial.map((e) => e.text)).toEqual(["one", "two"]);
+    expect(next.map((e) => e.text)).toEqual(["one", "two", "three", "four", "five"]);
+  });
+
+  test("caps at 200 by default and handles batches larger than cap", () => {
+    const initial = Array.from({ length: 150 }, (_, i) => log(`old-${i}`, { atMs: i }));
+    const batch = Array.from({ length: 80 }, (_, i) => log(`new-${i}`, { atMs: 150 + i }));
+    const merged = applyConsoleBatch(initial, batch);
+    expect(merged).toHaveLength(MAX_DEVTOOLS_ENTRIES);
+    expect(merged[0]?.text).toBe("old-30");
+    expect(merged.at(-1)?.text).toBe("new-79");
+
+    const huge = Array.from({ length: 250 }, (_, i) => log(`huge-${i}`));
+    const trimmed = applyConsoleBatch(initial, huge);
+    expect(trimmed).toHaveLength(MAX_DEVTOOLS_ENTRIES);
+    expect(trimmed[0]?.text).toBe("huge-50");
+    expect(trimmed.at(-1)?.text).toBe("huge-249");
+  });
+
+  test("handles empty batch, custom cap, and cap <= 0", () => {
+    const initial = [log("a"), log("b"), log("c")];
+    expect(applyConsoleBatch(initial, [], 2).map((e) => e.text)).toEqual(["b", "c"]);
+    expect(applyConsoleBatch(initial, [log("d")], 2).map((e) => e.text)).toEqual(["c", "d"]);
+    expect(applyConsoleBatch(initial, [log("d")], 0)).toEqual([]);
+  });
+});
+
+describe("applyNetworkBatch", () => {
+  test("upserts existing and newly added ids in place while preserving slot order", () => {
+    const initial = [net("req-1", { status: 0, durationMs: 0 }), net("req-2", { status: 200, durationMs: 12 })];
+    const batch = [
+      net("req-3", { status: 0, durationMs: 0 }),
+      net("req-1", { status: 302, durationMs: 40 }),
+      net("req-4", { status: 201, durationMs: 18 }),
+      net("req-3", { status: 200, durationMs: 55, sizeBytes: 1024 }),
+      net("req-1", { status: 200, durationMs: 95, sizeBytes: 2048 }),
+    ];
+
+    const updated = applyNetworkBatch(initial, batch);
+    expect(updated.map((e) => e.id)).toEqual(["req-1", "req-2", "req-3", "req-4"]);
+    expect(updated[0]?.status).toBe(200);
+    expect(updated[0]?.durationMs).toBe(95);
+    expect(updated[0]?.sizeBytes).toBe(2048);
+    expect(updated[2]?.status).toBe(200);
+    expect(updated[2]?.sizeBytes).toBe(1024);
+    // Original list is not mutated.
+    expect(initial[0]?.status).toBe(0);
+    expect(initial).toHaveLength(2);
+  });
+
+  test("caps at 200 by default and respects custom cap and cap <= 0", () => {
+    const initial = Array.from({ length: 180 }, (_, i) => net(`req-${i}`, { startMs: i }));
+    const batch = Array.from({ length: 40 }, (_, i) => net(`req-${180 + i}`, { startMs: 180 + i }));
+    const updated = applyNetworkBatch(initial, batch);
+    expect(updated).toHaveLength(MAX_DEVTOOLS_ENTRIES);
+    expect(updated[0]?.id).toBe("req-20");
+    expect(updated.at(-1)?.id).toBe("req-219");
+
+    expect(applyNetworkBatch([net("a"), net("b"), net("c")], [], 2).map((e) => e.id)).toEqual(["b", "c"]);
+    expect(applyNetworkBatch([net("a")], [net("b"), net("c")], 2).map((e) => e.id)).toEqual(["b", "c"]);
+    expect(applyNetworkBatch([net("a")], [net("b")], 0)).toEqual([]);
+  });
+});
+
+describe("recorder input helpers", () => {
+  test("readFrameViewport parses 8-byte header without Blob allocation and validates bounds", () => {
+    const valid = new ArrayBuffer(12);
+    const view = new DataView(valid);
+    view.setUint32(0, 1440);
+    view.setUint32(4, 900);
+    expect(readFrameViewport(valid)).toEqual({ width: 1440, height: 900 });
+
+    const headerOnly = new ArrayBuffer(8);
+    const headerView = new DataView(headerOnly);
+    headerView.setUint32(0, 393);
+    headerView.setUint32(4, 852);
+    expect(readFrameViewport(headerOnly)).toEqual({ width: 393, height: 852 });
+
+    expect(readFrameViewport(new ArrayBuffer(7))).toBeNull();
+
+    const zeroWidth = new ArrayBuffer(8);
+    new DataView(zeroWidth).setUint32(4, 900);
+    expect(readFrameViewport(zeroWidth)).toBeNull();
+
+    const zeroHeight = new ArrayBuffer(8);
+    new DataView(zeroHeight).setUint32(0, 1440);
+    expect(readFrameViewport(zeroHeight)).toBeNull();
+  });
+
+  test("roundCoord snaps to 0.5px precision and avoids -0", () => {
+    expect(roundCoord(12.3456789)).toBe(12.5);
+    expect(roundCoord(12.12)).toBe(12);
+    expect(roundCoord(12.76)).toBe(13);
+    expect(Object.is(roundCoord(-0.01), 0)).toBe(true);
+    expect(roundCoord(-3.6)).toBe(-3.5);
   });
 });
 

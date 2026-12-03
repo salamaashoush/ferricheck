@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Schemas } from "#/api/client";
 import type { Command } from "#/components/app/recorder/input";
-import { MAX_DEVTOOLS_ENTRIES, applyConsoleEntry, applyNetworkEntry } from "#/components/app/session/presets";
+import { MAX_DEVTOOLS_ENTRIES, applyConsoleBatch, applyNetworkBatch } from "#/components/app/session/presets";
 
 export type RecordedStep = Schemas["RecordedStep"];
 export type ConsoleEntry = Schemas["ConsoleEntry"];
@@ -32,6 +32,10 @@ type Update = Schemas["RecorderUpdate"];
 export type Connection = "connecting" | "waiting" | "live" | "reconnecting";
 
 const MAX_RETRY_MS = 5_000;
+/** Micro-batch interval for streaming DevTools console/network updates. */
+const DEVTOOLS_FLUSH_MS = 150;
+/** Interval between lightweight ping probes for live RTT telemetry. */
+const PING_INTERVAL_MS = 2_000;
 
 /** Device pixels the live view is drawn at; 0 by 0 while nothing draws it. */
 export type View = { width: number; height: number };
@@ -70,6 +74,10 @@ export function useRecorderSocket({
   const [emulation, setEmulationState] = useState<EmulationState | null>(null);
   const offers = useRef(0);
   const socket = useRef<WebSocket | null>(null);
+  const rttMsRef = useRef<number | null>(null);
+  const pendingConsoleRef = useRef<ConsoleEntry[]>([]);
+  const pendingNetworkRef = useRef<NetworkEntry[]>([]);
+  const devtoolsTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // What this viewer draws frames at, so the runner sends them no larger;
   // the screen sets it, and a socket opened later starts with it.
   const view = useRef<View>({ width: 0, height: 0 });
@@ -79,17 +87,55 @@ export function useRecorderSocket({
     handlers.current = { onFrame, onEnded };
   });
 
+  const cancelDevtoolsFlush = useCallback(() => {
+    if (devtoolsTimerRef.current !== undefined) {
+      clearTimeout(devtoolsTimerRef.current);
+      devtoolsTimerRef.current = undefined;
+    }
+  }, []);
+
+  const flushDevtools = useCallback(() => {
+    devtoolsTimerRef.current = undefined;
+    const consoleBatch = pendingConsoleRef.current;
+    if (consoleBatch.length > 0) {
+      pendingConsoleRef.current = [];
+      setConsoleEntries((current) => applyConsoleBatch(current, consoleBatch));
+    }
+    const networkBatch = pendingNetworkRef.current;
+    if (networkBatch.length > 0) {
+      pendingNetworkRef.current = [];
+      setNetworkEntries((current) => applyNetworkBatch(current, networkBatch));
+    }
+  }, []);
+
+  const scheduleDevtoolsFlush = useCallback(() => {
+    if (devtoolsTimerRef.current !== undefined) return;
+    devtoolsTimerRef.current = setTimeout(flushDevtools, DEVTOOLS_FLUSH_MS);
+  }, [flushDevtools]);
+
   useEffect(() => {
+    cancelDevtoolsFlush();
+    pendingConsoleRef.current = [];
+    pendingNetworkRef.current = [];
+    rttMsRef.current = null;
     setConsoleEntries([]);
     setNetworkEntries([]);
     setEmulationState(null);
-  }, [org, project, id]);
+  }, [org, project, id, cancelDevtoolsFlush]);
 
   useEffect(() => {
     if (!active) return;
     let stopped = false;
     let attempt = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let pingTimer: ReturnType<typeof setInterval> | undefined;
+    const stopPing = () => {
+      if (pingTimer !== undefined) {
+        clearInterval(pingTimer);
+        pingTimer = undefined;
+      }
+      rttMsRef.current = null;
+    };
     const apply = (update: Update) => {
       switch (update.type) {
         case "waiting":
@@ -118,18 +164,28 @@ export function useRecorderSocket({
           setPicker({ ...update, offer: offers.current });
           break;
         case "devtools":
+          cancelDevtoolsFlush();
+          pendingConsoleRef.current = [];
+          pendingNetworkRef.current = [];
           setConsoleEntries(update.console.slice(-MAX_DEVTOOLS_ENTRIES));
           setNetworkEntries(update.network.slice(-MAX_DEVTOOLS_ENTRIES));
           break;
         case "console":
-          setConsoleEntries((current) => applyConsoleEntry(current, update.entry));
+          pendingConsoleRef.current.push(update.entry);
+          scheduleDevtoolsFlush();
           break;
         case "network":
-          setNetworkEntries((current) => applyNetworkEntry(current, update.entry));
+          pendingNetworkRef.current.push(update.entry);
+          scheduleDevtoolsFlush();
           break;
         case "emulation": {
           const { type: _type, ...state } = update;
           setEmulationState(state);
+          break;
+        }
+        case "pong": {
+          const sample = Math.max(0, Math.round(performance.now() - update.t));
+          rttMsRef.current = rttMsRef.current === null ? sample : Math.round(rttMsRef.current * 0.6 + sample * 0.4);
           break;
         }
       }
@@ -151,6 +207,15 @@ export function useRecorderSocket({
           sentView.current = view.current;
           next.send(JSON.stringify({ type: "view", ...view.current }));
         }
+        const sendPing = () => {
+          if (next.readyState === WebSocket.OPEN) {
+            const ping: Command = { type: "ping", t: Math.round(performance.now()) };
+            next.send(JSON.stringify(ping));
+          }
+        };
+        stopPing();
+        sendPing();
+        pingTimer = setInterval(sendPing, PING_INTERVAL_MS);
       });
       next.addEventListener("message", (event: MessageEvent<string | ArrayBuffer>) => {
         if (typeof event.data === "string") {
@@ -165,11 +230,20 @@ export function useRecorderSocket({
       });
       next.addEventListener("close", (event) => {
         if (socket.current === next) socket.current = null;
-        if (stopped) return;
+        stopPing();
+        cancelDevtoolsFlush();
+        if (stopped) {
+          pendingConsoleRef.current = [];
+          pendingNetworkRef.current = [];
+          return;
+        }
         if (event.code === 1000) {
+          flushDevtools();
           handlers.current.onEnded();
           return;
         }
+        pendingConsoleRef.current = [];
+        pendingNetworkRef.current = [];
         setConnection("reconnecting");
         timer = setTimeout(connect, Math.min(MAX_RETRY_MS, 500 * 2 ** attempt++));
       });
@@ -178,10 +252,14 @@ export function useRecorderSocket({
     return () => {
       stopped = true;
       clearTimeout(timer);
+      stopPing();
+      cancelDevtoolsFlush();
+      pendingConsoleRef.current = [];
+      pendingNetworkRef.current = [];
       socket.current?.close();
       socket.current = null;
     };
-  }, [org, project, id, active]);
+  }, [org, project, id, active, cancelDevtoolsFlush, flushDevtools, scheduleDevtoolsFlush]);
 
   const send = useCallback((command: Command) => {
     const open = socket.current;
@@ -197,8 +275,16 @@ export function useRecorderSocket({
   }, []);
 
   const closePicker = useCallback(() => setPicker(undefined), []);
-  const clearConsole = useCallback(() => setConsoleEntries([]), []);
-  const clearNetwork = useCallback(() => setNetworkEntries([]), []);
+  const clearConsole = useCallback(() => {
+    pendingConsoleRef.current = [];
+    if (pendingNetworkRef.current.length === 0) cancelDevtoolsFlush();
+    setConsoleEntries([]);
+  }, [cancelDevtoolsFlush]);
+  const clearNetwork = useCallback(() => {
+    pendingNetworkRef.current = [];
+    if (pendingConsoleRef.current.length === 0) cancelDevtoolsFlush();
+    setNetworkEntries([]);
+  }, [cancelDevtoolsFlush]);
   const navigate = useCallback((url: string) => send({ type: "navigate", url }), [send]);
   const goBack = useCallback(() => send({ type: "go_back" }), [send]);
   const goForward = useCallback(() => send({ type: "go_forward" }), [send]);
@@ -216,6 +302,7 @@ export function useRecorderSocket({
     closePicker,
     send,
     setView,
+    rttMsRef,
     console: consoleEntries,
     network: networkEntries,
     emulation,

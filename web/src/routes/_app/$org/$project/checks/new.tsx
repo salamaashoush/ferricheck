@@ -105,6 +105,9 @@ function NewCheck() {
     initial.browser.context.device = recording.device ?? "";
     initial.browser.context.viewportWidth = recording.viewport?.width;
     initial.browser.context.viewportHeight = recording.viewport?.height;
+    if (recording.tunnel && !recording.tunnel.ephemeral) {
+      initial.tunnelId = recording.tunnel.id;
+    }
   }
   return (
     <Page>

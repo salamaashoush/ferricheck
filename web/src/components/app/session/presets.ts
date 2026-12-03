@@ -179,6 +179,33 @@ export function applyNetworkEntry(
   return next.length > cap ? next.slice(next.length - cap) : next;
 }
 
+/**
+ * Upserts a batch of live network entries by `id` in a single Map-backed pass
+ * (preserving slot order across pending → redirected → finished updates) and
+ * caps the list to the newest `cap` entries.
+ */
+export function applyNetworkBatch(
+  list: readonly NetworkEntry[],
+  entries: readonly NetworkEntry[],
+  cap = MAX_DEVTOOLS_ENTRIES,
+): NetworkEntry[] {
+  if (cap <= 0) return [];
+  if (entries.length === 0) return list.length > cap ? list.slice(list.length - cap) : list.slice();
+  const next = list.slice();
+  const indexById = new Map<string, number>();
+  for (let i = 0; i < next.length; i++) indexById.set(next[i].id, i);
+  for (const entry of entries) {
+    const existing = indexById.get(entry.id);
+    if (existing !== undefined) {
+      next[existing] = entry;
+    } else {
+      indexById.set(entry.id, next.length);
+      next.push(entry);
+    }
+  }
+  return next.length > cap ? next.slice(next.length - cap) : next;
+}
+
 /** Appends a live console entry and caps the list to the newest `cap` entries. */
 export function applyConsoleEntry(
   list: readonly ConsoleEntry[],
@@ -188,6 +215,21 @@ export function applyConsoleEntry(
   if (cap <= 0) return [];
   const next = [...list, entry];
   return next.length > cap ? next.slice(next.length - cap) : next;
+}
+
+/** Appends a batch of live console entries in a single allocation and caps to the newest `cap` entries. */
+export function applyConsoleBatch(
+  list: readonly ConsoleEntry[],
+  entries: readonly ConsoleEntry[],
+  cap = MAX_DEVTOOLS_ENTRIES,
+): ConsoleEntry[] {
+  if (cap <= 0) return [];
+  if (entries.length === 0) return list.length > cap ? list.slice(list.length - cap) : list.slice();
+  if (entries.length >= cap) return entries.slice(entries.length - cap);
+  const total = list.length + entries.length;
+  const drop = total > cap ? total - cap : 0;
+  const keep = list.length - drop;
+  return Array.from({ length: keep + entries.length }, (_, i) => (i < keep ? list[drop + i] : entries[i - keep]));
 }
 
 /** Single-quote escapes a string for safe POSIX shell arguments (`'` → `'\''`). */

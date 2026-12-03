@@ -29,12 +29,22 @@ import { keys, sessionConsoleQuery, sessionReplayQuery } from "#/api/queries";
 import { CopyButton } from "#/components/app/code-block";
 import { EmptyState } from "#/components/app/empty-state";
 import { Panel } from "#/components/app/page";
-import { readFrame } from "#/components/app/recorder/input";
-import type { Viewport } from "#/components/app/recorder/input";
+import { readFrameViewport } from "#/components/app/recorder/input";
+import type { Command, Viewport } from "#/components/app/recorder/input";
 import { Screen } from "#/components/app/recorder/screen";
 import type { ScreenHandle } from "#/components/app/recorder/screen";
 import { useRecorderSocket } from "#/components/app/recorder/socket";
-import type { Connection, PageList } from "#/components/app/recorder/socket";
+import type {
+  Connection,
+  ConsoleEntry,
+  EmulationState,
+  NetworkEntry,
+  Offered,
+  PageList,
+  RecordedStep,
+  RecorderMode,
+  View,
+} from "#/components/app/recorder/socket";
 import { FramePlayer } from "#/components/app/run/browser";
 import type { Mark, Segment } from "#/components/app/run/browser";
 import { SessionDevtoolsDrawer } from "#/components/app/session/devtools-drawer";
@@ -50,6 +60,7 @@ import {
   normalizeNavigationUrl,
 } from "#/components/app/session/presets";
 import type { ColorScheme, DeviceKind, DevicePreset, SetEmulation } from "#/components/app/session/presets";
+import { LiveTunnelPopover, extractAllowlistEntry, isLocalTargetUrl } from "#/components/app/session/tunnel-connect";
 import { Button } from "#/components/ui/button";
 import {
   DropdownMenu,
@@ -72,17 +83,48 @@ import { useServerMeta } from "#/lib/meta";
 const NONE = "none";
 const CUSTOM = "custom";
 
-type Live = ReturnType<typeof useRecorderSocket> & {
+export type LiveControl = {
+  org: string;
+  project: string;
+  connection: Connection;
+  steps: RecordedStep[];
+  mode: RecorderMode;
+  notice: string | undefined;
+  pages: PageList;
+  picker: Offered | undefined;
+  closePicker: () => void;
+  send: (command: Command) => void;
+  setView: (size: View) => void;
+  rttMsRef: RefObject<number | null>;
+  emulation: EmulationState | null;
+  navigate: (url: string) => void;
+  goBack: () => void;
+  goForward: () => void;
+  reload: () => void;
+  newTab: (url?: string) => void;
+  setEmulation: (patch: SetEmulation) => void;
   screen: RefObject<ScreenHandle | null>;
   viewport: Viewport | undefined;
 };
 
-const LiveContext = createContext<Live | null>(null);
+export type LiveDevtools = {
+  console: ConsoleEntry[];
+  network: NetworkEntry[];
+  consoleErrorCount: number;
+  networkErrorCount: number;
+  clearConsole: () => void;
+  clearNetwork: () => void;
+};
+
+const LiveControlContext = createContext<LiveControl | null>(null);
+const LiveDevtoolsContext = createContext<LiveDevtools | null>(null);
 
 /**
  * Keeps the session's live socket open while it is open, for every tab
  * under it: the Live tab draws its frames, the Steps tab lists what the
- * recorder wrote.
+ * recorder wrote. Control state and high-frequency DevTools streams live in
+ * separate contexts so console/network bursts never re-render the canvas or
+ * session chrome.
  */
 export function LiveSession({
   org,
@@ -101,30 +143,169 @@ export function LiveSession({
   const viewportRef = useRef<Viewport | undefined>(viewport);
   const onFrame = useCallback((message: ArrayBuffer) => {
     screen.current?.frame(message);
-    const parsed = readFrame(message);
+    const parsedViewport = readFrameViewport(message);
     if (
-      parsed &&
+      parsedViewport &&
       (!viewportRef.current ||
-        viewportRef.current.width !== parsed.viewport.width ||
-        viewportRef.current.height !== parsed.viewport.height)
+        viewportRef.current.width !== parsedViewport.width ||
+        viewportRef.current.height !== parsedViewport.height)
     ) {
-      viewportRef.current = parsed.viewport;
-      setViewport(parsed.viewport);
+      viewportRef.current = parsedViewport;
+      setViewport(parsedViewport);
     }
   }, []);
   const onEnded = useCallback(
     () => void queryClient.invalidateQueries({ queryKey: keys.sessions(org) }),
     [queryClient, org],
   );
-  const socket = useRecorderSocket({ org, project, id: session.id, active: isOpen(session), onFrame, onEnded });
-  const live = useMemo(() => ({ ...socket, screen, viewport }), [socket, viewport]);
-  return <LiveContext value={live}>{children}</LiveContext>;
+  const {
+    connection,
+    steps,
+    mode,
+    notice,
+    pages,
+    picker,
+    closePicker,
+    send,
+    setView,
+    rttMsRef,
+    console: consoleEntries,
+    network: networkEntries,
+    emulation,
+    clearConsole,
+    clearNetwork,
+    navigate,
+    goBack,
+    goForward,
+    reload,
+    newTab,
+    setEmulation,
+  } = useRecorderSocket({ org, project, id: session.id, active: isOpen(session), onFrame, onEnded });
+
+  const control = useMemo<LiveControl>(
+    () => ({
+      org,
+      project,
+      connection,
+      steps,
+      mode,
+      notice,
+      pages,
+      picker,
+      closePicker,
+      send,
+      setView,
+      rttMsRef,
+      emulation,
+      navigate,
+      goBack,
+      goForward,
+      reload,
+      newTab,
+      setEmulation,
+      screen,
+      viewport,
+    }),
+    [
+      org,
+      project,
+      connection,
+      steps,
+      mode,
+      notice,
+      pages,
+      picker,
+      closePicker,
+      send,
+      setView,
+      rttMsRef,
+      emulation,
+      navigate,
+      goBack,
+      goForward,
+      reload,
+      newTab,
+      setEmulation,
+      viewport,
+    ],
+  );
+
+  const consoleErrorCount = useMemo(
+    () => consoleEntries.filter((entry) => entry.level.toLowerCase() === "error").length,
+    [consoleEntries],
+  );
+  const networkErrorCount = useMemo(
+    () => networkEntries.filter((entry) => isNetworkError(entry)).length,
+    [networkEntries],
+  );
+  const devtools = useMemo<LiveDevtools>(
+    () => ({
+      console: consoleEntries,
+      network: networkEntries,
+      consoleErrorCount,
+      networkErrorCount,
+      clearConsole,
+      clearNetwork,
+    }),
+    [consoleEntries, networkEntries, consoleErrorCount, networkErrorCount, clearConsole, clearNetwork],
+  );
+
+  return (
+    <LiveControlContext value={control}>
+      <LiveDevtoolsContext value={devtools}>{children}</LiveDevtoolsContext>
+    </LiveControlContext>
+  );
 }
 
-export function useLive(): Live {
-  const live = useContext(LiveContext);
+export function useLive(): LiveControl {
+  const live = useContext(LiveControlContext);
   if (!live) throw new Error("useLive outside a LiveSession");
   return live;
+}
+
+export function useLiveDevtools(): LiveDevtools {
+  const devtools = useContext(LiveDevtoolsContext);
+  if (!devtools) throw new Error("useLiveDevtools outside a LiveSession");
+  return devtools;
+}
+
+/** Isolated DevTools toggle button so error badge updates never re-render SessionScreen. */
+function DevtoolsToggleButton({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+  const { consoleErrorCount, networkErrorCount } = useLiveDevtools();
+  const totalDevtoolsErrors = consoleErrorCount + networkErrorCount;
+  return (
+    <Button
+      type="button"
+      variant={open ? "secondary" : "outline"}
+      size="sm"
+      aria-expanded={open}
+      className="h-7 gap-1.5 px-2 text-xs"
+      onClick={onToggle}
+      title={open ? "Hide Live DevTools" : "Show Live DevTools (Console & Network)"}
+    >
+      <Terminal className="size-3.5" />
+      <span className="hidden sm:inline">DevTools</span>
+      {totalDevtoolsErrors > 0 && (
+        <span className="rounded-sm bg-bad-subtle px-1 font-mono text-[11px] leading-4 text-bad-foreground tabular-nums">
+          {count(totalDevtoolsErrors)}
+        </span>
+      )}
+    </Button>
+  );
+}
+
+/** Isolated DevTools drawer consumer subscribed solely to LiveDevtoolsContext. */
+function LiveDevtoolsDrawer({ onClose }: { onClose: () => void }) {
+  const devtools = useLiveDevtools();
+  return (
+    <SessionDevtoolsDrawer
+      consoleEntries={devtools.console}
+      networkEntries={devtools.network}
+      onClearConsole={devtools.clearConsole}
+      onClearNetwork={devtools.clearNetwork}
+      onClose={onClose}
+    />
+  );
 }
 
 /** What the viewer waits on before the page appears, or while it is away. */
@@ -468,14 +649,28 @@ function EnvironmentPopover({
  * The session's page as its runner sees it now. Input reaches it only from
  * the person holding control; everyone else watches.
  */
-export function SessionScreen({ session, me }: { session: BrowserSession; me: string | undefined }) {
+export function SessionScreen({
+  org,
+  project,
+  session,
+  me,
+}: {
+  org?: string;
+  project?: string;
+  session: BrowserSession;
+  me: string | undefined;
+}) {
   const live = useLive();
+  const effectiveOrg = org ?? live.org;
+  const effectiveProject = project ?? live.project;
   const stageRef = useRef<HTMLDivElement>(null);
   const urlInputRef = useRef<HTMLInputElement>(null);
   const [fullscreen, setFullscreen] = useState(false);
   const [devtoolsOpen, setDevtoolsOpen] = useState(false);
   const [editingUrl, setEditingUrl] = useState(false);
   const [urlDraft, setUrlDraft] = useState("");
+  const [tunnelPopoverOpen, setTunnelPopoverOpen] = useState(false);
+  const [suggestedTunnelHost, setSuggestedTunnelHost] = useState<string | null>(null);
 
   useEffect(() => {
     const onFullscreen = () => {
@@ -502,13 +697,6 @@ export function SessionScreen({ session, me }: { session: BrowserSession; me: st
   const activePreset = findDevicePreset(effectiveViewport, effectiveDevice);
   const isPortrait = effectiveViewport ? effectiveViewport.height > effectiveViewport.width : false;
 
-  const consoleErrorCount = useMemo(
-    () => live.console.filter((entry) => entry.level.toLowerCase() === "error").length,
-    [live.console],
-  );
-  const networkErrorCount = useMemo(() => live.network.filter((entry) => isNetworkError(entry)).length, [live.network]);
-  const totalDevtoolsErrors = consoleErrorCount + networkErrorCount;
-
   const page =
     session.recorder && session.url
       ? `The page at ${session.url}`
@@ -530,6 +718,12 @@ export function SessionScreen({ session, me }: { session: BrowserSession; me: st
     setUrlDraft(normalized);
     setEditingUrl(false);
     urlInputRef.current?.blur();
+    if (isLocalTargetUrl(normalized) && !session.tunnel && !session.proxy) {
+      const hostPort = extractAllowlistEntry(normalized);
+      setSuggestedTunnelHost(hostPort);
+      setTunnelPopoverOpen(true);
+      toast.info(`Connect a localhost tunnel so the remote browser can reach ${hostPort ?? "your local app"}`);
+    }
   };
 
   const applyDevicePreset = (preset: DevicePreset) => {
@@ -804,27 +998,26 @@ export function SessionScreen({ session, me }: { session: BrowserSession; me: st
             timezone={effectiveTimezone}
             onApply={live.setEmulation}
           />
+
+          <LiveTunnelPopover
+            org={effectiveOrg}
+            project={effectiveProject}
+            session={session}
+            currentUrl={currentUrl}
+            driving={driving}
+            onReload={live.reload}
+            externalOpen={tunnelPopoverOpen}
+            onExternalOpenChange={(next) => {
+              setTunnelPopoverOpen(next);
+              if (!next) setSuggestedTunnelHost(null);
+            }}
+            suggestedHostPort={suggestedTunnelHost}
+          />
         </div>
 
         {/* DevTools, Screenshot & Fullscreen */}
         <div className="flex shrink-0 items-center gap-1">
-          <Button
-            type="button"
-            variant={devtoolsOpen ? "secondary" : "outline"}
-            size="sm"
-            aria-expanded={devtoolsOpen}
-            className="h-7 gap-1.5 px-2 text-xs"
-            onClick={() => setDevtoolsOpen((open) => !open)}
-            title={devtoolsOpen ? "Hide Live DevTools" : "Show Live DevTools (Console & Network)"}
-          >
-            <Terminal className="size-3.5" />
-            <span className="hidden sm:inline">DevTools</span>
-            {totalDevtoolsErrors > 0 && (
-              <span className="rounded-sm bg-bad-subtle px-1 font-mono text-[11px] leading-4 text-bad-foreground tabular-nums">
-                {count(totalDevtoolsErrors)}
-              </span>
-            )}
-          </Button>
+          <DevtoolsToggleButton open={devtoolsOpen} onToggle={() => setDevtoolsOpen((open) => !open)} />
           <Button
             type="button"
             variant="outline"
@@ -858,6 +1051,7 @@ export function SessionScreen({ session, me }: { session: BrowserSession; me: st
         onView={live.setView}
         picker={live.picker}
         onPickerClose={live.closePicker}
+        rttMsRef={live.rttMsRef}
         enabled={driving}
         label={driving ? `${page}; you are in control` : page}
         placeholder={pause ?? "Waiting for the first frame…"}
@@ -870,15 +1064,7 @@ export function SessionScreen({ session, me }: { session: BrowserSession; me: st
         {live.notice && <span className="ml-2 text-warn-foreground">{live.notice}</span>}
       </p>
 
-      {devtoolsOpen && (
-        <SessionDevtoolsDrawer
-          consoleEntries={live.console}
-          networkEntries={live.network}
-          onClearConsole={live.clearConsole}
-          onClearNetwork={live.clearNetwork}
-          onClose={() => setDevtoolsOpen(false)}
-        />
-      )}
+      {devtoolsOpen && <LiveDevtoolsDrawer onClose={() => setDevtoolsOpen(false)} />}
     </div>
   );
 }

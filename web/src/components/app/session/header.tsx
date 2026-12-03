@@ -5,7 +5,7 @@ import { ShareButton } from "#/components/app/share-dialog";
 import { Clock, Copy, Eye, FileKey, Hand, MoreHorizontal, Save, Square, Trash2 } from "lucide-react";
 import { z } from "zod";
 import { api, unwrap } from "#/api/client";
-import { keys, sessionTimelineQuery } from "#/api/queries";
+import { keys, sessionTimelineQuery, tunnelQuery } from "#/api/queries";
 import { ConfirmDialog, FormDialog } from "#/components/app/dialog";
 import { useAppForm } from "#/components/app/form";
 import { InlineAlert } from "#/components/app/inline-alert";
@@ -56,6 +56,12 @@ export function SessionHeader({
   me: string | undefined;
 }) {
   const live = useLive();
+  const open = isOpen(session);
+  const { data: tunnelDetail } = useQuery({
+    ...tunnelQuery(org, project, session.tunnel?.id ?? ""),
+    enabled: Boolean(session.tunnel),
+    refetchInterval: (query) => (open && query.state.data && query.state.data.agentsOnline === 0 ? 3000 : false),
+  });
   const path = { params: { path: { org, project, id: session.id } } };
   const invalidates = [keys.sessions(org)];
   const take = useAction(() => unwrap(api.POST("/api/v1/orgs/{org}/projects/{project}/sessions/{id}/control", path)), {
@@ -78,7 +84,6 @@ export function SessionHeader({
   const [ending, setEnding] = useState(false);
   const [discarding, setDiscarding] = useState(false);
   const [saving, setSaving] = useState(false);
-  const open = isOpen(session);
   const sessionLive = session.status === "live" && !session.stopRequested;
   const mine = session.driver?.userId !== undefined && session.driver.userId === me;
   const someoneElse = session.driver !== null && session.driver !== undefined && !mine;
@@ -204,6 +209,12 @@ export function SessionHeader({
           drivenBy(session, me) && (
             <Badge key="control" variant="outline">
               {mine ? "You are in control" : `${drivenBy(session, me)} is in control`}
+            </Badge>
+          ),
+          session.tunnel && (
+            <Badge key="tunnel" variant="outline" className="gap-1.5">
+              <StatusDot tone={tunnelDetail && tunnelDetail.agentsOnline === 0 ? "warn" : "ok"} />
+              <span className="font-mono">{session.tunnel.name}</span>
             </Badge>
           ),
           activeDevice && (
@@ -518,6 +529,10 @@ const EVENT: Record<string, (item: { actor?: string | null; data: Record<string,
   secret_kept: (item) => `${item.actor} kept a typed value out of the spec as ${String(item.data.name)}`,
   profile_saved: () => "Its sign-in was written back to its profile",
   profile_not_saved: (item) => `Its profile kept what it held before: ${String(item.data.error)}`,
+  tunnel_changed: (item) =>
+    item.data.tunnelName
+      ? `${item.actor ?? "Someone"} routed the session through tunnel ${String(item.data.tunnelName)}`
+      : `${item.actor ?? "Someone"} disconnected its tunnel`,
 };
 
 /** What happened to the session, beside its pages. */
@@ -544,6 +559,10 @@ function SessionTimeline({ org, project, session }: { org: string; project: stri
 /** Who, where and how long, beside the session's tabs. */
 export function SessionRail({ org, project, session }: { org: string; project: string; session: BrowserSession }) {
   const labels = Object.entries(session.labels);
+  const { data: tunnelDetail } = useQuery({
+    ...tunnelQuery(org, project, session.tunnel?.id ?? ""),
+    enabled: Boolean(session.tunnel),
+  });
   return (
     <>
       <Section id="details" title="Details">
@@ -552,7 +571,32 @@ export function SessionRail({ org, project, session }: { org: string; project: s
             items={[
               { label: "Started by", value: startedBy(session) },
               { label: "Location", value: session.locationName },
-              ...(session.tunnel ? [{ label: "Tunnel", value: session.tunnel.name }] : []),
+              ...(session.tunnel
+                ? [
+                    {
+                      label: "Tunnel",
+                      value: (
+                        <span className="inline-flex flex-wrap items-center gap-2">
+                          <Link
+                            to="/$org/$project/tunnels/$tunnelId"
+                            params={{ org, project, tunnelId: session.tunnel.id }}
+                            className="font-mono type-meta text-link hover:underline"
+                          >
+                            {session.tunnel.name}
+                          </Link>
+                          {tunnelDetail && (
+                            <StatusBadge
+                              status={tunnelDetail.agentsOnline > 0 ? "online" : "offline"}
+                              tone={tunnelDetail.agentsOnline > 0 ? "ok" : "warn"}
+                              label={tunnelDetail.agentsOnline > 0 ? "Online" : "Offline"}
+                              className="type-meta"
+                            />
+                          )}
+                        </span>
+                      ),
+                    },
+                  ]
+                : []),
               ...(session.url
                 ? [{ label: "Opened on", value: <span className="font-mono type-meta break-all">{session.url}</span> }]
                 : []),

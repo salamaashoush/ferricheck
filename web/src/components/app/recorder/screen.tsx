@@ -1,12 +1,14 @@
-import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
-import type { Ref } from "react";
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
+import type { Ref, RefObject } from "react";
 import { cn } from "cn";
 import {
   ClickCounter,
   buttonOf,
+  isModifierKey,
   keyDown,
   keyUp,
   readFrame,
+  roundCoord,
   toPage,
   wheelPixels,
 } from "#/components/app/recorder/input";
@@ -22,11 +24,22 @@ const SEARCHABLE = 8;
 /** How long a resize settles before the runner is told the new size. */
 const VIEW_SETTLE_MS = 250;
 
+/** Cap Retina DPR to keep screencast frames crisp without 4×–9× JPEG bloat. */
+const MAX_DPR = 1.5;
+
+/** 60Hz cap for coalesced pointermove and wheel commands. */
+const INPUT_COALESCE_MS = 16;
+
+/** Minimum interval between imperative FPS/RTT badge updates (zero React re-renders). */
+const STATS_UPDATE_MS = 500;
+const FPS_WINDOW_MS = 1_000;
+
 const deviceSize = (element: Element): View => {
   const box = element.getBoundingClientRect();
+  const dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR);
   return {
-    width: Math.round(box.width * window.devicePixelRatio),
-    height: Math.round(box.height * window.devicePixelRatio),
+    width: Math.round(box.width * dpr),
+    height: Math.round(box.height * dpr),
   };
 };
 
@@ -47,6 +60,8 @@ export function Screen({
   enabled,
   label,
   placeholder,
+  rttMsRef,
+  onViewportChange,
 }: {
   ref: Ref<ScreenHandle>;
   send: (command: Command) => void;
@@ -58,48 +73,112 @@ export function Screen({
   enabled: boolean;
   label: string;
   placeholder: string;
+  /** Imperative WebSocket round-trip latency ref in ms, read without React re-renders. */
+  rttMsRef?: RefObject<number | null>;
+  /** Called only when the painted frame's CSS viewport dimensions actually change. */
+  onViewportChange?: (viewport: Viewport) => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const frame = useRef<HTMLDivElement>(null);
+  const statsRef = useRef<HTMLSpanElement>(null);
   const [viewport, setViewport] = useState<Viewport>();
   const current = useRef<Viewport | undefined>(undefined);
   const decoding = useRef(false);
   const pending = useRef<ArrayBuffer | null>(null);
+  const ctxRef = useRef<CanvasRenderingContext2D | null>(null);
+  const ctxCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const rectRef = useRef<DOMRect | null>(null);
+  const frameTimesRef = useRef<number[]>([]);
+  const lastStatsUpdateRef = useRef(0);
+  const heldModifiersRef = useRef<Set<string>>(new Set());
+  const rttMsPropRef = useRef(rttMsRef);
+  const onViewportChangeRef = useRef(onViewportChange);
+  useEffect(() => {
+    rttMsPropRef.current = rttMsRef;
+    onViewportChangeRef.current = onViewportChange;
+  });
+
+  const updateStats = useCallback((now: number) => {
+    const times = frameTimesRef.current;
+    const cutoff = now - FPS_WINDOW_MS;
+    let firstValid = 0;
+    while (firstValid < times.length && times[firstValid] < cutoff) firstValid++;
+    if (firstValid > 0) times.splice(0, firstValid);
+    lastStatsUpdateRef.current = now;
+    const badge = statsRef.current;
+    if (!badge) return;
+    const fps = times.length;
+    const rtt = rttMsPropRef.current?.current ?? null;
+    badge.textContent = rtt !== null ? `${fps} fps · ${rtt} ms` : `${fps} fps`;
+    badge.hidden = false;
+  }, []);
+
+  useEffect(() => {
+    if (!viewport) return;
+    updateStats(performance.now());
+    const interval = setInterval(() => updateStats(performance.now()), STATS_UPDATE_MS);
+    return () => clearInterval(interval);
+  }, [viewport, updateStats]);
 
   useImperativeHandle(ref, () => {
-    const draw = async (message: ArrayBuffer) => {
-      const frame = readFrame(message);
-      const target = canvas.current;
-      if (!frame || !target) return;
-      const bitmap = await createImageBitmap(frame.jpeg).catch(() => null);
-      if (!bitmap) return;
-      if (target.width !== bitmap.width || target.height !== bitmap.height) {
-        target.width = bitmap.width;
-        target.height = bitmap.height;
+    const getContext = (target: HTMLCanvasElement): CanvasRenderingContext2D | null => {
+      if (ctxCanvasRef.current !== target || !ctxRef.current) {
+        ctxCanvasRef.current = target;
+        ctxRef.current = target.getContext("2d", { alpha: false, desynchronized: true });
       }
-      target.getContext("2d")?.drawImage(bitmap, 0, 0);
-      bitmap.close();
-      const seen = current.current;
-      if (!seen || seen.width !== frame.viewport.width || seen.height !== frame.viewport.height) {
-        current.current = frame.viewport;
-        setViewport(frame.viewport);
-      }
+      return ctxRef.current;
     };
-    const next = async (message: ArrayBuffer) => {
+
+    const runDecodeLoop = async () => {
       decoding.current = true;
-      await draw(message);
-      const queued = pending.current;
-      pending.current = null;
-      if (queued) await next(queued);
-      else decoding.current = false;
+      try {
+        while (pending.current !== null) {
+          const message = pending.current;
+          pending.current = null;
+          const parsed = readFrame(message);
+          const target = canvas.current;
+          if (!parsed || !target) continue;
+          let bitmap: ImageBitmap | null = null;
+          try {
+            bitmap = await createImageBitmap(parsed.jpeg);
+            const liveTarget = canvas.current;
+            if (!liveTarget) continue;
+            if (liveTarget.width !== bitmap.width || liveTarget.height !== bitmap.height) {
+              liveTarget.width = bitmap.width;
+              liveTarget.height = bitmap.height;
+            }
+            getContext(liveTarget)?.drawImage(bitmap, 0, 0);
+            const now = performance.now();
+            frameTimesRef.current.push(now);
+            if (now - lastStatsUpdateRef.current >= STATS_UPDATE_MS) {
+              updateStats(now);
+            }
+            const seen = current.current;
+            if (!seen || seen.width !== parsed.viewport.width || seen.height !== parsed.viewport.height) {
+              current.current = parsed.viewport;
+              rectRef.current = null;
+              setViewport(parsed.viewport);
+              onViewportChangeRef.current?.(parsed.viewport);
+            }
+          } catch {
+            // Corrupt JPEG or detached canvas: skip frame without wedging the decode loop.
+          } finally {
+            bitmap?.close();
+          }
+        }
+      } finally {
+        decoding.current = false;
+        if (pending.current !== null) void runDecodeLoop();
+      }
     };
+
     return {
       frame: (message) => {
-        if (decoding.current) pending.current = message;
-        else void next(message);
+        pending.current = message;
+        if (!decoding.current) void runDecodeLoop();
       },
     };
-  }, []);
+  }, [updateStats]);
 
   // Measured before the socket opens, so its first frames are this size.
   useLayoutEffect(() => {
@@ -119,76 +198,237 @@ export function Screen({
     };
   }, [onView]);
 
+  // Cache canvas DOMRect so pointermove never forces synchronous layout.
+  useEffect(() => {
+    const target = canvas.current;
+    if (!target) return;
+    const invalidateRect = () => {
+      rectRef.current = null;
+    };
+    const rectObserver = new ResizeObserver(() => {
+      const measured = target.getBoundingClientRect();
+      rectRef.current = measured.width > 0 && measured.height > 0 ? measured : null;
+    });
+    rectObserver.observe(target);
+    window.addEventListener("resize", invalidateRect, { passive: true });
+    window.addEventListener("scroll", invalidateRect, { capture: true, passive: true });
+    document.addEventListener("fullscreenchange", invalidateRect);
+    return () => {
+      rectObserver.disconnect();
+      window.removeEventListener("resize", invalidateRect);
+      window.removeEventListener("scroll", invalidateRect, { capture: true });
+      document.removeEventListener("fullscreenchange", invalidateRect);
+      rectRef.current = null;
+    };
+  }, []);
+
   useEffect(() => {
     const target = canvas.current;
     if (!target || !enabled) return;
-    const at = (event: { clientX: number; clientY: number }) =>
-      current.current ? toPage(event, target.getBoundingClientRect(), current.current) : null;
+
+    const getRect = (): DOMRect => {
+      const cached = rectRef.current;
+      if (cached && cached.width > 0 && cached.height > 0) return cached;
+      const measured = target.getBoundingClientRect();
+      if (measured.width > 0 && measured.height > 0) rectRef.current = measured;
+      return measured;
+    };
+
+    const at = (event: { clientX: number; clientY: number }): { x: number; y: number } | null => {
+      if (!current.current) return null;
+      const rect = getRect();
+      if (rect.width === 0 || rect.height === 0) return null;
+      const point = toPage(event, rect, current.current);
+      return { x: roundCoord(point.x), y: roundCoord(point.y) };
+    };
+
     const clicks = new ClickCounter();
-    let move: { x: number; y: number } | null = null;
-    let frame = 0;
+    let pendingMove: { x: number; y: number } | null = null;
+    let lastSentMove: { x: number; y: number } | null = null;
+    let lastMoveSentAt = 0;
+    let moveTimer: ReturnType<typeof setTimeout> | undefined;
+
+    let pendingWheel: { x: number; y: number; deltaX: number; deltaY: number } | null = null;
+    let lastWheelSentAt = 0;
+    let wheelTimer: ReturnType<typeof setTimeout> | undefined;
+
+    let composing = false;
+
     const flushMove = () => {
-      frame = 0;
-      if (move) send({ type: "mouse_move", ...move });
-      move = null;
+      if (moveTimer !== undefined) {
+        clearTimeout(moveTimer);
+        moveTimer = undefined;
+      }
+      const next = pendingMove;
+      pendingMove = null;
+      if (!next) return;
+      if (lastSentMove && lastSentMove.x === next.x && lastSentMove.y === next.y) return;
+      lastSentMove = next;
+      lastMoveSentAt = performance.now();
+      send({ type: "mouse_move", x: next.x, y: next.y });
     };
+
+    const flushWheel = () => {
+      if (wheelTimer !== undefined) {
+        clearTimeout(wheelTimer);
+        wheelTimer = undefined;
+      }
+      const next = pendingWheel;
+      pendingWheel = null;
+      if (!next) return;
+      const deltaX = roundCoord(next.deltaX);
+      const deltaY = roundCoord(next.deltaY);
+      if (deltaX === 0 && deltaY === 0) return;
+      lastWheelSentAt = performance.now();
+      send({ type: "mouse_wheel", x: next.x, y: next.y, deltaX, deltaY });
+    };
+
+    const flushInput = () => {
+      flushMove();
+      flushWheel();
+    };
+
+    const releaseModifiers = () => {
+      if (heldModifiersRef.current.size === 0) return;
+      flushInput();
+      for (const key of heldModifiersRef.current) {
+        send({ type: "key_up", key });
+      }
+      heldModifiersRef.current.clear();
+    };
+
     const onMove = (event: PointerEvent) => {
-      move = at(event);
-      if (move && !frame) frame = requestAnimationFrame(flushMove);
+      const point = at(event);
+      if (!point) return;
+      pendingMove = point;
+      if (moveTimer !== undefined) return;
+      const elapsed = performance.now() - lastMoveSentAt;
+      if (elapsed >= INPUT_COALESCE_MS) {
+        flushMove();
+      } else {
+        moveTimer = setTimeout(flushMove, INPUT_COALESCE_MS - elapsed);
+      }
     };
+
     const onDown = (event: PointerEvent) => {
       const point = at(event);
       if (!point) return;
       target.focus();
       target.setPointerCapture(event.pointerId);
-      flushMove();
+      flushInput();
+      lastSentMove = point;
       const clickCount = clicks.press(event.timeStamp, point.x, point.y, event.button);
       send({ type: "mouse_down", ...point, button: buttonOf(event.button), clickCount });
     };
+
     const onUp = (event: PointerEvent) => {
       const point = at(event);
       if (!point) return;
-      flushMove();
+      flushInput();
+      lastSentMove = point;
       send({ type: "mouse_up", ...point, button: buttonOf(event.button), clickCount: clicks.current });
     };
+
     const onWheel = (event: WheelEvent) => {
       const point = at(event);
       if (!point || !current.current) return;
       event.preventDefault();
-      send({ type: "mouse_wheel", ...point, ...wheelPixels(event, current.current) });
+      const { deltaX, deltaY } = wheelPixels(event, current.current);
+      if (pendingWheel) {
+        pendingWheel.x = point.x;
+        pendingWheel.y = point.y;
+        pendingWheel.deltaX += deltaX;
+        pendingWheel.deltaY += deltaY;
+      } else {
+        pendingWheel = { x: point.x, y: point.y, deltaX, deltaY };
+      }
+      if (wheelTimer !== undefined) return;
+      const elapsed = performance.now() - lastWheelSentAt;
+      if (elapsed >= INPUT_COALESCE_MS) {
+        flushWheel();
+      } else {
+        wheelTimer = setTimeout(flushWheel, INPUT_COALESCE_MS - elapsed);
+      }
     };
+
     const forward = (commands: Command[] | null, event: KeyboardEvent) => {
       if (!commands) return;
       event.preventDefault();
-      for (const command of commands) send(command);
+      flushInput();
+      for (const command of commands) {
+        if (command.type === "key_down" && isModifierKey(event.key)) {
+          heldModifiersRef.current.add(command.key);
+        } else if (command.type === "key_up") {
+          heldModifiersRef.current.delete(command.key);
+        }
+        send(command);
+      }
     };
-    const onKeyDown = (event: KeyboardEvent) => forward(keyDown(event), event);
-    const onKeyUp = (event: KeyboardEvent) => forward(keyUp(event), event);
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (composing || event.isComposing || event.key === "Process") return;
+      forward(keyDown(event), event);
+    };
+
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (composing || event.isComposing || event.key === "Process") return;
+      forward(keyUp(event), event);
+    };
+
+    const onCompositionStart = () => {
+      composing = true;
+    };
+
+    const onCompositionEnd = (event: CompositionEvent) => {
+      composing = false;
+      if (!event.data) return;
+      flushInput();
+      send({ type: "insert_text", text: event.data });
+    };
+
     const onPaste = (event: ClipboardEvent) => {
       const text = event.clipboardData?.getData("text/plain");
       if (!text) return;
       event.preventDefault();
+      flushInput();
       send({ type: "insert_text", text });
     };
+
+    const onBlur = () => {
+      composing = false;
+      releaseModifiers();
+    };
+
     const onContextMenu = (event: MouseEvent) => event.preventDefault();
+
     target.addEventListener("pointermove", onMove);
     target.addEventListener("pointerdown", onDown);
     target.addEventListener("pointerup", onUp);
     target.addEventListener("wheel", onWheel, { passive: false });
     target.addEventListener("keydown", onKeyDown);
     target.addEventListener("keyup", onKeyUp);
+    target.addEventListener("compositionstart", onCompositionStart);
+    target.addEventListener("compositionend", onCompositionEnd);
     target.addEventListener("paste", onPaste);
+    target.addEventListener("blur", onBlur);
     target.addEventListener("contextmenu", onContextMenu);
+    window.addEventListener("blur", onBlur);
     return () => {
-      if (frame) cancelAnimationFrame(frame);
+      if (moveTimer !== undefined) clearTimeout(moveTimer);
+      if (wheelTimer !== undefined) clearTimeout(wheelTimer);
+      releaseModifiers();
       target.removeEventListener("pointermove", onMove);
       target.removeEventListener("pointerdown", onDown);
       target.removeEventListener("pointerup", onUp);
       target.removeEventListener("wheel", onWheel);
       target.removeEventListener("keydown", onKeyDown);
       target.removeEventListener("keyup", onKeyUp);
+      target.removeEventListener("compositionstart", onCompositionStart);
+      target.removeEventListener("compositionend", onCompositionEnd);
       target.removeEventListener("paste", onPaste);
+      target.removeEventListener("blur", onBlur);
       target.removeEventListener("contextmenu", onContextMenu);
+      window.removeEventListener("blur", onBlur);
     };
   }, [enabled, send]);
 
@@ -215,6 +455,14 @@ export function Screen({
         <p className="absolute inset-0 flex items-center justify-center px-6 text-center text-muted-foreground">
           {placeholder}
         </p>
+      )}
+      {viewport && (
+        <span
+          ref={statsRef}
+          aria-hidden
+          hidden
+          className="pointer-events-none absolute right-2 bottom-2 rounded-md border bg-card/85 px-1.5 py-0.5 font-mono text-[11px] leading-none text-muted-foreground tabular-nums backdrop-blur-xs select-none"
+        />
       )}
       {viewport && enabled && picker && (
         <Picker
