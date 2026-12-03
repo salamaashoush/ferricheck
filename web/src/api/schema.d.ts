@@ -1288,7 +1288,7 @@ export interface paths {
         get: operations["organizations_get_ai_provider"];
         /**
          * Configure the organization's AI provider
-         * @description Stores per-organization BYOK AI credentials encrypted under the organization's data key. Switching provider or authentication mode requires fresh credentials; omitting credentials when keeping the same provider and authentication mode preserves existing credentials.
+         * @description Stores per-organization BYOK AI credentials encrypted under the organization's data key. Switching provider, authentication mode, or custom endpoint URL requires fresh credentials; omitting credentials when keeping the same provider, authentication mode, and endpoint URL preserves existing credentials.
          */
         put: operations["organizations_put_ai_provider"];
         post?: never;
@@ -1313,7 +1313,7 @@ export interface paths {
         put?: never;
         /**
          * Test connectivity to an AI provider configuration
-         * @description Runs a single-attempt (0 retries, 15s timeout) connectivity probe using either inline credentials or stored organization credentials when the provider and authentication mode match. Rate-limited to 10 requests per minute per organization and never writes to `ai_calls`.
+         * @description Runs a single-attempt (0 retries, 15s timeout) connectivity probe using either inline credentials or stored organization credentials when the provider, authentication mode, and endpoint URL all match. Rate-limited to 10 requests per minute per organization and never writes to `ai_calls`.
          */
         post: operations["organizations_test_ai_provider"];
         delete?: never;
@@ -4423,6 +4423,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/command": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a live command to a browser session
+         * @description Navigates, manages tabs, or updates browser emulation overrides on a live session. Refused with 409 if a person currently holds control of the live view (unless the caller is that person or a project admin).
+         */
+        post: operations["sessions_send_command"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/connect": {
         parameters: {
             query?: never;
@@ -4452,7 +4472,7 @@ export interface paths {
         };
         /**
          * Get a session's console
-         * @description What the session's pages logged to their console, and their uncaught errors, in order.
+         * @description What the session's pages logged to their console, and their uncaught errors, in order. While the session is open, reads directly from the live relay buffer.
          */
         get: operations["sessions_console"];
         put?: never;
@@ -4482,6 +4502,26 @@ export interface paths {
          * @description Releases control of the live view, so someone else may take it.
          */
         delete: operations["sessions_release_control"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/devtools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a live `DevTools` summary for a session
+         * @description Returns open tabs, active emulation overrides, and live console/network counts directly from the relay holding the session (or an empty summary when the session is not yet connected or has ended).
+         */
+        get: operations["sessions_devtools"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -4664,7 +4704,7 @@ export interface paths {
         };
         /**
          * Get a session's network log
-         * @description The requests the session's pages made: method, URL, status, timing and sizes, headers with credentials redacted, no bodies.
+         * @description The requests the session's pages made: method, URL, status, timing and sizes, headers with credentials redacted, no bodies. While the session is open, reads directly from the live relay buffer.
          */
         get: operations["sessions_network"];
         put?: never;
@@ -4830,6 +4870,26 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/tunnel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Attach, switch, or detach a session's tunnel mid-session
+         * @description Updates the session's active tunnel and notifies the runner immediately so subsequent browser connections route through the new tunnel (or directly when `tunnelId` is `null`).
+         */
+        patch: operations["sessions_update_tunnel"];
         trace?: never;
     };
     "/api/v1/orgs/{org}/projects/{project}/setup": {
@@ -7713,6 +7773,13 @@ export interface components {
             url?: string | null;
             /** Format: uuid */
             locationId?: string | null;
+            /**
+             * Format: uuid
+             * @description The project's tunnel the run's browser leaves through, if any.
+             */
+            tunnelId?: string | null;
+            /** @description Browser and emulation options the run's session opens with, if any. */
+            sessionOptions?: components["schemas"]["AgentSessionOptions"];
             /** Format: uuid */
             incidentId?: string | null;
             /** Format: uuid */
@@ -7764,6 +7831,16 @@ export interface components {
             /** @description What an author run was asked to check. */
             goal?: string | null;
         };
+        /** @description Browser and emulation options an agent run opens its session with. */
+        AgentSessionOptions: {
+            browser?: components["schemas"]["BrowserName"] | null;
+            device?: string | null;
+            viewport?: components["schemas"]["Viewport"] | null;
+            colorScheme?: components["schemas"]["ColorScheme"] | null;
+            locale?: string | null;
+            timezone?: string | null;
+            geolocation?: components["schemas"]["Geolocation"] | null;
+        };
         /** @description A project's agent settings. */
         AgentSettings: {
             /** @description An incident opening starts the incident agent. */
@@ -7802,6 +7879,22 @@ export interface components {
              *     model.
              */
             credentials?: string[];
+            /**
+             * Format: uuid
+             * @description One of the project's tunnels for the browser to reach hosts on the
+             *     tunnel's network.
+             */
+            tunnelId?: string | null;
+            browser?: components["schemas"]["BrowserName"] | null;
+            /** @description Device preset from the editor's device list. */
+            device?: string | null;
+            viewport?: components["schemas"]["Viewport"] | null;
+            colorScheme?: components["schemas"]["ColorScheme"] | null;
+            /** @description BCP 47 locale such as `en-GB`. */
+            locale?: string | null;
+            /** @description IANA time zone such as `Europe/Berlin`. */
+            timezone?: string | null;
+            geolocation?: components["schemas"]["Geolocation"] | null;
         };
         /**
          * @description How an agent stands.
@@ -12611,8 +12704,8 @@ export interface components {
             awsRegion?: string | null;
             /**
              * @description API key (Anthropic / `OpenAI`-compatible) or Bedrock Bearer token.
-             *     Omit when updating non-secret fields on the same provider and auth mode
-             *     to keep stored credentials.
+             *     Omit when updating non-secret fields on the same provider, auth mode,
+             *     and endpoint URL to keep stored credentials.
              */
             apiKey?: string | null;
             /** @description AWS IAM access key ID for Bedrock `SigV4`. */
@@ -12910,6 +13003,13 @@ export interface components {
                 url?: string | null;
                 /** Format: uuid */
                 locationId?: string | null;
+                /**
+                 * Format: uuid
+                 * @description The project's tunnel the run's browser leaves through, if any.
+                 */
+                tunnelId?: string | null;
+                /** @description Browser and emulation options the run's session opens with, if any. */
+                sessionOptions?: components["schemas"]["AgentSessionOptions"];
                 /** Format: uuid */
                 incidentId?: string | null;
                 /** Format: uuid */
@@ -16080,7 +16180,16 @@ export interface components {
         } | (components["schemas"]["SetEmulation"] & {
             /** @enum {string} */
             type: "set_emulation";
-        });
+        }) | {
+            enabled: boolean;
+            /** @enum {string} */
+            type: "set_tunnel";
+        } | {
+            /** Format: int64 */
+            t: number;
+            /** @enum {string} */
+            type: "ping";
+        };
         /**
          * @description What the next click on the recorded page means.
          * @enum {string}
@@ -16132,7 +16241,12 @@ export interface components {
         } | (components["schemas"]["EmulationState"] & {
             /** @enum {string} */
             type: "emulation";
-        });
+        }) | {
+            /** Format: int64 */
+            t: number;
+            /** @enum {string} */
+            type: "pong";
+        };
         /** @description What a recording wrote, once it ended. */
         RecordingOutput: {
             spec?: string | null;
@@ -17294,10 +17408,46 @@ export interface components {
          * @enum {string}
          */
         SessionAction: "drive" | "take_over" | "end" | "connect" | "save_state" | "edit_recording" | "save_secrets";
+        /**
+         * @description Safe navigation, tab, and emulation commands an agent or API caller may
+         *     dispatch to a live browser session.
+         */
+        SessionCommandInput: {
+            url: string;
+            /** @enum {string} */
+            type: "navigate";
+        } | {
+            /** @enum {string} */
+            type: "go_back";
+        } | {
+            /** @enum {string} */
+            type: "go_forward";
+        } | {
+            /** @enum {string} */
+            type: "reload";
+        } | {
+            url?: string | null;
+            /** @enum {string} */
+            type: "new_tab";
+        } | {
+            page: string;
+            /** @enum {string} */
+            type: "select_page";
+        } | (components["schemas"]["SetEmulation"] & {
+            /** @enum {string} */
+            type: "set_emulation";
+        });
+        SessionCommandResult: {
+            ok: boolean;
+            command: string;
+            pages?: components["schemas"]["PageList"] | null;
+            emulation?: components["schemas"]["EmulationState"] | null;
+        };
         SessionConsole: {
             /** Format: date-time */
             startedAt: string;
             entries: components["schemas"]["ConsoleEntry"][];
+            live?: boolean;
         };
         /** @description How many sessions each status holds, under the list's other filters. */
         SessionCounts: {
@@ -17309,6 +17459,15 @@ export interface components {
             ended: number;
             /** Format: int64 */
             failed: number;
+        };
+        SessionDevtoolsSummary: {
+            live: boolean;
+            pages?: components["schemas"]["PageList"] | null;
+            emulation?: components["schemas"]["EmulationState"] | null;
+            consoleCount: number;
+            consoleErrorCount: number;
+            networkCount: number;
+            failedNetworkCount: number;
         };
         /** @description Recorded session code generated for a target framework. */
         SessionExport: {
@@ -17433,6 +17592,7 @@ export interface components {
             /** Format: date-time */
             startedAt: string;
             entries: components["schemas"]["NetworkEntry"][];
+            live?: boolean;
         };
         SessionPage: {
             items: components["schemas"]["BrowserSession"][];
@@ -17457,6 +17617,14 @@ export interface components {
         SessionStatus: "queued" | "starting" | "live" | "ended" | "cancelled" | "failed" | "no_runner";
         SessionTimeline: {
             items: components["schemas"]["TimelineItem"][];
+        };
+        SessionTunnelInput: {
+            /**
+             * Format: uuid
+             * @description One of the project's tunnels to route the browser's connections
+             *     through, or `null` to detach and route directly from the runner.
+             */
+            tunnelId?: string | null;
         };
         /** @description A partial update to the browser's emulation overrides mid-session. */
         SetEmulation: {
@@ -45547,6 +45715,103 @@ export interface operations {
             };
         };
     };
+    sessions_send_command: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionCommandInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionCommandResult"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     sessions_connect: {
         parameters: {
             query?: never;
@@ -45647,7 +45912,25 @@ export interface operations {
     };
     sessions_console: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description Console level filter: `error`, `warning`, `log`, `info`, `debug`, or
+                 *     `errors_and_warnings`.
+                 */
+                level?: string;
+                /**
+                 * @description Keep only failed entries (console `error`/`warning`, or network status >= 400
+                 *     or status 0 / failure excluding `/favicon.ico`).
+                 */
+                failedOnly?: boolean;
+                /** @description Case-insensitive substring match against the entry URL (or console location). */
+                urlContains?: string;
+                /**
+                 * @description Maximum number of entries to return, clamped to 1..=200. When `live` is
+                 *     true, returns the newest entries.
+                 */
+                limit?: number;
+            };
             header?: never;
             path: {
                 org: string;
@@ -45882,6 +46165,83 @@ export interface operations {
             };
             /** @description The input is not valid; `field` names the part at fault. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    sessions_devtools: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionDevtoolsSummary"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -46825,7 +47185,25 @@ export interface operations {
     };
     sessions_network: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description Console level filter: `error`, `warning`, `log`, `info`, `debug`, or
+                 *     `errors_and_warnings`.
+                 */
+                level?: string;
+                /**
+                 * @description Keep only failed entries (console `error`/`warning`, or network status >= 400
+                 *     or status 0 / failure excluding `/favicon.ico`).
+                 */
+                failedOnly?: boolean;
+                /** @description Case-insensitive substring match against the entry URL (or console location). */
+                urlContains?: string;
+                /**
+                 * @description Maximum number of entries to return, clamped to 1..=200. When `live` is
+                 *     true, returns the newest entries.
+                 */
+                limit?: number;
+            };
             header?: never;
             path: {
                 org: string;
@@ -47583,6 +47961,103 @@ export interface operations {
             };
             /** @description Nothing is there, or the caller does not reach it. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    sessions_update_tunnel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionTunnelInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserSession"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

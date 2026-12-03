@@ -724,6 +724,16 @@ pub(super) const TOOL_ROUTES: &[(&str, Method, &str)] = &[
     "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/console",
   ),
   (
+    "control_session",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/command",
+  ),
+  (
+    "export_session",
+    Method::GET,
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/export",
+  ),
+  (
     "connect_session",
     Method::POST,
     "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/connect",

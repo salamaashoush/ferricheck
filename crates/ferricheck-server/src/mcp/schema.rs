@@ -412,14 +412,34 @@ pub(super) fn run_screenshot_meta() -> Arc<JsonObject> {
 pub(super) fn session_evidence() -> Arc<JsonObject> {
   output_shape(json!({
     "type": "object",
-    "required": ["kind", "total", "truncated"],
+    "required": ["kind"],
     "properties": {
-      "kind": { "type": "string", "enum": ["console", "network", "timeline"] },
+      "kind": { "type": "string", "enum": ["console", "network", "timeline", "state"] },
+      "live": { "type": ["boolean", "null"] },
       "startedAt": { "type": ["string", "null"], "format": "date-time" },
       "total": { "type": "integer" },
       "truncated": { "type": "boolean" },
       "entries": { "type": "array", "items": {} },
       "items": { "type": "array", "items": {} },
+      "pages": { "type": ["object", "null"] },
+      "emulation": { "type": ["object", "null"] },
+      "consoleCount": { "type": "integer" },
+      "consoleErrorCount": { "type": "integer" },
+      "networkCount": { "type": "integer" },
+      "failedNetworkCount": { "type": "integer" },
+    },
+  }))
+}
+
+pub(super) fn session_command_result() -> Arc<JsonObject> {
+  output_shape(json!({
+    "type": "object",
+    "required": ["ok", "command"],
+    "properties": {
+      "ok": { "type": "boolean" },
+      "command": { "type": "string" },
+      "pages": { "type": ["object", "null"] },
+      "emulation": { "type": ["object", "null"] },
     },
   }))
 }

@@ -3,31 +3,96 @@
 //! context included), screencasts it, and dispatches the person's input
 //! there. Its own connection, so the clients' connections are untouched.
 
+use std::borrow::Cow;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use base64::Engine as _;
-use bytes::Bytes;
+use bytes::{BufMut as _, Bytes, BytesMut};
 use ferricheck_core::recording::{
-  EmulationState, MAX_VIEW, MouseButton, PageList, PageTab, Picker, RecorderCommand, SetEmulation,
+  EmulationState, FRAME_HEADER, MouseButton, PageList, PageTab, Picker, PickerOption, RecorderCommand, RunnerEvent,
+  SetEmulation,
 };
-use ferricheck_core::session::{DeviceScreen, SessionTask, encode_tagged_frame};
+use ferricheck_core::session::{DeviceScreen, FRAME_TAG, SessionTask, encode_tagged_frame};
 use ferricheck_core::{ColorScheme, Geolocation, Viewport};
 use ferridriver_types::keyboard::{KeyStroke, Keyboard, mac_editing_commands};
 use futures::{SinkExt as _, StreamExt as _};
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio_tungstenite::tungstenite::Message;
 
 /// The longest one `DevTools` call may take.
 const CALL_TIMEOUT: Duration = Duration::from_secs(15);
-const SCREENCAST_QUALITY: u8 = 70;
+const SCREENCAST_QUALITY: u8 = 60;
+const MAX_SCREENCAST_WIDTH: u32 = 1920;
+const MAX_SCREENCAST_HEIGHT: u32 = 1080;
+const DEFAULT_SCREEN_VIEW: (u32, u32) = (1280, 720);
+/// Debounce window for `watched -> watched` viewport resize restarts.
+const RESIZE_DEBOUNCE: Duration = Duration::from_millis(120);
+/// Safety upper bound when deferring a `Page.screencastFrameAck` under uplink
+/// backpressure so screencast can never deadlock.
+const ACK_PACING_TIMEOUT: Duration = Duration::from_millis(50);
+/// Pipelined CDP input IDs sit safely below `i32::MAX` (Chromium parses call
+/// IDs as signed 32-bit ints) and above normal RPC IDs (`1..1_000_000_000`),
+/// so `cdp::read` never locks `pending` on their normal replies.
+const PIPELINED_DISCRETE_START: u64 = 1_000_000_000;
+const PIPELINED_CONTINUOUS_START: u64 = 1_500_000_000;
+const PIPELINED_RANGE_LEN: u64 = 500_000_000;
 /// Events waiting for the watcher; screencast frames never queue here.
 const EVENT_QUEUE: usize = 64;
+
+/// Coordinates adaptive `Page.screencastFrameAck` pacing between `cdp::read`
+/// (which produces frames) and `session::upload` (which writes them to the
+/// uplink WebSocket).
+#[derive(Default)]
+pub(crate) struct FramePacer {
+  produced: AtomicU64,
+  sent: AtomicU64,
+  notify: Notify,
+}
+
+impl FramePacer {
+  pub(crate) fn produced(&self) -> u64 {
+    self.produced.load(Ordering::Acquire)
+  }
+
+  /// Records a newly produced watched frame and returns how many frames are
+  /// currently in flight (`produced - sent`).
+  pub(crate) fn on_produced(&self) -> u64 {
+    let produced = self.produced.fetch_add(1, Ordering::AcqRel) + 1;
+    let sent = self.sent.load(Ordering::Acquire);
+    produced.saturating_sub(sent)
+  }
+
+  /// Marks all frames up to `seq` as written to the uplink socket and wakes
+  /// any deferred Ack task.
+  pub(crate) fn mark_sent(&self, seq: u64) {
+    self.sent.fetch_max(seq, Ordering::Release);
+    self.notify.notify_waiters();
+  }
+
+  pub(crate) fn in_flight(&self) -> u64 {
+    let produced = self.produced.load(Ordering::Acquire);
+    let sent = self.sent.load(Ordering::Acquire);
+    produced.saturating_sub(sent)
+  }
+
+  /// Clears in-flight backpressure when an uplink socket disconnects so any
+  /// deferred Ack completes promptly.
+  pub(crate) fn reset(&self) {
+    let produced = self.produced.load(Ordering::Acquire);
+    self.sent.fetch_max(produced, Ordering::Release);
+    self.notify.notify_waiters();
+  }
+}
+
+/// Callback for emitting asynchronous `RunnerEvent`s (such as zero-RTT
+/// `<select>` pickers or discrete pipelined input error notices).
+pub(crate) type EventSink = Arc<dyn Fn(RunnerEvent) + Send + Sync>;
 
 type Pending = Arc<Mutex<FxHashMap<u64, oneshot::Sender<Result<Value, String>>>>>;
 
@@ -42,8 +107,6 @@ struct Cdp {
   screen: Arc<Mutex<Screen>>,
   /// Mutable emulation overrides applied to watched and newly attached tabs.
   emulation: Arc<Mutex<AppliedEmulation>>,
-  /// The browser runs on macOS, whose shortcuts are editing commands.
-  mac: bool,
 }
 
 /// Active browser emulation overrides, mutable mid-session.
@@ -148,18 +211,18 @@ impl Screen {
 
   /// `Page.startScreencast`'s parameters for a page of `page` CSS pixels,
   /// or `None` when nothing needs frames. Frames for viewers fit the
-  /// largest of them; the replay alone takes the page at its CSS size,
-  /// which a device's screen draws at several device pixels to each.
+  /// largest of them (capped at 1920x1080 to avoid Retina over-capture);
+  /// the replay alone takes the page at its CSS size.
   fn screencast(self, page: Option<Viewport>) -> Option<Value> {
     let mut params = json!({ "format": "jpeg", "quality": SCREENCAST_QUALITY, "everyNthFrame": 1 });
     if self.watched() {
-      params["maxWidth"] = json!(self.view.0);
-      params["maxHeight"] = json!(self.view.1);
+      params["maxWidth"] = json!(self.view.0.min(MAX_SCREENCAST_WIDTH));
+      params["maxHeight"] = json!(self.view.1.min(MAX_SCREENCAST_HEIGHT));
     } else if !self.replay {
       return None;
     } else if let Some(page) = page {
-      params["maxWidth"] = json!(page.width);
-      params["maxHeight"] = json!(page.height);
+      params["maxWidth"] = json!(page.width.min(MAX_SCREENCAST_WIDTH));
+      params["maxHeight"] = json!(page.height.min(MAX_SCREENCAST_HEIGHT));
     }
     Some(params)
   }
@@ -229,14 +292,96 @@ pub(super) enum Request {
   ),
 }
 
-/// Where the person's input goes: the watcher, which knows the page.
-pub(crate) struct Input(pub(super) mpsc::Sender<Request>);
+/// Direct fast-path pipelined CDP input writer: sends pointer/keyboard CDP
+/// commands straight onto the WebSocket writer channel without waiting for
+/// `cdp::watch`'s actor loop or blocking on CDP round-trip replies.
+struct FastInput {
+  writer: mpsc::Sender<Message>,
+  next_discrete: AtomicU64,
+  next_continuous: AtomicU64,
+  watched: Arc<Mutex<Watched>>,
+  keyboard: Mutex<Keyboard>,
+  touching: Arc<AtomicBool>,
+  mac: bool,
+}
+
+impl FastInput {
+  async fn dispatch(&self, command: &RecorderCommand) -> anyhow::Result<()> {
+    #[derive(Serialize)]
+    struct Command<'a> {
+      id: u64,
+      method: &'a str,
+      params: &'a Value,
+      #[serde(rename = "sessionId")]
+      session_id: &'a str,
+    }
+    let (session, touch) = {
+      let watched = self.watched.lock();
+      (watched.session.clone(), watched.touch)
+    };
+    let Some(session) = session else {
+      anyhow::bail!("there is no page to drive yet");
+    };
+    let built = {
+      let mut keyboard = self.keyboard.lock();
+      build_input_call(command, touch, &mut keyboard, &self.touching, self.mac)?
+    };
+    let Some((method, params)) = built else {
+      return Ok(());
+    };
+    let continuous = matches!(
+      command,
+      RecorderCommand::MouseMove { .. } | RecorderCommand::MouseWheel { .. }
+    );
+    let id = if continuous {
+      PIPELINED_CONTINUOUS_START + (self.next_continuous.fetch_add(1, Ordering::Relaxed) % PIPELINED_RANGE_LEN)
+    } else {
+      PIPELINED_DISCRETE_START + (self.next_discrete.fetch_add(1, Ordering::Relaxed) % PIPELINED_RANGE_LEN)
+    };
+    let payload = serde_json::to_string(&Command {
+      id,
+      method,
+      params: &params,
+      session_id: &session,
+    })?;
+    self
+      .writer
+      .send(Message::Text(payload.into()))
+      .await
+      .map_err(|_| anyhow::anyhow!("the browser's DevTools connection closed"))
+  }
+}
+
+/// Where the person's input goes: the fast pipelined CDP writer for pointer
+/// and keyboard commands on Chromium, and the watcher for page/chrome control.
+#[derive(Clone)]
+pub(crate) struct Input {
+  requests: mpsc::Sender<Request>,
+  fast: Option<Arc<FastInput>>,
+}
 
 impl Input {
+  pub(super) fn from_sender(requests: mpsc::Sender<Request>) -> Self {
+    Self { requests, fast: None }
+  }
+
   pub(crate) async fn dispatch(&self, command: RecorderCommand) -> anyhow::Result<()> {
+    let fast_eligible = matches!(
+      command,
+      RecorderCommand::MouseMove { .. }
+        | RecorderCommand::MouseDown { .. }
+        | RecorderCommand::MouseUp { .. }
+        | RecorderCommand::MouseWheel { .. }
+        | RecorderCommand::KeyDown { .. }
+        | RecorderCommand::KeyUp { .. }
+        | RecorderCommand::InsertText { .. }
+    );
+    if fast_eligible && let Some(fast) = &self.fast {
+      return fast.dispatch(&command).await;
+    }
     let (done, answer) = oneshot::channel();
     self
-      .0
+      .requests
       .send(Request::Dispatch(command, done))
       .await
       .map_err(|_| anyhow::anyhow!("the browser is gone"))?;
@@ -244,35 +389,42 @@ impl Input {
   }
 
   /// Sizes the screencast to the largest viewer, or stops sending frames
-  /// while nobody watches.
-  pub(crate) async fn view(&self, width: u32, height: u32) {
-    let _ = self.0.send(Request::View(width, height)).await;
+  /// while nobody watches, without blocking the caller when the request queue
+  /// is busy.
+  pub(crate) fn view_nonblocking(&self, width: u32, height: u32) {
+    if let Err(mpsc::error::TrySendError::Full(req)) = self.requests.try_send(Request::View(width, height)) {
+      let requests = self.requests.clone();
+      tokio::spawn(async move {
+        let _ = requests.send(req).await;
+      });
+    }
   }
 
   /// Shows the tab `page` in the live view.
   pub(crate) async fn select(&self, page: String) {
-    let _ = self.0.send(Request::Select(page)).await;
+    let _ = self.requests.send(Request::Select(page)).await;
   }
 
   /// The dropdown a press at `x`, `y` would open, focused, for the viewer
   /// to offer its options: the browser draws its list where no screencast
-  /// sees it.
+  /// sees it. (Used on Firefox/WebKit; Chromium detects `<select>` at 0-RTT
+  /// inside `ACTIVITY_SCRIPT`.)
   pub(crate) async fn picker_at(&self, x: f64, y: f64) -> Option<Picker> {
     let (found, answer) = oneshot::channel();
-    self.0.send(Request::PickerAt(x, y, found)).await.ok()?;
+    self.requests.send(Request::PickerAt(x, y, found)).await.ok()?;
     answer.await.ok().flatten()
   }
 
   /// Chooses the option at `index` of the dropdown last offered.
   pub(crate) async fn pick(&self, index: u32) {
-    let _ = self.0.send(Request::Pick(index)).await;
+    let _ = self.requests.send(Request::Pick(index)).await;
   }
 
   /// Navigates the watched tab to `url`.
   pub(crate) async fn navigate(&self, url: String) -> anyhow::Result<()> {
     let (done, answer) = oneshot::channel();
     self
-      .0
+      .requests
       .send(Request::Navigate(url, done))
       .await
       .map_err(|_| anyhow::anyhow!("the browser is gone"))?;
@@ -283,7 +435,7 @@ impl Input {
   pub(crate) async fn go_back(&self) -> anyhow::Result<()> {
     let (done, answer) = oneshot::channel();
     self
-      .0
+      .requests
       .send(Request::GoBack(done))
       .await
       .map_err(|_| anyhow::anyhow!("the browser is gone"))?;
@@ -294,7 +446,7 @@ impl Input {
   pub(crate) async fn go_forward(&self) -> anyhow::Result<()> {
     let (done, answer) = oneshot::channel();
     self
-      .0
+      .requests
       .send(Request::GoForward(done))
       .await
       .map_err(|_| anyhow::anyhow!("the browser is gone"))?;
@@ -305,7 +457,7 @@ impl Input {
   pub(crate) async fn reload(&self) -> anyhow::Result<()> {
     let (done, answer) = oneshot::channel();
     self
-      .0
+      .requests
       .send(Request::Reload(done))
       .await
       .map_err(|_| anyhow::anyhow!("the browser is gone"))?;
@@ -316,7 +468,7 @@ impl Input {
   pub(crate) async fn new_tab(&self, url: Option<String>) -> anyhow::Result<()> {
     let (done, answer) = oneshot::channel();
     self
-      .0
+      .requests
       .send(Request::NewTab(url, done))
       .await
       .map_err(|_| anyhow::anyhow!("the browser is gone"))?;
@@ -327,7 +479,7 @@ impl Input {
   pub(crate) async fn set_emulation(&self, patch: SetEmulation) -> anyhow::Result<(EmulationState, Option<String>)> {
     let (done, answer) = oneshot::channel();
     self
-      .0
+      .requests
       .send(Request::SetEmulation(patch, done))
       .await
       .map_err(|_| anyhow::anyhow!("the browser is gone"))?;
@@ -338,7 +490,7 @@ impl Input {
   /// it none: a session can end before the page's first frame arrives.
   pub(crate) async fn last_frame(&self) {
     let (done, answer) = oneshot::channel();
-    if self.0.send(Request::LastFrame(done)).await.is_ok() {
+    if self.requests.send(Request::LastFrame(done)).await.is_ok() {
       let _ = answer.await;
     }
   }
@@ -364,11 +516,12 @@ const ACTIVITY_WORLD: &str = "live-view";
 const ACTIVITY_BINDING: &str = "liveViewActivity";
 /// Reports input that reached the page or any frame in it (a person's, an
 /// agent's, a test's) as `input:<when>`, in milliseconds since the epoch,
-/// at most every 250 ms, and the top
-/// document's title as `title:<title>` whenever it changes: the browser reports a tab's new URL
-/// to every connection, but not its new title. Input dispatched over
-/// `DevTools` is trusted, as a person's is; a page's own synthetic events
-/// are not.
+/// at most every 250 ms; intercepts trusted left `mousedown` on native
+/// single-select `<select>` elements at zero RTT (preventing the offscreen
+/// native popup, focusing the element, saving `globalThis.__livePickEl`, and
+/// reporting `picker:<json>`); and reports the top document's title as
+/// `title:<title>` whenever it changes. Input dispatched over `DevTools` is
+/// trusted, as a person's is; a page's own synthetic events are not.
 const ACTIVITY_SCRIPT: &str = r"(() => {
   const tell = globalThis.liveViewActivity;
   let last = -Infinity;
@@ -381,6 +534,49 @@ const ACTIVITY_SCRIPT: &str = r"(() => {
   };
   for (const type of ['pointerdown', 'keydown', 'wheel', 'input'])
     addEventListener(type, report, { capture: true, passive: true });
+  addEventListener('mousedown', (event) => {
+    if (!event.isTrusted || event.button !== 0) return;
+    let el = event.target;
+    if (el instanceof HTMLOptionElement || el instanceof HTMLOptGroupElement) el = el.closest('select');
+    else if (el instanceof Element && !(el instanceof HTMLSelectElement)) el = el.closest('select');
+    if (!(el instanceof HTMLSelectElement) || el.disabled || el.multiple || el.size > 1) return;
+    event.preventDefault();
+    el.focus();
+    globalThis.__livePickEl = el;
+    const box = el.getBoundingClientRect();
+    const options = [...el.options].map((option) => ({
+      label: option.label || option.text,
+      selected: option.selected,
+      disabled: option.disabled || (option.parentElement instanceof HTMLOptGroupElement && option.parentElement.disabled),
+    }));
+    let crossOriginFrame = false;
+    let ox = 0;
+    let oy = 0;
+    if (window.top !== window) {
+      try {
+        let w = window;
+        while (w !== window.top && w.frameElement) {
+          const fe = w.frameElement;
+          const fb = fe.getBoundingClientRect();
+          const fs = w.parent.getComputedStyle(fe);
+          ox += fb.left + fe.clientLeft + (parseFloat(fs.paddingLeft) || 0);
+          oy += fb.top + fe.clientTop + (parseFloat(fs.paddingTop) || 0);
+          w = w.parent;
+        }
+        crossOriginFrame = w !== window.top;
+      } catch (_) {
+        crossOriginFrame = true;
+      }
+    }
+    tell('picker:' + JSON.stringify({
+      options,
+      x: box.left + ox,
+      y: box.top + oy,
+      width: box.width,
+      height: box.height,
+      crossOriginFrame,
+    }));
+  }, { capture: true });
   let title = null;
   const titled = () => {
     if (document.title === title) return;
@@ -404,49 +600,17 @@ const ACTIVITY_SCRIPT: &str = r"(() => {
 /// The most of a title the tab list carries.
 const MAX_TITLE: usize = 200;
 
-/// Finds a dropdown at a point of a frame, in a world of the watcher's own
-/// so the page's scripts cannot change what it sees, or else the frame
-/// shown at the point, to look in next. A list box (`multiple`, or `size`
-/// over 1) is drawn on the page and needs no help.
-const PICK_TARGET: &str = r"(x, y) => {
-  let element = document.elementFromPoint(x, y);
-  if (element instanceof HTMLIFrameElement || element instanceof HTMLFrameElement) return element;
-  if (element instanceof HTMLOptionElement || element instanceof HTMLOptGroupElement) element = element.closest('select');
-  return element instanceof HTMLSelectElement && !element.disabled && !element.multiple && element.size <= 1 ? element : null;
-}";
-/// The deepest frames inside frames a press looks through.
-const MAX_FRAME_DEPTH: usize = 8;
-/// The dropdown's options and place, focusing it as a press would; for a
-/// frame, where its document's top left corner is, inside its border and
-/// padding.
-const PICK_DESCRIBE: &str = r"function () {
+/// Reads an ancestor iframe element's content-box top-left corner relative to
+/// its own viewport (used only when a `<select>` was clicked inside a
+/// cross-origin iframe).
+const FRAME_OFFSET_FN: &str = r"function () {
   const box = this.getBoundingClientRect();
-  if (!(this instanceof HTMLSelectElement)) {
-    const style = getComputedStyle(this);
-    return {
-      frame: true,
-      x: box.left + this.clientLeft + parseFloat(style.paddingLeft),
-      y: box.top + this.clientTop + parseFloat(style.paddingTop),
-    };
-  }
-  this.focus();
-  const options = [...this.options].map((option) => ({
-    label: option.label || option.text,
-    selected: option.selected,
-    disabled: option.disabled || (option.parentElement instanceof HTMLOptGroupElement && option.parentElement.disabled),
-  }));
-  return { options, x: box.left, y: box.top, width: box.width, height: box.height };
+  const style = getComputedStyle(this);
+  return {
+    x: box.left + this.clientLeft + (parseFloat(style.paddingLeft) || 0),
+    y: box.top + this.clientTop + (parseFloat(style.paddingTop) || 0),
+  };
 }";
-/// Chooses an option as choosing it in the browser's list would.
-const PICK_CHOOSE: &str = r"function (index) {
-  const option = this.options[index];
-  if (!option || option.disabled || this.disabled) return false;
-  this.selectedIndex = index;
-  this.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
-  this.dispatchEvent(new Event('change', { bubbles: true }));
-  return true;
-}";
-const PICK_WORLD: &str = "live-view-pick";
 
 /// One of the browser's tabs, and the watcher's own `DevTools` session on
 /// it, kept for as long as the tab lives: through it the watcher hears of
@@ -813,8 +977,73 @@ pub(crate) struct Watching<'a> {
   pub pages: watch::Sender<PageList>,
   /// Initial emulation overrides applied to the session's own pages.
   pub emulation: AppliedEmulation,
+  /// Adaptive screencast Ack pacer shared with the uplink uploader.
+  pub pacer: Arc<FramePacer>,
+  /// Asynchronous runner events (zero-RTT `<select>` pickers, discrete input notices).
+  pub emit: EventSink,
   /// The browser runs on macOS.
   pub mac: bool,
+}
+
+/// Spawns the batch-flushing CDP WebSocket writer with strict `biased;`
+/// priority for `Page.screencastFrameAck` above normal CDP commands and input
+/// bursts, draining up to 16 immediately ready messages per flush.
+fn spawn_writer(
+  mut sink: futures::stream::SplitSink<tokio_tungstenite::WebSocketStream<reqwest::Upgraded>, Message>,
+) -> (mpsc::Sender<Message>, mpsc::Sender<Message>) {
+  const MAX_BATCH: usize = 16;
+  let (acks, mut ack_rx) = mpsc::channel::<Message>(64);
+  let (writer, mut cmd_rx) = mpsc::channel::<Message>(256);
+  tokio::spawn(async move {
+    let mut acks_open = true;
+    let mut cmds_open = true;
+    while acks_open || cmds_open {
+      let first = tokio::select! {
+        biased;
+        ack = ack_rx.recv(), if acks_open => if let Some(message) = ack {
+          message
+        } else {
+          acks_open = false;
+          continue;
+        },
+        cmd = cmd_rx.recv(), if cmds_open => if let Some(message) = cmd {
+          message
+        } else {
+          cmds_open = false;
+          continue;
+        },
+      };
+      if sink.feed(first).await.is_err() {
+        break;
+      }
+      for _ in 1..MAX_BATCH {
+        let next = if acks_open {
+          match ack_rx.try_recv() {
+            Ok(message) => Some(message),
+            Err(mpsc::error::TryRecvError::Empty) => cmds_open.then(|| cmd_rx.try_recv().ok()).flatten(),
+            Err(mpsc::error::TryRecvError::Disconnected) => {
+              acks_open = false;
+              cmds_open.then(|| cmd_rx.try_recv().ok()).flatten()
+            },
+          }
+        } else if cmds_open {
+          cmd_rx.try_recv().ok()
+        } else {
+          None
+        };
+        let Some(next) = next else {
+          break;
+        };
+        if sink.feed(next).await.is_err() {
+          return;
+        }
+      }
+      if sink.flush().await.is_err() {
+        break;
+      }
+    }
+  });
+  (acks, writer)
 }
 
 /// Connects to the browser at `endpoint`, opens the page it is to watch (a
@@ -833,20 +1062,15 @@ pub(crate) async fn watch(
     tap,
     pages,
     emulation,
+    pacer,
+    emit,
     mac,
   } = watching;
   let replay = tap.clone();
   let http = endpoint.replacen("ws://", "http://", 1);
   let socket = ferricheck_core::recording::websocket(local.get(http)).await?;
-  let (mut sink, stream) = socket.split();
-  let (writer, mut outgoing) = mpsc::channel::<Message>(64);
-  tokio::spawn(async move {
-    while let Some(message) = outgoing.recv().await {
-      if sink.send(message).await.is_err() {
-        break;
-      }
-    }
-  });
+  let (sink, stream) = socket.split();
+  let (acks, writer) = spawn_writer(sink);
   let frames = Arc::new(frames);
   let cdp = Cdp {
     writer: writer.clone(),
@@ -854,70 +1078,137 @@ pub(crate) async fn watch(
     next: Arc::new(AtomicU64::new(1)),
     frames: frames.clone(),
     screen: Arc::new(Mutex::new(Screen {
-      view: (MAX_VIEW, MAX_VIEW),
+      view: DEFAULT_SCREEN_VIEW,
       replay: tap.is_some(),
     })),
     emulation: Arc::new(Mutex::new(emulation)),
-    mac,
   };
   let watched = Arc::new(Mutex::new(Watched::default()));
-  let (events_tx, mut events) = mpsc::channel::<Value>(EVENT_QUEUE);
-  let reader = tokio::spawn(read(stream, cdp.clone(), watched.clone(), writer, tap, events_tx));
+  let touching = Arc::new(AtomicBool::new(false));
+  let fast = Arc::new(FastInput {
+    writer,
+    next_discrete: AtomicU64::new(0),
+    next_continuous: AtomicU64::new(0),
+    watched: watched.clone(),
+    keyboard: Mutex::new(Keyboard::new()),
+    touching: touching.clone(),
+    mac,
+  });
+  let (events_tx, events) = mpsc::channel::<Value>(EVENT_QUEUE);
+  let reader = tokio::spawn(read(
+    stream,
+    cdp.clone(),
+    watched.clone(),
+    acks,
+    pacer,
+    emit.clone(),
+    tap,
+    events_tx,
+  ));
   let (mut tabs, first) = open_pages(&cdp, url, viewport).await?;
   if let Some(first) = first {
-    follow(&cdp, &watched, &mut tabs, &first).await;
+    follow(&cdp, &watched, &touching, &mut tabs, &first).await;
   }
   report(&pages, &tabs, &watched);
-  let (input, mut commands) = mpsc::channel::<Request>(64);
-  tokio::spawn(async move {
-    let mut reader = reader;
-    // The dropdown last offered.
-    let mut picking: Option<Picking> = None;
-    // A finger is down on a touch screen.
-    let mut touching = false;
-    let mut keyboard = Keyboard::new();
-    let ended = loop {
-      tokio::select! {
-        event = events.recv() => match event {
-          Some(event) => {
-            on_event(&cdp, &watched, &mut tabs, &event).await;
-            report(&pages, &tabs, &watched);
-          },
-          None => break anyhow::anyhow!("the browser closed"),
-        },
-        command = commands.recv() => match command {
-          Some(request) => handle_request(
-            request,
-            &cdp,
-            &watched,
-            &mut tabs,
-            &pages,
-            replay.as_ref(),
-            (&mut picking, &mut keyboard, &mut touching),
-          ).await,
-          // The session is over; nothing listens for the browser now.
-          None => return,
-        },
-        _ = &mut reader => break anyhow::anyhow!("the browser closed"),
-      }
-    };
-    let _ = done.send(Err(ended));
-  });
-  Ok(Input(input))
+  let (requests, commands) = mpsc::channel::<Request>(64);
+  tokio::spawn(run_watcher(
+    cdp,
+    watched,
+    touching,
+    tabs,
+    pages,
+    replay,
+    fast.clone(),
+    emit,
+    events,
+    commands,
+    reader,
+    done,
+  ));
+  Ok(Input {
+    requests,
+    fast: Some(fast),
+  })
 }
 
+#[allow(clippy::too_many_arguments)]
+async fn run_watcher(
+  cdp: Cdp,
+  watched: Arc<Mutex<Watched>>,
+  touching: Arc<AtomicBool>,
+  mut tabs: Tabs,
+  pages: watch::Sender<PageList>,
+  replay: Option<super::evidence::FrameTap>,
+  fast: Arc<FastInput>,
+  emit: EventSink,
+  mut events: mpsc::Receiver<Value>,
+  mut commands: mpsc::Receiver<Request>,
+  mut reader: tokio::task::JoinHandle<()>,
+  done: oneshot::Sender<anyhow::Result<()>>,
+) {
+  let mut picking: Option<Picking> = None;
+  let mut contexts: FxHashMap<(String, i64), String> = FxHashMap::default();
+  let mut pending_view: Option<(u32, u32)> = None;
+  let mut resize_deadline: Option<tokio::time::Instant> = None;
+  let ended = loop {
+    tokio::select! {
+      event = events.recv() => match event {
+        Some(event) => {
+          on_event(&cdp, &watched, &touching, &mut tabs, &mut picking, &mut contexts, &emit, &event).await;
+          report(&pages, &tabs, &watched);
+        },
+        None => break anyhow::anyhow!("the browser closed"),
+      },
+      command = commands.recv() => match command {
+        Some(Request::View(width, height)) => {
+          let was_watched = cdp.screen.lock().watched();
+          let now_watched = width > 0 && height > 0;
+          if was_watched == now_watched {
+            pending_view = Some((width, height));
+            resize_deadline = Some(tokio::time::Instant::now() + RESIZE_DEBOUNCE);
+          } else {
+            pending_view = None;
+            resize_deadline = None;
+            resize(&cdp, &watched, (width, height)).await;
+          }
+        },
+        Some(request) => handle_request(
+          request, &cdp, &watched, &touching, &mut tabs, &pages, replay.as_ref(), &mut picking, &fast,
+        ).await,
+        None => return,
+      },
+      () = async {
+        match resize_deadline {
+          Some(deadline) => tokio::time::sleep_until(deadline).await,
+          None => std::future::pending().await,
+        }
+      }, if resize_deadline.is_some() => {
+        resize_deadline = None;
+        if let Some(view) = pending_view.take() {
+          resize(&cdp, &watched, view).await;
+        }
+      },
+      _ = &mut reader => break anyhow::anyhow!("the browser closed"),
+    }
+  };
+  let _ = done.send(Err(ended));
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn handle_request(
   request: Request,
   cdp: &Cdp,
   watched: &Mutex<Watched>,
+  touching: &AtomicBool,
   tabs: &mut Tabs,
   pages: &watch::Sender<PageList>,
   replay: Option<&super::evidence::FrameTap>,
-  (picking, keyboard, touching): (&mut Option<Picking>, &mut Keyboard, &mut bool),
+  picking: &mut Option<Picking>,
+  fast: &FastInput,
 ) {
   match request {
     Request::Dispatch(command, answer) => {
-      let _ = answer.send(drive(cdp, watched, &command, (keyboard, touching)).await);
+      let _ = answer.send(fast.dispatch(&command).await);
     },
     Request::LastFrame(answer) => {
       let shown = watched.lock().shown;
@@ -931,21 +1222,17 @@ async fn handle_request(
     Request::View(width, height) => resize(cdp, watched, (width, height)).await,
     Request::Select(page) => {
       if tabs.choose(&page) {
-        follow(cdp, watched, tabs, &page).await;
+        follow(cdp, watched, touching, tabs, &page).await;
         report(pages, tabs, watched);
       }
     },
-    Request::PickerAt(x, y, answer) => {
-      if let Some(offered) = picking.take() {
-        forget(cdp, offered).await;
-      }
-      let (found, picker) = picker_at(cdp, watched, x, y).await.unzip();
-      *picking = found;
-      let _ = answer.send(picker);
+    // Chromium uses zero-RTT `<select>` detection inside `ACTIVITY_SCRIPT`.
+    Request::PickerAt(_, _, answer) => {
+      let _ = answer.send(None);
     },
     Request::Pick(index) => {
       if let Some(offered) = picking.take() {
-        choose(cdp, offered, index).await;
+        choose(cdp, &offered, index).await;
       }
     },
     Request::Navigate(url, answer) => {
@@ -961,7 +1248,7 @@ async fn handle_request(
       let _ = answer.send(reload(cdp, watched).await);
     },
     Request::NewTab(url, answer) => {
-      let result = new_tab(cdp, watched, tabs, url.as_deref()).await;
+      let result = new_tab(cdp, watched, touching, tabs, url.as_deref()).await;
       report(pages, tabs, watched);
       let _ = answer.send(result);
     },
@@ -971,13 +1258,46 @@ async fn handle_request(
   }
 }
 
+/// Fast-path borrowed representation of `Page.screencastFrame` so 300KB base64
+/// payloads never allocate a `serde_json::Value` DOM tree or intermediate `String`.
+#[derive(Deserialize)]
+struct ScreencastFrameEvent<'a> {
+  #[serde(borrow)]
+  method: Cow<'a, str>,
+  #[serde(rename = "sessionId", borrow, default)]
+  session_id: Option<Cow<'a, str>>,
+  params: ScreencastFrameParams<'a>,
+}
+
+#[derive(Deserialize)]
+struct ScreencastFrameParams<'a> {
+  #[serde(borrow)]
+  data: Cow<'a, str>,
+  #[serde(rename = "sessionId")]
+  session_id: i64,
+  #[serde(default)]
+  metadata: ScreencastMetadata,
+}
+
+#[derive(Deserialize, Default)]
+struct ScreencastMetadata {
+  #[serde(rename = "deviceWidth", default)]
+  device_width: f64,
+  #[serde(rename = "deviceHeight", default)]
+  device_height: f64,
+}
+
 /// Reads the browser's connection: answers to the watcher's calls, the
-/// watched page's frames, and the events the watcher follows tabs by.
+/// watched page's frames (via fast-path borrowed JSON parsing), and the events
+/// the watcher follows tabs by.
+#[allow(clippy::too_many_arguments)]
 async fn read(
   mut stream: futures::stream::SplitStream<tokio_tungstenite::WebSocketStream<reqwest::Upgraded>>,
   cdp: Cdp,
   watched: Arc<Mutex<Watched>>,
-  writer: mpsc::Sender<Message>,
+  acks: mpsc::Sender<Message>,
+  pacer: Arc<FramePacer>,
+  emit: EventSink,
   tap: Option<super::evidence::FrameTap>,
   events: mpsc::Sender<Value>,
 ) {
@@ -985,10 +1305,29 @@ async fn read(
     let Message::Text(text) = message else {
       continue;
     };
+    if text.contains("\"Page.screencastFrame\"")
+      && let Ok(event) = serde_json::from_str::<ScreencastFrameEvent<'_>>(&text)
+      && event.method == "Page.screencastFrame"
+    {
+      let screen = *cdp.screen.lock();
+      frame_fast(&event, &watched, &cdp.frames, &acks, &pacer, tap.as_ref(), screen);
+      continue;
+    }
     let Ok(value) = serde_json::from_str::<Value>(&text) else {
       continue;
     };
     if let Some(id) = value["id"].as_u64() {
+      if id >= PIPELINED_DISCRETE_START {
+        if id < PIPELINED_CONTINUOUS_START
+          && let Some(error) = value.get("error")
+        {
+          let msg = error["message"].as_str().unwrap_or("input failed");
+          emit(RunnerEvent::Notice {
+            message: format!("input error: {msg}"),
+          });
+        }
+        continue;
+      }
       if let Some(answer) = cdp.pending.lock().remove(&id) {
         let result = match value.get("error") {
           Some(error) => Err(error["message"].as_str().unwrap_or("failed").to_owned()),
@@ -999,15 +1338,15 @@ async fn read(
       continue;
     }
     let method = value["method"].as_str().unwrap_or_default();
-    if method == "Page.screencastFrame" {
-      let screen = *cdp.screen.lock();
-      frame(&value, &watched, &cdp.frames, &writer, tap.as_ref(), screen);
-      continue;
-    }
-    // The pages' own events (their console, their loads) are not the
-    // watcher's; a target event lost to a full queue only delays following
-    // a page.
-    if method.starts_with("Target.") || method == "Runtime.bindingCalled" || method == "Page.documentOpened" {
+    // Forward only the low-volume lifecycle, binding, and isolated-world
+    // context events needed by the watcher.
+    let forward = method.starts_with("Target.")
+      || method == "Runtime.bindingCalled"
+      || method == "Page.documentOpened"
+      || (method == "Runtime.executionContextCreated" && value["params"]["context"]["name"] == ACTIVITY_WORLD)
+      || method == "Runtime.executionContextDestroyed"
+      || method == "Runtime.executionContextsCleared";
+    if forward {
       let _ = events.try_send(value);
     }
   }
@@ -1035,168 +1374,118 @@ async fn listen_again(cdp: &Cdp, session: &str, frame: &str) {
   }
 }
 
-/// The dropdown a press would open: the session of the frame it is in,
-/// the element in the watcher's world there, and the `DevTools` session
-/// the watcher attached to reach a frame in another process, if it did.
+/// The dropdown last clicked in `ACTIVITY_SCRIPT`: the CDP session and the
+/// isolated-world execution context holding `globalThis.__livePickEl`.
 struct Picking {
   session: String,
-  object: String,
-  attached: Option<String>,
+  context_id: i64,
 }
 
-/// The dropdown at `x`, `y` on the watched page, looking into the frame
-/// at the point as the browser's hit test would: `None` when there is
-/// none, or when the page cannot be asked. A frame in the page's own
-/// process is reached on the page's session; one in another process
-/// (another site's, under site isolation) is a target of its own.
-async fn picker_at(cdp: &Cdp, watched: &Mutex<Watched>, x: f64, y: f64) -> Option<(Picking, Picker)> {
-  let (mut session, target) = {
-    let watched = watched.lock();
-    (watched.session.clone()?, watched.target.clone()?)
-  };
-  // A page's top frame has the page's own id.
-  let mut frame = target;
-  let mut point = (x, y);
-  let mut origin = (0.0, 0.0);
-  let mut attached: Option<String> = None;
-  // The frame last reached as a target of its own.
-  let mut reached: Option<String> = None;
-  let mut found = None;
-  for _ in 0..MAX_FRAME_DEPTH {
-    let object = match world(cdp, &session, &frame).await {
-      Some(context) => pick_target(cdp, &session, context, point).await,
-      // A frame in a process of its own is a target of its own; once
-      // attached, it is that session's frame.
-      None if reached.as_ref() != Some(&frame) => match reach(cdp, &frame).await {
-        Some(on) => {
-          if let Some(previous) = attached.replace(on.clone()) {
-            detach(cdp, &previous).await;
-          }
-          session = on;
-          reached = Some(frame.clone());
-          continue;
-        },
-        None => None,
-      },
-      None => None,
-    };
-    let Some(object) = object else {
-      break;
-    };
-    let Some(value) = cdp
-      .call(
-        "Runtime.callFunctionOn",
-        json!({ "objectId": object, "functionDeclaration": PICK_DESCRIBE, "returnByValue": true }),
-        Some(&session),
-      )
-      .await
-      .ok()
-      .map(|described| described["result"]["value"].clone())
-    else {
-      break;
-    };
-    if value["frame"] != true {
-      found = serde_json::from_value::<Picker>(value).ok().map(|mut picker| {
-        picker.x += origin.0;
-        picker.y += origin.1;
-        (object, picker)
-      });
-      break;
-    }
-    let inner = cdp
-      .call("DOM.describeNode", json!({ "objectId": object }), Some(&session))
-      .await
-      .ok()
-      .and_then(|node| node["node"]["frameId"].as_str().map(str::to_owned));
-    let (Some(inner), Some(left), Some(top)) = (inner, value["x"].as_f64(), value["y"].as_f64()) else {
-      break;
-    };
-    point = (point.0 - left, point.1 - top);
-    origin = (origin.0 + left, origin.1 + top);
-    frame = inner;
-  }
-  if let Some((object, picker)) = found {
-    return Some((
-      Picking {
-        session,
-        object,
-        attached,
-      },
-      picker,
-    ));
-  }
-  if let Some(attached) = attached {
-    detach(cdp, &attached).await;
-  }
-  None
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PickerPayload {
+  options: Vec<PickerOption>,
+  x: f64,
+  y: f64,
+  width: f64,
+  height: f64,
+  #[serde(default)]
+  cross_origin_frame: bool,
 }
 
-/// The watcher's own world in `frame`, on `session`; `None` when the frame
-/// is not that session's.
-async fn world(cdp: &Cdp, session: &str, frame: &str) -> Option<Value> {
-  let world = cdp
-    .call(
-      "Page.createIsolatedWorld",
-      json!({ "frameId": frame, "worldName": PICK_WORLD }),
-      Some(session),
-    )
-    .await
-    .ok()?;
-  Some(world["executionContextId"].clone())
-}
-
-/// A session on the frame `frame`, a target of its own.
-async fn reach(cdp: &Cdp, frame: &str) -> Option<String> {
-  let attached = cdp
-    .call(
-      "Target.attachToTarget",
-      json!({ "targetId": frame, "flatten": true }),
-      None,
-    )
-    .await
-    .ok()?;
-  attached["sessionId"].as_str().map(str::to_owned)
-}
-
-/// The dropdown or frame at `x`, `y` of the frame whose watcher's world
-/// is `context`, as an object of that world.
-async fn pick_target(cdp: &Cdp, session: &str, context: Value, (x, y): (f64, f64)) -> Option<String> {
-  let found = cdp
-    .call(
-      "Runtime.evaluate",
-      json!({ "expression": format!("({PICK_TARGET})({x}, {y})"), "contextId": context }),
-      Some(session),
-    )
-    .await
-    .ok()?;
-  found["result"]["objectId"].as_str().map(str::to_owned)
-}
-
-async fn detach(cdp: &Cdp, session: &str) {
-  let _ = cdp
-    .call("Target.detachFromTarget", json!({ "sessionId": session }), None)
-    .await;
-}
-
-async fn choose(cdp: &Cdp, picking: Picking, index: u32) {
+/// Evaluates against `globalThis.__livePickEl` in the stored session/context,
+/// selecting `index` and dispatching `input` and `change` events cleanly.
+async fn choose(cdp: &Cdp, picking: &Picking, index: u32) {
+  let expression = format!(
+    "(() => {{\
+       const el = globalThis.__livePickEl;\
+       if (!(el instanceof HTMLSelectElement)) return false;\
+       const option = el.options[{index}];\
+       if (!option || option.disabled || el.disabled) return false;\
+       el.selectedIndex = {index};\
+       el.dispatchEvent(new Event('input', {{ bubbles: true, composed: true }}));\
+       el.dispatchEvent(new Event('change', {{ bubbles: true }}));\
+       return true;\
+     }})()"
+  );
   let chosen = cdp
     .call(
-      "Runtime.callFunctionOn",
-      json!({ "objectId": picking.object, "functionDeclaration": PICK_CHOOSE, "arguments": [{ "value": index }] }),
+      "Runtime.evaluate",
+      json!({ "expression": expression, "contextId": picking.context_id, "returnByValue": true }),
       Some(&picking.session),
     )
     .await;
   if let Err(error) = chosen {
     tracing::debug!(error = %format!("{error:#}"), "could not choose an option");
   }
-  forget(cdp, picking).await;
 }
 
-/// Lets go of a dropdown offered and not chosen from.
-async fn forget(cdp: &Cdp, picking: Picking) {
-  if let Some(attached) = picking.attached {
-    detach(cdp, &attached).await;
+/// Computes the cumulative viewport offset of a frame within `session` when a
+/// `<select>` was clicked inside a cross-origin iframe. Only runs on that rare
+/// `<select>` click, never on regular clicks.
+async fn iframe_offset(cdp: &Cdp, session: &str, frame_id: &str) -> (f64, f64) {
+  let Ok(tree) = cdp.call("Page.getFrameTree", json!({}), Some(session)).await else {
+    return (0.0, 0.0);
+  };
+  let mut chain = Vec::new();
+  if !find_frame_chain(&tree["frameTree"], frame_id, &mut chain) || chain.len() <= 1 {
+    return (0.0, 0.0);
   }
+  let (mut ox, mut oy) = (0.0, 0.0);
+  // Skip root frame (`chain[0]`); sum each nested iframe owner's content offset.
+  for child_frame in chain.into_iter().skip(1) {
+    let Ok(owner) = cdp
+      .call("DOM.getFrameOwner", json!({ "frameId": child_frame }), Some(session))
+      .await
+    else {
+      break;
+    };
+    let Some(backend_node_id) = owner["backendNodeId"].as_i64() else {
+      break;
+    };
+    let Ok(resolved) = cdp
+      .call(
+        "DOM.resolveNode",
+        json!({ "backendNodeId": backend_node_id }),
+        Some(session),
+      )
+      .await
+    else {
+      break;
+    };
+    let Some(object_id) = resolved["object"]["objectId"].as_str() else {
+      break;
+    };
+    if let Ok(offset) = cdp
+      .call(
+        "Runtime.callFunctionOn",
+        json!({ "objectId": object_id, "functionDeclaration": FRAME_OFFSET_FN, "returnByValue": true }),
+        Some(session),
+      )
+      .await
+    {
+      ox += offset["result"]["value"]["x"].as_f64().unwrap_or(0.0);
+      oy += offset["result"]["value"]["y"].as_f64().unwrap_or(0.0);
+    }
+  }
+  (ox, oy)
+}
+
+fn find_frame_chain(node: &Value, target_frame: &str, path: &mut Vec<String>) -> bool {
+  let Some(id) = node["frame"]["id"].as_str() else {
+    return false;
+  };
+  path.push(id.to_owned());
+  if id == target_frame {
+    return true;
+  }
+  for child in node["childFrames"].as_array().into_iter().flatten() {
+    if find_frame_chain(child, target_frame, path) {
+      return true;
+    }
+  }
+  path.pop();
+  false
 }
 
 /// Tells viewers the tabs, when they or the one shown changed.
@@ -1304,7 +1593,13 @@ async fn reload(cdp: &Cdp, watched: &Mutex<Watched>) -> anyhow::Result<()> {
   Ok(())
 }
 
-async fn new_tab(cdp: &Cdp, watched: &Mutex<Watched>, tabs: &mut Tabs, url: Option<&str>) -> anyhow::Result<()> {
+async fn new_tab(
+  cdp: &Cdp,
+  watched: &Mutex<Watched>,
+  touching: &AtomicBool,
+  tabs: &mut Tabs,
+  url: Option<&str>,
+) -> anyhow::Result<()> {
   let mut params = json!({ "url": "about:blank" });
   if let Some(ctx) = tabs.own.as_deref().filter(|ctx| !ctx.is_empty()) {
     params["browserContextId"] = json!(ctx);
@@ -1325,7 +1620,7 @@ async fn new_tab(cdp: &Cdp, watched: &Mutex<Watched>, tabs: &mut Tabs, url: Opti
     tab.session.clone_from(&session);
   }
   tabs.choose(&target);
-  follow(cdp, watched, tabs, &target).await;
+  follow(cdp, watched, touching, tabs, &target).await;
   if let (Some(url), Some(session)) = (url, session.as_deref()) {
     let navigated = cdp.call("Page.navigate", json!({ "url": url }), Some(session)).await?;
     if let Some(error) = navigated["errorText"].as_str().filter(|text| !text.is_empty()) {
@@ -1563,75 +1858,142 @@ async fn layout_viewport(cdp: &Cdp, session: &str) -> Option<Viewport> {
   })
 }
 
-/// Keeps the newest frame of the watched page, and acknowledges it so the
-/// browser sends the next.
-fn frame(
-  value: &Value,
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn whole_px(value: f64) -> u32 {
+  if value.is_finite() && value >= 0.0 {
+    value.round().min(f64::from(u32::MAX)) as u32
+  } else {
+    0
+  }
+}
+
+/// Sends a `Page.screencastFrameAck` over the high-priority Ack channel
+/// without ever dropping it.
+fn send_ack_now(acks: &mpsc::Sender<Message>, msg: Message) {
+  if let Err(mpsc::error::TrySendError::Full(msg)) = acks.try_send(msg) {
+    let acks = acks.clone();
+    tokio::spawn(async move {
+      let _ = acks.send(msg).await;
+    });
+  }
+}
+
+/// Decodes a screencast frame via borrowed JSON directly into a single
+/// `BytesMut` with the 9-byte tagged frame header reserved, passes a zero-copy
+/// `.slice(9..)` to `tap`, updates `frames`, and paces `Page.screencastFrameAck`
+/// so Chromium never burns CPU encoding frames faster than the uplink drains.
+fn frame_fast(
+  event: &ScreencastFrameEvent<'_>,
   watched: &Mutex<Watched>,
   frames: &watch::Sender<Option<Bytes>>,
-  writer: &mpsc::Sender<Message>,
+  acks: &mpsc::Sender<Message>,
+  pacer: &Arc<FramePacer>,
   tap: Option<&super::evidence::FrameTap>,
   screen: Screen,
 ) {
   #[derive(Serialize)]
-  struct AckParams<'a> {
+  struct AckParams {
     #[serde(rename = "sessionId")]
-    session_id: &'a Value,
+    session_id: i64,
   }
   #[derive(Serialize)]
   struct Ack<'a> {
     id: u64,
     method: &'static str,
-    params: AckParams<'a>,
+    params: AckParams,
     #[serde(rename = "sessionId")]
     session_id: &'a str,
   }
-  let Some(session) = value["sessionId"].as_str() else {
+  let Some(session) = event.session_id.as_deref() else {
     return;
   };
-  let params = &value["params"];
-  if let Ok(ack) = serde_json::to_string(&Ack {
+  let ack_msg = serde_json::to_string(&Ack {
     id: 0,
     method: "Page.screencastFrameAck",
     params: AckParams {
-      session_id: &params["sessionId"],
+      session_id: event.params.session_id,
     },
     session_id: session,
-  }) {
-    let _ = writer.try_send(Message::Text(ack.into()));
-  }
-  {
-    let mut watched = watched.lock();
-    if watched.session.as_deref() != Some(session) {
+  })
+  .ok()
+  .map(|text| Message::Text(text.into()));
+
+  let watched_viewport = {
+    let mut guard = watched.lock();
+    if guard.session.as_deref() != Some(session) {
+      if let Some(msg) = ack_msg {
+        send_ack_now(acks, msg);
+      }
       return;
     }
-    watched.shown = true;
+    guard.shown = true;
+    guard.viewport
+  };
+
+  // Nobody watching and replay disabled: skip base64 decoding completely.
+  if !screen.watched() && tap.is_none() {
+    if let Some(msg) = ack_msg {
+      send_ack_now(acks, msg);
+    }
+    return;
   }
-  let Some(data) = params["data"].as_str() else {
-    return;
-  };
-  let Ok(jpeg) = base64::engine::general_purpose::STANDARD.decode(data) else {
-    return;
-  };
-  // Device-independent pixels, sent as a JSON number that may be a float.
-  let dimension = |name: &str| -> u32 {
-    let value = &params["metadata"][name];
-    value
-      .as_u64()
-      .and_then(|value| u32::try_from(value).ok())
-      .or_else(|| value.as_f64().and_then(|value| format!("{value:.0}").parse().ok()))
-      .unwrap_or(0)
-  };
-  let viewport = watched.lock().viewport.unwrap_or(Viewport {
-    width: dimension("deviceWidth"),
-    height: dimension("deviceHeight"),
+
+  let viewport = watched_viewport.unwrap_or(Viewport {
+    width: whole_px(event.params.metadata.device_width),
+    height: whole_px(event.params.metadata.device_height),
   });
+
+  let header_len = 1 + FRAME_HEADER;
+  let data = event.params.data.as_bytes();
+  let est = base64::decoded_len_estimate(data.len());
+  let mut buf = BytesMut::with_capacity(header_len + est);
+  buf.put_u8(FRAME_TAG);
+  buf.put_u32(viewport.width);
+  buf.put_u32(viewport.height);
+  buf.resize(header_len + est, 0);
+  let Ok(written) = base64::engine::general_purpose::STANDARD.decode_slice(data, &mut buf[header_len..]) else {
+    if let Some(msg) = ack_msg {
+      send_ack_now(acks, msg);
+    }
+    return;
+  };
+  buf.truncate(header_len + written);
+  let tagged = buf.freeze();
+
   if let Some(tap) = tap {
-    tap(viewport, &jpeg);
+    tap(viewport, tagged.slice(header_len..));
   }
-  // Nobody watching: the replay has it, and nothing goes up the uplink.
+
   if screen.watched() {
-    frames.send_replace(Some(Bytes::from(encode_tagged_frame(viewport, &jpeg))));
+    let in_flight = pacer.on_produced();
+    frames.send_replace(Some(tagged));
+    if let Some(msg) = ack_msg {
+      if in_flight <= 1 {
+        send_ack_now(acks, msg);
+      } else {
+        // Uplink is backpressured: defer the Ack until `upload()` drains a
+        // frame or the 50 ms safety bound expires so screencast never stalls.
+        let acks = acks.clone();
+        let pacer = pacer.clone();
+        tokio::spawn(async move {
+          let deadline = tokio::time::Instant::now() + ACK_PACING_TIMEOUT;
+          loop {
+            let notified = pacer.notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if pacer.in_flight() <= 1 {
+              break;
+            }
+            if tokio::time::timeout_at(deadline, notified).await.is_err() {
+              break;
+            }
+          }
+          let _ = acks.send(msg).await;
+        });
+      }
+    }
+  } else if let Some(msg) = ack_msg {
+    send_ack_now(acks, msg);
   }
 }
 
@@ -1666,17 +2028,18 @@ async fn capture(cdp: &Cdp, watched: &Mutex<Watched>, tap: &super::evidence::Fra
     None => layout_viewport(cdp, &session).await,
   };
   if let (Some(jpeg), Some(viewport)) = (jpeg, viewport) {
-    tap(viewport, &jpeg);
+    let jpeg_bytes = Bytes::from(jpeg);
+    tap(viewport, jpeg_bytes.clone());
     if cdp.screen.lock().watched() {
       cdp
         .frames
-        .send_replace(Some(Bytes::from(encode_tagged_frame(viewport, &jpeg))));
+        .send_replace(Some(Bytes::from(encode_tagged_frame(viewport, &jpeg_bytes))));
     }
   }
 }
 
 /// Moves the screencast to `target`, on the watcher's own session there.
-async fn follow(cdp: &Cdp, watched: &Mutex<Watched>, tabs: &mut Tabs, target: &str) {
+async fn follow(cdp: &Cdp, watched: &Mutex<Watched>, touching: &AtomicBool, tabs: &mut Tabs, target: &str) {
   let previous = {
     let watched = watched.lock();
     if watched.target.as_deref() == Some(target) {
@@ -1686,6 +2049,7 @@ async fn follow(cdp: &Cdp, watched: &Mutex<Watched>, tabs: &mut Tabs, target: &s
   };
   // A viewer joining now waits for the new page rather than seeing the old.
   cdp.frames.send_replace(None);
+  touching.store(false, Ordering::Relaxed);
   let casting = cdp.screen.lock().casts();
   if let Some(session) = previous
     && casting
@@ -1755,32 +2119,103 @@ async fn resize(cdp: &Cdp, watched: &Mutex<Watched>, view: (u32, u32)) {
   start_screencast(cdp, &session, page).await;
 }
 
+#[allow(clippy::too_many_arguments)]
+async fn on_binding_called(
+  cdp: &Cdp,
+  watched: &Mutex<Watched>,
+  touching: &AtomicBool,
+  tabs: &mut Tabs,
+  picking: &mut Option<Picking>,
+  contexts: &FxHashMap<(String, i64), String>,
+  emit: &EventSink,
+  event: &Value,
+) {
+  let params = &event["params"];
+  let Some(session) = event["sessionId"].as_str() else {
+    return;
+  };
+  let Some(target) = tabs.by_session(session).map(str::to_owned) else {
+    return;
+  };
+  let payload = params["payload"].as_str().unwrap_or_default();
+  if let Some(title) = payload.strip_prefix("title:") {
+    if let Some(tab) = tabs.get_mut(&target) {
+      tab.title = title.chars().take(MAX_TITLE).collect();
+    }
+  } else if let Some(raw_picker) = payload.strip_prefix("picker:") {
+    if watched.lock().session.as_deref() != Some(session) {
+      return;
+    }
+    let (Ok(mut parsed), Some(context_id)) = (
+      serde_json::from_str::<PickerPayload>(raw_picker),
+      params["executionContextId"].as_i64(),
+    ) else {
+      return;
+    };
+    if parsed.cross_origin_frame
+      && let Some(frame_id) = contexts.get(&(session.to_owned(), context_id)).cloned()
+    {
+      let (ox, oy) = iframe_offset(cdp, session, &frame_id).await;
+      parsed.x += ox;
+      parsed.y += oy;
+    }
+    *picking = Some(Picking {
+      session: session.to_owned(),
+      context_id,
+    });
+    emit(RunnerEvent::Picker(Picker {
+      options: parsed.options,
+      x: parsed.x,
+      y: parsed.y,
+      width: parsed.width,
+      height: parsed.height,
+    }));
+  } else if let Some(at) = payload.strip_prefix("input:").and_then(|at| at.parse::<f64>().ok())
+    && tabs.after_choice(at)
+    && tabs.used(&target)
+  {
+    follow(cdp, watched, touching, tabs, &target).await;
+  }
+}
+
 /// Follows the tab in use as tabs come, go and are used: the one opened,
 /// navigated or given input last, by anyone. Headless Chromium tells
 /// nobody when a client brings a tab to the front, so use is what shows.
-async fn on_event(cdp: &Cdp, watched: &Mutex<Watched>, tabs: &mut Tabs, event: &Value) {
+#[allow(clippy::too_many_arguments)]
+async fn on_event(
+  cdp: &Cdp,
+  watched: &Mutex<Watched>,
+  touching: &AtomicBool,
+  tabs: &mut Tabs,
+  picking: &mut Option<Picking>,
+  contexts: &mut FxHashMap<(String, i64), String>,
+  emit: &EventSink,
+  event: &Value,
+) {
   let params = &event["params"];
   let info = &params["targetInfo"];
   match event["method"].as_str() {
-    Some("Runtime.bindingCalled") if params["name"] == ACTIVITY_BINDING => {
-      let Some(target) = event["sessionId"]
-        .as_str()
-        .and_then(|session| tabs.by_session(session))
-        .map(str::to_owned)
-      else {
-        return;
-      };
-      let payload = params["payload"].as_str().unwrap_or_default();
-      if let Some(title) = payload.strip_prefix("title:") {
-        if let Some(tab) = tabs.get_mut(&target) {
-          tab.title = title.chars().take(MAX_TITLE).collect();
-        }
-      } else if let Some(at) = payload.strip_prefix("input:").and_then(|at| at.parse::<f64>().ok())
-        && tabs.after_choice(at)
-        && tabs.used(&target)
-      {
-        follow(cdp, watched, tabs, &target).await;
+    Some("Runtime.executionContextCreated") => {
+      if let (Some(session), Some(context_id), Some(frame_id)) = (
+        event["sessionId"].as_str(),
+        params["context"]["id"].as_i64(),
+        params["context"]["auxData"]["frameId"].as_str(),
+      ) {
+        contexts.insert((session.to_owned(), context_id), frame_id.to_owned());
       }
+    },
+    Some("Runtime.executionContextDestroyed") => {
+      if let (Some(session), Some(context_id)) = (event["sessionId"].as_str(), params["executionContextId"].as_i64()) {
+        contexts.remove(&(session.to_owned(), context_id));
+      }
+    },
+    Some("Runtime.executionContextsCleared") => {
+      if let Some(session) = event["sessionId"].as_str() {
+        contexts.retain(|(s, _), _| s != session);
+      }
+    },
+    Some("Runtime.bindingCalled") if params["name"] == ACTIVITY_BINDING => {
+      on_binding_called(cdp, watched, touching, tabs, picking, contexts, emit, event).await;
     },
     // A document written over the one there (`document.open`, a client's
     // `setContent`) erases the window's listeners and makes no new world
@@ -1804,7 +2239,7 @@ async fn on_event(cdp: &Cdp, watched: &Mutex<Watched>, tabs: &mut Tabs, event: &
       if let Some(tab) = tabs.get_mut(target) {
         tab.session = session;
       }
-      follow(cdp, watched, tabs, target).await;
+      follow(cdp, watched, touching, tabs, target).await;
     },
     Some("Target.targetInfoChanged") if info["type"] == "page" => {
       let (Some(target), Some(url)) = (info["targetId"].as_str(), info["url"].as_str()) else {
@@ -1816,7 +2251,7 @@ async fn on_event(cdp: &Cdp, watched: &Mutex<Watched>, tabs: &mut Tabs, event: &
       let navigated = tab.url != url && !is_blank(url);
       url.clone_into(&mut tab.url);
       if navigated && tabs.used(target) {
-        follow(cdp, watched, tabs, target).await;
+        follow(cdp, watched, touching, tabs, target).await;
       }
     },
     Some("Target.targetDestroyed") => {
@@ -1827,7 +2262,7 @@ async fn on_event(cdp: &Cdp, watched: &Mutex<Watched>, tabs: &mut Tabs, event: &
       if lost {
         *watched.lock() = Watched::default();
         if let Some(latest) = tabs.latest() {
-          follow(cdp, watched, tabs, &latest).await;
+          follow(cdp, watched, touching, tabs, &latest).await;
         }
       }
     },
@@ -1835,6 +2270,10 @@ async fn on_event(cdp: &Cdp, watched: &Mutex<Watched>, tabs: &mut Tabs, event: &
       let Some(session) = params["sessionId"].as_str() else {
         return;
       };
+      contexts.retain(|(s, _), _| s != session);
+      if picking.as_ref().is_some_and(|p| p.session == session) {
+        *picking = None;
+      }
       if let Some(target) = tabs.by_session(session).map(str::to_owned)
         && let Some(tab) = tabs.get_mut(&target)
       {
@@ -1844,13 +2283,14 @@ async fn on_event(cdp: &Cdp, watched: &Mutex<Watched>, tabs: &mut Tabs, event: &
       if watching {
         *watched.lock() = Watched::default();
         if let Some(latest) = tabs.latest() {
-          follow(cdp, watched, tabs, &latest).await;
+          follow(cdp, watched, touching, tabs, &latest).await;
         }
       }
     },
     _ => {},
   }
 }
+
 const fn button(button: MouseButton) -> &'static str {
   match button {
     MouseButton::Left => "left",
@@ -1859,58 +2299,11 @@ const fn button(button: MouseButton) -> &'static str {
   }
 }
 
-/// Carries out a person's command on the watched page, whatever its screen.
-async fn drive(
-  cdp: &Cdp,
-  watched: &Mutex<Watched>,
-  command: &RecorderCommand,
-  (keyboard, touching): (&mut Keyboard, &mut bool),
-) -> anyhow::Result<()> {
-  let (session, touch) = {
-    let watched = watched.lock();
-    (watched.session.clone(), watched.touch)
-  };
-  match session {
-    Some(session) if touch => touch_dispatch(cdp, &session, command, (keyboard, touching)).await,
-    Some(session) => dispatch(cdp, &session, command, keyboard).await,
-    None => Err(anyhow::anyhow!("there is no page to drive yet")),
-  }
-}
-
-/// Carries out a person's command on a page with a touch screen: the left
-/// button is a finger, a pointer moving with no button down touches
-/// nothing, and the rest is as on any page.
-async fn touch_dispatch(
-  cdp: &Cdp,
-  session: &str,
-  command: &RecorderCommand,
-  (keyboard, touching): (&mut Keyboard, &mut bool),
-) -> anyhow::Result<()> {
-  let (kind, point) = match command {
-    RecorderCommand::MouseDown {
-      x,
-      y,
-      button: MouseButton::Left,
-      ..
-    } => ("touchStart", Some((*x, *y))),
-    RecorderCommand::MouseMove { x, y } if *touching => ("touchMove", Some((*x, *y))),
-    RecorderCommand::MouseMove { .. } => return Ok(()),
-    RecorderCommand::MouseUp {
-      button: MouseButton::Left,
-      ..
-    } => ("touchEnd", None),
-    _ => return dispatch(cdp, session, command, keyboard).await,
-  };
-  *touching = kind != "touchEnd";
-  let points: Vec<Value> = point.map(|(x, y)| json!({ "x": x, "y": y })).into_iter().collect();
-  cdp
-    .call(
-      "Input.dispatchTouchEvent",
-      json!({ "type": kind, "touchPoints": points, "modifiers": keyboard.modifiers() }),
-      Some(session),
-    )
-    .await
-    .map(|_| ())
+/// A viewer on a non-US layout sends single printable characters (e.g. `é`)
+/// that the US physical key table does not carry; match `ferridriver-session`
+/// by inserting them as text on `KeyDown` and ignoring their `KeyUp`.
+fn typed_without_a_key(key: &str) -> bool {
+  key.chars().count() == 1 && ferridriver_types::keyboard::describe(key, false).is_none()
 }
 
 /// A key's `Input.dispatchKeyEvent`, as the keyboard's state makes it: the
@@ -1940,14 +2333,52 @@ fn key_event(stroke: &KeyStroke, up: bool, mac: bool) -> Value {
   params
 }
 
-/// Carries out a person's command on the watched page. Keys pressed stay
-/// held until released, so a modifier held reaches every key and pointer
-/// event after it, as on a real keyboard; `ControlOrMeta` is the browser
-/// platform's shortcut modifier, whatever the person's own is.
-async fn dispatch(cdp: &Cdp, session: &str, command: &RecorderCommand, keyboard: &mut Keyboard) -> anyhow::Result<()> {
-  let mac = cdp.mac;
+/// Builds the CDP `(method, params)` for one pointer or keyboard command,
+/// returning `Ok(None)` when the command is a no-op (e.g. hover on a touch
+/// screen or `KeyUp` for a `typed_without_a_key` character).
+fn build_input_call(
+  command: &RecorderCommand,
+  touch: bool,
+  keyboard: &mut Keyboard,
+  touching: &AtomicBool,
+  mac: bool,
+) -> anyhow::Result<Option<(&'static str, Value)>> {
+  if touch {
+    match command {
+      RecorderCommand::MouseDown {
+        x,
+        y,
+        button: MouseButton::Left,
+        ..
+      } => {
+        touching.store(true, Ordering::Relaxed);
+        return Ok(Some((
+          "Input.dispatchTouchEvent",
+          json!({ "type": "touchStart", "touchPoints": [{ "x": x, "y": y }], "modifiers": keyboard.modifiers() }),
+        )));
+      },
+      RecorderCommand::MouseMove { x, y } if touching.load(Ordering::Relaxed) => {
+        return Ok(Some((
+          "Input.dispatchTouchEvent",
+          json!({ "type": "touchMove", "touchPoints": [{ "x": x, "y": y }], "modifiers": keyboard.modifiers() }),
+        )));
+      },
+      RecorderCommand::MouseMove { .. } => return Ok(None),
+      RecorderCommand::MouseUp {
+        button: MouseButton::Left,
+        ..
+      } => {
+        touching.store(false, Ordering::Relaxed);
+        return Ok(Some((
+          "Input.dispatchTouchEvent",
+          json!({ "type": "touchEnd", "touchPoints": [], "modifiers": keyboard.modifiers() }),
+        )));
+      },
+      _ => {},
+    }
+  }
   let modifiers = keyboard.modifiers();
-  let (method, params) = match command {
+  let call = match command {
     RecorderCommand::MouseMove { x, y } => (
       "Input.dispatchMouseEvent",
       json!({ "type": "mouseMoved", "x": x, "y": y, "button": "none", "modifiers": modifiers }),
@@ -1976,6 +2407,8 @@ async fn dispatch(cdp: &Cdp, session: &str, command: &RecorderCommand, keyboard:
       "Input.dispatchMouseEvent",
       json!({ "type": "mouseWheel", "x": x, "y": y, "deltaX": delta_x, "deltaY": delta_y, "modifiers": modifiers }),
     ),
+    RecorderCommand::KeyDown { key } if typed_without_a_key(key) => ("Input.insertText", json!({ "text": key })),
+    RecorderCommand::KeyUp { key } if typed_without_a_key(key) => return Ok(None),
     RecorderCommand::KeyDown { key } => (
       "Input.dispatchKeyEvent",
       key_event(&keyboard.down(key, mac)?, false, mac),
@@ -1998,11 +2431,11 @@ async fn dispatch(cdp: &Cdp, session: &str, command: &RecorderCommand, keyboard:
     | RecorderCommand::GoForward
     | RecorderCommand::Reload
     | RecorderCommand::NewTab { .. }
-    | RecorderCommand::SetEmulation(_) => {
-      return Ok(());
-    },
+    | RecorderCommand::SetEmulation(_)
+    | RecorderCommand::SetTunnel { .. }
+    | RecorderCommand::Ping { .. } => return Ok(None),
   };
-  cdp.call(method, params, Some(session)).await.map(|_| ())
+  Ok(Some(call))
 }
 
 #[cfg(test)]
@@ -2035,8 +2468,18 @@ mod tests {
     let screen = |view, replay| Screen { view, replay }.screencast(phone);
     let fitted = screen((794, 446), false).unwrap();
     assert_eq!(
-      (fitted["maxWidth"].as_u64(), fitted["maxHeight"].as_u64()),
-      (Some(794), Some(446))
+      (
+        fitted["maxWidth"].as_u64(),
+        fitted["maxHeight"].as_u64(),
+        fitted["quality"].as_u64()
+      ),
+      (Some(794), Some(446), Some(u64::from(SCREENCAST_QUALITY)))
+    );
+    // Retina / oversized viewports are capped to 1920x1080.
+    let retina = screen((3840, 2160), false).unwrap();
+    assert_eq!(
+      (retina["maxWidth"].as_u64(), retina["maxHeight"].as_u64()),
+      (Some(1920), Some(1080))
     );
     let replay_only = screen((0, 0), true).unwrap();
     assert_eq!(
@@ -2050,7 +2493,8 @@ mod tests {
   #[test]
   fn frames_of_the_watched_page_are_kept_and_acknowledged() {
     let (frames, mut seen) = watch::channel(None);
-    let (writer, mut sent) = mpsc::channel(8);
+    let (acks, mut sent) = mpsc::channel(8);
+    let pacer = Arc::new(FramePacer::default());
     let watched = Mutex::new(Watched {
       target: Some("page-1".into()),
       session: Some("session-1".into()),
@@ -2059,15 +2503,18 @@ mod tests {
       touch: false,
     });
     let jpeg = base64::engine::general_purpose::STANDARD.encode(b"\xff\xd8jpeg");
-    let event = |session: &str| {
+    let event_json = |session: &str| {
       json!({ "method": "Page.screencastFrame", "sessionId": session,
               "params": { "data": jpeg, "sessionId": 7, "metadata": { "deviceWidth": 800.0, "deviceHeight": 600.0 } } })
+      .to_string()
     };
     let watching = Screen {
       view: (800, 600),
       replay: false,
     };
-    frame(&event("session-2"), &watched, &frames, &writer, None, watching);
+    let raw2 = event_json("session-2");
+    let ev2: ScreencastFrameEvent<'_> = serde_json::from_str(&raw2).unwrap();
+    frame_fast(&ev2, &watched, &frames, &acks, &pacer, None, watching);
     assert!(!seen.has_changed().unwrap(), "another page's frame is not shown");
     let ack: Value = match sent.try_recv().unwrap() {
       Message::Text(text) => serde_json::from_str(&text).unwrap(),
@@ -2078,11 +2525,14 @@ mod tests {
       ack["params"]["sessionId"], 7,
       "every frame is acknowledged, shown or not"
     );
-    frame(
-      &event("session-1"),
+    let raw1 = event_json("session-1");
+    let ev1: ScreencastFrameEvent<'_> = serde_json::from_str(&raw1).unwrap();
+    frame_fast(
+      &ev1,
       &watched,
       &frames,
-      &writer,
+      &acks,
+      &pacer,
       None,
       Screen {
         view: (0, 0),
@@ -2090,7 +2540,8 @@ mod tests {
       },
     );
     assert!(!seen.has_changed().unwrap(), "nobody watching, so nothing goes up");
-    frame(&event("session-1"), &watched, &frames, &writer, None, watching);
+    let _ = sent.try_recv().unwrap();
+    frame_fast(&ev1, &watched, &frames, &acks, &pacer, None, watching);
     let tagged = seen.borrow_and_update().clone().unwrap();
     let Some(ferricheck_core::session::Binary::Frame(untagged)) = ferricheck_core::session::decode_binary(&tagged)
     else {
@@ -2099,6 +2550,61 @@ mod tests {
     let (viewport, jpeg) = ferricheck_core::recording::decode_frame(untagged).unwrap();
     assert_eq!((viewport.width, viewport.height), (800, 600));
     assert_eq!(jpeg, b"\xff\xd8jpeg");
+    // First frame (`in_flight == 1`) is acked immediately.
+    assert!(sent.try_recv().is_ok());
+  }
+
+  #[test]
+  fn non_us_characters_fall_back_to_insert_text() {
+    let mut keyboard = Keyboard::new();
+    let touching = AtomicBool::new(false);
+    let (method, params) = build_input_call(
+      &RecorderCommand::KeyDown { key: "é".into() },
+      false,
+      &mut keyboard,
+      &touching,
+      false,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(method, "Input.insertText");
+    assert_eq!(params["text"], "é");
+    assert!(
+      build_input_call(
+        &RecorderCommand::KeyUp { key: "é".into() },
+        false,
+        &mut keyboard,
+        &touching,
+        false,
+      )
+      .unwrap()
+      .is_none()
+    );
+    let (method, _) = build_input_call(
+      &RecorderCommand::KeyDown { key: "a".into() },
+      false,
+      &mut keyboard,
+      &touching,
+      false,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(method, "Input.dispatchKeyEvent");
+  }
+
+  #[test]
+  fn frame_pacer_tracks_in_flight_and_resets_cleanly() {
+    let pacer = FramePacer::default();
+    assert_eq!(pacer.on_produced(), 1);
+    assert_eq!(pacer.on_produced(), 2);
+    assert_eq!(pacer.in_flight(), 2);
+    pacer.mark_sent(1);
+    assert_eq!(pacer.in_flight(), 1);
+    pacer.mark_sent(2);
+    assert_eq!(pacer.in_flight(), 0);
+    assert_eq!(pacer.on_produced(), 1);
+    pacer.reset();
+    assert_eq!(pacer.in_flight(), 0);
   }
 
   #[tokio::test]
@@ -2119,7 +2625,6 @@ mod tests {
         user_agent: Some("CustomAgent/1.0".to_owned()),
         ..AppliedEmulation::default()
       })),
-      mac: false,
     };
     let responder = tokio::spawn(async move {
       let mut calls = Vec::new();

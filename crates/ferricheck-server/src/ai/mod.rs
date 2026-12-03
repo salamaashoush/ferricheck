@@ -510,7 +510,7 @@ pub const SCRIPT_RULES: &str = r"A ferricheck browser check is a Playwright scri
   await page.goto('https://shop.example.com/');
   await page.getByRole('link', { name: 'Sign in' }).click();
   await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
-page, context, browser, request, expect and test are in scope. Each call is a step of the run, and test.step('name', async () => { ... }) groups steps under a name. A check whose config has style test is a test file instead: import { test, expect } from '@ferridriver/test' and test() blocks of async ({ page }) => { ... }. Keep a script in the style it was written in.
+page, context, browser, request, expect and test are in scope. Each call is a step of the run, and test.step('name', async () => { ... }) groups steps under a name. A check whose config has style test is a test file instead: import { test, expect } from '@ferridriver/test' and test() blocks of async ({ page }) => { ... }. A check whose config has style bdd is a Gherkin .feature document (Feature / Scenario with Given / When / Then steps) run via ferridriver bdd. Always keep an existing check in the style it was written in (script, test, or bdd) when repairing it.
 
 Rules:
 - Find elements as a user does: page.getByRole('button', { name: 'Sign in' }), getByLabel, getByPlaceholder, getByText. Never generated CSS classes, nth-child chains or XPath.

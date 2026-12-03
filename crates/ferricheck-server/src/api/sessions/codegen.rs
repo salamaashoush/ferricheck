@@ -92,10 +92,18 @@ async fn export_session(
   let Some(recording) = session.recording else {
     return Err(ApiError::NotFound("recording"));
   };
+  let actions = if session.status.open() && session.recorder {
+    let steps = super::live::read_live_state(&state, id)
+      .await?
+      .map_or_else(Vec::new, |live| live.steps);
+    Value::Array(steps.into_iter().map(|step| step.action).collect())
+  } else {
+    recording.actions
+  };
   let secret_names: Vec<String> = recording.secrets.into_iter().map(|s| s.name).collect();
   let exported = emit(
     query.format,
-    &recording.actions,
+    &actions,
     &secret_names,
     session.name.as_deref(),
     session.url.as_deref(),

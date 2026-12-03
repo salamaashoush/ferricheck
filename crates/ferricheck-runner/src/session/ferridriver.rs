@@ -15,12 +15,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use base64::Engine as _;
-use bytes::Bytes;
+use bytes::{BufMut as _, Bytes, BytesMut};
 use ferricheck_core::Viewport;
 use ferricheck_core::recording::{
-  PageList, PageTab, RecordedStep, RecorderCommand, RecorderMode, RunnerEvent, is_secret_name,
+  FRAME_HEADER, PageList, PageTab, RecordedStep, RecorderCommand, RecorderMode, RunnerEvent, is_secret_name,
 };
-use ferricheck_core::session::{RecordedSecret, SessionTask, encode_tagged_frame};
+use ferricheck_core::session::{FRAME_TAG, RecordedSecret, SessionTask};
 use serde::Deserialize;
 use serde_json::json;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
@@ -260,16 +260,31 @@ impl Session {
                 viewport_height,
               },
           })) => {
-            if let Ok(jpeg) = base64::engine::general_purpose::STANDARD.decode(&data) {
-              let viewport = Viewport {
-                width: viewport_width,
-                height: viewport_height,
-              };
+            let is_watched = watched.load(Ordering::Relaxed);
+            if !is_watched && tap.is_none() {
+              continue;
+            }
+            let viewport = Viewport {
+              width: viewport_width,
+              height: viewport_height,
+            };
+            let header_len = 1 + FRAME_HEADER;
+            let est = base64::decoded_len_estimate(data.len());
+            let mut buf = BytesMut::with_capacity(header_len + est);
+            buf.put_u8(FRAME_TAG);
+            buf.put_u32(viewport.width);
+            buf.put_u32(viewport.height);
+            buf.resize(header_len + est, 0);
+            if let Ok(written) =
+              base64::engine::general_purpose::STANDARD.decode_slice(data.as_bytes(), &mut buf[header_len..])
+            {
+              buf.truncate(header_len + written);
+              let tagged = buf.freeze();
               if let Some(tap) = &tap {
-                tap(viewport, &jpeg);
+                tap(viewport, tagged.slice(header_len..));
               }
-              if watched.load(Ordering::Relaxed) {
-                frames.send_replace(Some(Bytes::from(encode_tagged_frame(viewport, &jpeg))));
+              if is_watched {
+                frames.send_replace(Some(tagged));
               }
             }
           },
@@ -492,6 +507,7 @@ enum EventPayload {
 pub(crate) struct Connection {
   reader: BufReader<OwnedReadHalf>,
   writer: OwnedWriteHalf,
+  buf: Vec<u8>,
   next: u64,
 }
 
@@ -509,6 +525,7 @@ impl Connection {
     let mut connection = Self {
       reader: BufReader::new(reader),
       writer,
+      buf: Vec::with_capacity(64 * 1024),
       next: 0,
     };
     let reply = connection.call("session.auth", json!({ "token": token })).await?;
@@ -532,18 +549,22 @@ impl Connection {
   }
 
   async fn read(&mut self) -> anyhow::Result<Option<ServerFrame>> {
-    let mut frame = Vec::new();
+    const MAX_KEPT_BUF: usize = 2 * 1024 * 1024;
+    self.buf.clear();
+    if self.buf.capacity() > MAX_KEPT_BUF {
+      self.buf.shrink_to(64 * 1024);
+    }
     let read = (&mut self.reader)
       .take(u64::try_from(MAX_SESSION_FRAME).unwrap_or(u64::MAX))
-      .read_until(0, &mut frame)
+      .read_until(0, &mut self.buf)
       .await?;
     if read == 0 {
       return Ok(None);
     }
-    if frame.pop() != Some(0) {
+    if self.buf.pop() != Some(0) {
       anyhow::bail!("the browser's session sent an unterminated or oversized frame");
     }
-    Ok(Some(serde_json::from_slice(&frame)?))
+    Ok(Some(serde_json::from_slice(&self.buf)?))
   }
 
   /// Sends a command and waits for its response, passing over events.
@@ -669,7 +690,9 @@ fn session_call(command: &RecorderCommand) -> Option<(&'static str, serde_json::
     | RecorderCommand::GoForward
     | RecorderCommand::Reload
     | RecorderCommand::NewTab { .. }
-    | RecorderCommand::SetEmulation(_) => None,
+    | RecorderCommand::SetEmulation(_)
+    | RecorderCommand::SetTunnel { .. }
+    | RecorderCommand::Ping { .. } => None,
   }
 }
 

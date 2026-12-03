@@ -752,6 +752,70 @@
           ],
           "type": "string"
         },
+        "AgentSessionOptions": {
+          "description": "Browser and emulation options an agent run opens its session with.",
+          "properties": {
+            "browser": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/BrowserName"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "colorScheme": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/ColorScheme"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "device": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "geolocation": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/Geolocation"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "locale": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "timezone": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "viewport": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/Viewport"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "type": "object"
+        },
         "AgentTranscriptEntry": {
           "description": "One entry of a run's transcript, as the run page shows it.",
           "properties": {
@@ -812,6 +876,66 @@
             "turns",
             "seconds",
             "costMicros"
+          ],
+          "type": "object"
+        },
+        "BrowserName": {
+          "enum": [
+            "chromium",
+            "firefox",
+            "webkit",
+            "lightpanda"
+          ],
+          "type": "string"
+        },
+        "ColorScheme": {
+          "enum": [
+            "light",
+            "dark"
+          ],
+          "type": "string"
+        },
+        "Geolocation": {
+          "properties": {
+            "accuracy": {
+              "description": "Metres.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "latitude": {
+              "format": "double",
+              "type": "number"
+            },
+            "longitude": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "latitude",
+            "longitude"
+          ],
+          "type": "object"
+        },
+        "Viewport": {
+          "properties": {
+            "height": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "width": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "width",
+            "height"
           ],
           "type": "object"
         }
@@ -924,6 +1048,10 @@
             "null"
           ]
         },
+        "sessionOptions": {
+          "$ref": "#/$defs/AgentSessionOptions",
+          "description": "Browser and emulation options the run's session opens with, if any."
+        },
         "startedAt": {
           "format": "date-time",
           "type": [
@@ -955,6 +1083,14 @@
           },
           "type": [
             "array",
+            "null"
+          ]
+        },
+        "tunnelId": {
+          "description": "The project's tunnel the run's browser leaves through, if any.",
+          "format": "uuid",
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -1332,6 +1468,200 @@
     },
     "readOnly": false,
     "route": "POST /api/v1/orgs/{org}/projects/{project}/sessions/{id}/connect",
+    "scope": "sessions:run"
+  },
+  {
+    "description": "Control a live browser session: navigate, go_back, go_forward, reload, open a new_tab, select_page, or update runtime emulation (device, viewport, color_scheme, locale, timezone, geolocation, clear_geolocation, user_agent).",
+    "destructive": false,
+    "idempotent": false,
+    "inputSchema": {
+      "$defs": {
+        "GeolocationInput": {
+          "properties": {
+            "accuracy": {
+              "description": "Optional accuracy in meters (0 to 1000000).",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "latitude": {
+              "description": "Latitude in degrees (-90 to 90).",
+              "format": "double",
+              "type": "number"
+            },
+            "longitude": {
+              "description": "Longitude in degrees (-180 to 180).",
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "latitude",
+            "longitude"
+          ],
+          "type": "object"
+        },
+        "ViewportInput": {
+          "properties": {
+            "height": {
+              "description": "Viewport height in pixels (200 to 4000).",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "width": {
+              "description": "Viewport width in pixels (200 to 4000).",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "width",
+            "height"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "action": {
+          "description": "Action: `navigate`, `go_back`, `go_forward`, `reload`, `new_tab`, `select_page`, or `set_emulation`.",
+          "type": "string"
+        },
+        "clear_geolocation": {
+          "description": "For `set_emulation`: set true to clear previously emulated geolocation.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "color_scheme": {
+          "description": "For `set_emulation`: preferred color scheme (`light` or `dark`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "device": {
+          "description": "For `set_emulation`: device preset name (e.g. `iPhone 15`, `Pixel 7`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "geolocation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GeolocationInput"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For `set_emulation`: emulated geolocation."
+        },
+        "id": {
+          "description": "The live session's id.",
+          "type": "string"
+        },
+        "locale": {
+          "description": "For `set_emulation`: BCP 47 locale (e.g. `en-GB`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "page": {
+          "description": "Page id for `select_page` (from `get_session_evidence` with `kind: \"state\"`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project": {
+          "description": "The project, by slug, from `list_projects`.",
+          "type": "string"
+        },
+        "timezone": {
+          "description": "For `set_emulation`: IANA time zone (e.g. `Europe/Berlin`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "description": "Target http(s) URL for `navigate`, or optional URL for `new_tab`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "user_agent": {
+          "description": "For `set_emulation`: custom User-Agent string.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "viewport": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ViewportInput"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For `set_emulation`: viewport width and height in pixels (200 to 4000)."
+        }
+      },
+      "required": [
+        "project",
+        "id",
+        "action"
+      ],
+      "type": "object"
+    },
+    "name": "control_session",
+    "outputSchema": {
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "emulation": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "pages": {
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "ok",
+        "command"
+      ],
+      "type": "object"
+    },
+    "readOnly": false,
+    "route": "POST /api/v1/orgs/{org}/projects/{project}/sessions/{id}/command",
     "scope": "sessions:run"
   },
   {
@@ -5551,6 +5881,56 @@
     "destructive": false,
     "idempotent": false,
     "inputSchema": {
+      "$defs": {
+        "GeolocationInput": {
+          "properties": {
+            "accuracy": {
+              "description": "Optional accuracy in meters (0 to 1000000).",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "latitude": {
+              "description": "Latitude in degrees (-90 to 90).",
+              "format": "double",
+              "type": "number"
+            },
+            "longitude": {
+              "description": "Longitude in degrees (-180 to 180).",
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "latitude",
+            "longitude"
+          ],
+          "type": "object"
+        },
+        "ViewportInput": {
+          "properties": {
+            "height": {
+              "description": "Viewport height in pixels (200 to 4000).",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "width": {
+              "description": "Viewport width in pixels (200 to 4000).",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "width",
+            "height"
+          ],
+          "type": "object"
+        }
+      },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "browser": {
@@ -5566,6 +5946,31 @@
             "string",
             "null"
           ]
+        },
+        "color_scheme": {
+          "description": "Preferred color scheme (`light` or `dark`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "device": {
+          "description": "Device preset name (e.g. `iPhone 15`, `Pixel 7`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "geolocation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GeolocationInput"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Emulated geolocation."
         },
         "idle_seconds": {
           "description": "How long it may go unused before it ends, in seconds.",
@@ -5587,6 +5992,13 @@
           "default": {},
           "description": "Your own key=value labels to find the session by later, such as\n`{\"task\": \"checkout-research\"}`.",
           "type": "object"
+        },
+        "locale": {
+          "description": "BCP 47 locale (e.g. `en-GB`).",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "location_id": {
           "description": "Where the browser runs: a location id from `list_locations`.",
@@ -5654,12 +6066,26 @@
             "null"
           ]
         },
+        "recorder": {
+          "description": "Run ferridriver's recorder to capture actions for `export_session` (only for `ferridriver` sessions with a `url`).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "timeout_seconds": {
           "description": "How long to wait for a runner with room and for the browser to be\nready (default 30 seconds).",
           "format": "uint32",
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "timezone": {
+          "description": "IANA time zone (e.g. `Europe/Berlin`).",
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -5676,6 +6102,17 @@
             "string",
             "null"
           ]
+        },
+        "viewport": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ViewportInput"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Custom viewport width and height in pixels (200 to 4000), overriding device."
         }
       },
       "required": [
@@ -9483,6 +9920,71 @@
     "scope": "sessions:run"
   },
   {
+    "description": "Export a live or ended recording session as runnable code (`ferridriver`, `playwright`, `rust`, or `gherkin`).",
+    "destructive": false,
+    "idempotent": false,
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "format": {
+          "description": "Target code format: `ferridriver` (default), `playwright`, `rust`, or `gherkin`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "The recording session's id (live or ended).",
+          "type": "string"
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project": {
+          "description": "The project, by slug, from `list_projects`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project",
+        "id"
+      ],
+      "type": "object"
+    },
+    "name": "export_session",
+    "outputSchema": {
+      "description": "Recorded session code generated for a target framework.",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "filename": {
+          "type": "string"
+        },
+        "format": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "format",
+        "filename",
+        "language",
+        "code"
+      ],
+      "type": "object"
+    },
+    "readOnly": true,
+    "route": "GET /api/v1/orgs/{org}/projects/{project}/sessions/{id}/export",
+    "scope": "checks:read"
+  },
+  {
     "description": "Move a browser session's time limit later by `seconds`, within the plan's longest session; refused past it with how much is left.",
     "destructive": false,
     "idempotent": false,
@@ -10450,6 +10952,70 @@
           ],
           "type": "string"
         },
+        "AgentSessionOptions": {
+          "description": "Browser and emulation options an agent run opens its session with.",
+          "properties": {
+            "browser": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/BrowserName"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "colorScheme": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/ColorScheme"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "device": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "geolocation": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/Geolocation"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "locale": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "timezone": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "viewport": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/Viewport"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "type": "object"
+        },
         "AgentTranscriptEntry": {
           "description": "One entry of a run's transcript, as the run page shows it.",
           "properties": {
@@ -10510,6 +11076,66 @@
             "turns",
             "seconds",
             "costMicros"
+          ],
+          "type": "object"
+        },
+        "BrowserName": {
+          "enum": [
+            "chromium",
+            "firefox",
+            "webkit",
+            "lightpanda"
+          ],
+          "type": "string"
+        },
+        "ColorScheme": {
+          "enum": [
+            "light",
+            "dark"
+          ],
+          "type": "string"
+        },
+        "Geolocation": {
+          "properties": {
+            "accuracy": {
+              "description": "Metres.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "latitude": {
+              "format": "double",
+              "type": "number"
+            },
+            "longitude": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "latitude",
+            "longitude"
+          ],
+          "type": "object"
+        },
+        "Viewport": {
+          "properties": {
+            "height": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "width": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "width",
+            "height"
           ],
           "type": "object"
         }
@@ -10622,6 +11248,10 @@
             "null"
           ]
         },
+        "sessionOptions": {
+          "$ref": "#/$defs/AgentSessionOptions",
+          "description": "Browser and emulation options the run's session opens with, if any."
+        },
         "startedAt": {
           "format": "date-time",
           "type": [
@@ -10653,6 +11283,14 @@
           },
           "type": [
             "array",
+            "null"
+          ]
+        },
+        "tunnelId": {
+          "description": "The project's tunnel the run's browser leaves through, if any.",
+          "format": "uuid",
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -20799,19 +21437,33 @@
     "scope": "checks:read"
   },
   {
-    "description": "Read a browser session's recorded evidence: `console` (page console logs and uncaught errors), `network` (HTTP requests with redacted credentials), or `timeline` (session lifecycle events and page navigations).",
+    "description": "Read a browser session's live or recorded evidence: `console` (page console logs and uncaught errors; filter with `level`), `network` (HTTP requests; filter with `failed_only`, `url_contains`), `timeline` (lifecycle events and navigations), or `state` (live pages, emulation, and error counts).",
     "destructive": false,
     "idempotent": false,
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "failed_only": {
+          "description": "For `network`: return only failed requests (status >= 400 or status 0).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "id": {
-          "description": "The session's id.",
+          "description": "The session's id (live or ended).",
           "type": "string"
         },
         "kind": {
-          "description": "Evidence stream to read: `console`, `network`, or `timeline`.",
+          "description": "Evidence to read: `console`, `network`, `timeline`, or `state` (live pages, emulation, and error counts).",
           "type": "string"
+        },
+        "level": {
+          "description": "For `console`: filter by level (`error`, `warning`, `log`, `info`, `debug`).",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "limit": {
           "description": "Maximum number of entries to return (default 50, at most 200).",
@@ -20832,6 +21484,13 @@
         "project": {
           "description": "The project, by slug, from `list_projects`.",
           "type": "string"
+        },
+        "url_contains": {
+          "description": "For `network`: case-insensitive URL substring filter.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -20844,9 +21503,24 @@
     "name": "get_session_evidence",
     "outputSchema": {
       "properties": {
+        "consoleCount": {
+          "type": "integer"
+        },
+        "consoleErrorCount": {
+          "type": "integer"
+        },
+        "emulation": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "entries": {
           "items": {},
           "type": "array"
+        },
+        "failedNetworkCount": {
+          "type": "integer"
         },
         "items": {
           "items": {},
@@ -20856,9 +21530,25 @@
           "enum": [
             "console",
             "network",
-            "timeline"
+            "timeline",
+            "state"
           ],
           "type": "string"
+        },
+        "live": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "networkCount": {
+          "type": "integer"
+        },
+        "pages": {
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "startedAt": {
           "format": "date-time",
@@ -20875,9 +21565,7 @@
         }
       },
       "required": [
-        "kind",
-        "total",
-        "truncated"
+        "kind"
       ],
       "type": "object"
     },
@@ -32879,8 +33567,72 @@
     "destructive": false,
     "idempotent": false,
     "inputSchema": {
+      "$defs": {
+        "GeolocationInput": {
+          "properties": {
+            "accuracy": {
+              "description": "Optional accuracy in meters (0 to 1000000).",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "latitude": {
+              "description": "Latitude in degrees (-90 to 90).",
+              "format": "double",
+              "type": "number"
+            },
+            "longitude": {
+              "description": "Longitude in degrees (-180 to 180).",
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "latitude",
+            "longitude"
+          ],
+          "type": "object"
+        },
+        "ViewportInput": {
+          "properties": {
+            "height": {
+              "description": "Viewport height in pixels (200 to 4000).",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "width": {
+              "description": "Viewport width in pixels (200 to 4000).",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "width",
+            "height"
+          ],
+          "type": "object"
+        }
+      },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "browser": {
+          "description": "Browser engine (`chromium` by default, `firefox`, `webkit`, or `lightpanda`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "color_scheme": {
+          "description": "Preferred color scheme (`light` or `dark`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "credentials": {
           "default": [],
           "description": "Variables the agent may have typed into the site, by name.",
@@ -32889,12 +33641,37 @@
           },
           "type": "array"
         },
+        "device": {
+          "description": "Device preset name (e.g. `iPhone 15`, `Pixel 7`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "geolocation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GeolocationInput"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Emulated geolocation."
+        },
         "goal": {
           "description": "What a user should be able to do, in plain words: \"sign in and add a\nproduct to the cart\".",
           "type": "string"
         },
         "idempotency_key": {
           "description": "Any unique string; send the same one when retrying a call that timed\nout, and the run is not started twice.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "locale": {
+          "description": "BCP 47 locale (e.g. `en-GB`).",
           "type": [
             "string",
             "null"
@@ -32915,9 +33692,34 @@
           "description": "The project, by slug, from `list_projects`.",
           "type": "string"
         },
+        "timezone": {
+          "description": "IANA time zone (e.g. `Europe/Berlin`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tunnel_id": {
+          "description": "One of the project's tunnels, from `list_tunnels`, for the agent's browser.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "url": {
           "description": "Where the journey starts.",
           "type": "string"
+        },
+        "viewport": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ViewportInput"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Custom viewport width and height in pixels (200 to 4000), overriding device."
         }
       },
       "required": [
@@ -33037,6 +33839,70 @@
           ],
           "type": "string"
         },
+        "AgentSessionOptions": {
+          "description": "Browser and emulation options an agent run opens its session with.",
+          "properties": {
+            "browser": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/BrowserName"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "colorScheme": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/ColorScheme"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "device": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "geolocation": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/Geolocation"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "locale": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "timezone": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "viewport": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/Viewport"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "type": "object"
+        },
         "AgentTranscriptEntry": {
           "description": "One entry of a run's transcript, as the run page shows it.",
           "properties": {
@@ -33097,6 +33963,66 @@
             "turns",
             "seconds",
             "costMicros"
+          ],
+          "type": "object"
+        },
+        "BrowserName": {
+          "enum": [
+            "chromium",
+            "firefox",
+            "webkit",
+            "lightpanda"
+          ],
+          "type": "string"
+        },
+        "ColorScheme": {
+          "enum": [
+            "light",
+            "dark"
+          ],
+          "type": "string"
+        },
+        "Geolocation": {
+          "properties": {
+            "accuracy": {
+              "description": "Metres.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "latitude": {
+              "format": "double",
+              "type": "number"
+            },
+            "longitude": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "latitude",
+            "longitude"
+          ],
+          "type": "object"
+        },
+        "Viewport": {
+          "properties": {
+            "height": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "width": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "width",
+            "height"
           ],
           "type": "object"
         }
@@ -33209,6 +34135,10 @@
             "null"
           ]
         },
+        "sessionOptions": {
+          "$ref": "#/$defs/AgentSessionOptions",
+          "description": "Browser and emulation options the run's session opens with, if any."
+        },
         "startedAt": {
           "format": "date-time",
           "type": [
@@ -33240,6 +34170,14 @@
           },
           "type": [
             "array",
+            "null"
+          ]
+        },
+        "tunnelId": {
+          "description": "The project's tunnel the run's browser leaves through, if any.",
+          "format": "uuid",
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -35486,6 +36424,13 @@
             "integer",
             "null"
           ]
+        },
+        "tunnel_id": {
+          "description": "One of the project's tunnels, from `list_tunnels`, to route this test through.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -36366,6 +37311,13 @@
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "tunnel_id": {
+          "description": "A tunnel of the check's project from `list_tunnels`; an empty string\nremoves the tunnel.",
+          "type": [
+            "string",
             "null"
           ]
         },

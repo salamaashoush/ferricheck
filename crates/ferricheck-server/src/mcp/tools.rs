@@ -17,19 +17,21 @@ use super::client::{
   percent_encode_path_segment, plain, query, session_settled, window_body, with_query,
 };
 use super::params::{
-  AddFollowUp, ApproveAgentAction, CheckHistory, CommentOnIncident, ConnectSession, CreateCheck, CreateEnvironment,
-  CreateOverride, CreateProject, CreateSession, CreateShareLink, DEFAULT_HUMAN_WAIT_SECONDS, DeleteVariable, Deploy,
-  ExtendSession, FailingTests, GetAgentRun, GetRunNetwork, GetRunScreenshot, GetSessionEvidence, Id, InProject,
-  ListChecks, ListDeliveries, ListFollowUps, ListIncidents, ListLocations, ListOrgIncidents, ListRuns, ListSessions,
-  ListSuiteRuns, ListSuiteTests, ListSuites, ListVariables, MAX_HUMAN_WAIT_SECONDS, MAX_TOOL_WAIT_SECONDS,
-  MergeVisualBaselines, MoveChecks, MuteCheck, MuteTest, OpenIncident, PostStatusUpdate, ProfileByName,
-  PublishIncident, RenameEnvironment, RequestHuman, ResolveIncident, ReviewVisualChanges, RouteFields, RunCheck,
-  RunSuiteFiles, SetVariable, StartAgentRun, StartSuiteRun, StatusPageRef, TestCheck, TriggerChecks, UnmuteTest,
-  UpdateCheck, UpdateIncident, UpdateRoute, UpdateWindow, VisualChanges, WaitFor, WindowFields, WritePostmortem,
+  AddFollowUp, ApproveAgentAction, CheckHistory, CommentOnIncident, ConnectSession, ControlSession, CreateCheck,
+  CreateEnvironment, CreateOverride, CreateProject, CreateSession, CreateShareLink, DEFAULT_HUMAN_WAIT_SECONDS,
+  DeleteVariable, Deploy, ExportSession, ExtendSession, FailingTests, GeolocationInput, GetAgentRun, GetRunNetwork,
+  GetRunScreenshot, GetSessionEvidence, Id, InProject, ListChecks, ListDeliveries, ListFollowUps, ListIncidents,
+  ListLocations, ListOrgIncidents, ListRuns, ListSessions, ListSuiteRuns, ListSuiteTests, ListSuites, ListVariables,
+  MAX_HUMAN_WAIT_SECONDS, MAX_TOOL_WAIT_SECONDS, MergeVisualBaselines, MoveChecks, MuteCheck, MuteTest, OpenIncident,
+  PostStatusUpdate, ProfileByName, PublishIncident, RenameEnvironment, RequestHuman, ResolveIncident,
+  ReviewVisualChanges, RouteFields, RunCheck, RunSuiteFiles, SetVariable, StartAgentRun, StartSuiteRun, StatusPageRef,
+  TestCheck, TriggerChecks, UnmuteTest, UpdateCheck, UpdateIncident, UpdateRoute, UpdateWindow, ViewportInput,
+  VisualChanges, WaitFor, WindowFields, WritePostmortem,
 };
 use super::schema::{
   check_overview, check_summaries, check_toggle, deleted, muted, output, output_items, output_shape, queued_test,
-  run_network_summary, run_screenshot_meta, session_evidence, status_page_detail, tunnel_detail,
+  run_network_summary, run_screenshot_meta, session_command_result, session_evidence, status_page_detail,
+  tunnel_detail,
 };
 use super::{Mcp, NamedOrg, endpoint};
 
@@ -839,6 +841,12 @@ impl Mcp {
                 .map(|id| if id.is_empty() { Value::Null } else { Value::from(id) }),
             ),
             (
+              "tunnelId",
+              p.tunnel_id
+                .clone()
+                .map(|id| if id.is_empty() { Value::Null } else { Value::from(id) }),
+            ),
+            (
               "variables",
               p.variables
                 .clone()
@@ -964,6 +972,13 @@ impl Mcp {
         }
         body["locationId"] = Value::from(p.location_id);
         body["environmentId"] = p.environment_id.map_or(Value::Null, Value::from);
+        if let Some(tunnel_id) = p.tunnel_id {
+          body["tunnelId"] = if tunnel_id.is_empty() {
+            Value::Null
+          } else {
+            Value::from(tunnel_id)
+          };
+        }
         body["timeoutMs"] = p.timeout_ms.map_or(Value::Null, Value::from);
         body["env"] = p
           .env
@@ -2108,14 +2123,32 @@ impl Mcp {
     plain(
       async {
         let base = self.in_project(&parts, &p.project).await?;
-        let body = json!({ "kind": p.kind, "browser": p.browser.as_deref().unwrap_or("chromium"),
+        let mut body = json!({ "kind": p.kind, "browser": p.browser.as_deref().unwrap_or("chromium"),
                            "locationId": p.location_id, "url": p.url,
                            "name": p.name, "idleSeconds": p.idle_seconds, "maxSeconds": p.max_seconds,
                            "tunnelId": p.tunnel_id, "labels": p.labels, "browserFile": p.browser_file,
                            "profile": p.profile, "profileReadOnly": p.profile_read_only.unwrap_or(false),
                            "proxy": p.proxy.as_ref().map(|server| json!({ "server": server,
                                                                           "credentials": p.proxy_credentials })),
-                           "record": p.record });
+                           "record": p.record, "recorder": p.recorder.unwrap_or(false) });
+        if let Some(device) = &p.device {
+          body["device"] = json!(device);
+        }
+        if let Some(viewport) = &p.viewport {
+          body["viewport"] = viewport_json(viewport);
+        }
+        if let Some(color_scheme) = &p.color_scheme {
+          body["colorScheme"] = json!(color_scheme);
+        }
+        if let Some(locale) = &p.locale {
+          body["locale"] = json!(locale);
+        }
+        if let Some(timezone) = &p.timezone {
+          body["timezone"] = json!(timezone);
+        }
+        if let Some(geolocation) = &p.geolocation {
+          body["geolocation"] = geolocation_json(geolocation);
+        }
         let budget = Duration::from_secs(u64::from(p.timeout_seconds.unwrap_or(30)));
         let deadline = Instant::now() + budget;
         // One key for every attempt, so an answer lost on the way is not a
@@ -2234,12 +2267,42 @@ impl Mcp {
     plain(
       async {
         let base = self.in_project(&parts, &p.project).await?;
+        let mut body = json!({
+          "goal": p.goal,
+          "url": p.url,
+          "locationId": p.location_id,
+          "credentials": p.credentials,
+        });
+        if let Some(tunnel_id) = &p.tunnel_id {
+          body["tunnelId"] = json!(tunnel_id);
+        }
+        if let Some(browser) = &p.browser {
+          body["browser"] = json!(browser);
+        }
+        if let Some(device) = &p.device {
+          body["device"] = json!(device);
+        }
+        if let Some(viewport) = &p.viewport {
+          body["viewport"] = viewport_json(viewport);
+        }
+        if let Some(color_scheme) = &p.color_scheme {
+          body["colorScheme"] = json!(color_scheme);
+        }
+        if let Some(locale) = &p.locale {
+          body["locale"] = json!(locale);
+        }
+        if let Some(timezone) = &p.timezone {
+          body["timezone"] = json!(timezone);
+        }
+        if let Some(geolocation) = &p.geolocation {
+          body["geolocation"] = geolocation_json(geolocation);
+        }
         self
           .send(
             &parts,
             Method::POST,
             &format!("{base}/agent-runs"),
-            Some(json!({ "goal": p.goal, "url": p.url, "locationId": p.location_id, "credentials": p.credentials })),
+            Some(body),
             p.idempotency_key.as_deref(),
           )
           .await
@@ -2326,7 +2389,7 @@ impl Mcp {
   }
 
   #[tool(
-    description = "Read a browser session's recorded evidence: `console` (page console logs and uncaught errors), `network` (HTTP requests with redacted credentials), or `timeline` (session lifecycle events and page navigations).",
+    description = "Read a browser session's live or recorded evidence: `console` (page console logs and uncaught errors; filter with `level`), `network` (HTTP requests; filter with `failed_only`, `url_contains`), `timeline` (lifecycle events and navigations), or `state` (live pages, emulation, and error counts).",
     output_schema = session_evidence(),
     annotations(read_only_hint = true, open_world_hint = false)
   )]
@@ -2338,41 +2401,131 @@ impl Mcp {
     plain(
       async {
         let kind = p.kind.trim().to_ascii_lowercase();
-        if !matches!(kind.as_str(), "console" | "network" | "timeline") {
+        if !matches!(kind.as_str(), "console" | "network" | "timeline" | "state") {
           return Err(Failure {
             field: Some("kind".to_owned()),
-            ..Failure::new("invalid", "kind must be console, network, or timeline")
+            ..Failure::new("invalid", "kind must be console, network, timeline, or state")
           });
         }
         let base = self.in_project(&parts, &p.project).await?;
-        let raw = self
-          .call(&parts, Method::GET, &format!("{base}/sessions/{}/{kind}", p.id), None)
-          .await?;
-        let limit = usize::try_from(p.limit.unwrap_or(50).clamp(1, 200)).unwrap_or(50);
+        let limit_u32 = p.limit.unwrap_or(50).clamp(1, 200);
+        let limit = usize::try_from(limit_u32).unwrap_or(50);
+        if kind == "state" {
+          let mut raw = self
+            .call(&parts, Method::GET, &format!("{base}/sessions/{}/devtools", p.id), None)
+            .await?;
+          if let Some(obj) = raw.as_object_mut() {
+            obj.insert("kind".to_owned(), Value::String(kind));
+          }
+          return Ok(raw);
+        }
         if kind == "timeline" {
+          let raw = self
+            .call(&parts, Method::GET, &format!("{base}/sessions/{}/timeline", p.id), None)
+            .await?;
           let all = raw["items"].as_array().cloned().unwrap_or_default();
           let total = all.len();
           let truncated = total > limit;
           let capped: Vec<Value> = all.into_iter().take(limit).collect();
-          Ok(json!({
+          let mut out = json!({
             "kind": kind,
             "total": total,
             "truncated": truncated,
             "items": capped,
-          }))
-        } else {
-          let all = raw["entries"].as_array().cloned().unwrap_or_default();
-          let total = all.len();
-          let truncated = total > limit;
-          let capped: Vec<Value> = all.into_iter().take(limit).collect();
-          Ok(json!({
-            "kind": kind,
-            "startedAt": raw.get("startedAt").cloned().unwrap_or(Value::Null),
-            "total": total,
-            "truncated": truncated,
-            "entries": capped,
-          }))
+          });
+          if let Some(live) = raw.get("live").and_then(Value::as_bool) {
+            out["live"] = Value::Bool(live);
+          }
+          return Ok(out);
         }
+        let path = with_query(
+          format!("{base}/sessions/{}/{kind}", p.id),
+          &[
+            ("level", (kind == "console").then_some(p.level.clone()).flatten()),
+            ("failedOnly", p.failed_only.map(|v| v.to_string())),
+            ("urlContains", p.url_contains.clone()),
+            ("limit", Some(limit_u32.to_string())),
+          ],
+        );
+        let raw = self.call(&parts, Method::GET, &path, None).await?;
+        let all = raw["entries"].as_array().cloned().unwrap_or_default();
+        let total = raw["total"]
+          .as_u64()
+          .and_then(|n| usize::try_from(n).ok())
+          .unwrap_or(all.len());
+        let truncated = raw["truncated"].as_bool().unwrap_or(false) || all.len() > limit;
+        let capped: Vec<Value> = all.into_iter().take(limit).collect();
+        let mut out = json!({
+          "kind": kind,
+          "startedAt": raw.get("startedAt").cloned().unwrap_or(Value::Null),
+          "total": total,
+          "truncated": truncated,
+          "entries": capped,
+        });
+        if let Some(live) = raw.get("live").and_then(Value::as_bool) {
+          out["live"] = Value::Bool(live);
+        }
+        Ok(out)
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Control a live browser session: navigate, go_back, go_forward, reload, open a new_tab, select_page, or update runtime emulation (device, viewport, color_scheme, locale, timezone, geolocation, clear_geolocation, user_agent).",
+    output_schema = session_command_result(),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
+  )]
+  async fn control_session(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<ControlSession>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let body = build_session_command(&p)?;
+        let base = self.in_project(&parts, &p.project).await?;
+        self
+          .call(
+            &parts,
+            Method::POST,
+            &format!("{base}/sessions/{}/command", p.id),
+            Some(body),
+          )
+          .await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Export a live or ended recording session as runnable code (`ferridriver`, `playwright`, `rust`, or `gherkin`).",
+    output_schema = output("SessionExport"),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn export_session(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<ExportSession>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let format = match p.format.as_deref().map(str::trim).filter(|f| !f.is_empty()) {
+          None => None,
+          Some(raw) => {
+            let lower = raw.to_ascii_lowercase();
+            if !matches!(lower.as_str(), "ferridriver" | "playwright" | "rust" | "gherkin") {
+              return Err(Failure {
+                field: Some("format".to_owned()),
+                ..Failure::new("invalid", "format must be ferridriver, playwright, rust, or gherkin")
+              });
+            }
+            Some(lower)
+          },
+        };
+        let base = self.in_project(&parts, &p.project).await?;
+        let path = with_query(format!("{base}/sessions/{}/export", p.id), &[("format", format)]);
+        self.call(&parts, Method::GET, &path, None).await
       }
       .await,
     )
@@ -2844,6 +2997,97 @@ impl Mcp {
   }
 }
 
+fn viewport_json(viewport: &ViewportInput) -> Value {
+  json!({ "width": viewport.width, "height": viewport.height })
+}
+
+fn geolocation_json(geo: &GeolocationInput) -> Value {
+  let mut out = serde_json::Map::new();
+  out.insert("latitude".to_owned(), json!(geo.latitude));
+  out.insert("longitude".to_owned(), json!(geo.longitude));
+  if let Some(accuracy) = geo.accuracy {
+    out.insert("accuracy".to_owned(), json!(accuracy));
+  }
+  Value::Object(out)
+}
+
+pub(super) fn build_session_command(p: &ControlSession) -> Result<Value, Failure> {
+  let action = p.action.trim().to_ascii_lowercase();
+  match action.as_str() {
+    "navigate" => {
+      let url = p
+        .url
+        .as_deref()
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+        .ok_or_else(|| Failure {
+          field: Some("url".to_owned()),
+          ..Failure::new("invalid", "url is required for navigate")
+        })?;
+      Ok(json!({ "type": "navigate", "url": url }))
+    },
+    "go_back" => Ok(json!({ "type": "go_back" })),
+    "go_forward" => Ok(json!({ "type": "go_forward" })),
+    "reload" => Ok(json!({ "type": "reload" })),
+    "new_tab" => {
+      let mut out = serde_json::Map::new();
+      out.insert("type".to_owned(), json!("new_tab"));
+      if let Some(url) = p.url.as_deref().map(str::trim).filter(|u| !u.is_empty()) {
+        out.insert("url".to_owned(), json!(url));
+      }
+      Ok(Value::Object(out))
+    },
+    "select_page" => {
+      let page = p
+        .page
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| Failure {
+          field: Some("page".to_owned()),
+          ..Failure::new("invalid", "page is required for select_page")
+        })?;
+      Ok(json!({ "type": "select_page", "page": page }))
+    },
+    "set_emulation" => {
+      let mut out = serde_json::Map::new();
+      out.insert("type".to_owned(), json!("set_emulation"));
+      if let Some(device) = &p.device {
+        out.insert("device".to_owned(), json!(device));
+      }
+      if let Some(viewport) = &p.viewport {
+        out.insert("viewport".to_owned(), viewport_json(viewport));
+      }
+      if let Some(color_scheme) = &p.color_scheme {
+        out.insert("colorScheme".to_owned(), json!(color_scheme));
+      }
+      if let Some(locale) = &p.locale {
+        out.insert("locale".to_owned(), json!(locale));
+      }
+      if let Some(timezone) = &p.timezone {
+        out.insert("timezone".to_owned(), json!(timezone));
+      }
+      if let Some(geolocation) = &p.geolocation {
+        out.insert("geolocation".to_owned(), geolocation_json(geolocation));
+      }
+      if let Some(clear_geolocation) = p.clear_geolocation {
+        out.insert("clearGeolocation".to_owned(), json!(clear_geolocation));
+      }
+      if let Some(user_agent) = &p.user_agent {
+        out.insert("userAgent".to_owned(), json!(user_agent));
+      }
+      Ok(Value::Object(out))
+    },
+    _ => Err(Failure {
+      field: Some("action".to_owned()),
+      ..Failure::new(
+        "invalid",
+        "action must be navigate, go_back, go_forward, reload, new_tab, select_page, or set_emulation",
+      )
+    }),
+  }
+}
+
 fn is_failed_network_entry(entry: &Value) -> bool {
   let status = entry["status"].as_u64().unwrap_or(0);
   if status == 0 {
@@ -2934,6 +3178,8 @@ pub(super) fn toolset_of(name: &str) -> Option<&'static str> {
     | "list_sessions"
     | "get_session"
     | "get_session_evidence"
+    | "control_session"
+    | "export_session"
     | "connect_session"
     | "extend_session"
     | "end_session"

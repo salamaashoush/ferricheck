@@ -14,17 +14,22 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use base64::Engine as _;
+use bytes::Bytes;
 use ferricheck_core::Viewport;
 use ferricheck_core::recording::{EmulationState, PageList, PageTab, Picker, RecorderCommand, SetEmulation};
 use ferricheck_core::session::encode_tagged_frame;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot, watch};
+use tokio::time::Instant;
 
 use super::cdp::{AppliedEmulation, Input, Request};
 use super::evidence::{FrameTap, Observer, Tab};
 
-/// How often the tab shown is screenshot while it is watched.
-const FRAME_INTERVAL: Duration = Duration::from_millis(400);
+/// Adaptive screenshot interval when falling back to scripted/MCP screenshots:
+/// 80 ms while input is active, backing off to 300 ms when idle.
+const FRAME_INTERVAL_ACTIVE: Duration = Duration::from_millis(80);
+const FRAME_INTERVAL_IDLE: Duration = Duration::from_millis(300);
+const ACTIVE_WINDOW: Duration = Duration::from_secs(2);
 /// How often the tabs, and for a replay what their pages logged, are read.
 const TABS_INTERVAL: Duration = Duration::from_secs(1);
 /// How long one call to the MCP server may take; a screenshot or a script
@@ -275,6 +280,7 @@ const read = async (r, index) => {
 };
 const tabs = context.pages();
 const out = { console: [], requests: [], cursor: { pages: [], pending: [] } };
+const toRead = [];
 for (let index = 0; index < tabs.length; index++) {
   const tab = tabs[index];
   const seen = before.pages[index] ?? {};
@@ -288,13 +294,14 @@ for (let index = 0; index < tabs.length; index++) {
     out.console.push({ page: index, level: 'error', text: threw(e), url: '', line: 0, at: 0 });
   }
   const requests = tab.requests();
-  for (const r of after(requests, seen.requests, asked)) out.requests.push(await read(r, index));
+  for (const r of after(requests, seen.requests, asked)) toRead.push(read(r, index));
   out.cursor.pages.push({ console: mark(messages, said), errors: mark(errors, threw), requests: mark(requests, asked) });
 }
 for (const pending of before.pending) {
   const r = tabs[pending.page]?.requests().find((r) => asked(r) === pending.key);
-  if (r) out.requests.push(await read(r, pending.page));
+  if (r) toRead.push(read(r, pending.page));
 }
+out.requests = await Promise.all(toRead);
 out.cursor.pending = out.requests.filter((r) => !r.done).map((r) => ({ page: r.page, key: r.key }));
 return out;";
 
@@ -605,6 +612,52 @@ pub(crate) struct Watching<'a> {
   pub emulation: AppliedEmulation,
 }
 
+/// Opens a dedicated second `Link::Host` connection for `LOGS` polling so 1 s
+/// log reads never stall user input on the primary connection.
+async fn spawn_logs_poller(
+  link: &Link,
+  host: Option<&super::ferridriver::Session>,
+  observer: Option<Observer>,
+) -> Option<mpsc::Sender<oneshot::Sender<()>>> {
+  if !matches!(link, Link::Host(_)) {
+    return None;
+  }
+  let (host, observer) = (host?, observer?);
+  let mut conn = match host.connect().await {
+    Ok(conn) => conn,
+    Err(error) => {
+      tracing::debug!(error = %format!("{error:#}"), "could not open dedicated logs connection; sharing primary");
+      return None;
+    },
+  };
+  let (flush_tx, mut flush_rx) = mpsc::channel::<oneshot::Sender<()>>(4);
+  tokio::spawn(async move {
+    let mut cursor = Value::Null;
+    let mut tick = tokio::time::interval(TABS_INTERVAL);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+      let reply = tokio::select! {
+        _ = tick.tick() => None,
+        asked = flush_rx.recv() => match asked {
+          Some(reply) => Some(reply),
+          None => return,
+        },
+      };
+      match conn.run(LOGS, json!([cursor])).await {
+        Ok(mut read) => {
+          observer.logs(&read);
+          cursor = read["cursor"].take();
+        },
+        Err(error) => tracing::debug!(error = %format!("{error:#}"), "could not read what the pages logged"),
+      }
+      if let Some(reply) = reply {
+        let _ = reply.send(());
+      }
+    }
+  });
+  Some(flush_tx)
+}
+
 /// Starts watching the browser behind `link`, opening the page to watch
 /// first when there is one. `done` is told when the browser is gone. The
 /// view runs as long as either handle it answers is held.
@@ -650,6 +703,7 @@ pub(crate) async fn watch(
     },
     None => None,
   };
+  let logs_flush = spawn_logs_poller(&link, watching.host, watching.observer.clone()).await;
   let (requests, received) = mpsc::channel(64);
   let (scripts, calls) = mpsc::channel(16);
   let mut view = View {
@@ -658,6 +712,7 @@ pub(crate) async fn watch(
     pages,
     tap: watching.tap,
     observer: watching.observer,
+    logs_flush,
     native_cast,
     emulation: watching.emulation,
     tabs: Vec::new(),
@@ -668,12 +723,13 @@ pub(crate) async fn watch(
     picked: None,
     cursor: Value::Null,
     failures: 0,
+    last_activity: Instant::now(),
   };
   if view.native_cast.is_none() {
     view.refresh().await;
   }
   tokio::spawn(view.run(received, calls, done));
-  Ok((Input(requests), Scripts(scripts)))
+  Ok((Input::from_sender(requests), Scripts(scripts)))
 }
 
 struct View {
@@ -682,6 +738,9 @@ struct View {
   pages: watch::Sender<PageList>,
   tap: Option<FrameTap>,
   observer: Option<Observer>,
+  /// Flush channel for the dedicated `Link::Host` logs-polling connection;
+  /// when `Some`, `View::run` never runs `LOGS` on `self.link`.
+  logs_flush: Option<mpsc::Sender<oneshot::Sender<()>>>,
   /// Native session-host screencast stream + viewer-active flag; when `Some`,
   /// frames and tab updates arrive via push instead of scripted polling.
   native_cast: Option<(super::ferridriver::Screencast, Arc<AtomicBool>)>,
@@ -702,6 +761,8 @@ struct View {
   /// Where the last read of the pages' logs ended.
   cursor: Value,
   failures: u32,
+  /// When user input last arrived, driving adaptive `Link::Mcp` frame cadence.
+  last_activity: Instant,
 }
 
 impl View {
@@ -717,6 +778,14 @@ impl View {
     self.watched.unwrap_or(self.active)
   }
 
+  fn frame_interval(&self) -> Duration {
+    if self.last_activity.elapsed() < ACTIVE_WINDOW {
+      FRAME_INTERVAL_ACTIVE
+    } else {
+      FRAME_INTERVAL_IDLE
+    }
+  }
+
   async fn run(
     mut self,
     mut requests: mpsc::Receiver<Request>,
@@ -725,17 +794,23 @@ impl View {
   ) {
     let mut stream_ended = self.native_cast.as_mut().and_then(|(cast, _)| cast.take_ended());
     let (mut viewing, mut scripting) = (true, true);
-    let mut frame_tick = tokio::time::interval(FRAME_INTERVAL);
-    frame_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut next_frame = Instant::now() + self.frame_interval();
     let mut tabs_tick = tokio::time::interval(TABS_INTERVAL);
     tabs_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut deferred: Option<Request> = None;
     while viewing || scripting {
       if self.failures >= GONE_AFTER {
         let _ = done.send(Err(anyhow::anyhow!("the session's browser stopped answering")));
         return;
       }
+      if let Some(request) = deferred.take() {
+        let (request, next) = coalesce_request(request, &mut requests);
+        deferred = next;
+        self.request(request).await;
+        continue;
+      }
       let poll_frames = self.native_cast.is_none() && viewing && (self.viewers || self.tap.is_some());
-      let poll_tabs = viewing && (self.native_cast.is_none() || self.observer.is_some());
+      let poll_tabs = viewing && (self.native_cast.is_none() || (self.observer.is_some() && self.logs_flush.is_none()));
       let watch_stream = viewing && stream_ended.is_some();
       let ended = async {
         match &mut stream_ended {
@@ -744,6 +819,7 @@ impl View {
         }
       };
       tokio::select! {
+        biased;
         result = ended, if watch_stream => {
           let unsupported = result.as_ref().is_err_and(|error| {
             let message = format!("{error:#}");
@@ -761,7 +837,11 @@ impl View {
         },
         request = requests.recv(), if viewing => match request {
           None => viewing = false,
-          Some(request) => self.request(request).await,
+          Some(request) => {
+            let (request, next) = coalesce_request(request, &mut requests);
+            deferred = next;
+            self.request(request).await;
+          },
         },
         call = calls.recv(), if scripting => match call {
           None => scripting = false,
@@ -769,18 +849,26 @@ impl View {
             let _ = answer.send(self.link.run(source, args).await);
           },
         },
-        _ = frame_tick.tick(), if poll_frames => self.capture().await,
+        () = tokio::time::sleep_until(next_frame), if poll_frames => {
+          self.capture().await;
+          next_frame = Instant::now() + self.frame_interval();
+        },
         _ = tabs_tick.tick(), if poll_tabs => {
           if self.native_cast.is_none() {
             self.refresh().await;
           }
-          self.logs().await;
+          if self.logs_flush.is_none() {
+            self.logs().await;
+          }
         },
       }
     }
   }
 
   async fn request(&mut self, request: Request) {
+    if !matches!(request, Request::View(_, _) | Request::LastFrame(_)) {
+      self.last_activity = Instant::now();
+    }
     match request {
       Request::Dispatch(command, answer) => {
         let result = match &mut self.link {
@@ -809,7 +897,14 @@ impl View {
           self.capture().await;
           self.refresh().await;
         }
-        self.logs().await;
+        if let Some(flush) = &self.logs_flush {
+          let (tx, rx) = oneshot::channel();
+          if flush.send(tx).await.is_ok() {
+            let _ = tokio::time::timeout(CALL_TIMEOUT, rx).await;
+          }
+        } else {
+          self.logs().await;
+        }
         let _ = answer.send(());
       },
       Request::Select(id) => {
@@ -948,12 +1043,13 @@ impl View {
       Ok(jpeg) => {
         self.failures = 0;
         if let Some(viewport) = jpeg_size(&jpeg) {
+          let jpeg_bytes = Bytes::from(jpeg);
           if let Some(tap) = &self.tap {
-            tap(viewport, &jpeg);
+            tap(viewport, jpeg_bytes.clone());
           }
           self
             .frames
-            .send_replace(Some(bytes::Bytes::from(encode_tagged_frame(viewport, &jpeg))));
+            .send_replace(Some(Bytes::from(encode_tagged_frame(viewport, &jpeg_bytes))));
         }
       },
       Err(error) => {
@@ -1024,6 +1120,57 @@ impl View {
       }
       changed
     });
+  }
+}
+
+/// Coalesces any consecutive `MouseMove` or nearby `MouseWheel` requests
+/// already queued in `requests` so `Link::Host` / `Link::Mcp` only executes
+/// the merged gesture while preserving strict ordering before discrete events.
+fn coalesce_request(first: Request, requests: &mut mpsc::Receiver<Request>) -> (Request, Option<Request>) {
+  let Request::Dispatch(mut cmd, mut ans) = first else {
+    return (first, None);
+  };
+  if !matches!(
+    cmd,
+    RecorderCommand::MouseMove { .. } | RecorderCommand::MouseWheel { .. }
+  ) {
+    return (Request::Dispatch(cmd, ans), None);
+  }
+  loop {
+    let Ok(next) = requests.try_recv() else {
+      return (Request::Dispatch(cmd, ans), None);
+    };
+    match (&mut cmd, next) {
+      (
+        RecorderCommand::MouseMove { x, y },
+        Request::Dispatch(RecorderCommand::MouseMove { x: nx, y: ny }, next_ans),
+      ) => {
+        *x = nx;
+        *y = ny;
+        let _ = ans.send(Ok(()));
+        ans = next_ans;
+      },
+      (
+        RecorderCommand::MouseWheel { x, y, delta_x, delta_y },
+        Request::Dispatch(
+          RecorderCommand::MouseWheel {
+            x: nx,
+            y: ny,
+            delta_x: ndx,
+            delta_y: ndy,
+          },
+          next_ans,
+        ),
+      ) if (*x - nx).abs() <= 2.0 && (*y - ny).abs() <= 2.0 => {
+        *x = nx;
+        *y = ny;
+        *delta_x += ndx;
+        *delta_y += ndy;
+        let _ = ans.send(Ok(()));
+        ans = next_ans;
+      },
+      (_, other) => return (Request::Dispatch(cmd, ans), Some(other)),
+    }
   }
 }
 

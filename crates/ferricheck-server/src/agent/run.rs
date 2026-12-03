@@ -270,6 +270,9 @@ struct Driver {
   org_slug: String,
   project_slug: String,
   kind: Kind,
+  tunnel_id: Option<Uuid>,
+  session_options: super::AgentSessionOptions,
+  session_id: Option<Uuid>,
   key: Option<Uuid>,
   inproc: Option<Inproc>,
   browser: Option<Browser>,
@@ -294,11 +297,15 @@ impl Driver {
     let session = sqlx::query_scalar!("SELECT session_id FROM agent_runs WHERE id = $1", id)
       .fetch_one(&state.db)
       .await?;
+    let (tunnel_id, session_options) = super::load_session_options(&state.db, id).await?;
     Ok(Self {
       state: state.clone(),
       id,
       org: row.org_id,
       project: row.project_id,
+      tunnel_id,
+      session_options,
+      session_id: session,
       browser: session.map(|session| Browser::new(&row.org_slug, &row.project_slug, session)),
       org_slug: row.org_slug,
       project_slug: row.project_slug,
@@ -399,7 +406,7 @@ impl Driver {
       Kind::Incident => super::prompts::INCIDENT_SYSTEM.as_str(),
     };
     let first = match self.kind {
-      Kind::Author => author_brief(row),
+      Kind::Author => author_brief(row, self.tunnel_id),
       Kind::Incident => self.incident_brief(row).await?,
     };
     self
@@ -437,6 +444,9 @@ impl Driver {
         .location_id
         .map_or_else(|| "none".to_owned(), |location| location.to_string()),
     );
+    if let Some(tunnel) = self.tunnel_id {
+      let _ = writeln!(brief, "Tunnel id for test_check: {tunnel}");
+    }
     if let Some(run) = found.first_run_id {
       match crate::api::runs::diagnose_run(&self.state, self.org, run, None).await {
         Ok(diagnosis) => {
@@ -1025,15 +1035,53 @@ impl Driver {
 
   /// The browser, opened the first time the run asks for it.
   async fn browse(&mut self, row: &Row, call: &Pending) -> anyhow::Result<ToolResult> {
-    let Some((tool, arguments)) = tools::browser_call(&call.name, &call.input) else {
+    let command_body = tools::session_command(&call.name, &call.input);
+    let ferridriver_call = if command_body.is_none() {
+      tools::browser_call(&call.name, &call.input)
+    } else {
+      None
+    };
+    if command_body.is_none() && ferridriver_call.is_none() {
+      return Ok(ToolResult::error(format!("There is no tool called {}.", call.name)));
+    }
+    let session_id = if let Some(id) = self.session_id.or(row.session_id) {
+      if self.browser.is_none() {
+        self.browser = Some(Browser::new(&self.org_slug, &self.project_slug, id));
+      }
+      self.session_id = Some(id);
+      id
+    } else {
+      match self.open_browser(row, None).await {
+        Ok(id) => id,
+        Err(why) => return Ok(ToolResult::error(why)),
+      }
+    };
+    let inproc = self.inproc()?.clone();
+    if let Some(body) = command_body {
+      let answer = inproc
+        .call(
+          Method::POST,
+          &format!(
+            "/api/v1/orgs/{}/projects/{}/sessions/{session_id}/command",
+            self.org_slug, self.project_slug
+          ),
+          Some(&body),
+          &[],
+        )
+        .await?;
+      if !answer.status.is_success() {
+        return Ok(ToolResult::error(answer.error()));
+      }
+      return Ok(ToolResult {
+        text: answer.body.to_string(),
+        images: Vec::new(),
+        structured: Some(answer.body),
+        is_error: false,
+      });
+    }
+    let Some((tool, arguments)) = ferridriver_call else {
       return Ok(ToolResult::error(format!("There is no tool called {}.", call.name)));
     };
-    if self.browser.is_none()
-      && let Err(why) = self.open_browser(row, None).await
-    {
-      return Ok(ToolResult::error(why));
-    }
-    let inproc = self.inproc()?.clone();
     let browser = self.browser.as_mut().ok_or_else(|| anyhow::anyhow!("no browser"))?;
     browser.tool(&inproc, tool, arguments).await
   }
@@ -1048,6 +1096,8 @@ impl Driver {
       self.inproc().map_err(|error| error.to_string())?,
       (&self.org_slug, &self.project_slug),
       (location, url, row.max_seconds),
+      self.tunnel_id,
+      &self.session_options,
     )
     .await
     .map_err(|refused| refused.message)?;
@@ -1055,6 +1105,7 @@ impl Driver {
       .execute(&self.state.db)
       .await
       .map_err(|error| error.to_string())?;
+    self.session_id = Some(session);
     self.browser = Some(Browser::new(&self.org_slug, &self.project_slug, session));
     Ok(session)
   }
@@ -1259,20 +1310,26 @@ impl Driver {
 /// Whether a check the call saves was tried: a definition must have passed
 /// a test before the run may save it or propose it.
 fn untested(row: &Row, call: &Pending) -> Option<String> {
-  let script = match call.name.as_str() {
-    "create_check" => call.input["check"]["config"]["script"].as_str(),
-    _ => call.input["config"]["script"].as_str(),
-  }?;
+  let config = match call.name.as_str() {
+    "create_check" => &call.input["check"]["config"],
+    _ => &call.input["config"],
+  };
+  let script = config["script"].as_str()?;
+  let style = config["style"].as_str().unwrap_or("test");
   let passed = row
     .result
     .as_ref()
     .and_then(|memory| memory["tests"].as_object())
     .into_iter()
     .flatten()
-    .any(|(_, test)| test["passed"] == true && test["definition"]["config"]["script"].as_str() == Some(script));
+    .any(|(_, test)| {
+      test["passed"] == true
+        && test["definition"]["config"]["script"].as_str() == Some(script)
+        && test["definition"]["config"]["style"].as_str().unwrap_or("test") == style
+    });
   (!passed).then(|| {
-    "Run this exact script with test_check and wait_for_job until it passes first; only a script that passed is \
-     saved or proposed."
+    "Run this exact script and style with test_check and wait_for_job until it passes first; only a script that \
+     passed is saved or proposed."
       .to_owned()
   })
 }
@@ -1395,15 +1452,19 @@ fn request(row: &Row, effort: Effort) -> Value {
   })
 }
 
-fn author_brief(row: &Row) -> String {
+fn author_brief(row: &Row, tunnel_id: Option<Uuid>) -> String {
   let credentials = if row.credentials.is_empty() {
     "none were given".to_owned()
   } else {
     row.credentials.join(", ")
   };
+  let tunnel = tunnel_id.map_or_else(String::new, |id| {
+    format!("\nTunnel id (pass as tunnel_id in test_check and tunnelId in create_check): {id}")
+  });
   format!(
-    "Goal: {}\nStart URL: {}\nLocation id for test_check: {}\nBrowser session id for request_human: {}\nVariables \
-     you may type with fill_secret: {credentials}\n\nThe browser is open on the start URL. Write the check.",
+    "Goal: {}\nStart URL: {}\nLocation id for test_check: {}{tunnel}\nBrowser session id for request_human: \
+     {}\nVariables you may type with fill_secret: {credentials}\n\nThe browser is open on the start URL. Write the \
+     check.",
     row.goal.as_deref().unwrap_or_default(),
     row.url.as_deref().unwrap_or_default(),
     row
@@ -1420,6 +1481,8 @@ pub(super) async fn open_session(
   inproc: &Inproc,
   (org, project): (&str, &str),
   (location, url, seconds): (Uuid, Option<&str>, i32),
+  tunnel_id: Option<Uuid>,
+  options: &super::AgentSessionOptions,
 ) -> Result<Uuid, Refused> {
   let longest = sqlx::query_scalar!("SELECT plan FROM organizations WHERE slug = $1", org)
     .fetch_one(&state.db)
@@ -1431,14 +1494,41 @@ pub(super) async fn open_session(
     .and_then(|url| url::Url::parse(url).ok())
     .and_then(|url| url.host_str().map(str::to_owned))
     .unwrap_or_else(|| "agent".to_owned());
+  let mut body = json!({
+    "locationId": location,
+    "kind": "mcp",
+    "browser": options.browser.unwrap_or_default().as_str(),
+    "url": url,
+    "name": format!("Agent: {host}"),
+    "maxSeconds": max_seconds,
+    "idleSeconds": idle,
+  });
+  if let Some(tunnel_id) = tunnel_id {
+    body["tunnelId"] = json!(tunnel_id);
+  }
+  if let Some(device) = &options.device {
+    body["device"] = json!(device);
+  }
+  if let Some(viewport) = options.viewport {
+    body["viewport"] = json!(viewport);
+  }
+  if let Some(color_scheme) = options.color_scheme {
+    body["colorScheme"] = json!(color_scheme);
+  }
+  if let Some(locale) = &options.locale {
+    body["locale"] = json!(locale);
+  }
+  if let Some(timezone) = &options.timezone {
+    body["timezone"] = json!(timezone);
+  }
+  if let Some(geolocation) = options.geolocation {
+    body["geolocation"] = json!(geolocation);
+  }
   let answer = inproc
     .call(
       Method::POST,
       &format!("/api/v1/orgs/{org}/projects/{project}/sessions"),
-      Some(
-        &json!({ "locationId": location, "kind": "mcp", "browser": "chromium", "url": url,
-                    "name": format!("Agent: {host}"), "maxSeconds": max_seconds, "idleSeconds": idle }),
-      ),
+      Some(&body),
       &[],
     )
     .await
@@ -1560,5 +1650,114 @@ mod tests {
         "is_error": false,
       })
     );
+  }
+
+  fn dummy_row(result: Option<Value>) -> Row {
+    Row {
+      status: "running".to_owned(),
+      autonomy: "suggest".to_owned(),
+      model: "claude".to_owned(),
+      goal: Some("verify checkout".to_owned()),
+      url: Some("https://shop.example.com".to_owned()),
+      location_id: Some(Uuid::nil()),
+      credentials: Vec::new(),
+      incident_id: None,
+      check_id: None,
+      session_id: Some(Uuid::nil()),
+      turns: 0,
+      max_turns: 40,
+      max_seconds: 600,
+      max_micros: 500_000,
+      spent_micros: 0,
+      waited_ms: 0,
+      started_at: None,
+      system: None,
+      tools: None,
+      messages: json!([]),
+      pending: json!([]),
+      notes: json!([]),
+      result,
+      cancel_requested: false,
+      paused: false,
+    }
+  }
+
+  #[test]
+  fn untested_checks_both_script_and_style() {
+    let feature = "Feature: Login\n  Scenario: Sign in\n    Given I open https://example.com";
+    let row = dummy_row(Some(json!({
+      "tests": {
+        "job_1": {
+          "passed": true,
+          "definition": { "kind": "browser", "config": { "script": feature } }
+        }
+      }
+    })));
+    let make_call = |tool: &str, config: Value| Pending {
+      id: "call_1".to_owned(),
+      name: tool.to_owned(),
+      input: if tool == "create_check" {
+        json!({ "check": { "config": config } })
+      } else {
+        json!({ "config": config })
+      },
+      state: "pending".to_owned(),
+      content: String::new(),
+      images: Vec::new(),
+      is_error: false,
+    };
+
+    // Omitted style defaults to "test", matching the tested definition.
+    assert!(untested(&row, &make_call("create_check", json!({ "script": feature }))).is_none());
+    assert!(
+      untested(
+        &row,
+        &make_call("create_check", json!({ "script": feature, "style": "test" }))
+      )
+      .is_none()
+    );
+    // Changing style to "bdd" without testing "bdd" must be rejected.
+    assert!(
+      untested(
+        &row,
+        &make_call("create_check", json!({ "script": feature, "style": "bdd" }))
+      )
+      .is_some()
+    );
+    assert!(
+      untested(
+        &row,
+        &make_call("update_check", json!({ "script": feature, "style": "script" }))
+      )
+      .is_some()
+    );
+
+    let bdd_row = dummy_row(Some(json!({
+      "tests": {
+        "job_2": {
+          "passed": true,
+          "definition": { "kind": "browser", "config": { "script": feature, "style": "bdd" } }
+        }
+      }
+    })));
+    assert!(
+      untested(
+        &bdd_row,
+        &make_call("create_check", json!({ "script": feature, "style": "bdd" }))
+      )
+      .is_none()
+    );
+    assert!(untested(&bdd_row, &make_call("create_check", json!({ "script": feature }))).is_some());
+  }
+
+  #[test]
+  fn author_brief_mentions_tunnel_id_when_present() {
+    let row = dummy_row(None);
+    assert!(!author_brief(&row, None).contains("Tunnel id"));
+    let tunnel = Uuid::now_v7();
+    let brief = author_brief(&row, Some(tunnel));
+    assert!(brief.contains(&tunnel.to_string()));
+    assert!(brief.contains("tunnel_id"));
+    assert!(brief.contains("tunnelId"));
   }
 }

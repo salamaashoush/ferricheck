@@ -24,13 +24,18 @@ use ferricheck_core::recording::{
 use ferricheck_core::session::MAX_STREAMS;
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
-use tokio::sync::{broadcast, mpsc, watch};
+use serde::{Deserialize, Serialize};
+use tokio::sync::{Notify, broadcast, mpsc, watch};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-/// Commands waiting for the runner. A full queue drops pointer moves and
-/// holds everything else until there is room.
+/// Commands waiting for the runner. Pointer moves and nearby wheel ticks
+/// coalesce at the tail; a full queue drops pointer moves and holds
+/// everything else until there is room.
 const COMMAND_QUEUE: usize = 256;
+/// Maximum distance in CSS pixels for consecutive `MouseWheel` events to
+/// coalesce their scroll deltas in-place.
+const WHEEL_COALESCE_PX: f64 = 2.0;
 /// Updates a viewer may fall behind by before it is sent the whole list
 /// again instead.
 const UPDATE_QUEUE: usize = 256;
@@ -94,11 +99,164 @@ pub struct Relay {
   sessions: Mutex<FxHashMap<Uuid, Arc<Session>>>,
 }
 
+struct CommandQueueInner {
+  queue: VecDeque<RecorderCommand>,
+  closed: bool,
+}
+
+/// Bounded command queue that coalesces consecutive pointer moves and nearby
+/// wheel ticks at the tail while preserving strict FIFO ordering for all
+/// discrete input and control commands.
+struct CommandQueue {
+  inner: Mutex<CommandQueueInner>,
+  capacity: usize,
+  not_empty: Notify,
+  not_full: Notify,
+}
+
+impl CommandQueue {
+  fn new(capacity: usize) -> Arc<Self> {
+    Arc::new(Self {
+      inner: Mutex::new(CommandQueueInner {
+        queue: VecDeque::with_capacity(capacity.min(64)),
+        closed: false,
+      }),
+      capacity,
+      not_empty: Notify::new(),
+      not_full: Notify::new(),
+    })
+  }
+
+  fn close(&self) {
+    {
+      let mut inner = self.inner.lock();
+      inner.closed = true;
+    }
+    self.not_empty.notify_waiters();
+    self.not_full.notify_waiters();
+  }
+
+  async fn push(&self, command: RecorderCommand, ended: &CancellationToken) -> bool {
+    loop {
+      if ended.is_cancelled() {
+        return false;
+      }
+      let notified = self.not_full.notified();
+      tokio::pin!(notified);
+      // Register before locking so a concurrent `recv`/`try_recv` notification is never missed.
+      notified.as_mut().enable();
+      {
+        let mut inner = self.inner.lock();
+        if inner.closed {
+          return false;
+        }
+        match (&command, inner.queue.back_mut()) {
+          (RecorderCommand::MouseMove { x, y }, Some(RecorderCommand::MouseMove { x: bx, y: by })) => {
+            *bx = *x;
+            *by = *y;
+            return true;
+          },
+          (
+            RecorderCommand::MouseWheel { x, y, delta_x, delta_y },
+            Some(RecorderCommand::MouseWheel {
+              x: bx,
+              y: by,
+              delta_x: bdx,
+              delta_y: bdy,
+            }),
+          ) if (*bx - *x).abs() <= WHEEL_COALESCE_PX && (*by - *y).abs() <= WHEEL_COALESCE_PX => {
+            *bx = *x;
+            *by = *y;
+            *bdx += *delta_x;
+            *bdy += *delta_y;
+            return true;
+          },
+          _ => {},
+        }
+        if inner.queue.len() < self.capacity {
+          inner.queue.push_back(command);
+          drop(inner);
+          self.not_empty.notify_one();
+          return true;
+        }
+        if command.is_pointer_move() {
+          return true;
+        }
+      }
+      tokio::select! {
+        () = notified => {},
+        () = ended.cancelled() => return false,
+      }
+    }
+  }
+
+  async fn recv(&self) -> Option<RecorderCommand> {
+    loop {
+      let notified = self.not_empty.notified();
+      tokio::pin!(notified);
+      notified.as_mut().enable();
+      {
+        let mut inner = self.inner.lock();
+        if let Some(command) = inner.queue.pop_front() {
+          drop(inner);
+          self.not_full.notify_one();
+          return Some(command);
+        }
+        if inner.closed {
+          return None;
+        }
+      }
+      notified.await;
+    }
+  }
+
+  fn try_recv(&self) -> Option<RecorderCommand> {
+    let command = self.inner.lock().queue.pop_front();
+    if command.is_some() {
+      self.not_full.notify_one();
+    }
+    command
+  }
+}
+
+/// The runner writer's end of a session's coalescing command queue.
+pub struct CommandReceiver(Arc<CommandQueue>);
+
+impl CommandReceiver {
+  pub async fn recv(&self) -> Option<RecorderCommand> {
+    self.0.recv().await
+  }
+
+  #[must_use]
+  pub fn try_recv(&self) -> Option<RecorderCommand> {
+    self.0.try_recv()
+  }
+}
+
+impl Drop for CommandReceiver {
+  fn drop(&mut self) {
+    self.0.close();
+  }
+}
+
 /// What the runner's socket writer sends: recorder commands, and the
 /// streams' messages.
 pub struct Outbox {
-  pub commands: mpsc::Receiver<RecorderCommand>,
+  pub commands: CommandReceiver,
   pub streams: mpsc::Receiver<Outgoing>,
+}
+
+impl Outbox {
+  /// Waits for the next queued command for the runner.
+  pub async fn recv(&self) -> Option<RecorderCommand> {
+    self.commands.recv().await
+  }
+
+  /// Non-blocking drain of the next queued command for batch flushing.
+  #[must_use]
+  pub fn try_recv(&self) -> Option<RecorderCommand> {
+    self.commands.try_recv()
+  }
 }
 
 impl Relay {
@@ -107,6 +265,7 @@ impl Relay {
       replica: Uuid::now_v7(),
       http: reqwest::Client::builder()
         .http1_only()
+        .tcp_nodelay(true)
         .connect_timeout(std::time::Duration::from_secs(5))
         .build()?,
       sessions: Mutex::default(),
@@ -117,7 +276,8 @@ impl Relay {
   /// to it. A session already held here (the runner's previous
   /// connection, not yet noticed as gone) is ended.
   pub fn open(&self, id: Uuid, kind: SessionKind) -> (Arc<Session>, Outbox) {
-    let (commands, command_receiver) = mpsc::channel(COMMAND_QUEUE);
+    let commands = CommandQueue::new(COMMAND_QUEUE);
+    let command_receiver = CommandReceiver(commands.clone());
     let (stream_sender, stream_receiver) = mpsc::channel(STREAM_QUEUE);
     let session = Arc::new(Session {
       id,
@@ -135,6 +295,7 @@ impl Relay {
     });
     if let Some(previous) = self.sessions.lock().insert(id, session.clone()) {
       previous.ended.cancel();
+      previous.commands.close();
     }
     (
       session,
@@ -154,6 +315,7 @@ impl Relay {
   /// session has taken its place.
   pub fn close(&self, session: &Arc<Session>) {
     session.ended.cancel();
+    session.commands.close();
     session.streams.close_all();
     let mut sessions = self.sessions.lock();
     if sessions
@@ -207,11 +369,22 @@ impl Told {
   }
 }
 
+/// A point-in-time snapshot of a live session's `DevTools` and recorder state.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveDevtools {
+  pub console: Vec<ConsoleEntry>,
+  pub network: Vec<NetworkEntry>,
+  pub pages: Option<PageList>,
+  pub emulation: Option<EmulationState>,
+  pub steps: Vec<RecordedStep>,
+}
+
 /// One session's relay while its runner is connected here.
 pub struct Session {
   pub id: Uuid,
   pub kind: SessionKind,
-  commands: mpsc::Sender<RecorderCommand>,
+  commands: Arc<CommandQueue>,
   /// The streams of the clients connected to the session's endpoint.
   pub streams: Arc<Streams>,
   /// The newest frame message, as viewers are sent it.
@@ -402,6 +575,20 @@ impl Session {
     updates
   }
 
+  /// Point-in-time snapshot of live `DevTools` buffers, pages, emulation,
+  /// and recorded steps.
+  #[must_use]
+  pub fn live_state(&self) -> LiveDevtools {
+    let state = self.state.lock();
+    LiveDevtools {
+      console: state.console.iter().cloned().collect(),
+      network: state.network.iter().cloned().collect(),
+      pages: state.pages.clone(),
+      emulation: state.emulation.clone(),
+      steps: state.steps.clone(),
+    }
+  }
+
   /// A new viewer: the frame stream, starting with the newest frame, and
   /// the updates after [`Session::snapshot`].
   #[must_use]
@@ -413,16 +600,7 @@ impl Session {
 
   /// Queues `command` for the runner. `false` once the runner is gone.
   pub async fn command(&self, command: RecorderCommand) -> bool {
-    if command.is_pointer_move() {
-      return !matches!(
-        self.commands.try_send(command),
-        Err(mpsc::error::TrySendError::Closed(_))
-      );
-    }
-    tokio::select! {
-      sent = self.commands.send(command) => sent.is_ok(),
-      () = self.ended.cancelled() => false,
-    }
+    self.commands.push(command, &self.ended).await
   }
 
   /// Tells the runner someone wants the session kept; one lost to a full
@@ -525,9 +703,9 @@ mod tests {
   #[tokio::test]
   async fn a_full_queue_drops_pointer_moves_and_holds_the_rest() {
     let relay = Relay::new().unwrap();
-    let (session, mut outbox) = relay.open(Uuid::now_v7(), SessionKind::Ferridriver);
-    for _ in 0..COMMAND_QUEUE {
-      assert!(session.command(RecorderCommand::MouseMove { x: 1.0, y: 1.0 }).await);
+    let (session, outbox) = relay.open(Uuid::now_v7(), SessionKind::Ferridriver);
+    for i in 0..COMMAND_QUEUE {
+      assert!(session.command(RecorderCommand::KeyDown { key: format!("k{i}") }).await);
     }
     assert!(
       session.command(RecorderCommand::MouseMove { x: 2.0, y: 2.0 }).await,
@@ -539,13 +717,174 @@ mod tests {
     };
     tokio::task::yield_now().await;
     assert!(!press.is_finished(), "a key press waits for room");
-    outbox.commands.recv().await.unwrap();
+    outbox.recv().await.unwrap();
     assert!(press.await.unwrap());
     let mut last = None;
-    while let Ok(command) = outbox.commands.try_recv() {
+    while let Some(command) = outbox.try_recv() {
       last = Some(command);
     }
     assert_eq!(last, Some(RecorderCommand::KeyDown { key: "a".into() }));
+  }
+
+  #[tokio::test]
+  async fn command_queue_coalesces_moves_and_wheels_without_reordering_clicks() {
+    use ferricheck_core::recording::MouseButton;
+
+    let relay = Relay::new().unwrap();
+    let (session, outbox) = relay.open(Uuid::now_v7(), SessionKind::Ferridriver);
+
+    // Consecutive MouseMove overwrites in-place.
+    assert!(session.command(RecorderCommand::MouseMove { x: 10.0, y: 20.0 }).await);
+    assert!(session.command(RecorderCommand::MouseMove { x: 30.0, y: 40.0 }).await);
+    assert!(session.command(RecorderCommand::MouseMove { x: 50.0, y: 60.0 }).await);
+
+    // Discrete click is NOT reordered before the move, nor coalesced with later moves.
+    assert!(
+      session
+        .command(RecorderCommand::MouseDown {
+          x: 50.0,
+          y: 60.0,
+          button: MouseButton::Left,
+          click_count: 1,
+        })
+        .await
+    );
+    assert!(session.command(RecorderCommand::MouseMove { x: 70.0, y: 80.0 }).await);
+
+    // Consecutive MouseWheel within 2px sums deltas and updates (x, y).
+    assert!(
+      session
+        .command(RecorderCommand::MouseWheel {
+          x: 100.0,
+          y: 200.0,
+          delta_x: 1.5,
+          delta_y: 40.0,
+        })
+        .await
+    );
+    assert!(
+      session
+        .command(RecorderCommand::MouseWheel {
+          x: 101.5,
+          y: 199.0,
+          delta_x: -0.5,
+          delta_y: 60.0,
+        })
+        .await
+    );
+    // MouseWheel more than 2px away starts a new entry.
+    assert!(
+      session
+        .command(RecorderCommand::MouseWheel {
+          x: 150.0,
+          y: 200.0,
+          delta_x: 0.0,
+          delta_y: 25.0,
+        })
+        .await
+    );
+
+    let mut drained = Vec::new();
+    while let Some(cmd) = outbox.try_recv() {
+      drained.push(cmd);
+    }
+    assert_eq!(
+      drained,
+      vec![
+        RecorderCommand::MouseMove { x: 50.0, y: 60.0 },
+        RecorderCommand::MouseDown {
+          x: 50.0,
+          y: 60.0,
+          button: MouseButton::Left,
+          click_count: 1,
+        },
+        RecorderCommand::MouseMove { x: 70.0, y: 80.0 },
+        RecorderCommand::MouseWheel {
+          x: 101.5,
+          y: 199.0,
+          delta_x: 1.0,
+          delta_y: 100.0,
+        },
+        RecorderCommand::MouseWheel {
+          x: 150.0,
+          y: 200.0,
+          delta_x: 0.0,
+          delta_y: 25.0,
+        },
+      ]
+    );
+  }
+
+  #[tokio::test]
+  async fn live_state_returns_devtools_pages_emulation_and_steps() {
+    use ferricheck_core::ColorScheme;
+    use ferricheck_core::detail::{ConsoleSource, RequestPhases};
+    use ferricheck_core::recording::PageTab;
+
+    let relay = Relay::new().unwrap();
+    let (session, _outbox) = relay.open(Uuid::now_v7(), SessionKind::Ferridriver);
+
+    let empty = session.live_state();
+    assert_eq!(empty.console.len(), 0);
+    assert_eq!(empty.network.len(), 0);
+    assert!(empty.pages.is_none());
+    assert!(empty.emulation.is_none());
+    assert_eq!(empty.steps.len(), 0);
+
+    session.runner_event(RunnerEvent::Steps {
+      steps: vec![step("await page.goto('https://example.com')")],
+      mode: RecorderMode::Recording,
+    });
+    session.runner_event(RunnerEvent::Pages(PageList {
+      pages: vec![PageTab {
+        id: "p1".into(),
+        title: "Example".into(),
+        url: "https://example.com".into(),
+      }],
+      watched: Some("p1".into()),
+    }));
+    session.runner_event(RunnerEvent::Console {
+      entry: ConsoleEntry {
+        at_ms: Some(12),
+        source: ConsoleSource::Page,
+        level: "error".into(),
+        text: "boom".into(),
+        location: Some("https://example.com/app.js:1".into()),
+      },
+    });
+    session.runner_event(RunnerEvent::Network {
+      entry: NetworkEntry {
+        id: "r1".into(),
+        method: "GET".into(),
+        url: "https://example.com/api".into(),
+        status: 500,
+        failure: None,
+        mime_type: "application/json".into(),
+        size_bytes: Some(42),
+        start_ms: 15,
+        duration_ms: 8.5,
+        phases: RequestPhases::default(),
+        protocol: None,
+        server_ip: None,
+        step_id: None,
+        request_headers: Vec::new(),
+        response_headers: Vec::new(),
+      },
+    });
+    session.runner_event(RunnerEvent::Emulation(EmulationState {
+      color_scheme: Some(ColorScheme::Dark),
+      ..EmulationState::default()
+    }));
+
+    let live = session.live_state();
+    assert_eq!(live.steps.len(), 1);
+    assert_eq!(live.steps[0].code, "await page.goto('https://example.com')");
+    assert_eq!(live.pages.as_ref().unwrap().watched.as_deref(), Some("p1"));
+    assert_eq!(live.console.len(), 1);
+    assert_eq!(live.console[0].text, "boom");
+    assert_eq!(live.network.len(), 1);
+    assert_eq!(live.network[0].status, 500);
+    assert_eq!(live.emulation.as_ref().unwrap().color_scheme, Some(ColorScheme::Dark));
   }
 
   #[tokio::test]

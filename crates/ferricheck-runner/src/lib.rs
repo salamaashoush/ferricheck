@@ -1159,10 +1159,11 @@ fn attach(results: &mut UnitResults, uploaded: &[(Artifact, Option<exec::Owner>)
 }
 
 /// The job's egress proxy, when its connections leave through one: the
-/// tunnel it names, or the runner's policy for a browser job on a runner
-/// that enforces it there or runs it in a sandbox, whose only way out the
-/// proxy is.
-async fn egress_for(runner: &Runner, plane: &ControlPlane, job: &Job) -> std::io::Result<Option<egress::Egress>> {
+/// tunnel it names, or the runner's policy for a session (always wired so a
+/// tunnel can be attached or detached live mid-session) or a browser job on a
+/// runner that enforces it there or runs it in a sandbox, whose only way out
+/// the proxy is.
+async fn egress_for(runner: &Runner, plane: &ControlPlane, job: &Job) -> std::io::Result<Option<Arc<egress::Egress>>> {
   let proxy = match &job.task {
     Task::Session(task) => task.proxy.clone(),
     _ => None,
@@ -1180,12 +1181,16 @@ async fn egress_for(runner: &Runner, plane: &ControlPlane, job: &Job) -> std::io
     }))
   } else if job.tunnel.is_some() {
     egress::Upstream::Tunnel(egress::TunnelSocket::new(plane.clone(), job.id))
-  } else if (runner.egress_proxy || runner.sandbox.is_some()) && needs_browser(&job.task) {
+  } else if matches!(job.task, Task::Session(_))
+    || ((runner.egress_proxy || runner.sandbox.is_some()) && needs_browser(&job.task))
+  {
     egress::Upstream::Direct(runner.ctx.clone())
   } else {
     return Ok(None);
   };
-  egress::Egress::start(upstream).await.map(Some)
+  egress::Egress::start(upstream)
+    .await
+    .map(|egress| Some(Arc::new(egress)))
 }
 
 async fn handle(runner: &Runner, plane: &ControlPlane, job: &Job, stop: &CancellationToken) {
@@ -1223,12 +1228,12 @@ async fn handle(runner: &Runner, plane: &ControlPlane, job: &Job, stop: &Cancell
     // A session that is taken away ends at once; its socket and browser go
     // with it.
     Task::Session(task) => tokio::select! {
-      () = session::host(&ctx, plane, job.id, task, &job.env) => {},
+      () = session::host(&ctx, &runner.ctx, egress.clone(), plane, job.id, task, &job.env) => {},
       () = stop.cancelled() => tracing::info!(job = %job.id, "session stopped"),
     },
     Task::Suite(task) => run_unit(runner, &ctx, plane, job, task, stop).await,
     Task::Listing(task) => run_listing(runner, &ctx, plane, job, task).await,
-    Task::Check { .. } => run_check(runner, &ctx, plane, job, egress.as_ref(), stop).await,
+    Task::Check { .. } => run_check(runner, &ctx, plane, job, egress.as_deref(), stop).await,
   }
   if let Some(container) = sandbox {
     container.destroy().await;

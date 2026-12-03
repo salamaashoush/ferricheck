@@ -48,6 +48,7 @@ use std::str::FromStr as _;
 use std::time::Duration;
 
 use anyhow::Context;
+use axum::serve::ListenerExt as _;
 use sqlx::postgres::PgPoolOptions;
 
 pub use config::ServerConfig;
@@ -321,7 +322,10 @@ pub async fn serve(
       let metrics = api::health::metrics_router(handle.clone(), config.metrics_token.clone()).with_state(state.clone());
       let listener = tokio::net::TcpListener::bind(address)
         .await
-        .with_context(|| format!("binding {address} for metrics"))?;
+        .with_context(|| format!("binding {address} for metrics"))?
+        .tap_io(|stream| {
+          let _ = stream.set_nodelay(true);
+        });
       tracing::info!(%address, "serving /metrics");
       let stop = shutdown.clone();
       background_tasks.spawn("metrics_server", async move {
@@ -345,7 +349,10 @@ pub async fn serve(
   });
   let listener = tokio::net::TcpListener::bind(config.bind)
     .await
-    .with_context(|| format!("binding {}", config.bind))?;
+    .with_context(|| format!("binding {}", config.bind))?
+    .tap_io(|stream| {
+      let _ = stream.set_nodelay(true);
+    });
   tracing::info!(address = %config.bind, "ferricheck control plane listening");
   if let Some(listening) = listening {
     let _ = listening.send(());
@@ -397,7 +404,10 @@ pub async fn gateway(config: ServerConfig, listening: Option<tokio::sync::onesho
   });
   let listener = tokio::net::TcpListener::bind(config.bind)
     .await
-    .with_context(|| format!("binding {}", config.bind))?;
+    .with_context(|| format!("binding {}", config.bind))?
+    .tap_io(|stream| {
+      let _ = stream.set_nodelay(true);
+    });
   tracing::info!(address = %config.bind, "ferricheck session gateway listening");
   if let Some(listening) = listening {
     let _ = listening.send(());

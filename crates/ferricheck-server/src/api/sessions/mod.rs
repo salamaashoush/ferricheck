@@ -85,6 +85,9 @@ pub fn router() -> OpenApiRouter<AppState> {
     .routes(routes!(end))
     .routes(routes!(keepalive))
     .routes(routes!(extend))
+    .routes(routes!(update_tunnel))
+    .routes(routes!(send_command))
+    .routes(routes!(devtools))
     .routes(routes!(connect))
     .routes(routes!(take_control, release_control))
     .routes(routes!(save_state))
@@ -2266,6 +2269,431 @@ async fn extend(
   Ok(Json(load(&state, &access, id).await?))
 }
 
+// ── live tunnel switching ──
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionTunnelInput {
+  /// One of the project's tunnels to route the browser's connections
+  /// through, or `null` to detach and route directly from the runner.
+  #[serde(default)]
+  pub tunnel_id: Option<Uuid>,
+}
+
+/// Attach, switch, or detach a session's tunnel mid-session.
+///
+/// Updates the session's active tunnel and notifies the runner immediately so
+/// subsequent browser connections route through the new tunnel (or directly
+/// when `tunnelId` is `null`).
+#[utoipa::path(patch, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/tunnel", tag = "sessions",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), request_body = SessionTunnelInput,
+  responses((status = 200, body = BrowserSession), (status = 409), (status = 422)))]
+async fn update_tunnel(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
+  Json(input): Json<SessionTunnelInput>,
+) -> ApiResult<Json<BrowserSession>> {
+  let (_, _, id) = path;
+  let session = drivable(&state, &access, id).await?;
+  if !session.status.open() {
+    return Err(ended(&session));
+  }
+  if session.proxy.is_some() && input.tunnel_id.is_some() {
+    return Err(ApiError::invalid(
+      "tunnelId",
+      "a session leaves through a tunnel or a proxy, not both",
+    ));
+  }
+  let tunnel_name = if let Some(tid) = input.tunnel_id {
+    tunnel_of(&state, &access, tid).await?;
+    // Static SQL with no user input (bound parameter only); keeps SQLX_OFFLINE green until `just prepare`.
+    sqlx::query_scalar::<_, String>("SELECT name FROM tunnels WHERE id = $1")
+      .bind(tid)
+      .fetch_optional(&state.db)
+      .await?
+  } else {
+    None
+  };
+  let by = actor_name(&state, &access).await?;
+  let mut tx = state.db.begin().await?;
+  // Static SQL with no user input (bound parameters only); keeps SQLX_OFFLINE green until `just prepare`.
+  let updated: Option<Uuid> =
+    sqlx::query_scalar("UPDATE browser_sessions SET tunnel_id = $2 WHERE id = $1 AND status = ANY($3) RETURNING id")
+      .bind(id)
+      .bind(input.tunnel_id)
+      .bind(OPEN.as_slice())
+      .fetch_optional(&mut *tx)
+      .await?;
+  if updated.is_none() {
+    return Err(ended(&session));
+  }
+  // Static SQL with no user input (bound parameters only); keeps SQLX_OFFLINE green until `just prepare`.
+  sqlx::query(
+    "UPDATE jobs SET tunnel_id = $2 WHERE browser_session_id = $1 AND status IN ('queued', 'offered', 'leased')",
+  )
+  .bind(id)
+  .bind(input.tunnel_id)
+  .execute(&mut *tx)
+  .await?;
+  timeline(
+    &mut *tx,
+    id,
+    "tunnel_changed",
+    Some((access.actor.user_id(), by.as_deref())),
+    json!({ "tunnelId": input.tunnel_id, "tunnelName": tunnel_name }),
+  )
+  .await?;
+  audit::record(
+    &mut *tx,
+    &access,
+    "session.tunnel_updated",
+    id,
+    json!({ "tunnelId": input.tunnel_id, "tunnelName": tunnel_name }),
+  )
+  .await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    Some(access.project_id),
+    EventKind::SessionUpdated,
+    json!({
+      "sessionId": id,
+      "tunnel": { "enabled": input.tunnel_id.is_some(), "tunnelId": input.tunnel_id }
+    }),
+  )
+  .await?;
+  tx.commit().await?;
+  Ok(Json(load(&state, &access, id).await?))
+}
+
+// ── live commands & DevTools summary ──
+
+/// Safe navigation, tab, and emulation commands an agent or API caller may
+/// dispatch to a live browser session.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum SessionCommandInput {
+  Navigate {
+    url: String,
+  },
+  GoBack,
+  GoForward,
+  Reload,
+  NewTab {
+    #[serde(default)]
+    url: Option<String>,
+  },
+  SelectPage {
+    page: String,
+  },
+  SetEmulation(ferricheck_core::recording::SetEmulation),
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionCommandResult {
+  pub ok: bool,
+  pub command: String,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub pages: Option<ferricheck_core::recording::PageList>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub emulation: Option<ferricheck_core::recording::EmulationState>,
+}
+
+/// Strips userinfo, query parameters, and fragments from a URL before recording
+/// it in the session timeline so tokens in query strings never leak.
+fn sanitize_timeline_url(raw: &str) -> String {
+  let Ok(mut url) = url::Url::parse(raw) else {
+    return String::new();
+  };
+  let _ = url.set_username("");
+  let _ = url.set_password(None);
+  url.set_query(None);
+  url.set_fragment(None);
+  url.into()
+}
+
+/// Resolves a named device descriptor into a `SetEmulation` patch without
+/// clobbering explicitly supplied `viewport`, `screen`, or `user_agent`.
+fn resolve_emulation_device(
+  browser: BrowserName,
+  patch: &mut ferricheck_core::recording::SetEmulation,
+) -> ApiResult<()> {
+  let Some(raw_device) = patch.device.as_deref() else {
+    return Ok(());
+  };
+  let trimmed = raw_device.trim();
+  if trimmed.is_empty() {
+    patch.device = None;
+    return Ok(());
+  }
+  let Some(descriptor) = crate::api::editor::device(trimmed) else {
+    return Err(ApiError::invalid("device", format!("no device is called {trimmed}")));
+  };
+  if browser == BrowserName::Firefox && descriptor.is_mobile {
+    return Err(ApiError::invalid(
+      "device",
+      "Firefox has no phone's mobile viewport to emulate; open this device on Chromium or WebKit",
+    ));
+  }
+  patch.device = Some(descriptor.name.clone());
+  if patch.viewport.is_none() {
+    patch.viewport = Some(Viewport {
+      width: descriptor.viewport.width,
+      height: descriptor.viewport.height,
+    });
+  }
+  if patch.screen.is_none() {
+    patch.screen = Some(ferricheck_core::session::DeviceScreen {
+      scale_factor: descriptor.device_scale_factor,
+      mobile: descriptor.is_mobile,
+      touch: descriptor.has_touch,
+    });
+  }
+  if patch.user_agent.is_none() && !descriptor.user_agent.is_empty() {
+    patch.user_agent = Some(descriptor.user_agent.clone());
+  }
+  Ok(())
+}
+
+/// Validates a [`SessionCommandInput`] against the session's browser and
+/// database timezone registry, returning `(command_name, recorder_command,
+/// sanitized_timeline_data)`.
+async fn validate_session_command(
+  state: &AppState,
+  browser: BrowserName,
+  input: SessionCommandInput,
+) -> ApiResult<(
+  &'static str,
+  ferricheck_core::recording::RecorderCommand,
+  serde_json::Value,
+)> {
+  match input {
+    SessionCommandInput::Navigate { url } => {
+      let url = url.trim().to_owned();
+      if !ferricheck_core::recording::is_http_url(&url) {
+        return Err(ApiError::invalid("url", "the URL must be http or https"));
+      }
+      let safe_url = sanitize_timeline_url(&url);
+      Ok((
+        "navigate",
+        ferricheck_core::recording::RecorderCommand::Navigate { url },
+        json!({ "command": "navigate", "url": safe_url }),
+      ))
+    },
+    SessionCommandInput::GoBack => Ok((
+      "go_back",
+      ferricheck_core::recording::RecorderCommand::GoBack,
+      json!({ "command": "go_back" }),
+    )),
+    SessionCommandInput::GoForward => Ok((
+      "go_forward",
+      ferricheck_core::recording::RecorderCommand::GoForward,
+      json!({ "command": "go_forward" }),
+    )),
+    SessionCommandInput::Reload => Ok((
+      "reload",
+      ferricheck_core::recording::RecorderCommand::Reload,
+      json!({ "command": "reload" }),
+    )),
+    SessionCommandInput::NewTab { url } => {
+      let url = url
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned);
+      if let Some(url) = &url
+        && !ferricheck_core::recording::is_http_url(url)
+      {
+        return Err(ApiError::invalid("url", "the URL must be http or https"));
+      }
+      let safe_url = url.as_deref().map(sanitize_timeline_url);
+      Ok((
+        "new_tab",
+        ferricheck_core::recording::RecorderCommand::NewTab { url },
+        json!({ "command": "new_tab", "url": safe_url }),
+      ))
+    },
+    SessionCommandInput::SelectPage { page } => {
+      if page.is_empty() || page.len() > 128 || page.bytes().any(|b| b.is_ascii_control()) {
+        return Err(ApiError::invalid("page", "page must be 1 to 128 characters"));
+      }
+      Ok((
+        "select_page",
+        ferricheck_core::recording::RecorderCommand::SelectPage { page: page.clone() },
+        json!({ "command": "select_page", "page": page }),
+      ))
+    },
+    SessionCommandInput::SetEmulation(mut emulation) => {
+      resolve_emulation_device(browser, &mut emulation)?;
+      if let Some(tz) = emulation.timezone.as_deref().map(str::trim) {
+        if tz.is_empty()
+          || tz.len() > 64
+          || tz.contains(char::is_whitespace)
+          || !crate::api::types::known_time_zone(&state.db, tz).await?
+        {
+          return Err(ApiError::invalid(
+            "timezone",
+            format!("{tz} is not a known time zone such as Europe/Berlin"),
+          ));
+        }
+        emulation.timezone = Some(tz.to_owned());
+      }
+      if !emulation.is_valid() {
+        return Err(ApiError::invalid(
+          "emulation",
+          "provide at least one valid emulation override",
+        ));
+      }
+      let summary = json!({
+        "command": "set_emulation",
+        "device": emulation.device,
+        "viewport": emulation.viewport,
+        "colorScheme": emulation.color_scheme,
+        "locale": emulation.locale,
+        "timezone": emulation.timezone,
+        "clearGeolocation": emulation.clear_geolocation,
+      });
+      Ok((
+        "set_emulation",
+        ferricheck_core::recording::RecorderCommand::SetEmulation(emulation),
+        summary,
+      ))
+    },
+  }
+}
+
+/// Send a live command to a browser session.
+///
+/// Navigates, manages tabs, or updates browser emulation overrides on a live
+/// session. Refused with 409 if a person currently holds control of the live
+/// view (unless the caller is that person or a project admin).
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/command", tag = "sessions",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), request_body = SessionCommandInput,
+  responses((status = 200, body = SessionCommandResult), (status = 409), (status = 422)))]
+async fn send_command(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
+  Json(input): Json<SessionCommandInput>,
+) -> ApiResult<Json<SessionCommandResult>> {
+  let (_, _, id) = path;
+  let session = drivable(&state, &access, id).await?;
+  if session.status != SessionStatus::Live {
+    return Err(ApiError::Conflict("the session is not live".to_owned()));
+  }
+  if let Some(driver) = &session.driver
+    && access.actor.user_id() != Some(driver.user_id)
+    && access.role != ProjectRole::Admin
+  {
+    let name = if driver.name.is_empty() {
+      "Someone else"
+    } else {
+      driver.name.as_str()
+    };
+    return Err(ApiError::Conflict(format!(
+      "{name} is currently in control of this session"
+    )));
+  }
+
+  let (command_name, cmd, timeline_data) = validate_session_command(&state, session.browser, input).await?;
+
+  live::dispatch_command(&state, id, cmd).await?;
+  let by = actor_name(&state, &access).await?;
+  let mut tx = state.db.begin().await?;
+  sqlx::query_scalar!(
+    "UPDATE browser_sessions SET touched_at = now() WHERE id = $1 AND status = ANY($2) RETURNING id",
+    id,
+    &OPEN.map(str::to_owned),
+  )
+  .fetch_optional(&mut *tx)
+  .await?;
+  timeline(
+    &mut *tx,
+    id,
+    "command",
+    Some((access.actor.user_id(), by.as_deref())),
+    timeline_data,
+  )
+  .await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    Some(access.project_id),
+    EventKind::SessionUpdated,
+    json!({ "sessionId": id, "touched": true }),
+  )
+  .await?;
+  tx.commit().await?;
+
+  let live_state = live::read_live_state(&state, id).await.ok().flatten();
+  Ok(Json(SessionCommandResult {
+    ok: true,
+    command: command_name.to_owned(),
+    pages: live_state.as_ref().and_then(|s| s.pages.clone()),
+    emulation: live_state.and_then(|s| s.emulation),
+  }))
+}
+
+#[derive(Debug, Default, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionDevtoolsSummary {
+  pub live: bool,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub pages: Option<ferricheck_core::recording::PageList>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub emulation: Option<ferricheck_core::recording::EmulationState>,
+  pub console_count: usize,
+  pub console_error_count: usize,
+  pub network_count: usize,
+  pub failed_network_count: usize,
+}
+
+/// Get a live `DevTools` summary for a session.
+///
+/// Returns open tabs, active emulation overrides, and live console/network
+/// counts directly from the relay holding the session (or an empty summary
+/// when the session is not yet connected or has ended).
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/devtools", tag = "sessions",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)),
+  responses((status = 200, body = SessionDevtoolsSummary)))]
+async fn devtools(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
+) -> ApiResult<Json<SessionDevtoolsSummary>> {
+  let (_, _, id) = path;
+  let session = load(&state, &access, id).await?;
+  if !session.status.open() {
+    return Ok(Json(SessionDevtoolsSummary::default()));
+  }
+  let Some(live_state) = live::read_live_state(&state, id).await? else {
+    return Ok(Json(SessionDevtoolsSummary::default()));
+  };
+  let console_count = live_state.console.len();
+  let console_error_count = live_state
+    .console
+    .iter()
+    .filter(|e| evidence::is_console_error(e))
+    .count();
+  let network_count = live_state.network.len();
+  let failed_network_count = live_state
+    .network
+    .iter()
+    .filter(|e| evidence::is_failed_network(e))
+    .count();
+  Ok(Json(SessionDevtoolsSummary {
+    live: true,
+    pages: live_state.pages,
+    emulation: live_state.emulation,
+    console_count,
+    console_error_count,
+    network_count,
+    failed_network_count,
+  }))
+}
+
 // ── control of the live view ──
 
 /// Take control of a session.
@@ -3156,5 +3584,72 @@ mod tests {
       }))
       .is_err()
     );
+  }
+
+  #[test]
+  fn command_timeline_url_strips_secrets_and_query_params() {
+    assert_eq!(
+      sanitize_timeline_url("https://user:pass@example.com/checkout?token=secret#frag"),
+      "https://example.com/checkout"
+    );
+    assert_eq!(
+      sanitize_timeline_url("https://example.com/items"),
+      "https://example.com/items"
+    );
+  }
+
+  #[test]
+  fn emulation_device_resolution_populates_defaults_and_respects_overrides() {
+    let mut patch = ferricheck_core::recording::SetEmulation {
+      device: Some("iPhone 15".into()),
+      ..Default::default()
+    };
+    resolve_emulation_device(BrowserName::Chromium, &mut patch).unwrap();
+    assert!(patch.viewport.is_some());
+    assert!(patch.screen.is_some());
+    assert!(patch.user_agent.as_deref().is_some_and(|ua| ua.contains("iPhone")));
+
+    // Explicit viewport override is preserved.
+    let custom_vp = Viewport {
+      width: 500,
+      height: 900,
+    };
+    let mut overridden = ferricheck_core::recording::SetEmulation {
+      device: Some("iPhone 15".into()),
+      viewport: Some(custom_vp),
+      ..Default::default()
+    };
+    resolve_emulation_device(BrowserName::Chromium, &mut overridden).unwrap();
+    assert_eq!(overridden.viewport, Some(custom_vp));
+
+    // Firefox rejects mobile devices.
+    let mut firefox_mobile = ferricheck_core::recording::SetEmulation {
+      device: Some("iPhone 15".into()),
+      ..Default::default()
+    };
+    assert!(resolve_emulation_device(BrowserName::Firefox, &mut firefox_mobile).is_err());
+
+    // Unknown device is rejected.
+    let mut unknown = ferricheck_core::recording::SetEmulation {
+      device: Some("NoSuchDevice 999".into()),
+      ..Default::default()
+    };
+    assert!(resolve_emulation_device(BrowserName::Chromium, &mut unknown).is_err());
+  }
+
+  #[test]
+  fn session_command_input_deserializes_all_variants() {
+    let nav: SessionCommandInput =
+      serde_json::from_value(json!({ "type": "navigate", "url": "https://example.com" })).unwrap();
+    assert!(matches!(nav, SessionCommandInput::Navigate { .. }));
+    let back: SessionCommandInput = serde_json::from_value(json!({ "type": "go_back" })).unwrap();
+    assert!(matches!(back, SessionCommandInput::GoBack));
+    let emu: SessionCommandInput = serde_json::from_value(json!({
+      "type": "set_emulation",
+      "colorScheme": "dark",
+      "viewport": { "width": 393, "height": 852 }
+    }))
+    .unwrap();
+    assert!(matches!(emu, SessionCommandInput::SetEmulation(_)));
   }
 }

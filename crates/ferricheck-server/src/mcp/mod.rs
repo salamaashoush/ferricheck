@@ -676,9 +676,9 @@ fn render_prompt(name: &str, args: Option<&JsonObject>) -> Result<GetPromptResul
         "Author and verify a resilient browser check{project_hint} for `{url}`.\n\
          Goal: {goal}\n\n\
          Workflow:\n\
-         1. Inspect existing conventions with `list_checks`, `list_locations`, and `list_variables`. Reuse existing secret/variable names (`{{{{NAME}}}}` / `process.env.NAME`); never hardcode credentials.\n\
-         2. If you need to explore the live DOM and confirm resilient accessible locators (`getByRole`, `getByLabel`, `getByText`, avoiding brittle CSS/XPath), open a short browser session with `create_session` (`kind: \"mcp\"`), explore, and release it with `end_session`.\n\
-         3. Draft a Playwright/ferridriver browser check definition with clear assertions (`expect(...).toBeVisible()`, response status checks) and test it via `test_check` + `wait_for_job`.\n\
+         1. Inspect existing conventions with `list_checks`, `list_locations`, `list_tunnels` (when the target sits behind a tunnel), and `list_variables`. Reuse existing secret/variable names (`{{{{NAME}}}}` / `process.env.NAME`); never hardcode credentials.\n\
+         2. If you need to explore the live DOM and confirm resilient accessible locators (`getByRole`, `getByLabel`, `getByText`, avoiding brittle CSS/XPath), open a short browser session with `create_session` (`kind: \"mcp\"`, with optional `tunnel_id` and device/viewport/emulation options), drive navigation/tabs/emulation via `control_session`, inspect live console/network/state with `get_session_evidence`, export recorded actions via `export_session` (`ferridriver`, `playwright`, `rust`, or `gherkin`), and release it with `end_session`.\n\
+         3. Draft a Playwright/ferridriver browser check definition (or Gherkin `.feature` check with `style: \"bdd\"` when requested) with clear assertions (`expect(...).toBeVisible()`, response status checks) and test it via `test_check` (passing `tunnel_id` if needed) + `wait_for_job`.\n\
          4. If the dry run fails, inspect `get_job`, console/network logs, or failure screenshot, refine the script, and re-run `test_check` until it passes cleanly.\n\
          5. Once passing, save it with `create_check` (or `deploy` with `dry_run: true` first if managing checks declaratively)."
       );
@@ -717,7 +717,9 @@ pub const INSTRUCTIONS: &str = "ferricheck runs synthetic checks against website
   and get_run_screenshot (inline failure screenshot) give detail; list_runs pages through a project's or a check's runs, \
   get_check_history through a check's hours, and diagnose_run explains a failed run. MCP resources \
   (ferricheck://runs/{run_id}/context, /network, /artifacts/{name}) read run evidence and binary artifacts in-process. \
-  get_session_evidence reads a session's console, network, or timeline. Everything a project \
+  get_session_evidence reads a live or ended session's console, network, timeline, or live state (pages, emulation, \
+  and error counts); control_session navigates, switches/opens tabs, or updates runtime emulation on a live session; \
+  export_session exports a live or ended recording as ferridriver, playwright, rust, or gherkin code. Everything a project \
   holds is reached through it: every such tool takes `project`, a slug from list_projects. Every tool takes `org`, \
   a slug from list_organizations, which it needs when the credentials reach more than one organization. Work an incident with \
   acknowledge_incident, comment_on_incident, update_incident and resolve_incident (not_an_incident for a false \
@@ -728,8 +730,9 @@ pub const INSTRUCTIONS: &str = "ferricheck runs synthetic checks against website
   get_postmortem and write_postmortem draft what was learned and add_follow_up records what changes. A \
   project's alert routes (list_alert_routes) and maintenance windows (list_maintenance_windows) come with the \
   organization's, which cover every project and change only at organization level. To write a check, take location \
-  ids from list_locations with its project, try the definition with test_check and wait_for_job, then \
-  create_check; change one with update_check. Checks read {{NAME}} and process.env.NAME from variables, plain or secret (list_variables, \
+  ids from list_locations with its project (and tunnel_id from list_tunnels for private hosts), try the definition \
+  (including Gherkin browser checks with style \"bdd\") with test_check and wait_for_job, then create_check; change \
+  one with update_check. Checks read {{NAME}} and process.env.NAME from variables, plain or secret (list_variables, \
   set_variable, delete_variable), each name from the check's own values, then its environment (list_environments), its \
   project and the organization. trigger_checks runs many checks at once and wait_for_batch returns when they settle. \
   start_suite_run reruns a ferridriver suite `ferricheck run` or run_suite_files shipped (or just its failed \
@@ -1360,10 +1363,66 @@ mod tests {
       "get_run_network",
       "get_run_screenshot",
       "get_session_evidence",
+      "export_session",
     ] {
       assert!(tool_allowed(name, reader), "{name} should be allowed for checks:read");
     }
     assert!(tool_allowed("get_session_evidence", Scopes::of(&[Scope::SessionsRun])));
+    assert!(tool_allowed("control_session", Scopes::of(&[Scope::SessionsRun])));
+    assert!(!tool_allowed("control_session", reader));
     assert!(!tool_allowed("get_run_context", Scopes::of(&[Scope::IncidentsWrite])));
+  }
+
+  #[test]
+  fn build_session_command_maps_actions_and_validates() {
+    let base = |action: &str| super::ControlSession {
+      project: "web".to_owned(),
+      id: "01950000-0000-7000-8000-000000000001".to_owned(),
+      action: action.to_owned(),
+      url: None,
+      page: None,
+      device: None,
+      viewport: None,
+      color_scheme: None,
+      locale: None,
+      timezone: None,
+      geolocation: None,
+      clear_geolocation: None,
+      user_agent: None,
+    };
+
+    assert!(super::tools::build_session_command(&base("navigate")).is_err());
+    let mut nav = base("navigate");
+    nav.url = Some("https://example.com".to_owned());
+    assert_eq!(
+      super::tools::build_session_command(&nav).unwrap(),
+      serde_json::json!({ "type": "navigate", "url": "https://example.com" })
+    );
+
+    assert_eq!(
+      super::tools::build_session_command(&base("go_back")).unwrap(),
+      serde_json::json!({ "type": "go_back" })
+    );
+    assert_eq!(
+      super::tools::build_session_command(&base("new_tab")).unwrap(),
+      serde_json::json!({ "type": "new_tab" })
+    );
+    assert!(super::tools::build_session_command(&base("select_page")).is_err());
+    let mut emu = base("set_emulation");
+    emu.device = Some("iPhone 15".to_owned());
+    emu.color_scheme = Some("dark".to_owned());
+    emu.clear_geolocation = Some(true);
+    emu.user_agent = Some("Custom/1.0".to_owned());
+    assert_eq!(
+      super::tools::build_session_command(&emu).unwrap(),
+      serde_json::json!({
+        "type": "set_emulation",
+        "device": "iPhone 15",
+        "colorScheme": "dark",
+        "clearGeolocation": true,
+        "userAgent": "Custom/1.0",
+      })
+    );
+    assert!(super::tools::build_session_command(&base("bogus")).is_err());
   }
 }

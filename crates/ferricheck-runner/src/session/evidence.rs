@@ -12,9 +12,10 @@
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use bytes::Bytes;
 use ferricheck_core::Viewport;
 use ferricheck_core::detail::{ConsoleEntry, ConsoleSource, Frame, NetworkEntry, RequestPhases};
 use ferricheck_core::protocol::Artifact;
@@ -119,10 +120,9 @@ struct Kept {
   frames: Vec<Frame>,
   frame_bytes: u64,
   last_frame: Option<Instant>,
-  input_since: bool,
   /// The newest frame not kept yet, kept once the interval passes, so the
   /// replay ends on what the page settled on rather than mid-change.
-  pending: Option<(Viewport, Vec<u8>, u32)>,
+  pending: Option<(Viewport, Bytes, u32)>,
   truncated: bool,
   /// The segment frames are written into now.
   segment: u32,
@@ -160,7 +160,7 @@ impl Kept {
 /// What the zip writer is asked to do.
 enum Write {
   /// Write a frame into segment `segment`, closing the one before.
-  Frame { segment: u32, entry: String, jpeg: Vec<u8> },
+  Frame { segment: u32, entry: String, jpeg: Bytes },
   /// Close the segment being written.
   Close,
 }
@@ -185,6 +185,7 @@ pub(crate) struct ReplayTarget {
 
 pub(crate) struct Recorder {
   kept: Arc<Mutex<Kept>>,
+  input_since: Arc<AtomicBool>,
   limits: Option<ReplayLimits>,
   started: Instant,
   started_at: chrono::DateTime<chrono::Utc>,
@@ -215,7 +216,7 @@ impl Drop for Abort {
 }
 
 /// Where the live view's frames reach the recorder.
-pub(crate) type FrameTap = Arc<dyn Fn(Viewport, &[u8]) + Send + Sync>;
+pub(crate) type FrameTap = Arc<dyn Fn(Viewport, Bytes) + Send + Sync>;
 /// What tells the recorder input reached the page.
 pub(crate) type InputMark = Arc<dyn Fn() + Send + Sync>;
 /// What gives the recorder a value to redact as a name from now on, and
@@ -342,24 +343,29 @@ impl Uploads {
     }
   }
 
-  /// Uploads `log`, holding only the frames of segments up.
-  async fn log(&self, log: &mut EvidenceLog, segments: &[u32]) -> Option<Artifact> {
+  /// Redacts, serializes, gzips (off the Tokio worker pool), and uploads `log`,
+  /// holding only the frames of segments up.
+  async fn log(&self, mut log: EvidenceLog, segments: &[u32], secrets: Secrets) -> Option<(Artifact, EvidenceLog)> {
     if let Some(first) = segments.get(self.artifacts.len()) {
       log.frames.truncate(usize::try_from(*first).unwrap_or(usize::MAX));
     }
     let path = self.dir.join(EVIDENCE_LOG);
-    let packed = {
+    let (packed, log) = tokio::task::spawn_blocking(move || {
+      redact_log(&mut log, &secrets);
       let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
       serde_json::to_writer(&mut gz, &log).ok()?;
-      gz.finish().ok()?
-    };
+      let packed = gz.finish().ok()?;
+      Some((packed, log))
+    })
+    .await
+    .ok()??;
     tokio::fs::write(&path, packed).await.ok()?;
     match self
       .plane
       .upload(self.job, EVIDENCE_LOG, "application/gzip", &path)
       .await
     {
-      Ok(artifact) => Some(artifact),
+      Ok(artifact) => Some((artifact, log)),
       Err(error) => {
         tracing::warn!(job = %self.job, error = %error, "could not upload a session's replay");
         None
@@ -368,11 +374,10 @@ impl Uploads {
   }
 }
 
-/// What the replay holds now, redacted, written `duration_ms` into the
-/// session. Text kept before a value became one to redact (a secret typed
-/// while recording) is redacted here too.
-fn log_of(kept: &Kept, started_at: chrono::DateTime<chrono::Utc>, duration_ms: u64, secrets: &Secrets) -> EvidenceLog {
-  let mut log = EvidenceLog {
+/// Clones the replay's current state without running redaction so callers can
+/// drop `kept`'s lock before redacting and gzipping on a blocking thread.
+fn snapshot_of(kept: &Kept, started_at: chrono::DateTime<chrono::Utc>, duration_ms: u64) -> EvidenceLog {
+  EvidenceLog {
     started_at,
     duration_ms,
     frames: kept.frames.clone(),
@@ -380,9 +385,14 @@ fn log_of(kept: &Kept, started_at: chrono::DateTime<chrono::Utc>, duration_ms: u
     pages: kept.pages.clone(),
     console: kept.console.clone(),
     network: kept.network.clone(),
-  };
+  }
+}
+
+/// Redacts all secrets in-place across `log`. Text kept before a value became
+/// one to redact (a secret typed while recording) is redacted here too.
+fn redact_log(log: &mut EvidenceLog, secrets: &Secrets) {
   if !secrets.hides_anything() {
-    return log;
+    return;
   }
   for page in &mut log.pages {
     secrets.redact_in_place(&mut page.url);
@@ -409,6 +419,15 @@ fn log_of(kept: &Kept, started_at: chrono::DateTime<chrono::Utc>, duration_ms: u
       secrets.redact_in_place(value);
     }
   }
+}
+
+/// What the replay holds now, redacted, written `duration_ms` into the
+/// session. Text kept before a value became one to redact (a secret typed
+/// while recording) is redacted here too.
+#[cfg(test)]
+fn log_of(kept: &Kept, started_at: chrono::DateTime<chrono::Utc>, duration_ms: u64, secrets: &Secrets) -> EvidenceLog {
+  let mut log = snapshot_of(kept, started_at, duration_ms);
+  redact_log(&mut log, secrets);
   log
 }
 
@@ -441,6 +460,7 @@ async fn start_replay(
     job,
   }: ReplayTarget,
   kept: Arc<Mutex<Kept>>,
+  input_since: Arc<AtomicBool>,
   started: Instant,
   started_at: chrono::DateTime<chrono::Utc>,
   secrets: Arc<RwLock<Secrets>>,
@@ -458,7 +478,7 @@ async fn start_replay(
     filled: Notify::new(),
   });
   let flusher = {
-    let (kept, sink) = (kept.clone(), sink.clone());
+    let (kept, sink, input_since) = (kept.clone(), sink.clone(), input_since.clone());
     tokio::spawn(async move {
       let mut tick = tokio::time::interval(Duration::from_millis(u64::from(limits.frame_interval_ms)));
       loop {
@@ -468,7 +488,7 @@ async fn start_replay(
           .last_frame
           .is_some_and(|last| last.elapsed() >= Duration::from_millis(u64::from(limits.frame_interval_ms)));
         if due && let Some((viewport, jpeg, at_ms)) = kept.pending.take() {
-          keep(&mut kept, &sink, limits, viewport, jpeg, at_ms);
+          keep(&mut kept, &input_since, &sink, limits, viewport, jpeg, at_ms);
         }
       }
     })
@@ -491,14 +511,15 @@ async fn start_replay(
           _ = tick.tick() => {},
           () = sink.filled.notified() => {},
         }
-        let (mut log, segments, through) = {
+        let (log, segments, through) = {
           let mut kept = kept.lock();
           rotate(&mut kept, &sink);
-          let log = log_of(&kept, started_at, u64::from(ms_since(started)), &secrets.read());
+          let log = snapshot_of(&kept, started_at, u64::from(ms_since(started)));
           (log, kept.segments.clone(), kept.segment)
         };
+        let secrets_snapshot = secrets.read().clone();
         uploads.segments(through).await;
-        uploads.log(&mut log, &segments).await;
+        uploads.log(log, &segments, secrets_snapshot).await;
       }
     })
   };
@@ -523,6 +544,7 @@ impl Recorder {
       live_only: replay.is_none(),
       ..Kept::default()
     }));
+    let input_since = Arc::new(AtomicBool::new(false));
     let started = Instant::now();
     let started_at = chrono::Utc::now();
     let secrets = Arc::new(RwLock::new(secrets));
@@ -549,8 +571,16 @@ impl Recorder {
     let mut tasks = vec![Abort(watcher.abort_handle())];
     let (limits, sink, writer, flusher, checkpoints) = match replay {
       Some(target) => {
-        let (limits, sink, writer, flusher, checkpoints) =
-          start_replay(target, kept.clone(), started, started_at, secrets.clone(), stop.clone()).await?;
+        let (limits, sink, writer, flusher, checkpoints) = start_replay(
+          target,
+          kept.clone(),
+          input_since.clone(),
+          started,
+          started_at,
+          secrets.clone(),
+          stop.clone(),
+        )
+        .await?;
         tasks.push(Abort(flusher.abort_handle()));
         tasks.push(Abort(checkpoints.abort_handle()));
         (Some(limits), Some(sink), Some(writer), Some(flusher), Some(checkpoints))
@@ -559,6 +589,7 @@ impl Recorder {
     };
     Ok(Self {
       kept,
+      input_since,
       limits,
       started,
       started_at,
@@ -580,18 +611,19 @@ impl Recorder {
   /// reach the size limit. `None` in live-only mode (no replay limits).
   pub(crate) fn tap(&self) -> Option<FrameTap> {
     let (sink, limits) = (self.sink.as_ref()?.clone(), self.limits?);
-    let (kept, started) = (self.kept.clone(), self.started);
-    Some(Arc::new(move |viewport: Viewport, jpeg: &[u8]| {
+    let (kept, input_since, started) = (self.kept.clone(), self.input_since.clone(), self.started);
+    Some(Arc::new(move |viewport: Viewport, jpeg: Bytes| {
       let mut kept = kept.lock();
       let due = kept.last_frame.is_none_or(|last| {
-        kept.input_since || last.elapsed() >= Duration::from_millis(u64::from(limits.frame_interval_ms))
+        input_since.load(Ordering::Relaxed)
+          || last.elapsed() >= Duration::from_millis(u64::from(limits.frame_interval_ms))
       });
       let at_ms = ms_since(started);
       if due {
         kept.pending = None;
-        keep(&mut kept, &sink, limits, viewport, jpeg.to_vec(), at_ms);
+        keep(&mut kept, &input_since, &sink, limits, viewport, jpeg, at_ms);
       } else {
-        kept.pending = Some((viewport, jpeg.to_vec(), at_ms));
+        kept.pending = Some((viewport, jpeg, at_ms));
       }
     }))
   }
@@ -624,8 +656,8 @@ impl Recorder {
   /// `None` in live-only mode (no replay limits).
   pub(crate) fn marker(&self) -> Option<InputMark> {
     self.limits?;
-    let kept = self.kept.clone();
-    Some(Arc::new(move || kept.lock().input_since = true))
+    let input_since = self.input_since.clone();
+    Some(Arc::new(move || input_since.store(true, Ordering::Relaxed)))
   }
 
   /// Ends the recording and uploads what is not up yet; `None` when
@@ -649,7 +681,7 @@ impl Recorder {
     {
       let mut kept = self.kept.lock();
       if let Some((viewport, jpeg, at_ms)) = kept.pending.take() {
-        keep(&mut kept, &sink, limits, viewport, jpeg, at_ms);
+        keep(&mut kept, &self.input_since, &sink, limits, viewport, jpeg, at_ms);
       }
       rotate(&mut kept, &sink);
     }
@@ -660,8 +692,9 @@ impl Recorder {
     let kept = std::mem::take(&mut *self.kept.lock());
     let duration_ms = u64::from(ms_since(self.started));
     uploads.segments(kept.segment).await;
-    let mut log = log_of(&kept, self.started_at, duration_ms, &self.secrets.read());
-    let evidence = uploads.log(&mut log, &kept.segments).await?;
+    let log = snapshot_of(&kept, self.started_at, duration_ms);
+    let secrets_snapshot = self.secrets.read().clone();
+    let (evidence, log) = uploads.log(log, &kept.segments, secrets_snapshot).await?;
     let up = uploads.artifacts.len();
     let mut artifacts = uploads.artifacts;
     artifacts.push(evidence);
@@ -681,7 +714,15 @@ impl Recorder {
 /// Keeps a frame: written into the segment being written and named in the
 /// index, until the frames reach the size limit. A segment that filled
 /// closes and goes up.
-fn keep(kept: &mut Kept, sink: &Sink, limits: ReplayLimits, viewport: Viewport, jpeg: Vec<u8>, at_ms: u32) {
+fn keep(
+  kept: &mut Kept,
+  input_since: &AtomicBool,
+  sink: &Sink,
+  limits: ReplayLimits,
+  viewport: Viewport,
+  jpeg: Bytes,
+  at_ms: u32,
+) {
   if kept.truncated {
     return;
   }
@@ -711,7 +752,7 @@ fn keep(kept: &mut Kept, sink: &Sink, limits: ReplayLimits, viewport: Viewport, 
   kept.frame_bytes += size;
   kept.segment_bytes += size;
   kept.last_frame = Some(Instant::now());
-  kept.input_since = false;
+  input_since.store(false, Ordering::Relaxed);
   kept.frames.push(Frame {
     trace: replay_segment(segment),
     entry,
@@ -1590,14 +1631,31 @@ mod tests {
       height: 600,
     };
     let mut kept = Kept::default();
+    let input_since = AtomicBool::new(false);
     rotate(&mut kept, &sink);
     assert_eq!(kept.segment, 0, "a checkpoint with no frame since closes nothing");
-    keep(&mut kept, &sink, limits, viewport, b"\xff\xd8first".to_vec(), 10);
+    keep(
+      &mut kept,
+      &input_since,
+      &sink,
+      limits,
+      viewport,
+      Bytes::from_static(b"\xff\xd8first"),
+      10,
+    );
     rotate(&mut kept, &sink);
-    let full = vec![7u8; usize::try_from(SEGMENT_BYTES).unwrap()];
-    keep(&mut kept, &sink, limits, viewport, full, 20);
+    let full = Bytes::from(vec![7u8; usize::try_from(SEGMENT_BYTES).unwrap()]);
+    keep(&mut kept, &input_since, &sink, limits, viewport, full, 20);
     assert_eq!(kept.segment, 2, "a segment that filled closed without a checkpoint");
-    keep(&mut kept, &sink, limits, viewport, b"\xff\xd8third".to_vec(), 30);
+    keep(
+      &mut kept,
+      &input_since,
+      &sink,
+      limits,
+      viewport,
+      Bytes::from_static(b"\xff\xd8third"),
+      30,
+    );
     assert_eq!(kept.segments, [0, 1, 2]);
     let traces: Vec<&str> = kept.frames.iter().map(|frame| frame.trace.as_str()).collect();
     assert_eq!(traces, ["replay-0000.zip", "replay-0001.zip", "replay-0002.zip"]);

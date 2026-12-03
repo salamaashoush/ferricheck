@@ -86,15 +86,79 @@ pub struct GetRunScreenshot {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct ViewportInput {
+  /// Viewport width in pixels (200 to 4000).
+  pub width: u32,
+  /// Viewport height in pixels (200 to 4000).
+  pub height: u32,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct GeolocationInput {
+  /// Latitude in degrees (-90 to 90).
+  pub latitude: f64,
+  /// Longitude in degrees (-180 to 180).
+  pub longitude: f64,
+  /// Optional accuracy in meters (0 to 1000000).
+  pub accuracy: Option<f64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct GetSessionEvidence {
   /// The project, by slug, from `list_projects`.
   pub project: String,
-  /// The session's id.
+  /// The session's id (live or ended).
   pub id: String,
-  /// Evidence stream to read: `console`, `network`, or `timeline`.
+  /// Evidence to read: `console`, `network`, `timeline`, or `state` (live pages, emulation, and error counts).
   pub kind: String,
+  /// For `console`: filter by level (`error`, `warning`, `log`, `info`, `debug`).
+  pub level: Option<String>,
+  /// For `network`: return only failed requests (status >= 400 or status 0).
+  pub failed_only: Option<bool>,
+  /// For `network`: case-insensitive URL substring filter.
+  pub url_contains: Option<String>,
   /// Maximum number of entries to return (default 50, at most 200).
   pub limit: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ControlSession {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// The live session's id.
+  pub id: String,
+  /// Action: `navigate`, `go_back`, `go_forward`, `reload`, `new_tab`, `select_page`, or `set_emulation`.
+  pub action: String,
+  /// Target http(s) URL for `navigate`, or optional URL for `new_tab`.
+  pub url: Option<String>,
+  /// Page id for `select_page` (from `get_session_evidence` with `kind: "state"`).
+  pub page: Option<String>,
+  /// For `set_emulation`: device preset name (e.g. `iPhone 15`, `Pixel 7`).
+  pub device: Option<String>,
+  /// For `set_emulation`: viewport width and height in pixels (200 to 4000).
+  pub viewport: Option<ViewportInput>,
+  /// For `set_emulation`: preferred color scheme (`light` or `dark`).
+  pub color_scheme: Option<String>,
+  /// For `set_emulation`: BCP 47 locale (e.g. `en-GB`).
+  pub locale: Option<String>,
+  /// For `set_emulation`: IANA time zone (e.g. `Europe/Berlin`).
+  pub timezone: Option<String>,
+  /// For `set_emulation`: emulated geolocation.
+  pub geolocation: Option<GeolocationInput>,
+  /// For `set_emulation`: set true to clear previously emulated geolocation.
+  pub clear_geolocation: Option<bool>,
+  /// For `set_emulation`: custom User-Agent string.
+  pub user_agent: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ExportSession {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// The recording session's id (live or ended).
+  pub id: String,
+  /// Target code format: `ferridriver` (default), `playwright`, `rust`, or `gherkin`.
+  pub format: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -164,6 +228,20 @@ pub struct CreateSession {
   pub proxy_credentials: Option<String>,
   /// Keep a replay of what the browser showed and logged (default true).
   pub record: Option<bool>,
+  /// Run ferridriver's recorder to capture actions for `export_session` (only for `ferridriver` sessions with a `url`).
+  pub recorder: Option<bool>,
+  /// Device preset name (e.g. `iPhone 15`, `Pixel 7`).
+  pub device: Option<String>,
+  /// Custom viewport width and height in pixels (200 to 4000), overriding device.
+  pub viewport: Option<ViewportInput>,
+  /// Preferred color scheme (`light` or `dark`).
+  pub color_scheme: Option<String>,
+  /// BCP 47 locale (e.g. `en-GB`).
+  pub locale: Option<String>,
+  /// IANA time zone (e.g. `Europe/Berlin`).
+  pub timezone: Option<String>,
+  /// Emulated geolocation.
+  pub geolocation: Option<GeolocationInput>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -571,6 +649,8 @@ pub struct TestCheck {
   pub project: String,
   /// And as its checks in this environment would; from `list_environments`.
   pub environment_id: Option<String>,
+  /// One of the project's tunnels, from `list_tunnels`, to route this test through.
+  pub tunnel_id: Option<String>,
   pub timeout_ms: Option<u32>,
   /// Values for `{{NAME}}` in this test only, by name, over any secret of
   /// the same name. Redacted from the result like secrets.
@@ -589,6 +669,9 @@ pub struct UpdateCheck {
   /// An environment of the check's project from `list_environments`; an
   /// empty string runs it with the project's values alone.
   pub environment_id: Option<String>,
+  /// A tunnel of the check's project from `list_tunnels`; an empty string
+  /// removes the tunnel.
+  pub tunnel_id: Option<String>,
   /// Replaces the check's own variable values.
   pub variables: Option<std::collections::BTreeMap<String, String>>,
   /// The `version` the edit starts from, as `get_check` returned it. If the
@@ -986,6 +1069,22 @@ pub struct StartAgentRun {
   /// Variables the agent may have typed into the site, by name.
   #[serde(default)]
   pub credentials: Vec<String>,
+  /// One of the project's tunnels, from `list_tunnels`, for the agent's browser.
+  pub tunnel_id: Option<String>,
+  /// Browser engine (`chromium` by default, `firefox`, `webkit`, or `lightpanda`).
+  pub browser: Option<String>,
+  /// Device preset name (e.g. `iPhone 15`, `Pixel 7`).
+  pub device: Option<String>,
+  /// Custom viewport width and height in pixels (200 to 4000), overriding device.
+  pub viewport: Option<ViewportInput>,
+  /// Preferred color scheme (`light` or `dark`).
+  pub color_scheme: Option<String>,
+  /// BCP 47 locale (e.g. `en-GB`).
+  pub locale: Option<String>,
+  /// IANA time zone (e.g. `Europe/Berlin`).
+  pub timezone: Option<String>,
+  /// Emulated geolocation.
+  pub geolocation: Option<GeolocationInput>,
   /// Any unique string; send the same one when retrying a call that timed
   /// out, and the run is not started twice.
   pub idempotency_key: Option<String>,

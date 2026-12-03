@@ -7297,7 +7297,7 @@
           "organizations"
         ],
         "summary": "Configure the organization's AI provider",
-        "description": "Stores per-organization BYOK AI credentials encrypted under the organization's data key. Switching provider or authentication mode requires fresh credentials; omitting credentials when keeping the same provider and authentication mode preserves existing credentials.",
+        "description": "Stores per-organization BYOK AI credentials encrypted under the organization's data key. Switching provider, authentication mode, or custom endpoint URL requires fresh credentials; omitting credentials when keeping the same provider, authentication mode, and endpoint URL preserves existing credentials.",
         "operationId": "organizations_put_ai_provider",
         "parameters": [
           {
@@ -7539,7 +7539,7 @@
           "organizations"
         ],
         "summary": "Test connectivity to an AI provider configuration",
-        "description": "Runs a single-attempt (0 retries, 15s timeout) connectivity probe using either inline credentials or stored organization credentials when the provider and authentication mode match. Rate-limited to 10 requests per minute per organization and never writes to `ai_calls`.",
+        "description": "Runs a single-attempt (0 retries, 15s timeout) connectivity probe using either inline credentials or stored organization credentials when the provider, authentication mode, and endpoint URL all match. Rate-limited to 10 requests per minute per organization and never writes to `ai_calls`.",
         "operationId": "organizations_test_ai_provider",
         "parameters": [
           {
@@ -35452,6 +35452,152 @@
         ]
       }
     },
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/command": {
+      "post": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Send a live command to a browser session",
+        "description": "Navigates, manages tabs, or updates browser emulation overrides on a live session. Refused with 409 if a person currently holds control of the live view (unless the caller is that person or a project admin).",
+        "operationId": "sessions_send_command",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionCommandInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionCommandResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "sessions:run"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/connect": {
       "post": {
         "tags": [
@@ -35605,7 +35751,7 @@
           "sessions"
         ],
         "summary": "Get a session's console",
-        "description": "What the session's pages logged to their console, and their uncaught errors, in order.",
+        "description": "What the session's pages logged to their console, and their uncaught errors, in order. While the session is open, reads directly from the live relay buffer.",
         "operationId": "sessions_console",
         "parameters": [
           {
@@ -35631,6 +35777,43 @@
             "schema": {
               "type": "string",
               "format": "uuid"
+            }
+          },
+          {
+            "name": "level",
+            "in": "query",
+            "description": "Console level filter: `error`, `warning`, `log`, `info`, `debug`, or\n`errors_and_warnings`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "failedOnly",
+            "in": "query",
+            "description": "Keep only failed entries (console `error`/`warning`, or network status >= 400\nor status 0 / failure excluding `/favicon.ico`).",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "urlContains",
+            "in": "query",
+            "description": "Case-insensitive substring match against the entry URL (or console location).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum number of entries to return, clamped to 1..=200. When `live` is\ntrue, returns the newest entries.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
             }
           }
         ],
@@ -35980,6 +36163,124 @@
           {
             "api_key": [
               "sessions:run"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/devtools": {
+      "get": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Get a live `DevTools` summary for a session",
+        "description": "Returns open tabs, active emulation overrides, and live console/network counts directly from the relay holding the session (or an empty summary when the session is not yet connected or has ended).",
+        "operationId": "sessions_devtools",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionDevtoolsSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "checks:read"
             ]
           },
           {
@@ -37370,7 +37671,7 @@
           "sessions"
         ],
         "summary": "Get a session's network log",
-        "description": "The requests the session's pages made: method, URL, status, timing and sizes, headers with credentials redacted, no bodies.",
+        "description": "The requests the session's pages made: method, URL, status, timing and sizes, headers with credentials redacted, no bodies. While the session is open, reads directly from the live relay buffer.",
         "operationId": "sessions_network",
         "parameters": [
           {
@@ -37396,6 +37697,43 @@
             "schema": {
               "type": "string",
               "format": "uuid"
+            }
+          },
+          {
+            "name": "level",
+            "in": "query",
+            "description": "Console level filter: `error`, `warning`, `log`, `info`, `debug`, or\n`errors_and_warnings`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "failedOnly",
+            "in": "query",
+            "description": "Keep only failed entries (console `error`/`warning`, or network status >= 400\nor status 0 / failure excluding `/favicon.ico`).",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "urlContains",
+            "in": "query",
+            "description": "Case-insensitive substring match against the entry URL (or console location).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum number of entries to return, clamped to 1..=200. When `live` is\ntrue, returns the newest entries.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
             }
           }
         ],
@@ -38552,6 +38890,152 @@
           {
             "api_key": [
               "checks:read"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/tunnel": {
+      "patch": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Attach, switch, or detach a session's tunnel mid-session",
+        "description": "Updates the session's active tunnel and notifies the runner immediately so subsequent browser connections route through the new tunnel (or directly when `tunnelId` is `null`).",
+        "operationId": "sessions_update_tunnel",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionTunnelInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowserSession"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "sessions:run"
             ]
           },
           {
@@ -61627,6 +62111,18 @@
             ],
             "format": "uuid"
           },
+          "tunnelId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The project's tunnel the run's browser leaves through, if any."
+          },
+          "sessionOptions": {
+            "$ref": "#/components/schemas/AgentSessionOptions",
+            "description": "Browser and emulation options the run's session opens with, if any."
+          },
           "incidentId": {
             "type": [
               "string",
@@ -61758,6 +62254,70 @@
           }
         }
       },
+      "AgentSessionOptions": {
+        "type": "object",
+        "description": "Browser and emulation options an agent run opens its session with.",
+        "properties": {
+          "browser": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BrowserName"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "device": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "viewport": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Viewport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "colorScheme": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ColorScheme"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "locale": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timezone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "geolocation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Geolocation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "AgentSettings": {
         "type": "object",
         "description": "A project's agent settings.",
@@ -61840,6 +62400,79 @@
               "type": "string"
             },
             "description": "Variables the agent may have the runner type into the site, by name:\na password, a one-time code's secret. Their values never reach the\nmodel."
+          },
+          "tunnelId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "One of the project's tunnels for the browser to reach hosts on the\ntunnel's network."
+          },
+          "browser": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BrowserName",
+                "description": "Browser engine (`chromium` by default, `firefox`, `webkit`, or `lightpanda`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "device": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Device preset from the editor's device list."
+          },
+          "viewport": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Viewport",
+                "description": "Custom viewport dimensions (200 to 4000 pixels each way), overriding device."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "colorScheme": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ColorScheme",
+                "description": "Preferred color scheme (`light` or `dark`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "locale": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "BCP 47 locale such as `en-GB`."
+          },
+          "timezone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "IANA time zone such as `Europe/Berlin`."
+          },
+          "geolocation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Geolocation",
+                "description": "Emulated geolocation."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -74843,7 +75476,7 @@
               "string",
               "null"
             ],
-            "description": "API key (Anthropic / `OpenAI`-compatible) or Bedrock Bearer token.\nOmit when updating non-secret fields on the same provider and auth mode\nto keep stored credentials."
+            "description": "API key (Anthropic / `OpenAI`-compatible) or Bedrock Bearer token.\nOmit when updating non-secret fields on the same provider, auth mode,\nand endpoint URL to keep stored credentials."
           },
           "accessKeyId": {
             "type": [
@@ -75772,6 +76405,18 @@
                     "null"
                   ],
                   "format": "uuid"
+                },
+                "tunnelId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid",
+                  "description": "The project's tunnel the run's browser leaves through, if any."
+                },
+                "sessionOptions": {
+                  "$ref": "#/components/schemas/AgentSessionOptions",
+                  "description": "Browser and emulation options the run's session opens with, if any."
                 },
                 "incidentId": {
                   "type": [
@@ -84366,6 +85011,46 @@
               }
             ],
             "description": "Update the browser's emulation overrides mid-session."
+          },
+          {
+            "type": "object",
+            "description": "Switches the session's egress proxy between its tunnel (`enabled: true`)\nand direct runner egress (`enabled: false`). Only the control plane sends it.",
+            "required": [
+              "enabled",
+              "type"
+            ],
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "set_tunnel"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Lightweight RTT probe from a live viewer; answered directly by the control plane.",
+            "required": [
+              "t",
+              "type"
+            ],
+            "properties": {
+              "t": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "ping"
+                ]
+              }
+            }
           }
         ],
         "description": "One message from the person recording, relayed to the runner. Mouse\ncoordinates are CSS pixels in the viewport of the frames."
@@ -84624,6 +85309,27 @@
               }
             ],
             "description": "The browser's current emulation state."
+          },
+          {
+            "type": "object",
+            "description": "RTT reply echoing the viewer's `ping` timestamp.",
+            "required": [
+              "t",
+              "type"
+            ],
+            "properties": {
+              "t": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "pong"
+                ]
+              }
+            }
           }
         ],
         "description": "What the person recording receives, beside frames."
@@ -87936,6 +88642,165 @@
           "save_secrets"
         ]
       },
+      "SessionCommandInput": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "url",
+              "type"
+            ],
+            "properties": {
+              "url": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "navigate"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "go_back"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "go_forward"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "reload"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "url": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "new_tab"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "page",
+              "type"
+            ],
+            "properties": {
+              "page": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "select_page"
+                ]
+              }
+            }
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SetEmulation"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "type"
+                ],
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "set_emulation"
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "description": "Safe navigation, tab, and emulation commands an agent or API caller may\ndispatch to a live browser session."
+      },
+      "SessionCommandResult": {
+        "type": "object",
+        "required": [
+          "ok",
+          "command"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "command": {
+            "type": "string"
+          },
+          "pages": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PageList"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "emulation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EmulationState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "SessionConsole": {
         "type": "object",
         "required": [
@@ -87952,6 +88817,9 @@
             "items": {
               "$ref": "#/components/schemas/ConsoleEntry"
             }
+          },
+          "live": {
+            "type": "boolean"
           }
         }
       },
@@ -87980,6 +88848,57 @@
           "failed": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "SessionDevtoolsSummary": {
+        "type": "object",
+        "required": [
+          "live",
+          "consoleCount",
+          "consoleErrorCount",
+          "networkCount",
+          "failedNetworkCount"
+        ],
+        "properties": {
+          "live": {
+            "type": "boolean"
+          },
+          "pages": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PageList"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "emulation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EmulationState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "consoleCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "consoleErrorCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "networkCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "failedNetworkCount": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       },
@@ -88244,6 +89163,9 @@
             "items": {
               "$ref": "#/components/schemas/NetworkEntry"
             }
+          },
+          "live": {
+            "type": "boolean"
           }
         }
       },
@@ -88313,6 +89235,19 @@
             "items": {
               "$ref": "#/components/schemas/TimelineItem"
             }
+          }
+        }
+      },
+      "SessionTunnelInput": {
+        "type": "object",
+        "properties": {
+          "tunnelId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "One of the project's tunnels to route the browser's connections\nthrough, or `null` to detach and route directly from the runner."
           }
         }
       },

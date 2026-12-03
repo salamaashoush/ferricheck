@@ -97,7 +97,7 @@ impl ControlPlane {
     };
     Ok(Self {
       http: builder().build()?,
-      sockets: builder().http1_only().build()?,
+      sockets: builder().http1_only().tcp_nodelay(true).build()?,
       store: builder().build()?,
       base,
       credential: Arc::new(RwLock::new(token.to_owned())),

@@ -58,6 +58,16 @@ const CLIENTS_TICK: Duration = Duration::from_secs(2);
 const CONTROL_GRACE: Duration = Duration::from_secs(30);
 /// How far the runner's idle deadline moves before the row hears of it.
 const IDLE_SLACK_SECONDS: i64 = 15;
+/// Minimum interval between DB fallback driver re-checks for a single viewer.
+const DRIVER_RECHECK_COOLDOWN: Duration = Duration::from_millis(250);
+/// Maximum frames fed into the runner socket before a single flush.
+const RUNNER_BATCH_LIMIT: usize = 16;
+/// Maximum text updates fed into a viewer socket per turn before flushing.
+const VIEWER_UPDATE_BATCH_LIMIT: usize = 8;
+/// Pending RTT pong replies per viewer.
+const PONG_QUEUE: usize = 16;
+/// Bounded text update queue for cross-replica proxied viewers.
+const PROXY_TEXT_QUEUE: usize = 256;
 
 /// The live view, kept out of the request timeout and compression the other
 /// API routes go through.
@@ -88,6 +98,14 @@ pub fn streams() -> Router<AppState> {
     .route("/internal/v1/sessions/{id}/socket", axum::routing::get(internal_socket))
     .route("/internal/v1/sessions/{id}/cdp", axum::routing::get(internal_cdp))
     .route("/internal/v1/sessions/{id}/mcp", axum::routing::any(internal_mcp))
+    .route(
+      "/internal/v1/sessions/{id}/command",
+      axum::routing::post(internal_command),
+    )
+    .route(
+      "/internal/v1/sessions/{id}/devtools",
+      axum::routing::get(internal_devtools),
+    )
 }
 
 // ── the runner's socket ──
@@ -124,7 +142,28 @@ async fn serve_runner(
   let mut events = state.hub.subscribe();
   let (session, outbox) = state.relay.open(id, kind);
   let counter = tokio::spawn(count_clients(state.clone(), (org, project), session.clone()));
-  let mut idle_at: Option<Noted> = None;
+  let (deadline_tx, mut deadline_rx) = watch::channel::<Option<Option<u64>>>(None);
+  let deadline_writer = tokio::spawn({
+    let state = state.clone();
+    let ended = session.ended.clone();
+    async move {
+      let mut idle_at: Option<Noted> = None;
+      loop {
+        tokio::select! {
+          changed = deadline_rx.changed() => {
+            if changed.is_err() {
+              return;
+            }
+            let next = *deadline_rx.borrow_and_update();
+            if let Some(idle_ms) = next {
+              deadlines(&state, (org, project), id, idle_ms, &mut idle_at).await;
+            }
+          },
+          () = ended.cancelled() => return,
+        }
+      }
+    }
+  });
   match hold(state, org, id).await? {
     None => {
       session.command(RecorderCommand::Cancel).await;
@@ -146,7 +185,7 @@ async fn serve_runner(
           },
           None => match serde_json::from_str::<RunnerEvent>(&text) {
             Ok(RunnerEvent::Deadlines { idle_ms, .. }) => {
-              deadlines(state, (org, project), id, idle_ms, &mut idle_at).await;
+              let _ = deadline_tx.send(Some(idle_ms));
             },
             Ok(event) => session.runner_event(event),
             Err(error) => tracing::debug!(%error, "unreadable message from a runner"),
@@ -169,6 +208,7 @@ async fn serve_runner(
   state.relay.close(&session);
   writer.abort();
   counter.abort();
+  deadline_writer.abort();
   // The runner came back on this replica, and the row names it already.
   if state.relay.get(id).is_some() {
     return Ok(());
@@ -395,8 +435,18 @@ async fn let_go(state: &AppState, org: Uuid, id: Uuid) -> anyhow::Result<()> {
   Ok(())
 }
 
+fn encode_outgoing(outgoing: ferricheck_core::mux::Outgoing) -> Message {
+  match outgoing {
+    ferricheck_core::mux::Outgoing::Control(control) => {
+      Message::Text(serde_json::to_string(&control).unwrap_or_default().into())
+    },
+    ferricheck_core::mux::Outgoing::Data(data) => Message::Binary(data.into()),
+  }
+}
+
 /// Sends the runner its commands and the streams' messages, and a ping when
-/// there are none.
+/// there are none. Drains up to [`RUNNER_BATCH_LIMIT`] ready messages per
+/// flush in priority order (`view` > `commands` > `streams` > `ping`).
 async fn write_runner(
   mut sink: futures::stream::SplitSink<WebSocket, Message>,
   mut outbox: crate::relay::Outbox,
@@ -407,7 +457,9 @@ async fn write_runner(
   // A runner that just connected learns at once whether anyone watches.
   view.mark_changed();
   loop {
-    let message = tokio::select! {
+    let first = tokio::select! {
+      biased;
+      () = ended.cancelled() => break,
       Ok(()) = view.changed() => {
         let (width, height) = *view.borrow_and_update();
         Message::Text(serde_json::to_string(&RecorderCommand::View { width, height }).unwrap_or_default().into())
@@ -417,16 +469,46 @@ async fn write_runner(
         None => break,
       },
       outgoing = outbox.streams.recv() => match outgoing {
-        Some(ferricheck_core::mux::Outgoing::Control(control)) => {
-          Message::Text(serde_json::to_string(&control).unwrap_or_default().into())
-        },
-        Some(ferricheck_core::mux::Outgoing::Data(data)) => Message::Binary(data.into()),
+        Some(outgoing) => encode_outgoing(outgoing),
         None => break,
       },
       _ = ping.tick() => Message::Ping(Bytes::new()),
-      () = ended.cancelled() => break,
     };
-    if sink.send(message).await.is_err() {
+    if sink.feed(first).await.is_err() {
+      break;
+    }
+    let mut disconnected = false;
+    for _ in 1..RUNNER_BATCH_LIMIT {
+      let next = if view.has_changed().unwrap_or(false) {
+        let (width, height) = *view.borrow_and_update();
+        Some(Message::Text(
+          serde_json::to_string(&RecorderCommand::View { width, height })
+            .unwrap_or_default()
+            .into(),
+        ))
+      } else if let Some(command) = outbox.commands.try_recv() {
+        Some(Message::Text(
+          serde_json::to_string(&command).unwrap_or_default().into(),
+        ))
+      } else {
+        match outbox.streams.try_recv() {
+          Ok(outgoing) => Some(encode_outgoing(outgoing)),
+          Err(tokio::sync::mpsc::error::TryRecvError::Empty) => None,
+          Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => {
+            disconnected = true;
+            None
+          },
+        }
+      };
+      let Some(message) = next else {
+        break;
+      };
+      if sink.feed(message).await.is_err() {
+        let _ = sink.close().await;
+        return;
+      }
+    }
+    if sink.flush().await.is_err() || disconnected {
       break;
     }
   }
@@ -442,7 +524,8 @@ enum Signal {
 
 /// To stop when someone ended the session, to give up when it was
 /// cancelled, to reset its idle timer when someone asked to keep it, to
-/// move its limit when it was extended, to read its state for a request.
+/// move its limit when it was extended, to switch its tunnel, to read its
+/// state for a request.
 fn control(event: &crate::events::Event, id: Uuid) -> Option<Signal> {
   if !names(event, id) {
     return None;
@@ -455,6 +538,11 @@ fn control(event: &crate::events::Event, id: Uuid) -> Option<Signal> {
     _ => {
       if let Some(max_seconds) = data["maxSeconds"].as_u64().and_then(|max| u32::try_from(max).ok()) {
         return Some(Signal::Command(RecorderCommand::Extend { max_seconds }));
+      }
+      if data["tunnel"].is_object() {
+        return Some(Signal::Command(RecorderCommand::SetTunnel {
+          enabled: data["tunnel"]["enabled"] == true,
+        }));
       }
       let fill = &data["fillSecret"];
       if let (Some(request), Some(name), Some(host)) = (
@@ -662,12 +750,46 @@ fn current_view(view: &parking_lot::Mutex<(u32, u32)>) -> (u32, u32) {
   *view.lock()
 }
 
-/// A viewer's own size, which is not input: whoever watches says it.
-fn view_message(text: &str) -> Option<(u32, u32)> {
+/// Result of parsing a single viewer text frame in one JSON pass.
+#[derive(Debug, PartialEq)]
+enum ParsedViewerMessage {
+  View(u32, u32),
+  Ping(u64),
+  Command(RecorderCommand),
+  /// A message variant from a newer web app: dropped quietly.
+  Unknown,
+  /// Malformed JSON or an invalid `view` message.
+  Invalid(String),
+}
+
+/// Parses an incoming viewer WebSocket text frame in a single pass.
+/// Only inspects the JSON `type` field on the error path so valid frames
+/// perform zero extra `serde_json::Value` heap allocations.
+fn parse_viewer_message(text: &str) -> ParsedViewerMessage {
   match serde_json::from_str::<RecorderCommand>(text) {
-    Ok(command @ RecorderCommand::View { width, height }) if command.validate().is_ok() => Some((width, height)),
-    _ => None,
+    Ok(command @ RecorderCommand::View { width, height }) => match command.validate() {
+      Ok(()) => ParsedViewerMessage::View(width, height),
+      Err(err) => ParsedViewerMessage::Invalid(err),
+    },
+    Ok(RecorderCommand::Ping { t }) => ParsedViewerMessage::Ping(t),
+    Ok(command) => ParsedViewerMessage::Command(command),
+    Err(error) => {
+      if unknown_variant_error(&error, text) {
+        ParsedViewerMessage::Unknown
+      } else {
+        ParsedViewerMessage::Invalid(format!("could not read the message: {error}"))
+      }
+    },
   }
+}
+
+fn unknown_variant_error(error: &serde_json::Error, text: &str) -> bool {
+  #[derive(serde::Deserialize)]
+  struct TypeTag<'a> {
+    #[serde(rename = "type", borrow)]
+    _kind: std::borrow::Cow<'a, str>,
+  }
+  error.to_string().starts_with("unknown variant") && serde_json::from_str::<TypeTag<'_>>(text).is_ok()
 }
 
 /// The live view's socket.
@@ -834,11 +956,13 @@ async fn serve_client_following(
       () = changed(&mut events, id) => {},
       message = stream.next() => match message {
         // Input with nobody to take it is dropped, though the viewer's size
-        // is kept for when the session is here; a hang-up ends it all.
-        Some(Ok(Message::Text(text))) => {
-          if let Some(size) = view_message(&text) {
-            *view.lock() = size;
-          }
+        // is kept for when the session is here and RTT pings still answer.
+        Some(Ok(Message::Text(text))) => match parse_viewer_message(&text) {
+          ParsedViewerMessage::View(width, height) => {
+            *view.lock() = (width, height);
+          },
+          ParsedViewerMessage::Ping(t) if !send(sink, &RecorderUpdate::Pong { t }).await => return,
+          _ => {},
         },
         None | Some(Err(_) | Ok(Message::Close(_))) => return,
         Some(Ok(_)) => {},
@@ -849,49 +973,39 @@ async fn serve_client_following(
   }
 }
 
-/// `command`, checked against the row when the follower says another holds
-/// control or nobody does: it hears of a change a moment after the API
-/// answered for it, and a click made in that moment is the new driver's.
+/// Checks an already-parsed command against `rights` and the current driver,
+/// re-checking the session row (with a per-viewer cooldown) when the cached
+/// driver disagrees so a click made right after taking control still lands.
 async fn checked(
   state: &AppState,
   id: Uuid,
-  text: &str,
+  command: RecorderCommand,
   rights: Rights,
   driver: &watch::Receiver<Option<Uuid>>,
-) -> Result<Option<RecorderCommand>, String> {
-  if unknown_kind(text) {
-    tracing::debug!(session = %id, "dropped a live view message of a kind this version does not know");
-    return Ok(None);
-  }
-  match command(text, rights, current(driver)) {
-    Err(_) if rights.drive && !rights.relayed => {
-      let now = sqlx::query_scalar!("SELECT driver_id FROM browser_sessions WHERE id = $1", id)
+  last_recheck: &mut Option<tokio::time::Instant>,
+) -> Result<RecorderCommand, String> {
+  let cached = current(driver);
+  match check_command(&command, rights, cached) {
+    Ok(()) => Ok(command),
+    Err(err) if rights.drive && !rights.relayed && cached != rights.viewer && command.validate().is_ok() => {
+      let now = tokio::time::Instant::now();
+      if last_recheck.is_some_and(|at| now.duration_since(at) < DRIVER_RECHECK_COOLDOWN) {
+        return Err(err);
+      }
+      *last_recheck = Some(now);
+      let fresh = sqlx::query_scalar!("SELECT driver_id FROM browser_sessions WHERE id = $1", id)
         .fetch_optional(&state.db)
         .await
         .ok()
         .flatten()
         .flatten();
-      command(text, rights, now).map(Some)
+      check_command(&command, rights, fresh).map(|()| command)
     },
-    checked => checked.map(Some),
+    Err(err) => Err(err),
   }
 }
 
-/// A message of a kind this version does not know, from a newer web app:
-/// dropped rather than answered, since the person cannot act on a refusal
-/// of what their app sends by itself.
-fn unknown_kind(text: &str) -> bool {
-  let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
-    return false;
-  };
-  value["type"].is_string()
-    && serde_json::from_value::<RecorderCommand>(value)
-      .is_err_and(|error| error.to_string().starts_with("unknown variant"))
-}
-
-fn command(text: &str, rights: Rights, driver: Option<Uuid>) -> Result<RecorderCommand, String> {
-  let command: RecorderCommand =
-    serde_json::from_str(text).map_err(|error| format!("could not read the message: {error}"))?;
+fn check_command(command: &RecorderCommand, rights: Rights, driver: Option<Uuid>) -> Result<(), String> {
   command.validate()?;
   if !rights.relayed {
     if !rights.drive {
@@ -910,7 +1024,89 @@ fn command(text: &str, rights: Rights, driver: Option<Uuid>) -> Result<RecorderC
   if recorder_only && !rights.record {
     return Err("this session does not record; end it from the sessions page or the API".to_owned());
   }
-  Ok(command)
+  Ok(())
+}
+
+#[cfg(test)]
+fn unknown_kind(text: &str) -> bool {
+  matches!(parse_viewer_message(text), ParsedViewerMessage::Unknown)
+}
+
+#[cfg(test)]
+fn command(text: &str, rights: Rights, driver: Option<Uuid>) -> Result<RecorderCommand, String> {
+  let command: RecorderCommand =
+    serde_json::from_str(text).map_err(|error| format!("could not read the message: {error}"))?;
+  check_command(&command, rights, driver).map(|()| command)
+}
+
+fn encode_update(update: &RecorderUpdate) -> Message {
+  Message::Text(serde_json::to_string(update).unwrap_or_default().into())
+}
+
+async fn feed_snapshot(sink: &mut Sink, session: &Held) -> bool {
+  let initial = session.snapshot();
+  if initial.is_empty() {
+    return true;
+  }
+  for update in &initial {
+    if sink.feed(encode_update(update)).await.is_err() {
+      return false;
+    }
+  }
+  sink.flush().await.is_ok()
+}
+
+/// Feeds `first` plus up to `VIEWER_UPDATE_BATCH_LIMIT - 1` immediately ready
+/// updates and flushes once, returning `Some(Left)` if the viewer or runner
+/// disconnected.
+async fn flush_viewer_updates(
+  sink: &mut Sink,
+  session: &Held,
+  updates: &mut tokio::sync::broadcast::Receiver<RecorderUpdate>,
+  first: Result<RecorderUpdate, tokio::sync::broadcast::error::RecvError>,
+) -> Option<Left> {
+  match first {
+    Ok(update) => {
+      if sink.feed(encode_update(&update)).await.is_err() {
+        return Some(Left::Client);
+      }
+      let mut lagged = false;
+      let mut closed = false;
+      for _ in 1..VIEWER_UPDATE_BATCH_LIMIT {
+        match updates.try_recv() {
+          Ok(next) => {
+            if sink.feed(encode_update(&next)).await.is_err() {
+              return Some(Left::Client);
+            }
+          },
+          Err(tokio::sync::broadcast::error::TryRecvError::Empty) => break,
+          Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {
+            lagged = true;
+            break;
+          },
+          Err(tokio::sync::broadcast::error::TryRecvError::Closed) => {
+            closed = true;
+            break;
+          },
+        }
+      }
+      if lagged {
+        for snap in session.snapshot() {
+          if sink.feed(encode_update(&snap)).await.is_err() {
+            return Some(Left::Client);
+          }
+        }
+      }
+      if sink.flush().await.is_err() {
+        return Some(Left::Client);
+      }
+      closed.then_some(Left::Runner)
+    },
+    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+      (!feed_snapshot(sink, session).await).then_some(Left::Client)
+    },
+    Err(tokio::sync::broadcast::error::RecvError::Closed) => Some(Left::Runner),
+  }
 }
 
 /// Relays between a viewer's socket and the session held here: the newest
@@ -928,22 +1124,36 @@ async fn serve_viewer(
   let counted = session.viewer(rights.viewer, *view.lock());
   let (mut frames, mut updates) = session.watch();
   let (notices, mut refused) = tokio::sync::mpsc::channel::<String>(NOTICE_QUEUE);
+  let (pong_tx, mut pongs) = tokio::sync::mpsc::channel::<u64>(PONG_QUEUE);
   let read = async {
+    let mut last_recheck: Option<tokio::time::Instant> = None;
     loop {
       match stream.next().await {
-        Some(Ok(Message::Text(text))) if let Some((width, height)) = view_message(&text) => {
-          *view.lock() = (width, height);
-          counted.view(width, height);
-        },
-        Some(Ok(Message::Text(text))) => match checked(state, session.id, &text, rights, driver).await {
-          Ok(Some(command)) => {
-            if !session.command(command).await {
-              return Left::Runner;
+        Some(Ok(Message::Text(text))) => match parse_viewer_message(&text) {
+          ParsedViewerMessage::View(width, height) => {
+            *view.lock() = (width, height);
+            counted.view(width, height);
+          },
+          ParsedViewerMessage::Ping(t) => {
+            let _ = pong_tx.try_send(t);
+          },
+          ParsedViewerMessage::Command(cmd) => {
+            match checked(state, session.id, cmd, rights, driver, &mut last_recheck).await {
+              Ok(cmd) => {
+                if !session.command(cmd).await {
+                  return Left::Runner;
+                }
+              },
+              // Refusals are only notices: one lost to a full queue costs nothing.
+              Err(message) => {
+                let _ = notices.try_send(message);
+              },
             }
           },
-          Ok(None) => {},
-          // Refusals are only notices: one lost to a full queue costs nothing.
-          Err(message) => {
+          ParsedViewerMessage::Unknown => {
+            tracing::debug!(session = %session.id, "dropped a live view message of a kind this version does not know");
+          },
+          ParsedViewerMessage::Invalid(message) => {
             let _ = notices.try_send(message);
           },
         },
@@ -953,33 +1163,15 @@ async fn serve_viewer(
     }
   };
   let write = async {
-    for update in session.snapshot() {
-      if !send(sink, &update).await {
-        return Left::Client;
-      }
+    if !feed_snapshot(sink, session).await {
+      return Left::Client;
     }
     let mut ping = tokio::time::interval(PING);
     loop {
       tokio::select! {
+        biased;
         () = session.ended.cancelled() => return Left::Runner,
         () = state.shutdown.cancelled() => return Left::Client,
-        Some(message) = refused.recv() => {
-          if !send(sink, &RecorderUpdate::Notice { message }).await {
-            return Left::Client;
-          }
-        },
-        update = updates.recv() => {
-          let updates = match update {
-            Ok(update) => vec![update],
-            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => session.snapshot(),
-            Err(tokio::sync::broadcast::error::RecvError::Closed) => return Left::Runner,
-          };
-          for update in &updates {
-            if !send(sink, update).await {
-              return Left::Client;
-            }
-          }
-        },
         changed = frames.changed() => {
           if changed.is_err() {
             return Left::Runner;
@@ -989,6 +1181,21 @@ async fn serve_viewer(
             && sink.send(Message::Binary(frame)).await.is_err()
           {
             return Left::Client;
+          }
+        },
+        Some(t) = pongs.recv() => {
+          if !send(sink, &RecorderUpdate::Pong { t }).await {
+            return Left::Client;
+          }
+        },
+        Some(message) = refused.recv() => {
+          if !send(sink, &RecorderUpdate::Notice { message }).await {
+            return Left::Client;
+          }
+        },
+        update = updates.recv() => {
+          if let Some(left) = flush_viewer_updates(sink, session, &mut updates, update).await {
+            return left;
           }
         },
         _ = ping.tick() => {
@@ -1011,6 +1218,8 @@ enum Purpose {
   Socket,
   Cdp,
   Mcp,
+  Command,
+  Devtools,
 }
 
 impl Purpose {
@@ -1019,6 +1228,8 @@ impl Purpose {
       Self::Socket => "socket",
       Self::Cdp => "cdp",
       Self::Mcp => "mcp",
+      Self::Command => "command",
+      Self::Devtools => "devtools",
     }
   }
 }
@@ -1044,6 +1255,112 @@ fn relayed(state: &AppState, headers: &HeaderMap, id: Uuid, purpose: Purpose) ->
   state.relay.get(id).ok_or(ApiError::NotFound("session"))
 }
 
+/// Dispatches `cmd` to the runner holding session `id` (locally or via the
+/// holding replica's internal command endpoint).
+pub(crate) async fn dispatch_command(state: &AppState, id: Uuid, cmd: RecorderCommand) -> ApiResult<()> {
+  match hub(state, id).await {
+    Hub::Here(session) => {
+      if session.command(cmd).await {
+        Ok(())
+      } else {
+        Err(ApiError::Conflict("the session is not live".to_owned()))
+      }
+    },
+    Hub::There(address) => {
+      let url = address
+        .join(&format!("internal/v1/sessions/{id}/command"))
+        .map_err(anyhow::Error::from)?;
+      let response = state
+        .relay
+        .http
+        .post(url)
+        .header(RELAY_TOKEN_HEADER, relay_token(&state.crypto, id, Purpose::Command)?)
+        .json(&cmd)
+        .send()
+        .await
+        .map_err(|error| {
+          ApiError::Unavailable(format!("the replica holding the session could not be reached: {error}"))
+        })?;
+      if response.status().is_success() {
+        Ok(())
+      } else if matches!(response.status(), StatusCode::NOT_FOUND | StatusCode::CONFLICT) {
+        Err(ApiError::Conflict("the session is not live".to_owned()))
+      } else {
+        Err(ApiError::Unavailable(format!(
+          "the replica holding the session answered with {}",
+          response.status()
+        )))
+      }
+    },
+    Hub::Ended => Err(ApiError::Conflict("the session has ended".to_owned())),
+    Hub::Waiting => Err(ApiError::Conflict("the session is not live".to_owned())),
+    Hub::Unreachable => Err(ApiError::Unavailable(UNREACHABLE.to_owned())),
+  }
+}
+
+/// Reads the live `DevTools` and recorder state for session `id` from the
+/// replica holding its runner, or `None` if no runner is attached.
+pub(crate) async fn read_live_state(state: &AppState, id: Uuid) -> ApiResult<Option<crate::relay::LiveDevtools>> {
+  match hub(state, id).await {
+    Hub::Here(session) => Ok(Some(session.live_state())),
+    Hub::There(address) => {
+      let url = address
+        .join(&format!("internal/v1/sessions/{id}/devtools"))
+        .map_err(anyhow::Error::from)?;
+      let response = state
+        .relay
+        .http
+        .get(url)
+        .header(RELAY_TOKEN_HEADER, relay_token(&state.crypto, id, Purpose::Devtools)?)
+        .send()
+        .await
+        .map_err(|error| {
+          ApiError::Unavailable(format!("the replica holding the session could not be reached: {error}"))
+        })?;
+      if response.status() == StatusCode::NOT_FOUND {
+        return Ok(None);
+      }
+      if !response.status().is_success() {
+        return Err(ApiError::Unavailable(format!(
+          "the replica holding the session answered with {}",
+          response.status()
+        )));
+      }
+      let live = response
+        .json::<crate::relay::LiveDevtools>()
+        .await
+        .map_err(|error| ApiError::Unavailable(format!("could not read live state from holding replica: {error}")))?;
+      Ok(Some(live))
+    },
+    Hub::Ended | Hub::Waiting => Ok(None),
+    Hub::Unreachable => Err(ApiError::Unavailable(UNREACHABLE.to_owned())),
+  }
+}
+
+/// Receives a validated command from another replica for a session held here.
+async fn internal_command(
+  State(state): State<AppState>,
+  Path(id): Path<Uuid>,
+  headers: HeaderMap,
+  crate::extract::Json(cmd): crate::extract::Json<RecorderCommand>,
+) -> ApiResult<StatusCode> {
+  let session = relayed(&state, &headers, id, Purpose::Command)?;
+  if !session.command(cmd).await {
+    return Err(ApiError::Conflict("the session's runner is not connected".to_owned()));
+  }
+  Ok(StatusCode::NO_CONTENT)
+}
+
+/// Returns a live `DevTools` snapshot for a session held here to another replica.
+async fn internal_devtools(
+  State(state): State<AppState>,
+  Path(id): Path<Uuid>,
+  headers: HeaderMap,
+) -> ApiResult<crate::extract::Json<crate::relay::LiveDevtools>> {
+  let session = relayed(&state, &headers, id, Purpose::Devtools)?;
+  Ok(crate::extract::Json(session.live_state()))
+}
+
 async fn upstream(
   state: &AppState,
   address: &url::Url,
@@ -1067,9 +1384,64 @@ async fn upstream(
   ferricheck_core::recording::websocket(request).await
 }
 
+async fn flush_proxy_texts(
+  sink: &mut Sink,
+  text_rx: &mut tokio::sync::mpsc::Receiver<String>,
+  first: Option<String>,
+) -> Option<Left> {
+  let Some(first) = first else {
+    return Some(Left::Runner);
+  };
+  if sink.feed(Message::Text(first.into())).await.is_err() {
+    return Some(Left::Client);
+  }
+  let mut closed = false;
+  for _ in 1..VIEWER_UPDATE_BATCH_LIMIT {
+    match text_rx.try_recv() {
+      Ok(next) => {
+        if sink.feed(Message::Text(next.into())).await.is_err() {
+          return Some(Left::Client);
+        }
+      },
+      Err(tokio::sync::mpsc::error::TryRecvError::Empty) => break,
+      Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => {
+        closed = true;
+        break;
+      },
+    }
+  }
+  if sink.flush().await.is_err() {
+    return Some(Left::Client);
+  }
+  closed.then_some(Left::Runner)
+}
+
+async fn pump_proxy_down(
+  mut down: futures::stream::SplitStream<tokio_tungstenite::WebSocketStream<reqwest::Upgraded>>,
+  frame_tx: watch::Sender<Option<Bytes>>,
+  text_tx: tokio::sync::mpsc::Sender<String>,
+) -> Left {
+  while let Some(message) = down.next().await {
+    match message {
+      Ok(Upstream::Binary(frame)) => {
+        frame_tx.send_replace(Some(frame));
+      },
+      Ok(Upstream::Text(text)) => {
+        if text_tx.send(text.as_str().to_owned()).await.is_err() {
+          break;
+        }
+      },
+      Ok(Upstream::Close(_)) | Err(_) => break,
+      Ok(_) => {},
+    }
+  }
+  Left::Runner
+}
+
 /// Relays between a viewer's socket here and the session on another
-/// replica, each direction on its own. The input is checked here as well as
-/// there, so nothing malformed or unpermitted crosses between replicas.
+/// replica, each direction on its own. Binary frames are conflated through
+/// a local latest-frame slot so slow viewer links never queue stale frames,
+/// while RTT pings are answered locally without an extra hop.
 async fn proxy(
   sink: &mut Sink,
   stream: &mut Stream,
@@ -1079,25 +1451,40 @@ async fn proxy(
   driver: &watch::Receiver<Option<Uuid>>,
   view: &parking_lot::Mutex<(u32, u32)>,
 ) -> Left {
-  let (mut up, mut down) = upstream.split();
+  let (mut up, down) = upstream.split();
   let (notices, mut refused) = tokio::sync::mpsc::channel::<String>(NOTICE_QUEUE);
+  let (pong_tx, mut pongs) = tokio::sync::mpsc::channel::<u64>(PONG_QUEUE);
+  let (frame_tx, mut frame_rx) = watch::channel::<Option<Bytes>>(None);
+  let (text_tx, mut text_rx) = tokio::sync::mpsc::channel::<String>(PROXY_TEXT_QUEUE);
+  let pump_down = pump_proxy_down(down, frame_tx, text_tx);
   let read = async {
+    let mut last_recheck: Option<tokio::time::Instant> = None;
     loop {
       match stream.next().await {
-        Some(Ok(Message::Text(text))) if let Some(size) = view_message(&text) => {
-          *view.lock() = size;
-          if up.send(Upstream::Text(text.as_str().into())).await.is_err() {
-            return Left::Runner;
-          }
-        },
-        Some(Ok(Message::Text(text))) => match checked(state, id, &text, rights, driver).await {
-          Ok(Some(_)) => {
+        Some(Ok(Message::Text(text))) => match parse_viewer_message(&text) {
+          ParsedViewerMessage::View(width, height) => {
+            *view.lock() = (width, height);
             if up.send(Upstream::Text(text.as_str().into())).await.is_err() {
               return Left::Runner;
             }
           },
-          Ok(None) => {},
-          Err(message) => {
+          ParsedViewerMessage::Ping(t) => {
+            let _ = pong_tx.try_send(t);
+          },
+          ParsedViewerMessage::Command(cmd) => match checked(state, id, cmd, rights, driver, &mut last_recheck).await {
+            Ok(_) => {
+              if up.send(Upstream::Text(text.as_str().into())).await.is_err() {
+                return Left::Runner;
+              }
+            },
+            Err(message) => {
+              let _ = notices.try_send(message);
+            },
+          },
+          ParsedViewerMessage::Unknown => {
+            tracing::debug!(session = %id, "dropped a live view message of a kind this version does not know");
+          },
+          ParsedViewerMessage::Invalid(message) => {
             let _ = notices.try_send(message);
           },
         },
@@ -1112,27 +1499,47 @@ async fn proxy(
   let write = async {
     let mut ping = tokio::time::interval(PING);
     loop {
-      let relayed = tokio::select! {
+      tokio::select! {
+        biased;
         () = state.shutdown.cancelled() => return Left::Client,
+        changed = frame_rx.changed() => {
+          if changed.is_err() {
+            return Left::Runner;
+          }
+          let frame = frame_rx.borrow_and_update().clone();
+          if let Some(frame) = frame
+            && sink.send(Message::Binary(frame)).await.is_err()
+          {
+            return Left::Client;
+          }
+        },
+        Some(t) = pongs.recv() => {
+          if !send(sink, &RecorderUpdate::Pong { t }).await {
+            return Left::Client;
+          }
+        },
         Some(message) = refused.recv() => {
-          Message::Text(serde_json::to_string(&RecorderUpdate::Notice { message }).unwrap_or_default().into())
+          if !send(sink, &RecorderUpdate::Notice { message }).await {
+            return Left::Client;
+          }
         },
-        message = down.next() => match message {
-          Some(Ok(Upstream::Text(text))) => Message::Text(text.as_str().into()),
-          Some(Ok(Upstream::Binary(frame))) => Message::Binary(frame),
-          Some(Ok(Upstream::Close(_)) | Err(_)) | None => return Left::Runner,
-          Some(Ok(_)) => continue,
+        text = text_rx.recv() => {
+          if let Some(left) = flush_proxy_texts(sink, &mut text_rx, text).await {
+            return left;
+          }
         },
-        _ = ping.tick() => Message::Ping(Bytes::new()),
-      };
-      if sink.send(relayed).await.is_err() {
-        return Left::Client;
+        _ = ping.tick() => {
+          if sink.send(Message::Ping(Bytes::new())).await.is_err() {
+            return Left::Client;
+          }
+        },
       }
     }
   };
   tokio::select! {
     left = read => left,
     left = write => left,
+    left = pump_down => left,
   }
 }
 
@@ -1777,6 +2184,8 @@ mod tests {
     );
     assert!(command(r#"{"type":"cancel"}"#, all, me).is_err());
     assert!(command(r#"{"type":"extend","maxSeconds":60}"#, all, me).is_err());
+    assert!(command(r#"{"type":"set_tunnel","enabled":true}"#, all, me).is_err());
+    assert!(command(r#"{"type":"set_tunnel","enabled":false}"#, all, me).is_err());
     assert!(command(r#"{"type":"run","code":"process.exit()"}"#, all, me).is_err());
     assert!(command("not json", all, me).is_err());
     let watching = Rights { drive: false, ..all };
@@ -1837,6 +2246,50 @@ mod tests {
       control(&save, id),
       Some(Signal::Command(RecorderCommand::SaveState { request }))
     );
+    let attach_tunnel = event(json!({
+      "sessionId": id,
+      "tunnel": { "enabled": true, "tunnelId": Uuid::now_v7() }
+    }));
+    assert_eq!(
+      control(&attach_tunnel, id),
+      Some(Signal::Command(RecorderCommand::SetTunnel { enabled: true }))
+    );
+    let detach_tunnel = event(json!({
+      "sessionId": id,
+      "tunnel": { "enabled": false, "tunnelId": null }
+    }));
+    assert_eq!(
+      control(&detach_tunnel, id),
+      Some(Signal::Command(RecorderCommand::SetTunnel { enabled: false }))
+    );
+  }
+
+  #[test]
+  fn single_pass_viewer_parser_handles_ping_view_commands_and_unknown_variants() {
+    assert_eq!(
+      parse_viewer_message(r#"{"type":"ping","t":123456789}"#),
+      ParsedViewerMessage::Ping(123_456_789)
+    );
+    assert_eq!(
+      parse_viewer_message(r#"{"type":"view","width":1280,"height":720}"#),
+      ParsedViewerMessage::View(1280, 720)
+    );
+    assert!(matches!(
+      parse_viewer_message(r#"{"type":"view","width":999999,"height":720}"#),
+      ParsedViewerMessage::Invalid(_)
+    ));
+    assert_eq!(
+      parse_viewer_message(r#"{"type":"mouse_move","x":12,"y":34}"#),
+      ParsedViewerMessage::Command(RecorderCommand::MouseMove { x: 12.0, y: 34.0 })
+    );
+    assert_eq!(
+      parse_viewer_message(r#"{"type":"future_feature","x":1}"#),
+      ParsedViewerMessage::Unknown
+    );
+    assert!(matches!(
+      parse_viewer_message("not json"),
+      ParsedViewerMessage::Invalid(_)
+    ));
   }
 
   #[test]

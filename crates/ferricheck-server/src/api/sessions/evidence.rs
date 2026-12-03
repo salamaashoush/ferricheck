@@ -12,7 +12,7 @@ use axum::response::{IntoResponse as _, Response};
 use chrono::{DateTime, Utc};
 use ferricheck_core::detail::{ConsoleEntry, Frame, NetworkEntry};
 use ferricheck_core::session::{EVIDENCE_LOG, EvidenceLog, PageEvent, SessionEvidence};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
@@ -20,7 +20,7 @@ use uuid::Uuid;
 use super::load;
 use crate::auth::ProjectAccess;
 use crate::error::{ApiError, ApiResult};
-use crate::extract::{Json, Path};
+use crate::extract::{Json, Path, Query};
 use crate::state::AppState;
 
 /// The largest evidence log read back, unpacked.
@@ -142,57 +142,187 @@ async fn frame(
   )
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+/// Optional filters for live or archived console and network logs.
+#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+#[serde(rename_all = "camelCase")]
+#[into_params(parameter_in = Query)]
+pub struct EvidenceQuery {
+  /// Console level filter: `error`, `warning`, `log`, `info`, `debug`, or
+  /// `errors_and_warnings`.
+  pub level: Option<String>,
+  /// Keep only failed entries (console `error`/`warning`, or network status >= 400
+  /// or status 0 / failure excluding `/favicon.ico`).
+  pub failed_only: Option<bool>,
+  /// Case-insensitive substring match against the entry URL (or console location).
+  pub url_contains: Option<String>,
+  /// Maximum number of entries to return, clamped to 1..=200. When `live` is
+  /// true, returns the newest entries.
+  pub limit: Option<usize>,
+}
+
+pub(super) fn is_console_error(entry: &ConsoleEntry) -> bool {
+  entry.level.eq_ignore_ascii_case("error")
+}
+
+fn is_console_warning(entry: &ConsoleEntry) -> bool {
+  entry.level.eq_ignore_ascii_case("warning") || entry.level.eq_ignore_ascii_case("warn")
+}
+
+fn is_favicon_url(raw: &str) -> bool {
+  raw
+    .split(['?', '#'])
+    .next()
+    .is_some_and(|path| path.ends_with("/favicon.ico"))
+}
+
+pub(super) fn is_failed_network(entry: &NetworkEntry) -> bool {
+  if is_favicon_url(&entry.url) {
+    return false;
+  }
+  entry.status >= 400 || entry.status == 0 || entry.failure.is_some()
+}
+
+fn apply_limit<T>(entries: &mut Vec<T>, limit: Option<usize>, live: bool) {
+  let Some(raw) = limit else {
+    return;
+  };
+  let limit = raw.clamp(1, 200);
+  if entries.len() <= limit {
+    return;
+  }
+  if live {
+    let drop_count = entries.len() - limit;
+    entries.drain(..drop_count);
+  } else {
+    entries.truncate(limit);
+  }
+}
+
+fn filter_console(entries: &mut Vec<ConsoleEntry>, query: &EvidenceQuery, live: bool) -> ApiResult<()> {
+  if let Some(level) = query.level.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    let level = level.to_ascii_lowercase();
+    match level.as_str() {
+      "error" => entries.retain(is_console_error),
+      "warning" | "warn" => entries.retain(is_console_warning),
+      "log" => entries.retain(|e| e.level.eq_ignore_ascii_case("log")),
+      "info" => entries.retain(|e| e.level.eq_ignore_ascii_case("info")),
+      "debug" => entries.retain(|e| e.level.eq_ignore_ascii_case("debug")),
+      "errors_and_warnings" => entries.retain(|e| is_console_error(e) || is_console_warning(e)),
+      _ => {
+        return Err(ApiError::invalid(
+          "level",
+          "level must be error, warning, log, info, debug, or errors_and_warnings",
+        ));
+      },
+    }
+  }
+  if query.failed_only == Some(true) {
+    entries.retain(|e| is_console_error(e) || is_console_warning(e));
+  }
+  if let Some(needle) = query.url_contains.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    let needle = needle.to_ascii_lowercase();
+    entries.retain(|e| {
+      e.location
+        .as_deref()
+        .is_some_and(|loc| loc.to_ascii_lowercase().contains(&needle))
+    });
+  }
+  apply_limit(entries, query.limit, live);
+  Ok(())
+}
+
+fn filter_network(entries: &mut Vec<NetworkEntry>, query: &EvidenceQuery, live: bool) {
+  if query.failed_only == Some(true) {
+    entries.retain(is_failed_network);
+  }
+  if let Some(needle) = query.url_contains.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    let needle = needle.to_ascii_lowercase();
+    entries.retain(|e| e.url.to_ascii_lowercase().contains(&needle));
+  }
+  apply_limit(entries, query.limit, live);
+}
+
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionConsole {
   pub started_at: DateTime<Utc>,
   pub entries: Vec<ConsoleEntry>,
+  #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+  pub live: bool,
 }
 
 /// Get a session's console.
 ///
 /// What the session's pages logged to their console, and their uncaught
-/// errors, in order.
+/// errors, in order. While the session is open, reads directly from the live
+/// relay buffer.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/console", tag = "sessions",
-  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)),
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), EvidenceQuery),
   responses((status = 200, body = SessionConsole), (status = 404, description = "It kept no replay")))]
 async fn console(
   State(state): State<AppState>,
   access: ProjectAccess,
   Path(path): Path<(String, String, Uuid)>,
+  Query(query): Query<EvidenceQuery>,
 ) -> ApiResult<Json<SessionConsole>> {
   let (_, _, id) = path;
-  let log = log(&state, &access, id).await?;
+  let session = load(&state, &access, id).await?;
+  let (started_at, mut entries, live) = if session.status.open() {
+    let live_state = super::live::read_live_state(&state, id).await?;
+    let started_at = session.started_at.unwrap_or(session.created_at);
+    let entries = live_state.map_or_else(Vec::new, |s| s.console);
+    (started_at, entries, true)
+  } else {
+    let log = log(&state, &access, id).await?;
+    (log.started_at, log.console, false)
+  };
+  filter_console(&mut entries, &query, live)?;
   Ok(Json(SessionConsole {
-    started_at: log.started_at,
-    entries: log.console,
+    started_at,
+    entries,
+    live,
   }))
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionNetwork {
   pub started_at: DateTime<Utc>,
   pub entries: Vec<NetworkEntry>,
+  #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+  pub live: bool,
 }
 
 /// Get a session's network log.
 ///
 /// The requests the session's pages made: method, URL, status, timing and
-/// sizes, headers with credentials redacted, no bodies.
+/// sizes, headers with credentials redacted, no bodies. While the session is
+/// open, reads directly from the live relay buffer.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/network", tag = "sessions",
-  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)),
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), EvidenceQuery),
   responses((status = 200, body = SessionNetwork), (status = 404, description = "It kept no replay")))]
 async fn network(
   State(state): State<AppState>,
   access: ProjectAccess,
   Path(path): Path<(String, String, Uuid)>,
+  Query(query): Query<EvidenceQuery>,
 ) -> ApiResult<Json<SessionNetwork>> {
   let (_, _, id) = path;
-  let log = log(&state, &access, id).await?;
+  let session = load(&state, &access, id).await?;
+  let (started_at, mut entries, live) = if session.status.open() {
+    let live_state = super::live::read_live_state(&state, id).await?;
+    let started_at = session.started_at.unwrap_or(session.created_at);
+    let entries = live_state.map_or_else(Vec::new, |s| s.network);
+    (started_at, entries, true)
+  } else {
+    let log = log(&state, &access, id).await?;
+    (log.started_at, log.network, false)
+  };
+  filter_network(&mut entries, &query, live);
   Ok(Json(SessionNetwork {
-    started_at: log.started_at,
-    entries: log.network,
+    started_at,
+    entries,
+    live,
   }))
 }
 
@@ -259,4 +389,135 @@ async fn timeline(
     items.sort_by_key(|item| item.at);
   }
   Ok(Json(SessionTimeline { items }))
+}
+
+#[cfg(test)]
+mod tests {
+  use ferricheck_core::detail::{ConsoleSource, RequestPhases};
+
+  use super::*;
+
+  fn console_entry(level: &str, text: &str, location: Option<&str>) -> ConsoleEntry {
+    ConsoleEntry {
+      at_ms: Some(1),
+      source: ConsoleSource::Page,
+      level: level.to_owned(),
+      text: text.to_owned(),
+      location: location.map(str::to_owned),
+    }
+  }
+
+  fn net_entry(id: &str, url: &str, status: u16, failure: Option<&str>) -> NetworkEntry {
+    NetworkEntry {
+      id: id.to_owned(),
+      method: "GET".to_owned(),
+      url: url.to_owned(),
+      status,
+      failure: failure.map(str::to_owned),
+      mime_type: String::new(),
+      size_bytes: None,
+      start_ms: 0,
+      duration_ms: 1.0,
+      phases: RequestPhases::default(),
+      protocol: None,
+      server_ip: None,
+      step_id: None,
+      request_headers: Vec::new(),
+      response_headers: Vec::new(),
+    }
+  }
+
+  #[test]
+  fn console_filtering_supports_levels_failed_only_url_and_live_limit() {
+    let base = vec![
+      console_entry("log", "m1", Some("https://app.example.com/a.js")),
+      console_entry("warning", "m2", Some("https://app.example.com/b.js")),
+      console_entry("error", "m3", Some("https://API.example.com/c.js")),
+      console_entry("error", "m4", Some("https://app.example.com/d.js")),
+    ];
+
+    let mut entries = base.clone();
+    filter_console(
+      &mut entries,
+      &EvidenceQuery {
+        level: Some("errors_and_warnings".into()),
+        ..Default::default()
+      },
+      true,
+    )
+    .unwrap();
+    assert_eq!(entries.len(), 3);
+
+    let mut entries = base.clone();
+    filter_console(
+      &mut entries,
+      &EvidenceQuery {
+        failed_only: Some(true),
+        url_contains: Some("api.example".into()),
+        ..Default::default()
+      },
+      true,
+    )
+    .unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].text, "m3");
+
+    // Live limit keeps newest entries; non-live keeps earliest entries.
+    let mut live_entries = base.clone();
+    filter_console(
+      &mut live_entries,
+      &EvidenceQuery {
+        limit: Some(2),
+        ..Default::default()
+      },
+      true,
+    )
+    .unwrap();
+    assert_eq!(
+      live_entries.iter().map(|e| e.text.as_str()).collect::<Vec<_>>(),
+      ["m3", "m4"]
+    );
+
+    let mut ended_entries = base;
+    filter_console(
+      &mut ended_entries,
+      &EvidenceQuery {
+        limit: Some(2),
+        ..Default::default()
+      },
+      false,
+    )
+    .unwrap();
+    assert_eq!(
+      ended_entries.iter().map(|e| e.text.as_str()).collect::<Vec<_>>(),
+      ["m1", "m2"]
+    );
+  }
+
+  #[test]
+  fn network_filtering_excludes_favicon_and_supports_url_and_limit() {
+    let mut entries = vec![
+      net_entry("1", "https://example.com/", 200, None),
+      net_entry("2", "https://example.com/favicon.ico", 404, None),
+      net_entry("3", "https://example.com/api/orders", 500, None),
+      net_entry(
+        "4",
+        "https://example.com/api/auth",
+        0,
+        Some("net::ERR_CONNECTION_REFUSED"),
+      ),
+    ];
+    filter_network(
+      &mut entries,
+      &EvidenceQuery {
+        failed_only: Some(true),
+        url_contains: Some("/API/".into()),
+        limit: Some(1),
+        ..Default::default()
+      },
+      true,
+    );
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].id, "4");
+  }
 }

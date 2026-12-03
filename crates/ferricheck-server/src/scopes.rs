@@ -443,6 +443,7 @@ mod tests {
   }
 
   #[test]
+  #[allow(clippy::too_many_lines)]
   fn routes_need_the_expected_scope() {
     let need = |method: Method, path: &str| for_route(&method, path);
     assert_eq!(need(Method::GET, "/api/v1/orgs/{org}"), Some(Need::Nothing));
@@ -539,6 +540,27 @@ mod tests {
         "reading {path} drives the browser"
       );
     }
+    assert_eq!(
+      need(
+        Method::PATCH,
+        "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/tunnel"
+      ),
+      Some(Need::Scope(Scope::SessionsRun))
+    );
+    assert_eq!(
+      need(
+        Method::POST,
+        "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/command"
+      ),
+      Some(Need::Scope(Scope::SessionsRun))
+    );
+    assert_eq!(
+      need(
+        Method::GET,
+        "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/devtools"
+      ),
+      Some(Need::Scope(Scope::ChecksRead))
+    );
   }
 
   #[test]

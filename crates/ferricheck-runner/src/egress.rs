@@ -11,6 +11,7 @@ use std::convert::Infallible;
 use std::fmt::Write as _;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -24,6 +25,7 @@ use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt as _, Empty, Full};
 use hyper::body::Incoming;
 use hyper_util::rt::TokioIo;
+use parking_lot::{Mutex, RwLock};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
@@ -396,15 +398,19 @@ impl TunnelSocket {
     }
     opened
   }
-}
-
-impl Drop for TunnelSocket {
-  fn drop(&mut self) {
+  /// Cancels any live tunnel WebSocket immediately.
+  fn close(&self) {
     if let Ok(live) = self.live.try_lock()
       && let Some((_, closed)) = live.as_ref()
     {
       closed.cancel();
     }
+  }
+}
+
+impl Drop for TunnelSocket {
+  fn drop(&mut self) {
+    self.close();
   }
 }
 
@@ -503,7 +509,8 @@ impl Settings {
 }
 
 struct Shared {
-  upstream: Upstream,
+  upstream: RwLock<Arc<Upstream>>,
+  upstream_gen: AtomicU64,
   /// `Basic` credentials as a client sends them, and the SOCKS pair.
   basic: String,
   username: String,
@@ -511,6 +518,12 @@ struct Shared {
 }
 
 impl Shared {
+  fn upstream(&self) -> (u64, Arc<Upstream>) {
+    let generation = self.upstream_gen.load(Ordering::Acquire);
+    let upstream = self.upstream.read().clone();
+    (generation, upstream)
+  }
+
   fn authorized(&self, headers: &HeaderMap) -> bool {
     headers
       .get(header::PROXY_AUTHORIZATION)
@@ -535,8 +548,9 @@ fn same(given: &str, expected: &str) -> bool {
 /// A job's proxy, listening until it is dropped.
 pub struct Egress {
   settings: Settings,
+  shared: Arc<Shared>,
   stop: CancellationToken,
-  tunnel: Option<Arc<TunnelSocket>>,
+  tunnel: Mutex<Option<Arc<TunnelSocket>>>,
 }
 
 impl Egress {
@@ -556,14 +570,39 @@ impl Egress {
       base64::engine::general_purpose::STANDARD.encode(format!("{}:{}", settings.username, settings.password))
     );
     let shared = Arc::new(Shared {
-      upstream,
+      upstream: RwLock::new(Arc::new(upstream)),
+      upstream_gen: AtomicU64::new(0),
       basic,
       username: settings.username.clone(),
       password: settings.password.clone(),
     });
     let stop = CancellationToken::new();
-    tokio::spawn(accept(listener, shared, stop.clone()));
-    Ok(Self { settings, stop, tunnel })
+    tokio::spawn(accept(listener, shared.clone(), stop.clone()));
+    Ok(Self {
+      settings,
+      shared,
+      stop,
+      tunnel: Mutex::new(tunnel),
+    })
+  }
+
+  /// Atomically swaps the upstream for all future connections without
+  /// restarting the loopback listener. Any previous tunnel socket is closed
+  /// immediately so its WebSocket drops cleanly.
+  pub fn set_upstream(&self, next: Upstream) {
+    let next_tunnel = match &next {
+      Upstream::Tunnel(socket) => Some(socket.clone()),
+      Upstream::Direct(_) | Upstream::Proxy(_) => None,
+    };
+    {
+      let mut upstream = self.shared.upstream.write();
+      *upstream = Arc::new(next);
+    }
+    self.shared.upstream_gen.fetch_add(1, Ordering::Release);
+    let old_tunnel = std::mem::replace(&mut *self.tunnel.lock(), next_tunnel);
+    if let Some(old) = old_tunnel {
+      old.close();
+    }
   }
 
   #[must_use]
@@ -575,7 +614,7 @@ impl Egress {
   /// connection it tried.
   #[must_use]
   pub fn missed_agent(&self) -> bool {
-    self.tunnel.as_ref().is_some_and(|tunnel| tunnel.missed_agent())
+    self.tunnel.lock().as_ref().is_some_and(|tunnel| tunnel.missed_agent())
   }
 }
 
@@ -619,8 +658,9 @@ async fn serve(stream: TcpStream, shared: Arc<Shared>, stop: CancellationToken) 
 // ── HTTP ──
 
 type Body = BoxBody<Bytes, hyper::Error>;
-type Pool =
-  Arc<tokio::sync::Mutex<rustc_hash::FxHashMap<(String, u16), hyper::client::conn::http1::SendRequest<Incoming>>>>;
+type Pool = Arc<
+  tokio::sync::Mutex<rustc_hash::FxHashMap<(String, u16), (u64, hyper::client::conn::http1::SendRequest<Incoming>)>>,
+>;
 
 fn text(status: StatusCode, message: &str) -> Response<Body> {
   let mut response = Response::new(
@@ -692,7 +732,8 @@ async fn tunnel(mut request: Request<Incoming>, shared: Arc<Shared>, stop: Cance
   let Some((host, port)) = target(request.uri(), None) else {
     return text(StatusCode::BAD_REQUEST, "CONNECT names host:port");
   };
-  let connection = match shared.upstream.connect(&host, port).await {
+  let (_, upstream) = shared.upstream();
+  let connection = match upstream.connect(&host, port).await {
     Ok(connection) => connection,
     Err(refusal) => return refused(&refusal),
   };
@@ -787,11 +828,12 @@ async fn forward(
   }
   let mut pool = pool.lock().await;
   let key = (host.clone(), port);
+  let (generation, upstream) = shared.upstream();
   if pool
     .get(&key)
-    .is_none_or(hyper::client::conn::http1::SendRequest::is_closed)
+    .is_none_or(|(kept_gen, sender)| *kept_gen != generation || sender.is_closed())
   {
-    let connection = match shared.upstream.connect(&host, port).await {
+    let connection = match upstream.connect(&host, port).await {
       Ok(connection) => connection,
       Err(refusal) => return refused(&refusal),
     };
@@ -804,7 +846,7 @@ async fn forward(
             () = stop.cancelled() => {},
           }
         });
-        pool.insert(key.clone(), sender);
+        pool.insert(key.clone(), (generation, sender));
       },
       Err(error) => {
         return text(
@@ -814,7 +856,7 @@ async fn forward(
       },
     }
   }
-  let Some(sender) = pool.get_mut(&key) else {
+  let Some((_, sender)) = pool.get_mut(&key) else {
     return text(StatusCode::BAD_GATEWAY, "the connection was lost");
   };
   if sender.ready().await.is_err() {
@@ -922,7 +964,8 @@ async fn socks(mut stream: TcpStream, shared: &Shared) -> std::io::Result<()> {
   let Some((host, port)) = handshake? else {
     return Ok(());
   };
-  match shared.upstream.connect(&host, port).await {
+  let (_, upstream) = shared.upstream();
+  match upstream.connect(&host, port).await {
     Ok(connection) => {
       socks_reply(&mut stream, 0).await?;
       connection.join(stream).await;
@@ -1422,5 +1465,31 @@ mod tests {
     assert_eq!(host_header("::1", 80), "[::1]");
     assert_eq!(host_header("::1", 8080), "[::1]:8080");
     assert_eq!(host_header("2001:db8::1", 8080), "[2001:db8::1]:8080");
+  }
+
+  #[tokio::test]
+  async fn set_upstream_swaps_upstream_without_dropping_listener() {
+    let target = echo().await;
+    let egress = proxy(false).await;
+    let settings = egress.settings().clone();
+
+    // Initially private addresses are refused (403).
+    let (answer, _) = through_egress(&settings, &target.to_string()).await;
+    assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
+
+    // Swap upstream live to allow private addresses without restarting the listener.
+    egress.set_upstream(Upstream::Direct(ctx(true, Proxies::none())));
+
+    let (answer, mut stream) = through_egress(&settings, &target.to_string()).await;
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    stream.write_all(b"swapped").await.unwrap();
+    let mut back = [0u8; 7];
+    stream.read_exact(&mut back).await.unwrap();
+    assert_eq!(&back, b"swapped");
+
+    // Swap back to refusing private addresses; new connections are refused again.
+    egress.set_upstream(Upstream::Direct(ctx(false, Proxies::none())));
+    let (answer, _) = through_egress(&settings, &target.to_string()).await;
+    assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
   }
 }

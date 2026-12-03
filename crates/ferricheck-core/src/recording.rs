@@ -233,6 +233,15 @@ pub enum RecorderCommand {
   },
   /// Update the browser's emulation overrides mid-session.
   SetEmulation(SetEmulation),
+  /// Switches the session's egress proxy between its tunnel (`enabled: true`)
+  /// and direct runner egress (`enabled: false`). Only the control plane sends it.
+  SetTunnel {
+    enabled: bool,
+  },
+  /// Lightweight RTT probe from a live viewer; answered directly by the control plane.
+  Ping {
+    t: u64,
+  },
 }
 
 /// The browser's active emulation state, broadcast to live view viewers.
@@ -457,7 +466,8 @@ impl RecorderCommand {
       | Self::Pick { .. }
       | Self::GoBack
       | Self::GoForward
-      | Self::Reload => true,
+      | Self::Reload
+      | Self::Ping { .. } => true,
       Self::View { width, height } => *width <= MAX_VIEW && *height <= MAX_VIEW,
       Self::SelectPage { page } => !page.is_empty() && page.len() <= MAX_KEY * 4,
       Self::TreatAsSecret { name, .. } => is_secret_name(name),
@@ -465,7 +475,7 @@ impl RecorderCommand {
       Self::NewTab { url } => url.as_deref().is_none_or(is_http_url),
       Self::SetEmulation(patch) => patch.is_valid(),
       Self::Cancel => return Err("a recording is cancelled through the API, not the socket".to_owned()),
-      Self::Extend { .. } | Self::SaveState { .. } | Self::FillSecret { .. } => {
+      Self::Extend { .. } | Self::SaveState { .. } | Self::FillSecret { .. } | Self::SetTunnel { .. } => {
         return Err(format!("{} is asked for through the API, not the socket", self.name()));
       },
     };
@@ -502,6 +512,8 @@ impl RecorderCommand {
       Self::Reload => "reload",
       Self::NewTab { .. } => "new_tab",
       Self::SetEmulation(_) => "set_emulation",
+      Self::SetTunnel { .. } => "set_tunnel",
+      Self::Ping { .. } => "ping",
     }
   }
 }
@@ -655,6 +667,10 @@ pub enum RecorderUpdate {
   },
   /// The browser's current emulation state.
   Emulation(EmulationState),
+  /// RTT reply echoing the viewer's `ping` timestamp.
+  Pong {
+    t: u64,
+  },
 }
 
 /// The server answered a WebSocket handshake with something else.
