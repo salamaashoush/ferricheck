@@ -24,8 +24,8 @@ const SEARCHABLE = 8;
 /** How long a resize settles before the runner is told the new size. */
 const VIEW_SETTLE_MS = 250;
 
-/** Cap Retina DPR to keep screencast frames crisp without 4×–9× JPEG bloat. */
-const MAX_DPR = 1.5;
+/** Cap DPR at 2× so Retina displays stay crisp without 3×/4× JPEG bloat. */
+const MAX_DPR = 2;
 
 /** 60Hz cap for coalesced pointermove and wheel commands. */
 const INPUT_COALESCE_MS = 16;
@@ -126,12 +126,19 @@ export function Screen({
   }, [viewport, updateStats]);
 
   useImperativeHandle(ref, () => {
-    const getContext = (target: HTMLCanvasElement): CanvasRenderingContext2D | null => {
+    const getContext = (target: HTMLCanvasElement, reset = false): CanvasRenderingContext2D | null => {
+      let created = false;
       if (ctxCanvasRef.current !== target || !ctxRef.current) {
         ctxCanvasRef.current = target;
         ctxRef.current = target.getContext("2d", { alpha: false, desynchronized: true });
+        created = true;
       }
-      return ctxRef.current;
+      const ctx = ctxRef.current;
+      if (ctx && (created || reset)) {
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
+      }
+      return ctx;
     };
 
     const runDecodeLoop = async () => {
@@ -148,11 +155,12 @@ export function Screen({
             bitmap = await createImageBitmap(parsed.jpeg);
             const liveTarget = canvas.current;
             if (!liveTarget) continue;
-            if (liveTarget.width !== bitmap.width || liveTarget.height !== bitmap.height) {
+            const resized = liveTarget.width !== bitmap.width || liveTarget.height !== bitmap.height;
+            if (resized) {
               liveTarget.width = bitmap.width;
               liveTarget.height = bitmap.height;
             }
-            getContext(liveTarget)?.drawImage(bitmap, 0, 0);
+            getContext(liveTarget, resized)?.drawImage(bitmap, 0, 0);
             const now = performance.now();
             frameTimesRef.current.push(now);
             if (now - lastStatsUpdateRef.current >= STATS_UPDATE_MS) {

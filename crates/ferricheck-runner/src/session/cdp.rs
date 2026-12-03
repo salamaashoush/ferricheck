@@ -5,7 +5,7 @@
 
 use std::borrow::Cow;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -27,10 +27,21 @@ use tokio_tungstenite::tungstenite::Message;
 
 /// The longest one `DevTools` call may take.
 const CALL_TIMEOUT: Duration = Duration::from_secs(15);
-const SCREENCAST_QUALITY: u8 = 60;
-const MAX_SCREENCAST_WIDTH: u32 = 1920;
-const MAX_SCREENCAST_HEIGHT: u32 = 1080;
+const SCREENCAST_QUALITY_NORMAL: u8 = 72;
+const SCREENCAST_QUALITY_LOW: u8 = 52;
+const MAX_SCREENCAST_WIDTH: u32 = 2560;
+const MAX_SCREENCAST_HEIGHT: u32 = 1440;
 const DEFAULT_SCREEN_VIEW: (u32, u32) = (1280, 720);
+/// Wait after the last screencast frame before capturing a lossless PNG settle frame.
+const SETTLE_DELAY: Duration = Duration::from_millis(220);
+/// Maximum decoded PNG payload for a single progressive settle frame (2 MiB).
+const MAX_SETTLE_PNG_BYTES: usize = 2 * 1024 * 1024;
+/// Sustained congested frames (`in_flight >= 2`) before stepping screencast quality down.
+const CONGESTION_DROP_STREAK: u32 = 4;
+/// Consecutive smooth frames (`in_flight < 2`) before stepping screencast quality back up.
+const CONGESTION_RECOVER_STREAK: u32 = 12;
+/// Minimum cooldown between adaptive screencast quality restarts to prevent flapping.
+const QUALITY_SWITCH_COOLDOWN: Duration = Duration::from_secs(2);
 /// Debounce window for `watched -> watched` viewport resize restarts.
 const RESIZE_DEBOUNCE: Duration = Duration::from_millis(120);
 /// Safety upper bound when deferring a `Page.screencastFrameAck` under uplink
@@ -45,13 +56,47 @@ const PIPELINED_RANGE_LEN: u64 = 500_000_000;
 /// Events waiting for the watcher; screencast frames never queue here.
 const EVENT_QUEUE: usize = 64;
 
-/// Coordinates adaptive `Page.screencastFrameAck` pacing between `cdp::read`
-/// (which produces frames) and `session::upload` (which writes them to the
-/// uplink WebSocket).
+/// Adaptive screencast JPEG quality tier chosen from uplink congestion hysteresis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum QualityTier {
+  #[default]
+  Normal,
+  Low,
+}
+
+impl QualityTier {
+  const fn quality(self) -> u8 {
+    match self {
+      Self::Normal => SCREENCAST_QUALITY_NORMAL,
+      Self::Low => SCREENCAST_QUALITY_LOW,
+    }
+  }
+
+  const fn as_u8(self) -> u8 {
+    match self {
+      Self::Normal => 0,
+      Self::Low => 1,
+    }
+  }
+
+  const fn from_u8(value: u8) -> Self {
+    match value {
+      1 => Self::Low,
+      _ => Self::Normal,
+    }
+  }
+}
+
+/// Coordinates adaptive `Page.screencastFrameAck` pacing and adaptive quality
+/// hysteresis between `cdp::read` (which produces frames) and `session::upload`
+/// (which writes them to the uplink WebSocket).
 #[derive(Default)]
 pub(crate) struct FramePacer {
   produced: AtomicU64,
   sent: AtomicU64,
+  congested_streak: AtomicU32,
+  smooth_streak: AtomicU32,
+  tier: AtomicU8,
   notify: Notify,
 }
 
@@ -60,12 +105,27 @@ impl FramePacer {
     self.produced.load(Ordering::Acquire)
   }
 
-  /// Records a newly produced watched frame and returns how many frames are
-  /// currently in flight (`produced - sent`).
+  /// Records a newly produced watched frame, updates congestion hysteresis
+  /// state, and returns how many frames are currently in flight
+  /// (`produced - sent`).
   pub(crate) fn on_produced(&self) -> u64 {
     let produced = self.produced.fetch_add(1, Ordering::AcqRel) + 1;
     let sent = self.sent.load(Ordering::Acquire);
-    produced.saturating_sub(sent)
+    let in_flight = produced.saturating_sub(sent);
+    if in_flight >= 2 {
+      self.smooth_streak.store(0, Ordering::Relaxed);
+      let streak = self.congested_streak.fetch_add(1, Ordering::AcqRel) + 1;
+      if streak >= CONGESTION_DROP_STREAK {
+        self.tier.store(QualityTier::Low.as_u8(), Ordering::Release);
+      }
+    } else {
+      self.congested_streak.store(0, Ordering::Relaxed);
+      let smooth = self.smooth_streak.fetch_add(1, Ordering::AcqRel) + 1;
+      if smooth >= CONGESTION_RECOVER_STREAK {
+        self.tier.store(QualityTier::Normal.as_u8(), Ordering::Release);
+      }
+    }
+    in_flight
   }
 
   /// Marks all frames up to `seq` as written to the uplink socket and wakes
@@ -81,11 +141,34 @@ impl FramePacer {
     produced.saturating_sub(sent)
   }
 
+  /// Whether the uplink is currently backpressured or in sustained congestion.
+  pub(crate) fn is_congested(&self) -> bool {
+    self.in_flight() >= 2 || self.quality_tier() == QualityTier::Low
+  }
+
+  /// The adaptive screencast quality tier derived from recent congestion.
+  pub(crate) fn quality_tier(&self) -> QualityTier {
+    QualityTier::from_u8(self.tier.load(Ordering::Acquire))
+  }
+
+  /// Recovers back to `QualityTier::Normal` when the uplink has drained
+  /// (`in_flight < 2`) after an idle cooldown without further congestion.
+  pub(crate) fn recover_if_uncongested(&self) {
+    if self.in_flight() < 2 {
+      self.congested_streak.store(0, Ordering::Relaxed);
+      self.smooth_streak.store(0, Ordering::Relaxed);
+      self.tier.store(QualityTier::Normal.as_u8(), Ordering::Release);
+    }
+  }
+
   /// Clears in-flight backpressure when an uplink socket disconnects so any
   /// deferred Ack completes promptly.
   pub(crate) fn reset(&self) {
     let produced = self.produced.load(Ordering::Acquire);
     self.sent.fetch_max(produced, Ordering::Release);
+    self.congested_streak.store(0, Ordering::Relaxed);
+    self.smooth_streak.store(0, Ordering::Relaxed);
+    self.tier.store(QualityTier::Normal.as_u8(), Ordering::Release);
     self.notify.notify_waiters();
   }
 }
@@ -109,6 +192,10 @@ struct Cdp {
   emulation: Arc<Mutex<AppliedEmulation>>,
   /// Extra HTTP headers applied via `Network.setExtraHTTPHeaders` on every attached tab.
   extra_headers: Arc<Vec<(String, String)>>,
+  /// Monotonic frame/view generation counter for discarding stale settle captures.
+  frame_seq: Arc<AtomicU64>,
+  /// Notifies `run_watcher` whenever a live watched screencast frame arrives.
+  settle_notify: Arc<Notify>,
 }
 
 /// Active browser emulation overrides, mutable mid-session.
@@ -200,9 +287,19 @@ struct Screen {
   /// own size.
   view: (u32, u32),
   replay: bool,
+  /// Adaptive JPEG quality for live viewers (`SCREENCAST_QUALITY_NORMAL` or `SCREENCAST_QUALITY_LOW`).
+  quality: u8,
 }
 
 impl Screen {
+  const fn new(view: (u32, u32), replay: bool) -> Self {
+    Self {
+      view,
+      replay,
+      quality: SCREENCAST_QUALITY_NORMAL,
+    }
+  }
+
   const fn watched(self) -> bool {
     self.view.0 > 0 && self.view.1 > 0
   }
@@ -212,14 +309,20 @@ impl Screen {
   }
 
   /// `Page.startScreencast`'s parameters for a page of `page` CSS pixels,
-  /// or `None` when nothing needs frames. Frames for viewers fit the
-  /// largest of them (capped at 1920x1080 to avoid Retina over-capture);
-  /// the replay alone takes the page at its CSS size.
+  /// or `None` when nothing needs frames. Frames for viewers never downscale
+  /// below the page's native CSS viewport and cap at 2560x1440; the replay
+  /// alone takes the page at its CSS size.
   fn screencast(self, page: Option<Viewport>) -> Option<Value> {
-    let mut params = json!({ "format": "jpeg", "quality": SCREENCAST_QUALITY, "everyNthFrame": 1 });
+    let quality = if self.watched() {
+      self.quality
+    } else {
+      SCREENCAST_QUALITY_NORMAL
+    };
+    let mut params = json!({ "format": "jpeg", "quality": quality, "everyNthFrame": 1 });
     if self.watched() {
-      params["maxWidth"] = json!(self.view.0.min(MAX_SCREENCAST_WIDTH));
-      params["maxHeight"] = json!(self.view.1.min(MAX_SCREENCAST_HEIGHT));
+      let (page_w, page_h) = page.map_or((0, 0), |vp| (vp.width, vp.height));
+      params["maxWidth"] = json!(self.view.0.max(page_w).min(MAX_SCREENCAST_WIDTH));
+      params["maxHeight"] = json!(self.view.1.max(page_h).min(MAX_SCREENCAST_HEIGHT));
     } else if !self.replay {
       return None;
     } else if let Some(page) = page {
@@ -231,6 +334,10 @@ impl Screen {
 }
 
 impl Cdp {
+  fn bump_frame_seq(&self) -> u64 {
+    self.frame_seq.fetch_add(1, Ordering::AcqRel) + 1
+  }
+
   async fn call(&self, method: &str, params: Value, session: Option<&str>) -> anyhow::Result<Value> {
     #[derive(Serialize)]
     struct Command<'a> {
@@ -1133,12 +1240,11 @@ pub(crate) async fn watch(
     pending: Pending::default(),
     next: Arc::new(AtomicU64::new(1)),
     frames: frames.clone(),
-    screen: Arc::new(Mutex::new(Screen {
-      view: DEFAULT_SCREEN_VIEW,
-      replay: tap.is_some(),
-    })),
+    screen: Arc::new(Mutex::new(Screen::new(DEFAULT_SCREEN_VIEW, tap.is_some()))),
     emulation: Arc::new(Mutex::new(emulation)),
     extra_headers,
+    frame_seq: Arc::new(AtomicU64::new(0)),
+    settle_notify: Arc::new(Notify::new()),
   };
   let watched = Arc::new(Mutex::new(Watched::default()));
   let touching = Arc::new(AtomicBool::new(false));
@@ -1157,7 +1263,7 @@ pub(crate) async fn watch(
     cdp.clone(),
     watched.clone(),
     acks,
-    pacer,
+    pacer.clone(),
     emit.clone(),
     tap,
     events_tx,
@@ -1176,6 +1282,7 @@ pub(crate) async fn watch(
     pages,
     replay,
     fast.clone(),
+    pacer,
     emit,
     asserting,
     events,
@@ -1189,6 +1296,39 @@ pub(crate) async fn watch(
   })
 }
 
+async fn sleep_until_opt(deadline: Option<tokio::time::Instant>) {
+  match deadline {
+    Some(deadline) => tokio::time::sleep_until(deadline).await,
+    None => std::future::pending().await,
+  }
+}
+
+fn spawn_settle_capture(
+  cdp: &Cdp,
+  watched: &Arc<Mutex<Watched>>,
+  pacer: &Arc<FramePacer>,
+  settle_in_flight: &Arc<AtomicBool>,
+) {
+  let expected_seq = cdp.frame_seq.load(Ordering::Acquire);
+  if settle_in_flight.swap(true, Ordering::AcqRel) {
+    return;
+  }
+  let cdp = cdp.clone();
+  let watched = watched.clone();
+  let pacer = pacer.clone();
+  let settle_in_flight = settle_in_flight.clone();
+  tokio::spawn(async move {
+    struct ClearInFlight<'a>(&'a AtomicBool);
+    impl Drop for ClearInFlight<'_> {
+      fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+      }
+    }
+    let _guard = ClearInFlight(&settle_in_flight);
+    let _ = capture_settle_frame(&cdp, &watched, &pacer, expected_seq).await;
+  });
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn run_watcher(
   cdp: Cdp,
@@ -1198,6 +1338,7 @@ async fn run_watcher(
   pages: watch::Sender<PageList>,
   replay: Option<super::evidence::FrameTap>,
   fast: Arc<FastInput>,
+  pacer: Arc<FramePacer>,
   emit: EventSink,
   asserting: Arc<AtomicBool>,
   mut events: mpsc::Receiver<Value>,
@@ -1209,6 +1350,10 @@ async fn run_watcher(
   let mut contexts: FxHashMap<(String, i64), String> = FxHashMap::default();
   let mut pending_view: Option<(u32, u32)> = None;
   let mut resize_deadline: Option<tokio::time::Instant> = None;
+  let mut settle_deadline: Option<tokio::time::Instant> = None;
+  let settle_in_flight = Arc::new(AtomicBool::new(false));
+  let mut last_quality_switch: Option<tokio::time::Instant> = None;
+  let mut quality_deadline: Option<tokio::time::Instant> = None;
   let ended = loop {
     tokio::select! {
       event = events.recv() => match event {
@@ -1222,6 +1367,10 @@ async fn run_watcher(
         Some(Request::View(width, height)) => {
           let was_watched = cdp.screen.lock().watched();
           let now_watched = width > 0 && height > 0;
+          if !now_watched {
+            settle_deadline = None;
+            quality_deadline = None;
+          }
           if was_watched == now_watched {
             pending_view = Some((width, height));
             resize_deadline = Some(tokio::time::Instant::now() + RESIZE_DEBOUNCE);
@@ -1236,15 +1385,58 @@ async fn run_watcher(
         ).await,
         None => return,
       },
-      () = async {
-        match resize_deadline {
-          Some(deadline) => tokio::time::sleep_until(deadline).await,
-          None => std::future::pending().await,
-        }
-      }, if resize_deadline.is_some() => {
+      () = sleep_until_opt(resize_deadline), if resize_deadline.is_some() => {
         resize_deadline = None;
         if let Some(view) = pending_view.take() {
           resize(&cdp, &watched, view).await;
+        }
+      },
+      () = cdp.settle_notify.notified() => {
+        let now = tokio::time::Instant::now();
+        let screen = *cdp.screen.lock();
+        if screen.watched() {
+          settle_deadline = Some(now + SETTLE_DELAY);
+          let desired = pacer.quality_tier();
+          if desired.quality() != screen.quality {
+            let earliest = last_quality_switch.map_or(now, |at| at + QUALITY_SWITCH_COOLDOWN);
+            if earliest <= now {
+              quality_deadline = None;
+              apply_quality_tier(&cdp, &watched, desired).await;
+              last_quality_switch = Some(tokio::time::Instant::now());
+            } else {
+              quality_deadline = Some(earliest);
+            }
+          } else if desired == QualityTier::Normal {
+            quality_deadline = None;
+          }
+        } else {
+          settle_deadline = None;
+        }
+      },
+      () = sleep_until_opt(settle_deadline), if settle_deadline.is_some() => {
+        settle_deadline = None;
+        let now = tokio::time::Instant::now();
+        if cdp.screen.lock().watched() {
+          if !pacer.is_congested() {
+            spawn_settle_capture(&cdp, &watched, &pacer, &settle_in_flight);
+          } else if pacer.quality_tier() == QualityTier::Low && quality_deadline.is_none() {
+            quality_deadline = Some(last_quality_switch.map_or(now + QUALITY_SWITCH_COOLDOWN, |at| {
+              (at + QUALITY_SWITCH_COOLDOWN).max(now)
+            }));
+          }
+        }
+      },
+      () = sleep_until_opt(quality_deadline), if quality_deadline.is_some() => {
+        quality_deadline = None;
+        if cdp.screen.lock().watched() {
+          if settle_deadline.is_none() && pacer.quality_tier() == QualityTier::Low {
+            pacer.recover_if_uncongested();
+          }
+          let desired = pacer.quality_tier();
+          if desired.quality() != cdp.screen.lock().quality {
+            apply_quality_tier(&cdp, &watched, desired).await;
+            last_quality_switch = Some(tokio::time::Instant::now());
+          }
         }
       },
       _ = &mut reader => break anyhow::anyhow!("the browser closed"),
@@ -1376,7 +1568,17 @@ async fn read(
       && event.method == "Page.screencastFrame"
     {
       let screen = *cdp.screen.lock();
-      frame_fast(&event, &watched, &cdp.frames, &acks, &pacer, tap.as_ref(), screen);
+      frame_fast(
+        &event,
+        &watched,
+        &cdp.frames,
+        &cdp.frame_seq,
+        &cdp.settle_notify,
+        &acks,
+        &pacer,
+        tap.as_ref(),
+        screen,
+      );
       continue;
     }
     let Ok(value) = serde_json::from_str::<Value>(&text) else {
@@ -1613,6 +1815,7 @@ async fn navigate(cdp: &Cdp, watched: &Mutex<Watched>, url: &str) -> anyhow::Res
     .session
     .clone()
     .ok_or_else(|| anyhow::anyhow!("there is no page to navigate yet"))?;
+  cdp.bump_frame_seq();
   let result = cdp.call("Page.navigate", json!({ "url": url }), Some(&session)).await?;
   if let Some(error) = result["errorText"].as_str().filter(|text| !text.is_empty()) {
     anyhow::bail!("could not navigate to {url}: {error}");
@@ -1640,6 +1843,7 @@ async fn history_step(cdp: &Cdp, watched: &Mutex<Watched>, delta: isize) -> anyh
   let Some(entry_id) = entries.get(target).and_then(|entry| entry["id"].as_i64()) else {
     return Ok(());
   };
+  cdp.bump_frame_seq();
   cdp
     .call(
       "Page.navigateToHistoryEntry",
@@ -1656,6 +1860,7 @@ async fn reload(cdp: &Cdp, watched: &Mutex<Watched>) -> anyhow::Result<()> {
     .session
     .clone()
     .ok_or_else(|| anyhow::anyhow!("there is no page to reload yet"))?;
+  cdp.bump_frame_seq();
   cdp.call("Page.reload", json!({}), Some(&session)).await?;
   Ok(())
 }
@@ -1724,6 +1929,7 @@ async fn close_page(
   tabs.remove(page);
   let was_watched = watched.lock().target.as_deref() == Some(page);
   if was_watched {
+    cdp.bump_frame_seq();
     *watched.lock() = Watched::default();
     tabs.choose(&next_target);
     follow(cdp, watched, touching, tabs, &next_target).await;
@@ -1939,6 +2145,7 @@ async fn set_emulation(
       }
     }
     if metrics_changed && cdp.screen.lock().casts() {
+      cdp.bump_frame_seq();
       let _ = cdp.call("Page.stopScreencast", json!({}), Some(&session)).await;
       let page = watched.lock().viewport;
       start_screencast(cdp, &session, page).await;
@@ -1983,10 +2190,13 @@ fn send_ack_now(acks: &mpsc::Sender<Message>, msg: Message) {
 /// `BytesMut` with the 9-byte tagged frame header reserved, passes a zero-copy
 /// `.slice(9..)` to `tap`, updates `frames`, and paces `Page.screencastFrameAck`
 /// so Chromium never burns CPU encoding frames faster than the uplink drains.
+#[allow(clippy::too_many_arguments)]
 fn frame_fast(
   event: &ScreencastFrameEvent<'_>,
   watched: &Mutex<Watched>,
   frames: &watch::Sender<Option<Bytes>>,
+  frame_seq: &AtomicU64,
+  settle_notify: &Notify,
   acks: &mpsc::Sender<Message>,
   pacer: &Arc<FramePacer>,
   tap: Option<&super::evidence::FrameTap>,
@@ -2065,9 +2275,12 @@ fn frame_fast(
     tap(viewport, tagged.slice(header_len..));
   }
 
+  frame_seq.fetch_add(1, Ordering::AcqRel);
+
   if screen.watched() {
     let in_flight = pacer.on_produced();
     frames.send_replace(Some(tagged));
+    settle_notify.notify_one();
     if let Some(msg) = ack_msg {
       if in_flight <= 1 {
         send_ack_now(acks, msg);
@@ -2098,6 +2311,75 @@ fn frame_fast(
   }
 }
 
+/// Captures a single lossless PNG settle frame for the live viewer only (never
+/// forwarded to `evidence::tap`, so replay `.zip` stays pure `.jpg`). Discards
+/// the result if any newer screencast frame, resize, navigation, or tab switch
+/// occurred while capture was in flight, or if the PNG exceeds `MAX_SETTLE_PNG_BYTES`.
+async fn capture_settle_frame(cdp: &Cdp, watched: &Mutex<Watched>, pacer: &FramePacer, expected_seq: u64) -> bool {
+  if !cdp.screen.lock().watched() || pacer.is_congested() || cdp.frame_seq.load(Ordering::Acquire) != expected_seq {
+    return false;
+  }
+  let (session, viewport) = {
+    let guard = watched.lock();
+    (guard.session.clone(), guard.viewport)
+  };
+  let Some(session) = session else {
+    return false;
+  };
+  let viewport = match viewport {
+    Some(vp) => vp,
+    None => match layout_viewport(cdp, &session).await {
+      Some(vp) => vp,
+      None => return false,
+    },
+  };
+  if cdp.frame_seq.load(Ordering::Acquire) != expected_seq
+    || !cdp.screen.lock().watched()
+    || pacer.is_congested()
+    || watched.lock().session.as_deref() != Some(session.as_str())
+  {
+    return false;
+  }
+  let shot = cdp
+    .call(
+      "Page.captureScreenshot",
+      json!({ "format": "png", "fromSurface": true }),
+      Some(&session),
+    )
+    .await;
+  let Ok(shot) = shot else {
+    return false;
+  };
+  if cdp.frame_seq.load(Ordering::Acquire) != expected_seq
+    || !cdp.screen.lock().watched()
+    || pacer.is_congested()
+    || watched.lock().session.as_deref() != Some(session.as_str())
+  {
+    return false;
+  }
+  let Some(data) = shot["data"].as_str() else {
+    return false;
+  };
+  if base64::decoded_len_estimate(data.len()) > MAX_SETTLE_PNG_BYTES + 3 {
+    return false;
+  }
+  let Ok(png) = base64::engine::general_purpose::STANDARD.decode(data) else {
+    return false;
+  };
+  if png.is_empty() || png.len() > MAX_SETTLE_PNG_BYTES {
+    return false;
+  }
+  if cdp.frame_seq.load(Ordering::Acquire) != expected_seq
+    || !cdp.screen.lock().watched()
+    || watched.lock().session.as_deref() != Some(session.as_str())
+  {
+    return false;
+  }
+  let tagged = Bytes::from(encode_tagged_frame(viewport, &png));
+  cdp.frames.send_replace(Some(tagged));
+  true
+}
+
 /// Screenshots the watched page into the replay and the live view, as its
 /// next screencast frame would have been.
 async fn capture(cdp: &Cdp, watched: &Mutex<Watched>, tap: &super::evidence::FrameTap) {
@@ -2111,7 +2393,7 @@ async fn capture(cdp: &Cdp, watched: &Mutex<Watched>, tap: &super::evidence::Fra
   let shot = cdp
     .call(
       "Page.captureScreenshot",
-      json!({ "format": "jpeg", "quality": SCREENCAST_QUALITY }),
+      json!({ "format": "jpeg", "quality": SCREENCAST_QUALITY_NORMAL }),
       Some(&session),
     )
     .await;
@@ -2148,6 +2430,7 @@ async fn follow(cdp: &Cdp, watched: &Mutex<Watched>, touching: &AtomicBool, tabs
     }
     watched.session.clone()
   };
+  cdp.bump_frame_seq();
   // A viewer joining now waits for the new page rather than seeing the old.
   cdp.frames.send_replace(None);
   touching.store(false, Ordering::Relaxed);
@@ -2200,6 +2483,9 @@ async fn resize(cdp: &Cdp, watched: &Mutex<Watched>, view: (u32, u32)) {
     screen.view = view;
     (before, *screen)
   };
+  if before.view != after.view {
+    cdp.bump_frame_seq();
+  }
   let started = after.watched() && !before.watched();
   let (session, page) = {
     let watched = watched.lock();
@@ -2214,6 +2500,33 @@ async fn resize(cdp: &Cdp, watched: &Mutex<Watched>, view: (u32, u32)) {
   let Some(session) = session else {
     return;
   };
+  if before.casts() {
+    let _ = cdp.call("Page.stopScreencast", json!({}), Some(&session)).await;
+  }
+  start_screencast(cdp, &session, page).await;
+}
+
+/// Restarts the watched screencast when the adaptive quality tier changes
+/// between `Normal` (`72`) and `Low` (`52`).
+async fn apply_quality_tier(cdp: &Cdp, watched: &Mutex<Watched>, tier: QualityTier) {
+  let quality = tier.quality();
+  let (before, after) = {
+    let mut screen = cdp.screen.lock();
+    let before = *screen;
+    screen.quality = quality;
+    (before, *screen)
+  };
+  let (session, page) = {
+    let watched = watched.lock();
+    (watched.session.clone(), watched.viewport)
+  };
+  if before.screencast(page) == after.screencast(page) {
+    return;
+  }
+  let Some(session) = session else {
+    return;
+  };
+  cdp.bump_frame_seq();
   if before.casts() {
     let _ = cdp.call("Page.stopScreencast", json!({}), Some(&session)).await;
   }
@@ -2283,6 +2596,33 @@ async fn on_binding_called(
   }
 }
 
+async fn on_target_detached(
+  cdp: &Cdp,
+  watched: &Mutex<Watched>,
+  touching: &AtomicBool,
+  tabs: &mut Tabs,
+  picking: &mut Option<Picking>,
+  contexts: &mut FxHashMap<(String, i64), String>,
+  session: &str,
+) {
+  contexts.retain(|(s, _), _| s != session);
+  if picking.as_ref().is_some_and(|p| p.session == session) {
+    *picking = None;
+  }
+  if let Some(target) = tabs.by_session(session).map(str::to_owned)
+    && let Some(tab) = tabs.get_mut(&target)
+  {
+    tab.session = None;
+  }
+  if watched.lock().session.as_deref() == Some(session) {
+    cdp.bump_frame_seq();
+    *watched.lock() = Watched::default();
+    if let Some(latest) = tabs.latest() {
+      follow(cdp, watched, touching, tabs, &latest).await;
+    }
+  }
+}
+
 /// Follows the tab in use as tabs come, go and are used: the one opened,
 /// navigated or given input last, by anyone. Headless Chromium tells
 /// nobody when a client brings a tab to the front, so use is what shows.
@@ -2328,6 +2668,9 @@ async fn on_event(
     // for the script to run in again, so it is run again here.
     Some("Page.documentOpened") if params["frame"]["parentId"].is_null() => {
       if let (Some(session), Some(frame)) = (event["sessionId"].as_str(), params["frame"]["id"].as_str()) {
+        if watched.lock().session.as_deref() == Some(session) {
+          cdp.bump_frame_seq();
+        }
         listen_again(cdp, session, frame).await;
       }
     },
@@ -2356,8 +2699,13 @@ async fn on_event(
       };
       let navigated = tab.url != url && !is_blank(url);
       url.clone_into(&mut tab.url);
-      if navigated && tabs.used(target) {
-        follow(cdp, watched, touching, tabs, target).await;
+      if navigated {
+        if watched.lock().target.as_deref() == Some(target) {
+          cdp.bump_frame_seq();
+        }
+        if tabs.used(target) {
+          follow(cdp, watched, touching, tabs, target).await;
+        }
       }
     },
     Some("Target.targetDestroyed") => {
@@ -2366,6 +2714,7 @@ async fn on_event(
       // Watching nothing too: the page may have gone while being followed.
       let lost = watched.lock().target.as_deref().is_none_or(|watching| watching == gone);
       if lost {
+        cdp.bump_frame_seq();
         *watched.lock() = Watched::default();
         if let Some(latest) = tabs.latest() {
           follow(cdp, watched, touching, tabs, &latest).await;
@@ -2373,24 +2722,8 @@ async fn on_event(
       }
     },
     Some("Target.detachedFromTarget") => {
-      let Some(session) = params["sessionId"].as_str() else {
-        return;
-      };
-      contexts.retain(|(s, _), _| s != session);
-      if picking.as_ref().is_some_and(|p| p.session == session) {
-        *picking = None;
-      }
-      if let Some(target) = tabs.by_session(session).map(str::to_owned)
-        && let Some(tab) = tabs.get_mut(&target)
-      {
-        tab.session = None;
-      }
-      let watching = watched.lock().session.as_deref() == Some(session);
-      if watching {
-        *watched.lock() = Watched::default();
-        if let Some(latest) = tabs.latest() {
-          follow(cdp, watched, touching, tabs, &latest).await;
-        }
+      if let Some(session) = params["sessionId"].as_str() {
+        on_target_detached(cdp, watched, touching, tabs, picking, contexts, session).await;
       }
     },
     _ => {},
@@ -2572,7 +2905,8 @@ mod tests {
       width: 393,
       height: 659,
     });
-    let screen = |view, replay| Screen { view, replay }.screencast(phone);
+    let screen = |view, replay| Screen::new(view, replay).screencast(phone);
+    // Viewer (794x446) is shorter than the phone CSS height (659): never fractionally downscale below page CSS size.
     let fitted = screen((794, 446), false).unwrap();
     assert_eq!(
       (
@@ -2580,18 +2914,45 @@ mod tests {
         fitted["maxHeight"].as_u64(),
         fitted["quality"].as_u64()
       ),
-      (Some(794), Some(446), Some(u64::from(SCREENCAST_QUALITY)))
+      (Some(794), Some(659), Some(u64::from(SCREENCAST_QUALITY_NORMAL)))
     );
-    // Retina / oversized viewports are capped to 1920x1080.
+    // Desktop 1280x720 shown on a smaller 1x viewer (1120x630) stays at native 1280x720, never downscaled.
+    let desktop = Some(Viewport {
+      width: 1280,
+      height: 720,
+    });
+    let no_downscale = Screen::new((1120, 630), false).screencast(desktop).unwrap();
+    assert_eq!(
+      (
+        no_downscale["maxWidth"].as_u64(),
+        no_downscale["maxHeight"].as_u64(),
+        no_downscale["quality"].as_u64()
+      ),
+      (Some(1280), Some(720), Some(u64::from(SCREENCAST_QUALITY_NORMAL)))
+    );
+    // Low quality tier uses SCREENCAST_QUALITY_LOW (52).
+    let low_quality = Screen {
+      view: (1280, 720),
+      replay: false,
+      quality: QualityTier::Low.quality(),
+    }
+    .screencast(desktop)
+    .unwrap();
+    assert_eq!(low_quality["quality"].as_u64(), Some(u64::from(SCREENCAST_QUALITY_LOW)));
+    // Oversized 4K+ viewports are capped to 2560x1440 to keep frames crisp without 4K bloat.
     let retina = screen((3840, 2160), false).unwrap();
     assert_eq!(
       (retina["maxWidth"].as_u64(), retina["maxHeight"].as_u64()),
-      (Some(1920), Some(1080))
+      (Some(2560), Some(1440))
     );
     let replay_only = screen((0, 0), true).unwrap();
     assert_eq!(
-      (replay_only["maxWidth"].as_u64(), replay_only["maxHeight"].as_u64()),
-      (Some(393), Some(659)),
+      (
+        replay_only["maxWidth"].as_u64(),
+        replay_only["maxHeight"].as_u64(),
+        replay_only["quality"].as_u64()
+      ),
+      (Some(393), Some(659), Some(u64::from(SCREENCAST_QUALITY_NORMAL))),
       "the replay alone keeps the page at its CSS size, not its device pixels"
     );
     assert_eq!(screen((0, 0), false), None, "no viewer and no replay needs no frames");
@@ -2600,6 +2961,8 @@ mod tests {
   #[test]
   fn frames_of_the_watched_page_are_kept_and_acknowledged() {
     let (frames, mut seen) = watch::channel(None);
+    let frame_seq = AtomicU64::new(0);
+    let settle_notify = Notify::new();
     let (acks, mut sent) = mpsc::channel(8);
     let pacer = Arc::new(FramePacer::default());
     let watched = Mutex::new(Watched {
@@ -2615,14 +2978,22 @@ mod tests {
               "params": { "data": jpeg, "sessionId": 7, "metadata": { "deviceWidth": 800.0, "deviceHeight": 600.0 } } })
       .to_string()
     };
-    let watching = Screen {
-      view: (800, 600),
-      replay: false,
-    };
+    let watching = Screen::new((800, 600), false);
     let raw2 = event_json("session-2");
     let ev2: ScreencastFrameEvent<'_> = serde_json::from_str(&raw2).unwrap();
-    frame_fast(&ev2, &watched, &frames, &acks, &pacer, None, watching);
+    frame_fast(
+      &ev2,
+      &watched,
+      &frames,
+      &frame_seq,
+      &settle_notify,
+      &acks,
+      &pacer,
+      None,
+      watching,
+    );
     assert!(!seen.has_changed().unwrap(), "another page's frame is not shown");
+    assert_eq!(frame_seq.load(Ordering::Acquire), 0);
     let ack: Value = match sent.try_recv().unwrap() {
       Message::Text(text) => serde_json::from_str(&text).unwrap(),
       other => panic!("{other:?}"),
@@ -2638,17 +3009,28 @@ mod tests {
       &ev1,
       &watched,
       &frames,
+      &frame_seq,
+      &settle_notify,
       &acks,
       &pacer,
       None,
-      Screen {
-        view: (0, 0),
-        replay: true,
-      },
+      Screen::new((0, 0), true),
     );
     assert!(!seen.has_changed().unwrap(), "nobody watching, so nothing goes up");
+    assert_eq!(frame_seq.load(Ordering::Acquire), 0);
     let _ = sent.try_recv().unwrap();
-    frame_fast(&ev1, &watched, &frames, &acks, &pacer, None, watching);
+    frame_fast(
+      &ev1,
+      &watched,
+      &frames,
+      &frame_seq,
+      &settle_notify,
+      &acks,
+      &pacer,
+      None,
+      watching,
+    );
+    assert_eq!(frame_seq.load(Ordering::Acquire), 1);
     let tagged = seen.borrow_and_update().clone().unwrap();
     let Some(ferricheck_core::session::Binary::Frame(untagged)) = ferricheck_core::session::decode_binary(&tagged)
     else {
@@ -2724,15 +3106,14 @@ mod tests {
       pending: pending.clone(),
       next: Arc::new(AtomicU64::new(1)),
       frames: Arc::new(frames),
-      screen: Arc::new(Mutex::new(Screen {
-        view: (800, 600),
-        replay: false,
-      })),
+      screen: Arc::new(Mutex::new(Screen::new((800, 600), false))),
       emulation: Arc::new(Mutex::new(AppliedEmulation {
         user_agent: Some("CustomAgent/1.0".to_owned()),
         ..AppliedEmulation::default()
       })),
       extra_headers: Arc::new(Vec::new()),
+      frame_seq: Arc::new(AtomicU64::new(0)),
+      settle_notify: Arc::new(Notify::new()),
     };
     let responder = tokio::spawn(async move {
       let mut calls = Vec::new();
@@ -2775,12 +3156,11 @@ mod tests {
       pending: pending.clone(),
       next: Arc::new(AtomicU64::new(1)),
       frames: Arc::new(frames),
-      screen: Arc::new(Mutex::new(Screen {
-        view: (800, 600),
-        replay: false,
-      })),
+      screen: Arc::new(Mutex::new(Screen::new((800, 600), false))),
       emulation: Arc::new(Mutex::new(AppliedEmulation::default())),
       extra_headers: Arc::new(Vec::new()),
+      frame_seq: Arc::new(AtomicU64::new(0)),
+      settle_notify: Arc::new(Notify::new()),
     };
     let responder = tokio::spawn(async move {
       let mut calls = Vec::new();
@@ -2865,15 +3245,14 @@ mod tests {
       pending: pending.clone(),
       next: Arc::new(AtomicU64::new(1)),
       frames: Arc::new(frames),
-      screen: Arc::new(Mutex::new(Screen {
-        view: (800, 600),
-        replay: false,
-      })),
+      screen: Arc::new(Mutex::new(Screen::new((800, 600), false))),
       emulation: Arc::new(Mutex::new(AppliedEmulation::default())),
       extra_headers: Arc::new(vec![
         ("X-WAF-Bypass".into(), "secret-token".into()),
         ("CF-Access-Client-Id".into(), "client-123".into()),
       ]),
+      frame_seq: Arc::new(AtomicU64::new(0)),
+      settle_notify: Arc::new(Notify::new()),
     };
     let responder = tokio::spawn(async move {
       let mut calls = Vec::new();
@@ -2910,12 +3289,11 @@ mod tests {
       pending: Pending::default(),
       next: Arc::new(AtomicU64::new(1)),
       frames: Arc::new(frames),
-      screen: Arc::new(Mutex::new(Screen {
-        view: (800, 600),
-        replay: false,
-      })),
+      screen: Arc::new(Mutex::new(Screen::new((800, 600), false))),
       emulation: Arc::new(Mutex::new(AppliedEmulation::default())),
       extra_headers: Arc::new(Vec::new()),
+      frame_seq: Arc::new(AtomicU64::new(0)),
+      settle_notify: Arc::new(Notify::new()),
     };
     let mut tabs = Tabs::default();
     tabs.add("t1", &json!({ "url": "https://example.com/" }));
@@ -3027,5 +3405,192 @@ mod tests {
       .await
       .unwrap()
       .unwrap();
+  }
+
+  #[test]
+  fn frame_pacer_adaptive_quality_tier_hysteresis() {
+    let pacer = FramePacer::default();
+    assert_eq!(pacer.quality_tier(), QualityTier::Normal);
+    assert!(!pacer.is_congested());
+
+    // First frame (`in_flight == 1`) is uncongested.
+    assert_eq!(pacer.on_produced(), 1);
+    assert!(!pacer.is_congested());
+    assert_eq!(pacer.quality_tier(), QualityTier::Normal);
+
+    // Three consecutive congested frames (`in_flight >= 2`) do not yet drop tier.
+    for expected_in_flight in 2..=4 {
+      assert_eq!(pacer.on_produced(), expected_in_flight);
+      assert!(pacer.is_congested());
+      assert_eq!(pacer.quality_tier(), QualityTier::Normal);
+    }
+
+    // Fourth consecutive congested frame drops quality tier to Low.
+    assert_eq!(pacer.on_produced(), 5);
+    assert_eq!(pacer.quality_tier(), QualityTier::Low);
+    assert!(pacer.is_congested());
+
+    // Drain in-flight frames; tier stays Low until CONGESTION_RECOVER_STREAK smooth frames pass.
+    pacer.mark_sent(pacer.produced());
+    assert_eq!(pacer.in_flight(), 0);
+    assert!(pacer.is_congested(), "sustained Low tier stays marked congested");
+
+    for _ in 1..CONGESTION_RECOVER_STREAK {
+      assert_eq!(pacer.on_produced(), 1);
+      pacer.mark_sent(pacer.produced());
+      assert_eq!(pacer.quality_tier(), QualityTier::Low);
+    }
+
+    // Final smooth frame recovers back to Normal.
+    assert_eq!(pacer.on_produced(), 1);
+    pacer.mark_sent(pacer.produced());
+    assert_eq!(pacer.quality_tier(), QualityTier::Normal);
+    assert!(!pacer.is_congested());
+
+    // Idle recovery helper restores Normal when uplink has drained.
+    for _ in 0..=CONGESTION_DROP_STREAK {
+      let _ = pacer.on_produced();
+    }
+    assert_eq!(pacer.quality_tier(), QualityTier::Low);
+    pacer.recover_if_uncongested();
+    assert_eq!(
+      pacer.quality_tier(),
+      QualityTier::Low,
+      "does not recover while frames are still backed up"
+    );
+    pacer.mark_sent(pacer.produced());
+    pacer.recover_if_uncongested();
+    assert_eq!(pacer.quality_tier(), QualityTier::Normal);
+    assert!(!pacer.is_congested());
+  }
+
+  fn test_settle_harness(
+    seq: u64,
+  ) -> (
+    Cdp,
+    mpsc::Receiver<Message>,
+    watch::Receiver<Option<Bytes>>,
+    Mutex<Watched>,
+  ) {
+    let (writer, sent) = mpsc::channel(8);
+    let (frames_tx, frames_rx) = watch::channel(None);
+    let cdp = Cdp {
+      writer,
+      pending: Pending::default(),
+      next: Arc::new(AtomicU64::new(1)),
+      frames: Arc::new(frames_tx),
+      screen: Arc::new(Mutex::new(Screen::new((1280, 720), false))),
+      emulation: Arc::new(Mutex::new(AppliedEmulation::default())),
+      extra_headers: Arc::new(Vec::new()),
+      frame_seq: Arc::new(AtomicU64::new(seq)),
+      settle_notify: Arc::new(Notify::new()),
+    };
+    let watched = Mutex::new(Watched {
+      target: Some("t1".into()),
+      session: Some("s1".into()),
+      viewport: Some(Viewport {
+        width: 1280,
+        height: 720,
+      }),
+      shown: true,
+      touch: false,
+    });
+    (cdp, sent, frames_rx, watched)
+  }
+
+  #[tokio::test]
+  async fn settle_frame_captures_lossless_png_and_skips_when_congested() {
+    let (cdp, mut sent, mut frames_rx, watched) = test_settle_harness(10);
+    let pacer = FramePacer::default();
+    let png_bytes = b"\x89PNG\r\n\x1a\nsettle-png-payload";
+    let png_b64 = base64::engine::general_purpose::STANDARD.encode(png_bytes);
+
+    let pending = cdp.pending.clone();
+    let responder = tokio::spawn(async move {
+      let Message::Text(text) = sent.recv().await.unwrap() else {
+        panic!("expected CDP command");
+      };
+      let msg: Value = serde_json::from_str(&text).unwrap();
+      assert_eq!(msg["method"], "Page.captureScreenshot");
+      assert_eq!(msg["params"]["format"], "png");
+      assert_eq!(msg["params"]["fromSurface"], true);
+      let id = msg["id"].as_u64().unwrap();
+      pending
+        .lock()
+        .remove(&id)
+        .unwrap()
+        .send(Ok(json!({ "data": png_b64 })))
+        .unwrap();
+    });
+    assert!(capture_settle_frame(&cdp, &watched, &pacer, 10).await);
+    responder.await.unwrap();
+
+    let tagged = frames_rx.borrow_and_update().clone().unwrap();
+    let Some(ferricheck_core::session::Binary::Frame(untagged)) = ferricheck_core::session::decode_binary(&tagged)
+    else {
+      panic!("expected binary frame");
+    };
+    let (vp, payload) = ferricheck_core::recording::decode_frame(untagged).unwrap();
+    assert_eq!((vp.width, vp.height), (1280, 720));
+    assert_eq!(payload, png_bytes);
+
+    // Congested pacer skips settle capture without sending any CDP command.
+    let _ = pacer.on_produced();
+    let _ = pacer.on_produced();
+    assert!(pacer.is_congested());
+    assert!(!capture_settle_frame(&cdp, &watched, &pacer, 10).await);
+  }
+
+  #[tokio::test]
+  async fn settle_frame_staleness_guard_discards_stale_or_oversized_png() {
+    let (cdp, mut sent, frames_rx, watched) = test_settle_harness(10);
+    let pacer = FramePacer::default();
+    let png_b64 = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG\r\n\x1a\nstale");
+
+    // Newer frame_seq arriving while captureScreenshot is in flight discards the settle frame.
+    let pending_stale = cdp.pending.clone();
+    let frame_seq_bump = cdp.frame_seq.clone();
+    let responder_stale = tokio::spawn(async move {
+      let Message::Text(text) = sent.recv().await.unwrap() else {
+        panic!("expected CDP command");
+      };
+      let msg: Value = serde_json::from_str(&text).unwrap();
+      let id = msg["id"].as_u64().unwrap();
+      frame_seq_bump.fetch_add(1, Ordering::AcqRel);
+      pending_stale
+        .lock()
+        .remove(&id)
+        .unwrap()
+        .send(Ok(json!({ "data": png_b64 })))
+        .unwrap();
+      sent
+    });
+    assert!(!capture_settle_frame(&cdp, &watched, &pacer, 10).await);
+    let mut sent = responder_stale.await.unwrap();
+    assert!(
+      !frames_rx.has_changed().unwrap(),
+      "stale settle frame must not overwrite live frames"
+    );
+
+    // Oversized PNG (> MAX_SETTLE_PNG_BYTES) is skipped cleanly.
+    let current_seq = cdp.frame_seq.load(Ordering::Acquire);
+    let oversized_b64 = base64::engine::general_purpose::STANDARD.encode(vec![0u8; MAX_SETTLE_PNG_BYTES + 64]);
+    let pending_big = cdp.pending.clone();
+    let responder_big = tokio::spawn(async move {
+      let Message::Text(text) = sent.recv().await.unwrap() else {
+        panic!("expected CDP command");
+      };
+      let msg: Value = serde_json::from_str(&text).unwrap();
+      let id = msg["id"].as_u64().unwrap();
+      pending_big
+        .lock()
+        .remove(&id)
+        .unwrap()
+        .send(Ok(json!({ "data": oversized_b64 })))
+        .unwrap();
+    });
+    assert!(!capture_settle_frame(&cdp, &watched, &pacer, current_seq).await);
+    responder_big.await.unwrap();
+    assert!(!frames_rx.has_changed().unwrap());
   }
 }

@@ -143,13 +143,26 @@ export function readFrameViewport(message: ArrayBuffer): Viewport | null {
   return { width, height };
 }
 
-/** The viewport and JPEG of a binary frame message: an 8-byte header of two
- * big-endian 32-bit numbers, width then height, then the image. */
+export type ImageMime = "image/png" | "image/webp" | "image/jpeg";
+
+/** Sniffs an encoded frame's MIME type from its leading magic bytes (PNG, WebP, or JPEG fallback). */
+export function sniffImageMime(bytes: Uint8Array): ImageMime {
+  if (bytes.byteLength >= 4) {
+    if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return "image/png";
+    if (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46) return "image/webp";
+  }
+  return "image/jpeg";
+}
+
+/** The viewport and encoded image of a binary frame message: an 8-byte header
+ * of two big-endian 32-bit numbers, width then height, then the image bytes
+ * (JPEG, lossless PNG settle frame, or WebP). */
 export function readFrame(message: ArrayBuffer): { viewport: Viewport; jpeg: Blob } | null {
   if (message.byteLength <= 8) return null;
   const header = new DataView(message, 0, 8);
+  const payload = new Uint8Array(message, 8);
   return {
     viewport: { width: header.getUint32(0), height: header.getUint32(4) },
-    jpeg: new Blob([new Uint8Array(message, 8)], { type: "image/jpeg" }),
+    jpeg: new Blob([payload], { type: sniffImageMime(payload) }),
   };
 }

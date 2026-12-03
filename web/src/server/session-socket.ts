@@ -9,8 +9,8 @@ import { sessionTarget } from "./api-target";
 //   browser's session cookie and origin, which the control plane checks;
 // - /sockets/sessions/{org}/{project}/{id}/cdp: a session's DevTools
 //   endpoint, for a CDP client with a connect URL's token or an API key.
-/** Past this much unsent to a slow browser, live view frames are dropped rather than queued (1–2 JPEG frames). */
-const MAX_BUFFERED = 96 * 1024;
+/** Past this much unsent to a slow browser, live view frames are dropped rather than queued (comfortably passes a lossless PNG settle frame while dropping stale motion backlogs). */
+const MAX_BUFFERED = 384 * 1024;
 /** A CDP client this far behind is let go: its messages may not be dropped, and nothing queues without bound. */
 const MAX_CDP_BUFFERED = 16 * 1024 * 1024;
 /** Messages sent before the control plane answered, held until it does. */

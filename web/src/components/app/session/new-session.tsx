@@ -29,9 +29,10 @@ import {
   LOCALE_PRESETS,
   TIMEZONE_PRESETS,
   matchDeviceName,
+  normalizeNavigationUrl,
 } from "#/components/app/session/presets";
 import type { DeviceKind } from "#/components/app/session/presets";
-import { SessionTunnelField } from "#/components/app/session/tunnel-connect";
+import { SessionTunnelField, isLocalTargetUrl } from "#/components/app/session/tunnel-connect";
 import { statusLabel } from "#/components/app/status";
 import { useRowKeys } from "#/hooks/use-row-keys";
 import { defaultTitle } from "#/lib/browser-sessions";
@@ -93,6 +94,24 @@ function parseCoordinate(raw: string, min: number, max: number): number | null {
   const num = Number(trimmed);
   if (!Number.isFinite(num) || num < min || num > max) return null;
   return num;
+}
+
+/**
+ * Normalizes a user-typed Start URL like a browser address bar:
+ * - `box.com` → `https://box.com/`
+ * - `localhost:3000` → `http://localhost:3000/`
+ * - `https://shop.example.com` → `https://shop.example.com/`
+ * Returns `null` when empty or not a valid http(s) URL.
+ */
+function normalizeStartUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed || /^https?:\/\/$/i.test(trimmed)) return null;
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
+    return normalizeNavigationUrl(trimmed);
+  }
+  const asHttp = `http://${trimmed}`;
+  if (isLocalTargetUrl(asHttp)) return normalizeNavigationUrl(asHttp);
+  return normalizeNavigationUrl(`https://${trimmed}`);
 }
 
 type ExtraHeaderRow = { name: string; value: string };
@@ -248,7 +267,7 @@ export function NewSessionDialog({
       browser: "chromium" as Browser,
       name: "",
       locationId: online?.id ?? "",
-      url: preset === "recording" ? "https://" : "",
+      url: "",
       tunnelId: "",
       browserFile: "",
       profile: "",
@@ -301,13 +320,26 @@ export function NewSessionDialog({
           message: "Start from a browser file or a profile, not both",
           path: ["profile"],
         })
-        .refine((value) => value.preset !== "recording" || URL.canParse(value.url), {
-          message: "Enter the page to record from",
-          path: ["url"],
-        })
-        .refine((value) => value.url === "" || URL.canParse(value.url), {
-          message: "Enter a full URL, such as https://shop.example.com",
-          path: ["url"],
+        .superRefine((value, ctx) => {
+          const trimmed = value.url.trim();
+          const blank = trimmed === "" || /^https?:\/\/$/i.test(trimmed);
+          if (blank) {
+            if (value.preset === "recording") {
+              ctx.addIssue({
+                code: "custom",
+                path: ["url"],
+                message: "Enter the page to record from",
+              });
+            }
+            return;
+          }
+          if (!normalizeStartUrl(trimmed)) {
+            ctx.addIssue({
+              code: "custom",
+              path: ["url"],
+              message: "Enter a valid URL, such as box.com or https://shop.example.com",
+            });
+          }
         })
         .refine(
           (value) => value.geolocationPreset !== CUSTOM || parseCoordinate(value.geolocationLat, -90, 90) !== null,
@@ -351,7 +383,7 @@ export function NewSessionDialog({
             browser: value.preset === "cdp" ? "chromium" : value.browser,
             recorder: recording,
             name: value.name.trim() || null,
-            url: value.url.trim() || null,
+            url: normalizeStartUrl(value.url),
             tunnelId: value.proxyServer.trim() ? null : value.tunnelId || null,
             browserFile: value.browserFile || null,
             profile: value.profile.trim() || null,
@@ -415,7 +447,7 @@ export function NewSessionDialog({
                   placeholder={defaultTitle({
                     mode: PRESETS.find((p) => p.value === chosen)?.title ?? "Live view",
                     recorder: chosen === "recording",
-                    url: URL.canParse(url.trim()) ? url.trim() : null,
+                    url: normalizeStartUrl(url),
                     who: me?.user.name,
                     at: new Date().toISOString(),
                   })}
@@ -571,8 +603,12 @@ export function NewSessionDialog({
               {(field) => (
                 <field.TextField
                   label="Start URL"
-                  description={chosen === "recording" ? undefined : "Optional; a blank page otherwise."}
-                  placeholder="https://"
+                  description={
+                    chosen === "recording"
+                      ? "Accepts bare domains like box.com or localhost:3000."
+                      : "Optional; accepts bare domains like box.com or localhost:3000."
+                  }
+                  placeholder="https://example.com or localhost:3000"
                 />
               )}
             </form.AppField>
@@ -588,7 +624,7 @@ export function NewSessionDialog({
                   tunnels={tunnels}
                   value={field.state.value}
                   onChange={field.handleChange}
-                  url={url}
+                  url={normalizeStartUrl(url) ?? url}
                   proxyServer={proxyServer}
                 />
               )}

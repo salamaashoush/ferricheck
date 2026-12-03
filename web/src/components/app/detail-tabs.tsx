@@ -88,7 +88,7 @@ export function DetailTabs({
     if (window.scrollY > threshold) window.scrollTo({ top: threshold, behavior: "instant" });
   };
 
-  if (visible.length < 2) return <div className="mt-8">{children}</div>;
+  if (visible.length < 2) return <div className="mt-8 first:mt-0">{children}</div>;
 
   return (
     <>

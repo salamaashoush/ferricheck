@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { readFrameViewport, roundCoord } from "#/components/app/recorder/input";
+import { readFrame, readFrameViewport, roundCoord, sniffImageMime } from "#/components/app/recorder/input";
 import {
   DEVICE_PRESETS,
   GEOLOCATION_PRESETS,
@@ -206,6 +206,44 @@ describe("recorder input helpers", () => {
     expect(roundCoord(12.76)).toBe(13);
     expect(Object.is(roundCoord(-0.01), 0)).toBe(true);
     expect(roundCoord(-3.6)).toBe(-3.5);
+  });
+
+  test("sniffImageMime detects PNG, WebP, and falls back to JPEG", () => {
+    expect(sniffImageMime(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a]))).toBe("image/png");
+    expect(sniffImageMime(new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x00, 0x00]))).toBe("image/webp");
+    expect(sniffImageMime(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]))).toBe("image/jpeg");
+    expect(sniffImageMime(new Uint8Array([0x00, 0x01, 0x02, 0x03]))).toBe("image/jpeg");
+    expect(sniffImageMime(new Uint8Array([0x89, 0x50, 0x4e]))).toBe("image/jpeg");
+    expect(sniffImageMime(new Uint8Array())).toBe("image/jpeg");
+  });
+
+  test("readFrame decodes viewport header and sniffs PNG, WebP, and JPEG payloads", () => {
+    const buildFrame = (width: number, height: number, payload: number[]): ArrayBuffer => {
+      const buf = new ArrayBuffer(8 + payload.length);
+      const view = new DataView(buf);
+      view.setUint32(0, width);
+      view.setUint32(4, height);
+      new Uint8Array(buf, 8).set(payload);
+      return buf;
+    };
+
+    const png = readFrame(buildFrame(1280, 720, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    expect(png?.viewport).toEqual({ width: 1280, height: 720 });
+    expect(png?.jpeg.type).toBe("image/png");
+    expect(png?.jpeg.size).toBe(8);
+
+    const webp = readFrame(buildFrame(1440, 900, [0x52, 0x49, 0x46, 0x46, 0x24, 0x00]));
+    expect(webp?.viewport).toEqual({ width: 1440, height: 900 });
+    expect(webp?.jpeg.type).toBe("image/webp");
+    expect(webp?.jpeg.size).toBe(6);
+
+    const jpeg = readFrame(buildFrame(800, 600, [0xff, 0xd8, 0xff, 0xe0, 0x00]));
+    expect(jpeg?.viewport).toEqual({ width: 800, height: 600 });
+    expect(jpeg?.jpeg.type).toBe("image/jpeg");
+    expect(jpeg?.jpeg.size).toBe(5);
+
+    expect(readFrame(new ArrayBuffer(8))).toBeNull();
+    expect(readFrame(new ArrayBuffer(4))).toBeNull();
   });
 });
 

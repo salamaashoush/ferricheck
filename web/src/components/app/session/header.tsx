@@ -88,9 +88,9 @@ export function SessionHeader({
   const mine = session.driver?.userId !== undefined && session.driver.userId === me;
   const someoneElse = session.driver !== null && session.driver !== undefined && !mine;
   const watching = sessionLive && live.connection === "live";
-  // The time limit: an idle deadline moves with every use, and the
-  // condition alert warns of it once it is near.
-  const until = session.limitAt ? Date.parse(session.limitAt) : undefined;
+  const limitUntil = session.limitAt ? Date.parse(session.limitAt) : undefined;
+  const idleUntil = session.idleAt ? Date.parse(session.idleAt) : undefined;
+  const idleSoon = idleUntil !== undefined && (limitUntil === undefined || idleUntil < limitUntil);
   const why = endedWhy(session);
   const activeDevice =
     open && live.emulation !== null ? (live.emulation.device ?? undefined) : (session.device ?? undefined);
@@ -198,9 +198,24 @@ export function SessionHeader({
           </span>,
           kindLabel(session),
           session.locationName,
-          open && until !== undefined ? (
-            <span key="left">
-              <Remaining until={until} /> left
+          open && (idleSoon || limitUntil !== undefined) ? (
+            <span key="left" className="inline-flex items-center gap-1.5">
+              {idleSoon && idleUntil !== undefined ? (
+                <>
+                  <span>
+                    Idle in <Remaining until={idleUntil} />
+                  </span>
+                  {limitUntil !== undefined && (
+                    <span className="text-faint">
+                      (<Remaining until={limitUntil} /> max)
+                    </span>
+                  )}
+                </>
+              ) : limitUntil !== undefined ? (
+                <span>
+                  <Remaining until={limitUntil} /> max
+                </span>
+              ) : null}
             </span>
           ) : session.startedAt ? (
             <Elapsed key="duration" from={session.startedAt} to={session.endedAt} />
@@ -408,7 +423,7 @@ export function SessionCondition({
           title={
             <>
               Ends in <Remaining until={Date.parse(session.endsAt ?? "")} />
-              {idle ? ": nothing connected" : ": its time limit"}
+              {idle ? ": idle timeout" : ": max time limit"}
             </>
           }
           action={

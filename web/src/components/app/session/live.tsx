@@ -361,19 +361,36 @@ function PageTabs({
   if (pages.pages.length === 0) return null;
   const canClose = pages.pages.length > 1;
   return (
-    <div className="flex items-center gap-1.5">
-      <Tabs value={pages.watched ?? ""} onValueChange={onSelect} className="min-w-0 flex-1">
-        <TabsList aria-label="The browser's tabs" className="max-w-full justify-start overflow-x-auto">
+    <div className="flex items-end gap-1 border-b bg-sunken px-2 pt-1.5">
+      <Tabs value={pages.watched ?? ""} onValueChange={onSelect} className="min-w-0 max-w-full">
+        <TabsList
+          aria-label="The browser's tabs"
+          className="h-auto max-w-full justify-start gap-1 overflow-x-auto rounded-none bg-transparent p-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
           {pages.pages.map((tab) => {
             const title = tabName(tab);
+            const active = tab.id === pages.watched;
             return (
-              <div key={tab.id} role="none" className="relative inline-flex h-full max-w-56 flex-none items-center">
+              <div
+                key={tab.id}
+                role="none"
+                className={cn(
+                  "group relative inline-flex max-w-56 flex-none items-center rounded-t-md border border-b-0 transition-colors",
+                  active
+                    ? "-mb-px border-border bg-card text-foreground"
+                    : "border-transparent bg-transparent text-muted-foreground hover:bg-muted/70 hover:text-foreground",
+                )}
+              >
                 <TabsTrigger
                   value={tab.id}
                   disabled={!driving}
                   title={driving ? tab.url : "Take control to switch tabs"}
-                  className={cn("max-w-56 flex-none justify-start", canClose && "pr-7")}
+                  className={cn(
+                    "h-8 max-w-52 flex-none justify-start gap-1.5 rounded-t-md border-0 bg-transparent px-2.5 py-0 text-xs font-medium shadow-none data-[state=active]:bg-transparent data-[state=active]:shadow-none",
+                    canClose && "pr-7",
+                  )}
                 >
+                  <Globe className={cn("size-3 shrink-0", active ? "text-foreground/70" : "text-faint")} aria-hidden />
                   <span className="truncate">{title}</span>
                 </TabsTrigger>
                 {canClose && (
@@ -400,9 +417,9 @@ function PageTabs({
       </Tabs>
       <Button
         type="button"
-        variant="outline"
+        variant="ghost"
         size="icon-sm"
-        className="size-8 shrink-0"
+        className="mb-1 size-7 shrink-0 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
         disabled={!driving}
         aria-label="Open new tab"
         title={driving ? "Open new tab" : "Take control to open a new tab"}
@@ -822,260 +839,262 @@ export function SessionScreen({
 
   return (
     <div ref={stageRef} className={cn("flex flex-col gap-2", fullscreen && "h-full justify-center bg-background p-4")}>
-      <PageTabs
-        pages={live.pages}
-        driving={driving}
-        onSelect={select}
-        onNewTab={() => live.newTab()}
-        onClosePage={live.closePage}
-      />
+      <div className="overflow-hidden rounded-lg border bg-card">
+        <PageTabs
+          pages={live.pages}
+          driving={driving}
+          onSelect={select}
+          onNewTab={() => live.newTab()}
+          onClosePage={live.closePage}
+        />
 
-      <div
-        role="toolbar"
-        aria-label="Live session toolbar"
-        className="flex flex-wrap items-center gap-1.5 rounded-lg border bg-card px-2 py-1.5"
-      >
-        {/* Browser history & reload controls */}
-        <div className="flex shrink-0 items-center gap-0.5">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            className="size-7"
-            disabled={!driving}
-            aria-label="Back"
-            title={driving ? "Back" : "Take control to navigate"}
-            onClick={() => live.goBack()}
-          >
-            <ArrowLeft className="size-3.5" />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            className="size-7"
-            disabled={!driving}
-            aria-label="Forward"
-            title={driving ? "Forward" : "Take control to navigate"}
-            onClick={() => live.goForward()}
-          >
-            <ArrowRight className="size-3.5" />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            className="size-7"
-            disabled={!driving}
-            aria-label="Reload"
-            title={driving ? "Reload" : "Take control to reload"}
-            onClick={() => live.reload()}
-          >
-            <RotateCw className="size-3.5" />
-          </Button>
-        </div>
-
-        {/* Editable address bar */}
-        <form
-          onSubmit={submitUrl}
-          className="flex min-w-44 flex-1 items-center gap-1.5 rounded-md border bg-sunken px-2 py-0.5 focus-within:ring-2 focus-within:ring-ring"
+        <div
+          role="toolbar"
+          aria-label="Live session toolbar"
+          className="flex flex-wrap items-center gap-1.5 bg-card px-2 py-1.5"
         >
-          <Globe className="size-3.5 shrink-0 text-faint" aria-hidden />
-          <input
-            ref={urlInputRef}
-            type="text"
-            aria-label="Address bar"
-            readOnly={!driving}
-            value={displayedUrl}
-            placeholder="https://example.com"
-            title={driving ? "Enter URL and press Enter to navigate" : "Take control to navigate"}
-            onFocus={() => {
-              if (!driving) return;
-              setUrlDraft(currentUrl === "about:blank" ? "" : currentUrl);
-              setEditingUrl(true);
-            }}
-            onBlur={() => setEditingUrl(false)}
-            onChange={(event) => setUrlDraft(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                setEditingUrl(false);
-                setUrlDraft(currentUrl);
-                urlInputRef.current?.blur();
-              }
-            }}
-            className={cn(
-              "min-w-0 flex-1 bg-transparent font-mono type-meta text-foreground outline-none placeholder:text-muted-foreground",
-              !driving && "cursor-default",
+          {/* Browser history & reload controls */}
+          <div className="flex shrink-0 items-center gap-0.5">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              className="size-7"
+              disabled={!driving}
+              aria-label="Back"
+              title={driving ? "Back" : "Take control to navigate"}
+              onClick={() => live.goBack()}
+            >
+              <ArrowLeft className="size-3.5" />
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              className="size-7"
+              disabled={!driving}
+              aria-label="Forward"
+              title={driving ? "Forward" : "Take control to navigate"}
+              onClick={() => live.goForward()}
+            >
+              <ArrowRight className="size-3.5" />
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              className="size-7"
+              disabled={!driving}
+              aria-label="Reload"
+              title={driving ? "Reload" : "Take control to reload"}
+              onClick={() => live.reload()}
+            >
+              <RotateCw className="size-3.5" />
+            </Button>
+          </div>
+
+          {/* Editable address bar */}
+          <form
+            onSubmit={submitUrl}
+            className="flex min-w-44 flex-1 items-center gap-1.5 rounded-md border bg-sunken px-2 py-0.5 focus-within:ring-2 focus-within:ring-ring"
+          >
+            <Globe className="size-3.5 shrink-0 text-faint" aria-hidden />
+            <input
+              ref={urlInputRef}
+              type="text"
+              aria-label="Address bar"
+              readOnly={!driving}
+              value={displayedUrl}
+              placeholder="https://example.com"
+              title={driving ? "Enter URL and press Enter to navigate" : "Take control to navigate"}
+              onFocus={() => {
+                if (!driving) return;
+                setUrlDraft(currentUrl === "about:blank" ? "" : currentUrl);
+                setEditingUrl(true);
+              }}
+              onBlur={() => setEditingUrl(false)}
+              onChange={(event) => setUrlDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  setEditingUrl(false);
+                  setUrlDraft(currentUrl);
+                  urlInputRef.current?.blur();
+                }
+              }}
+              className={cn(
+                "min-w-0 flex-1 bg-transparent font-mono type-meta text-foreground outline-none placeholder:text-muted-foreground",
+                !driving && "cursor-default",
+              )}
+            />
+            {currentUrl && currentUrl !== "about:blank" && (
+              <CopyButton value={currentUrl} label="Copy URL" className="-mr-1 size-6" />
             )}
-          />
-          {currentUrl && currentUrl !== "about:blank" && (
-            <CopyButton value={currentUrl} label="Copy URL" className="-mr-1 size-6" />
-          )}
-        </form>
+          </form>
 
-        {/* Emulation controls */}
-        <div className="flex shrink-0 items-center gap-1">
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-7 gap-1.5 px-2 font-mono text-xs tabular-nums"
-                disabled={!driving}
-                aria-label="Device and viewport preset"
-                title={
-                  driving
-                    ? effectiveViewport
-                      ? `Viewport ${effectiveViewport.width}×${effectiveViewport.height} — change device`
-                      : "Select device or viewport preset"
-                    : "Take control to change device or viewport"
-                }
-              >
-                <DeviceKindIcon kind={activePreset?.kind ?? "desktop"} className="size-3.5 shrink-0 text-faint" />
-                <span className="max-w-28 truncate">{deviceButtonLabel}</span>
-                {effectiveViewport && (
-                  <span className="hidden text-faint xl:inline">
-                    {effectiveViewport.width}×{effectiveViewport.height}
-                  </span>
-                )}
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-56">
-              <DropdownMenuLabel className="type-label text-faint">Device & Viewport</DropdownMenuLabel>
-              {DEVICE_PRESETS.map((preset) => {
-                const selected = activePreset?.id === preset.id;
-                return (
-                  <DropdownMenuItem
-                    key={preset.id}
-                    onSelect={() => applyDevicePreset(preset)}
-                    className="flex items-center justify-between gap-2"
-                  >
-                    <span className="flex items-center gap-2">
-                      <DeviceKindIcon kind={preset.kind} className="size-3.5 text-muted-foreground" />
-                      <span>{preset.shortLabel}</span>
+          {/* Emulation controls */}
+          <div className="flex shrink-0 items-center gap-1">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-7 gap-1.5 px-2 font-mono text-xs tabular-nums"
+                  disabled={!driving}
+                  aria-label="Device and viewport preset"
+                  title={
+                    driving
+                      ? effectiveViewport
+                        ? `Viewport ${effectiveViewport.width}×${effectiveViewport.height} — change device`
+                        : "Select device or viewport preset"
+                      : "Take control to change device or viewport"
+                  }
+                >
+                  <DeviceKindIcon kind={activePreset?.kind ?? "desktop"} className="size-3.5 shrink-0 text-faint" />
+                  <span className="max-w-28 truncate">{deviceButtonLabel}</span>
+                  {effectiveViewport && (
+                    <span className="hidden text-faint xl:inline">
+                      {effectiveViewport.width}×{effectiveViewport.height}
                     </span>
-                    <span className="flex items-center gap-1.5 font-mono type-meta text-faint tabular-nums">
-                      {preset.viewport.width}×{preset.viewport.height}
-                      <Check className={cn("size-3.5 text-foreground", !selected && "invisible")} />
-                    </span>
-                  </DropdownMenuItem>
-                );
-              })}
-            </DropdownMenuContent>
-          </DropdownMenu>
+                  )}
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-56">
+                <DropdownMenuLabel className="type-label text-faint">Device & Viewport</DropdownMenuLabel>
+                {DEVICE_PRESETS.map((preset) => {
+                  const selected = activePreset?.id === preset.id;
+                  return (
+                    <DropdownMenuItem
+                      key={preset.id}
+                      onSelect={() => applyDevicePreset(preset)}
+                      className="flex items-center justify-between gap-2"
+                    >
+                      <span className="flex items-center gap-2">
+                        <DeviceKindIcon kind={preset.kind} className="size-3.5 text-muted-foreground" />
+                        <span>{preset.shortLabel}</span>
+                      </span>
+                      <span className="flex items-center gap-1.5 font-mono type-meta text-faint tabular-nums">
+                        {preset.viewport.width}×{preset.viewport.height}
+                        <Check className={cn("size-3.5 text-foreground", !selected && "invisible")} />
+                      </span>
+                    </DropdownMenuItem>
+                  );
+                })}
+              </DropdownMenuContent>
+            </DropdownMenu>
 
-          <Button
-            type="button"
-            variant="outline"
-            size="icon-sm"
-            className="size-7"
-            disabled={!driving || !effectiveViewport}
-            aria-label={isPortrait ? "Rotate to landscape" : "Rotate to portrait"}
-            title={
-              !driving ? "Take control to rotate viewport" : isPortrait ? "Rotate to landscape" : "Rotate to portrait"
-            }
-            onClick={rotateViewport}
-          >
-            {isPortrait ? <RectangleHorizontal className="size-3.5" /> : <RectangleVertical className="size-3.5" />}
-          </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="icon-sm"
+              className="size-7"
+              disabled={!driving || !effectiveViewport}
+              aria-label={isPortrait ? "Rotate to landscape" : "Rotate to portrait"}
+              title={
+                !driving ? "Take control to rotate viewport" : isPortrait ? "Rotate to landscape" : "Rotate to portrait"
+              }
+              onClick={rotateViewport}
+            >
+              {isPortrait ? <RectangleHorizontal className="size-3.5" /> : <RectangleVertical className="size-3.5" />}
+            </Button>
 
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                type="button"
-                variant={effectiveColorScheme ? "secondary" : "outline"}
-                size="sm"
-                className="h-7 gap-1 px-2 text-xs"
-                disabled={!driving}
-                aria-label="Color scheme emulation"
-                title={
-                  driving
-                    ? `Color scheme: ${effectiveColorScheme ?? "No preference"}`
-                    : "Take control to change color scheme"
-                }
-              >
-                {effectiveColorScheme === "dark" ? (
-                  <Moon className="size-3.5" aria-hidden />
-                ) : effectiveColorScheme === "light" ? (
-                  <Sun className="size-3.5" aria-hidden />
-                ) : (
-                  <SunMoon className="size-3.5" aria-hidden />
-                )}
-                <span className="hidden capitalize xl:inline">{effectiveColorScheme ?? "System"}</span>
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-44">
-              <DropdownMenuLabel className="type-label text-faint">Color scheme</DropdownMenuLabel>
-              <DropdownMenuItem onSelect={() => live.setEmulation({ colorScheme: "light" })}>
-                <Sun className="size-3.5" />
-                <span className="flex-1">Light</span>
-                <Check className={cn("size-3.5", effectiveColorScheme !== "light" && "invisible")} />
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => live.setEmulation({ colorScheme: "dark" })}>
-                <Moon className="size-3.5" />
-                <span className="flex-1">Dark</span>
-                <Check className={cn("size-3.5", effectiveColorScheme !== "dark" && "invisible")} />
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem disabled>
-                <SunMoon className="size-3.5" />
-                <span className="flex-1">No preference</span>
-                <Check className={cn("size-3.5", effectiveColorScheme != null && "invisible")} />
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant={effectiveColorScheme ? "secondary" : "outline"}
+                  size="sm"
+                  className="h-7 gap-1 px-2 text-xs"
+                  disabled={!driving}
+                  aria-label="Color scheme emulation"
+                  title={
+                    driving
+                      ? `Color scheme: ${effectiveColorScheme ?? "No preference"}`
+                      : "Take control to change color scheme"
+                  }
+                >
+                  {effectiveColorScheme === "dark" ? (
+                    <Moon className="size-3.5" aria-hidden />
+                  ) : effectiveColorScheme === "light" ? (
+                    <Sun className="size-3.5" aria-hidden />
+                  ) : (
+                    <SunMoon className="size-3.5" aria-hidden />
+                  )}
+                  <span className="hidden capitalize xl:inline">{effectiveColorScheme ?? "System"}</span>
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-44">
+                <DropdownMenuLabel className="type-label text-faint">Color scheme</DropdownMenuLabel>
+                <DropdownMenuItem onSelect={() => live.setEmulation({ colorScheme: "light" })}>
+                  <Sun className="size-3.5" />
+                  <span className="flex-1">Light</span>
+                  <Check className={cn("size-3.5", effectiveColorScheme !== "light" && "invisible")} />
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => live.setEmulation({ colorScheme: "dark" })}>
+                  <Moon className="size-3.5" />
+                  <span className="flex-1">Dark</span>
+                  <Check className={cn("size-3.5", effectiveColorScheme !== "dark" && "invisible")} />
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem disabled>
+                  <SunMoon className="size-3.5" />
+                  <span className="flex-1">No preference</span>
+                  <Check className={cn("size-3.5", effectiveColorScheme != null && "invisible")} />
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
 
-          <EnvironmentPopover
-            driving={driving}
-            geolocation={effectiveGeo}
-            locale={effectiveLocale}
-            timezone={effectiveTimezone}
-            onApply={live.setEmulation}
-          />
+            <EnvironmentPopover
+              driving={driving}
+              geolocation={effectiveGeo}
+              locale={effectiveLocale}
+              timezone={effectiveTimezone}
+              onApply={live.setEmulation}
+            />
 
-          <LiveTunnelPopover
-            org={effectiveOrg}
-            project={effectiveProject}
-            session={session}
-            currentUrl={currentUrl}
-            driving={driving}
-            onReload={live.reload}
-            externalOpen={tunnelPopoverOpen}
-            onExternalOpenChange={(next) => {
-              setTunnelPopoverOpen(next);
-              if (!next) setSuggestedTunnelHost(null);
-            }}
-            suggestedHostPort={suggestedTunnelHost}
-          />
-        </div>
+            <LiveTunnelPopover
+              org={effectiveOrg}
+              project={effectiveProject}
+              session={session}
+              currentUrl={currentUrl}
+              driving={driving}
+              onReload={live.reload}
+              externalOpen={tunnelPopoverOpen}
+              onExternalOpenChange={(next) => {
+                setTunnelPopoverOpen(next);
+                if (!next) setSuggestedTunnelHost(null);
+              }}
+              suggestedHostPort={suggestedTunnelHost}
+            />
+          </div>
 
-        {/* DevTools, Screenshot & Fullscreen */}
-        <div className="flex shrink-0 items-center gap-1">
-          <DevtoolsToggleButton open={devtoolsOpen} onToggle={() => setDevtoolsOpen((open) => !open)} />
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-7 gap-1.5 px-2 text-xs"
-            disabled={!live.viewport}
-            onClick={captureScreenshot}
-            title="Save PNG screenshot"
-          >
-            <Camera className="size-3.5" />
-            <span className="hidden md:inline">Screenshot</span>
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="icon-sm"
-            className="size-7"
-            aria-label={fullscreen ? "Exit fullscreen" : "Enter fullscreen"}
-            title={fullscreen ? "Exit fullscreen" : "Enter fullscreen"}
-            onClick={toggleFullscreen}
-          >
-            {fullscreen ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
-          </Button>
+          {/* DevTools, Screenshot & Fullscreen */}
+          <div className="flex shrink-0 items-center gap-1">
+            <DevtoolsToggleButton open={devtoolsOpen} onToggle={() => setDevtoolsOpen((open) => !open)} />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-7 gap-1.5 px-2 text-xs"
+              disabled={!live.viewport}
+              onClick={captureScreenshot}
+              title="Save PNG screenshot"
+            >
+              <Camera className="size-3.5" />
+              <span className="hidden md:inline">Screenshot</span>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="icon-sm"
+              className="size-7"
+              aria-label={fullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+              title={fullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+              onClick={toggleFullscreen}
+            >
+              {fullscreen ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
+            </Button>
+          </div>
         </div>
       </div>
 
