@@ -4,11 +4,12 @@ import { browserSessionQuery, meQuery } from "#/api/queries";
 import { DetailTabs } from "#/components/app/detail-tabs";
 import { DetailLayout, DetailMain, DetailRail, Page } from "#/components/app/page";
 import { SessionCondition, SessionHeader, SessionRail } from "#/components/app/session/header";
-import { LiveSession } from "#/components/app/session/live";
+import { LiveSession, useLive } from "#/components/app/session/live";
 import { NotFound } from "#/components/app/route-states";
 import { SectionPage } from "#/components/app/section-page";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { isOpen, sessionTitle } from "#/lib/browser-sessions";
+import type { BrowserSession } from "#/lib/browser-sessions";
 import { inProject } from "#/lib/moved";
 import { sectionEntry } from "#/lib/navigation";
 
@@ -61,30 +62,7 @@ function SessionPage() {
         <DetailLayout>
           <DetailMain>
             <SessionCondition org={org} project={project} session={session} me={me} />
-            <DetailTabs
-              label="Session"
-              tabs={[
-                { label: open ? "Live" : "Replay", to: "/$org/$project/sessions/$sessionId", params },
-                {
-                  label: "Console",
-                  to: "/$org/$project/sessions/$sessionId/console",
-                  params,
-                  count: session.replay?.console,
-                  hidden: open || !session.replay,
-                },
-                {
-                  label: "Network",
-                  to: "/$org/$project/sessions/$sessionId/network",
-                  params,
-                  count: session.replay?.requests,
-                  hidden: open || !session.replay,
-                },
-                { label: "Steps", to: "/$org/$project/sessions/$sessionId/steps", params, hidden: !session.recorder },
-                { label: "Connect", to: "/$org/$project/sessions/$sessionId/connect", params, hidden: !connectable },
-              ]}
-            >
-              <Outlet />
-            </DetailTabs>
+            <SessionTabs session={session} params={params} open={open} connectable={connectable} />
           </DetailMain>
           <DetailRail>
             <SessionRail org={org} project={project} session={session} />
@@ -92,5 +70,53 @@ function SessionPage() {
         </DetailLayout>
       </Page>
     </LiveSession>
+  );
+}
+
+function SessionTabs({
+  session,
+  params,
+  open,
+  connectable,
+}: {
+  session: BrowserSession;
+  params: { org: string; project: string; sessionId: string };
+  open: boolean;
+  connectable: boolean;
+}) {
+  const live = useLive();
+  const recordedCount = Array.isArray(session.recording?.actions) ? session.recording.actions.length : undefined;
+  const stepCount = open ? live.steps.length : recordedCount;
+  return (
+    <DetailTabs
+      label="Session"
+      tabs={[
+        { label: open ? "Live" : "Replay", to: "/$org/$project/sessions/$sessionId", params },
+        {
+          label: "Console",
+          to: "/$org/$project/sessions/$sessionId/console",
+          params,
+          count: session.replay?.console,
+          hidden: open || !session.replay,
+        },
+        {
+          label: "Network",
+          to: "/$org/$project/sessions/$sessionId/network",
+          params,
+          count: session.replay?.requests,
+          hidden: open || !session.replay,
+        },
+        {
+          label: "Steps",
+          to: "/$org/$project/sessions/$sessionId/steps",
+          params,
+          count: stepCount,
+          hidden: !session.recorder,
+        },
+        { label: "Connect", to: "/$org/$project/sessions/$sessionId/connect", params, hidden: !connectable },
+      ]}
+    >
+      <Outlet />
+    </DetailTabs>
   );
 }

@@ -189,7 +189,6 @@ export function SessionHeader({
   return (
     <>
       <PageHeader
-        lead={<StatusDot status={session.status} className="size-2.5" />}
         title={sessionTitle(session)}
         meta={[
           <span key="status" className="inline-flex items-baseline gap-1.5">

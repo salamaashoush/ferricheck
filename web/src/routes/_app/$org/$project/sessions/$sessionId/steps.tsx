@@ -34,7 +34,7 @@ const EXPORT_TARGETS: { value: ExportFormat; label: string; language: CodeLangua
   { value: "ferridriver", label: "Ferridriver TS", language: "typescript" },
   { value: "playwright", label: "Playwright .spec.ts", language: "typescript" },
   { value: "rust", label: "Rust #[ferritest]", language: "text" },
-  { value: "gherkin", label: "BDD Gherkin .feature", language: "text" },
+  { value: "gherkin", label: "BDD Gherkin .feature", language: "gherkin" },
 ];
 
 export const Route = createFileRoute("/_app/$org/$project/sessions/$sessionId/steps")({

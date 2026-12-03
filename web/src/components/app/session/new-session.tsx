@@ -523,7 +523,9 @@ export function NewSessionDialog({
                             ))}
                           </SelectContent>
                         </Select>
-                        <FieldDescription>The engine the session runs.</FieldDescription>
+                        <FieldDescription>
+                          Supports Chromium, Firefox, WebKit, and Lightpanda for Live view, Recording, and MCP.
+                        </FieldDescription>
                         {field.state.meta.errors.length > 0 && (
                           <FieldError errors={field.state.meta.errors as Array<{ message?: string } | undefined>} />
                         )}

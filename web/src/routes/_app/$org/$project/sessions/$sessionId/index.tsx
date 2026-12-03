@@ -1,11 +1,14 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { Link, createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { Code2, Save } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { api, unwrap } from "#/api/client";
 import { browserSessionQuery, keys, meQuery } from "#/api/queries";
 import { PanelSkeleton, PanelToolbar } from "#/components/app/detail-tabs";
+import { InlineAlert } from "#/components/app/inline-alert";
 import { LiveSteps, RecorderControls } from "#/components/app/recorder/panel";
 import { SessionReplay, SessionScreen, useLive } from "#/components/app/session/live";
+import { Button } from "#/components/ui/button";
 import { isOpen, may } from "#/lib/browser-sessions";
 
 export const Route = createFileRoute("/_app/$org/$project/sessions/$sessionId/")({
@@ -34,25 +37,55 @@ function LiveOrReplay() {
     ).then(() => queryClient.invalidateQueries({ queryKey: keys.sessions(org) }));
   }, [record, org, project, sessionId, queryClient]);
   if (!isOpen(session)) {
+    const recordedSpec = session.recording?.spec;
+    const recordedSteps = Array.isArray(session.recording?.actions) ? session.recording.actions.length : 0;
     return (
-      <>
+      <div className="flex flex-col gap-4">
+        {session.recorder && recordedSpec && (
+          <InlineAlert
+            tone="info"
+            title={`${recordedSteps > 0 ? `${recordedSteps} steps recorded` : "Recording saved"} — codegen is ready`}
+            action={
+              <div className="flex flex-wrap items-center gap-2">
+                <Button size="sm" variant="outline" asChild>
+                  <Link to="/$org/$project/sessions/$sessionId/steps" params={{ org, project, sessionId }}>
+                    <Code2 className="size-3.5" />
+                    View &amp; export code
+                  </Link>
+                </Button>
+                <Button size="sm" asChild>
+                  <Link
+                    to="/$org/$project/checks/new"
+                    params={{ org, project }}
+                    search={{ kind: "browser", recording: sessionId }}
+                  >
+                    <Save className="size-3.5" />
+                    Use as check
+                  </Link>
+                </Button>
+              </div>
+            }
+          >
+            Export as Ferridriver TS, Playwright, Rust #[ferritest], or BDD Gherkin .feature on the Steps tab.
+          </InlineAlert>
+        )}
         {session.replay && (
           <PanelToolbar description="What the session showed, on its own clock: each page it visited along the ruler, console errors marked above it." />
         )}
         <SessionReplay org={org} project={project} session={session} />
-      </>
+      </div>
     );
   }
   const driving = session.driver?.userId !== undefined && session.driver.userId === me;
   return (
     <div className="flex flex-col gap-4">
-      <SessionScreen org={org} project={project} session={session} me={me} />
       {session.recorder && (
-        <div className="grid gap-4 lg:grid-cols-2">
+        <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
           <RecorderControls mode={live.mode} send={live.send} disabled={!driving || live.connection !== "live"} />
           <LiveSteps steps={live.steps} send={live.send} driving={driving && live.connection === "live"} />
         </div>
       )}
+      <SessionScreen org={org} project={project} session={session} me={me} />
     </div>
   );
 }
