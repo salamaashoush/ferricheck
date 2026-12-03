@@ -5,6 +5,7 @@ import { Bot, Laptop, Monitor, MonitorPlay, Plug, Plus, Smartphone, Tablet, Tras
 import { cn } from "cn";
 import { z } from "zod";
 import { api, unwrap } from "#/api/client";
+import type { Schemas } from "#/api/client";
 import {
   browserFilesQuery,
   browserProfilesQuery,
@@ -38,6 +39,7 @@ import { statusLabel } from "#/components/app/status";
 import { useRowKeys } from "#/hooks/use-row-keys";
 import { defaultTitle } from "#/lib/browser-sessions";
 import { useServerMeta } from "#/lib/meta";
+import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
@@ -75,6 +77,25 @@ const BROWSERS = [
   { value: "lightpanda", label: "Lightpanda" },
 ] as const;
 type Browser = (typeof BROWSERS)[number]["value"];
+type SessionDisplay = Schemas["SessionDisplay"];
+
+const DISPLAYS: { value: SessionDisplay; label: string; description: string }[] = [
+  {
+    value: "auto",
+    label: "Auto (Wayland)",
+    description: "Uses native Wayland on supported runners and falls back to Screencast automatically.",
+  },
+  {
+    value: "wayland",
+    label: "Wayland (wland)",
+    description: "Requires a Linux or Docker runner with wlandr.",
+  },
+  {
+    value: "screencast",
+    label: "Screencast",
+    description: "Browser frame stream.",
+  },
+];
 
 const LIMITS = [
   { value: "900", label: "15 minutes" },
@@ -261,6 +282,7 @@ export function NewSessionDialog({
     defaultValues: {
       preset: preset as Preset,
       browser: "chromium" as Browser,
+      display: "auto" as SessionDisplay,
       name: "",
       locationId: online?.id ?? "",
       url: "",
@@ -287,6 +309,7 @@ export function NewSessionDialog({
         .object({
           preset: z.enum(["ferridriver", "cdp", "mcp", "recording"]),
           browser: z.enum(["chromium", "firefox", "webkit", "lightpanda"]),
+          display: z.enum(["auto", "wayland", "screencast"]),
           name: z.string().max(200, "Use 200 characters at most."),
           locationId: z.string().min(1, "Pick a location"),
           url: z.string(),
@@ -317,6 +340,14 @@ export function NewSessionDialog({
           path: ["profile"],
         })
         .superRefine((value, ctx) => {
+          const effectiveBrowser = value.preset === "cdp" ? "chromium" : value.browser;
+          if (effectiveBrowser === "lightpanda" && value.display === "wayland") {
+            ctx.addIssue({
+              code: "custom",
+              path: ["display"],
+              message: "Lightpanda is headless and uses Screencast",
+            });
+          }
           const trimmed = value.url.trim();
           const blank = trimmed === "" || /^https?:\/\/$/i.test(trimmed);
           if (blank) {
@@ -377,6 +408,7 @@ export function NewSessionDialog({
             locationId: value.locationId,
             kind: value.preset === "recording" ? "ferridriver" : value.preset,
             browser: value.preset === "cdp" ? "chromium" : value.browser,
+            display: value.display,
             recorder: recording,
             name: value.name.trim() || null,
             url: normalizeStartUrl(value.url),
@@ -503,15 +535,30 @@ export function NewSessionDialog({
                               [{(l.browsers ?? []).map((b) => browserInfo(b).short).join(" ")}]
                             </span>
                           )}
+                          {l.wlandAvailable && (
+                            <Badge variant="outline" className="px-1.5 py-0 font-mono text-muted-foreground">
+                              Wayland
+                            </Badge>
+                          )}
                         </span>
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
-                {selectedLocation && (selectedLocation.browsers?.length ?? 0) > 0 ? (
+                {selectedLocation &&
+                ((selectedLocation.browsers?.length ?? 0) > 0 || selectedLocation.wlandAvailable) ? (
                   <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                    <span className="type-meta text-muted-foreground">Installed browsers:</span>
-                    <BrowserCapabilityBadges browsers={selectedLocation.browsers} />
+                    {(selectedLocation.browsers?.length ?? 0) > 0 && (
+                      <>
+                        <span className="type-meta text-muted-foreground">Installed browsers:</span>
+                        <BrowserCapabilityBadges browsers={selectedLocation.browsers} />
+                      </>
+                    )}
+                    {selectedLocation.wlandAvailable && (
+                      <Badge variant="outline" className="font-mono text-muted-foreground">
+                        Wayland
+                      </Badge>
+                    )}
                   </div>
                 ) : (
                   <FieldDescription>Where the browser runs, and the network its pages see.</FieldDescription>
@@ -521,14 +568,23 @@ export function NewSessionDialog({
           }}
         </form.Field>
         <form.Subscribe
-          selector={(state) => [state.values.preset, state.values.browser, state.values.locationId] as const}
+          selector={(state) =>
+            [state.values.preset, state.values.browser, state.values.locationId, state.values.display] as const
+          }
         >
-          {([chosen, selectedBrowser, locationId]) => {
+          {([chosen, selectedBrowser, locationId, selectedDisplay]) => {
             const effectiveBrowser = chosen === "cdp" ? "chromium" : selectedBrowser;
+            const isLightpanda = effectiveBrowser === "lightpanda";
             const selectedLocation = locations.find((l) => l.id === locationId);
             const installed = selectedLocation?.browsers ?? [];
             const missingBrowser =
               selectedLocation != null && installed.length > 0 && !installed.includes(effectiveBrowser);
+            const missingWayland =
+              !isLightpanda &&
+              selectedDisplay === "wayland" &&
+              selectedLocation != null &&
+              selectedLocation.wlandAvailable === false;
+            const displayOption = DISPLAYS.find((d) => d.value === selectedDisplay) ?? DISPLAYS[0];
             return (
               <>
                 {chosen !== "cdp" && (
@@ -565,6 +621,45 @@ export function NewSessionDialog({
                   >
                     Available on this location: {installed.map((b) => browserInfo(b).label).join(", ")}. Switch browser
                     or pick another location so a runner can claim the session.
+                  </InlineAlert>
+                )}
+                <form.Field name="display">
+                  {(field) => (
+                    <Field>
+                      <FieldLabel>Display</FieldLabel>
+                      <Select value={field.state.value} onValueChange={(v) => field.handleChange(v as SessionDisplay)}>
+                        <SelectTrigger aria-label="Display">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {DISPLAYS.map((option) => (
+                            <SelectItem
+                              key={option.value}
+                              value={option.value}
+                              disabled={isLightpanda && option.value === "wayland"}
+                            >
+                              {option.label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <FieldDescription>
+                        {isLightpanda ? "Lightpanda is headless and uses Screencast." : displayOption.description}
+                      </FieldDescription>
+                      {field.state.meta.errors.length > 0 && (
+                        <FieldError errors={field.state.meta.errors as Array<{ message?: string } | undefined>} />
+                      )}
+                    </Field>
+                  )}
+                </form.Field>
+                {isLightpanda && selectedDisplay === "wayland" && (
+                  <InlineAlert tone="warn" title="Lightpanda is headless and uses Screencast">
+                    Choose Auto or Screencast to open a Lightpanda session.
+                  </InlineAlert>
+                )}
+                {missingWayland && (
+                  <InlineAlert tone="warn" title="Wayland (wlandr) is not advertised on this location">
+                    No online runner in this location advertises Wayland (wlandr) — choose Auto or Screencast.
                   </InlineAlert>
                 )}
               </>

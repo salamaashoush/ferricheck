@@ -160,6 +160,8 @@ pub struct Context {
   pub proxies: std::sync::Arc<net::Proxies>,
   /// The `ferridriver` binary that runs browser checks.
   pub ferridriver: PathBuf,
+  /// The `wlandr` headless Wayland compositor binary for headed sessions.
+  pub wlandr: PathBuf,
   /// Scratch space; each job gets a directory removed when it ends.
   pub work_dir: PathBuf,
   /// The job's egress proxy, when its traffic leaves through one: its

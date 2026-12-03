@@ -3337,6 +3337,7 @@ async fn a_dropdown_in_a_frame_of_another_process_is_offered_in_the_live_view(
       &shutdown,
       ferricheck_runner::session::SessionConfig {
         browser_args: vec!["--site-per-process".into()],
+        ..Default::default()
       },
     );
     let sessions = format!("/api/v1/orgs/{org}/projects/web/sessions");

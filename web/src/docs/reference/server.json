@@ -1202,6 +1202,19 @@
           "short": null,
           "value": "SWITCH",
           "values": []
+        },
+        {
+          "default": "wlandr",
+          "env": "FERRICHECK_WLANDR",
+          "help": "The `wlandr` headless Wayland compositor binary for headed live-view sessions on Linux.",
+          "long": "wlandr",
+          "name": "--wlandr",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "WLANDR",
+          "values": []
         }
       ],
       "examples": [

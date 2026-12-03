@@ -5999,6 +5999,13 @@
             "null"
           ]
         },
+        "display": {
+          "description": "Live-view display transport (`auto`, `wayland`, or `screencast`; default `auto`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "extra_headers": {
           "description": "Extra HTTP headers added to every browser request (max 32, e.g. authorized WAF/firewall\nallowlist headers). Values may reference project variables or secrets as `{{NAME}}`.",
           "items": {
@@ -6173,6 +6180,14 @@
     "name": "create_session",
     "outputSchema": {
       "$defs": {
+        "ActiveDisplay": {
+          "description": "The display transport actively carrying a session's live view.",
+          "enum": [
+            "wayland",
+            "screencast"
+          ],
+          "type": "string"
+        },
         "AgentRunRef": {
           "description": "The run of the built-in agent a session is the browser of.",
           "properties": {
@@ -6494,6 +6509,15 @@
           ],
           "type": "string"
         },
+        "SessionDisplay": {
+          "description": "Which live-view display transport a browser session asks for.",
+          "enum": [
+            "auto",
+            "wayland",
+            "screencast"
+          ],
+          "type": "string"
+        },
         "SessionKind": {
           "description": "What a session offers whoever drives it: ferridriver's session\nprotocol (screencast, input and the recorder, through the session's\nsocket), a Chrome `DevTools` Protocol endpoint for Playwright-compatible\nclients and agent frameworks, or ferridriver's MCP server over HTTP.",
           "enum": [
@@ -6622,6 +6646,17 @@
         }
       },
       "properties": {
+        "activeDisplay": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ActiveDisplay",
+              "description": "Active live-view display transport reported by the runner once started."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "agentRun": {
           "oneOf": [
             {
@@ -6685,6 +6720,10 @@
             "string",
             "null"
           ]
+        },
+        "display": {
+          "$ref": "#/$defs/SessionDisplay",
+          "description": "Requested live-view display transport (`auto`, `wayland`, or `screencast`)."
         },
         "driver": {
           "oneOf": [
@@ -6960,6 +6999,7 @@
         "locationName",
         "kind",
         "browser",
+        "display",
         "recorder",
         "status",
         "maxSeconds",
@@ -9206,6 +9246,14 @@
     "name": "end_session",
     "outputSchema": {
       "$defs": {
+        "ActiveDisplay": {
+          "description": "The display transport actively carrying a session's live view.",
+          "enum": [
+            "wayland",
+            "screencast"
+          ],
+          "type": "string"
+        },
         "AgentRunRef": {
           "description": "The run of the built-in agent a session is the browser of.",
           "properties": {
@@ -9527,6 +9575,15 @@
           ],
           "type": "string"
         },
+        "SessionDisplay": {
+          "description": "Which live-view display transport a browser session asks for.",
+          "enum": [
+            "auto",
+            "wayland",
+            "screencast"
+          ],
+          "type": "string"
+        },
         "SessionKind": {
           "description": "What a session offers whoever drives it: ferridriver's session\nprotocol (screencast, input and the recorder, through the session's\nsocket), a Chrome `DevTools` Protocol endpoint for Playwright-compatible\nclients and agent frameworks, or ferridriver's MCP server over HTTP.",
           "enum": [
@@ -9655,6 +9712,17 @@
         }
       },
       "properties": {
+        "activeDisplay": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ActiveDisplay",
+              "description": "Active live-view display transport reported by the runner once started."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "agentRun": {
           "oneOf": [
             {
@@ -9718,6 +9786,10 @@
             "string",
             "null"
           ]
+        },
+        "display": {
+          "$ref": "#/$defs/SessionDisplay",
+          "description": "Requested live-view display transport (`auto`, `wayland`, or `screencast`)."
         },
         "driver": {
           "oneOf": [
@@ -9993,6 +10065,7 @@
         "locationName",
         "kind",
         "browser",
+        "display",
         "recorder",
         "status",
         "maxSeconds",
@@ -10115,6 +10188,14 @@
     "name": "extend_session",
     "outputSchema": {
       "$defs": {
+        "ActiveDisplay": {
+          "description": "The display transport actively carrying a session's live view.",
+          "enum": [
+            "wayland",
+            "screencast"
+          ],
+          "type": "string"
+        },
         "AgentRunRef": {
           "description": "The run of the built-in agent a session is the browser of.",
           "properties": {
@@ -10436,6 +10517,15 @@
           ],
           "type": "string"
         },
+        "SessionDisplay": {
+          "description": "Which live-view display transport a browser session asks for.",
+          "enum": [
+            "auto",
+            "wayland",
+            "screencast"
+          ],
+          "type": "string"
+        },
         "SessionKind": {
           "description": "What a session offers whoever drives it: ferridriver's session\nprotocol (screencast, input and the recorder, through the session's\nsocket), a Chrome `DevTools` Protocol endpoint for Playwright-compatible\nclients and agent frameworks, or ferridriver's MCP server over HTTP.",
           "enum": [
@@ -10564,6 +10654,17 @@
         }
       },
       "properties": {
+        "activeDisplay": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ActiveDisplay",
+              "description": "Active live-view display transport reported by the runner once started."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "agentRun": {
           "oneOf": [
             {
@@ -10627,6 +10728,10 @@
             "string",
             "null"
           ]
+        },
+        "display": {
+          "$ref": "#/$defs/SessionDisplay",
+          "description": "Requested live-view display transport (`auto`, `wayland`, or `screencast`)."
         },
         "driver": {
           "oneOf": [
@@ -10902,6 +11007,7 @@
         "locationName",
         "kind",
         "browser",
+        "display",
         "recorder",
         "status",
         "maxSeconds",
@@ -20788,6 +20894,14 @@
     "name": "get_session",
     "outputSchema": {
       "$defs": {
+        "ActiveDisplay": {
+          "description": "The display transport actively carrying a session's live view.",
+          "enum": [
+            "wayland",
+            "screencast"
+          ],
+          "type": "string"
+        },
         "AgentRunRef": {
           "description": "The run of the built-in agent a session is the browser of.",
           "properties": {
@@ -21109,6 +21223,15 @@
           ],
           "type": "string"
         },
+        "SessionDisplay": {
+          "description": "Which live-view display transport a browser session asks for.",
+          "enum": [
+            "auto",
+            "wayland",
+            "screencast"
+          ],
+          "type": "string"
+        },
         "SessionKind": {
           "description": "What a session offers whoever drives it: ferridriver's session\nprotocol (screencast, input and the recorder, through the session's\nsocket), a Chrome `DevTools` Protocol endpoint for Playwright-compatible\nclients and agent frameworks, or ferridriver's MCP server over HTTP.",
           "enum": [
@@ -21237,6 +21360,17 @@
         }
       },
       "properties": {
+        "activeDisplay": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ActiveDisplay",
+              "description": "Active live-view display transport reported by the runner once started."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "agentRun": {
           "oneOf": [
             {
@@ -21300,6 +21434,10 @@
             "string",
             "null"
           ]
+        },
+        "display": {
+          "$ref": "#/$defs/SessionDisplay",
+          "description": "Requested live-view display transport (`auto`, `wayland`, or `screencast`)."
         },
         "driver": {
           "oneOf": [
@@ -21575,6 +21713,7 @@
         "locationName",
         "kind",
         "browser",
+        "display",
         "recorder",
         "status",
         "maxSeconds",
@@ -25769,6 +25908,10 @@
                 "type": "string"
               },
               "type": "array"
+            },
+            "wlandAvailable": {
+              "description": "Whether any online runner here advertises Wayland (`wlandr`) display support.",
+              "type": "boolean"
             }
           },
           "required": [
@@ -27000,6 +27143,14 @@
     "name": "list_sessions",
     "outputSchema": {
       "$defs": {
+        "ActiveDisplay": {
+          "description": "The display transport actively carrying a session's live view.",
+          "enum": [
+            "wayland",
+            "screencast"
+          ],
+          "type": "string"
+        },
         "AgentRunRef": {
           "description": "The run of the built-in agent a session is the browser of.",
           "properties": {
@@ -27036,6 +27187,17 @@
         },
         "BrowserSession": {
           "properties": {
+            "activeDisplay": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/ActiveDisplay",
+                  "description": "Active live-view display transport reported by the runner once started."
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "agentRun": {
               "oneOf": [
                 {
@@ -27099,6 +27261,10 @@
                 "string",
                 "null"
               ]
+            },
+            "display": {
+              "$ref": "#/$defs/SessionDisplay",
+              "description": "Requested live-view display transport (`auto`, `wayland`, or `screencast`)."
             },
             "driver": {
               "oneOf": [
@@ -27374,6 +27540,7 @@
             "locationName",
             "kind",
             "browser",
+            "display",
             "recorder",
             "status",
             "maxSeconds",
@@ -27672,6 +27839,15 @@
             "save_state",
             "edit_recording",
             "save_secrets"
+          ],
+          "type": "string"
+        },
+        "SessionDisplay": {
+          "description": "Which live-view display transport a browser session asks for.",
+          "enum": [
+            "auto",
+            "wayland",
+            "screencast"
           ],
           "type": "string"
         },

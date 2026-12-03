@@ -32,6 +32,7 @@ pub(crate) struct Ferridriver {
   dir: PathBuf,
   args: Vec<OsString>,
   env: Vec<(OsString, OsString)>,
+  env_removed: Vec<OsString>,
   sandbox: Option<Arc<Container>>,
   /// The process's end of the pipe [`Ferridriver::tie`] made, when it did.
   input: Option<std::io::PipeReader>,
@@ -44,6 +45,7 @@ impl Ferridriver {
       dir: dir.to_path_buf(),
       args: Vec::new(),
       env: Vec::new(),
+      env_removed: Vec::new(),
       sandbox: None,
       input: None,
     }
@@ -65,8 +67,20 @@ impl Ferridriver {
 
   pub(crate) fn env(&mut self, key: impl AsRef<OsStr>, value: impl AsRef<OsStr>) -> &mut Self {
     let key = key.as_ref().to_owned();
+    self.env_removed.retain(|name| *name != key);
     self.env.retain(|(name, _)| *name != key);
     self.env.push((key, value.as_ref().to_owned()));
+    self
+  }
+
+  /// Removes `name` from the child's environment, both for direct processes
+  /// and inside a sandbox container (where the image may set it).
+  pub(crate) fn env_remove(&mut self, name: &str) -> &mut Self {
+    let key = OsString::from(name);
+    self.env.retain(|(existing, _)| *existing != key);
+    if !self.env_removed.contains(&key) {
+      self.env_removed.push(key);
+    }
     self
   }
 
@@ -91,7 +105,17 @@ impl Ferridriver {
   /// [`Ferridriver::tie`] gave it a pipe.
   pub(crate) fn command(&self) -> std::io::Result<Command> {
     if let Some(container) = &self.sandbox {
-      return container.exec(&self.dir, &self.env, "ferridriver", &self.args);
+      if self.env_removed.is_empty() {
+        return container.exec(&self.dir, &self.env, "ferridriver", &self.args);
+      }
+      let mut args = Vec::with_capacity(self.env_removed.len() * 2 + 1 + self.args.len());
+      for name in &self.env_removed {
+        args.push(OsString::from("-u"));
+        args.push(name.clone());
+      }
+      args.push(OsString::from("ferridriver"));
+      args.extend(self.args.iter().cloned());
+      return container.exec(&self.dir, &self.env, "env", &args);
     }
     let mut command = Command::new(&self.program);
     // A group of its own, which the browsers it launches join, so stopping
@@ -268,4 +292,28 @@ async fn stop_child(child: &mut tokio::process::Child, group: Option<&crate::gro
     }
   }
   let _ = child.kill().await;
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn env_remove_clears_existing_entry_and_tracks_removal() {
+    let mut cmd = Ferridriver::new("ferridriver", Path::new("/tmp"));
+    cmd.env("DISPLAY", ":0").env("WAYLAND_DISPLAY", "wayland-0");
+    cmd.env_remove("DISPLAY");
+    assert!(!cmd.env.iter().any(|(key, _)| key == "DISPLAY"));
+    assert!(
+      cmd
+        .env
+        .iter()
+        .any(|(key, value)| key == "WAYLAND_DISPLAY" && value == "wayland-0")
+    );
+    assert_eq!(cmd.env_removed, vec![OsString::from("DISPLAY")]);
+    // Re-setting a removed variable clears it from `env_removed`.
+    cmd.env("DISPLAY", ":1");
+    assert_eq!(cmd.env_removed, Vec::<OsString>::new());
+    assert!(cmd.env.iter().any(|(key, value)| key == "DISPLAY" && value == ":1"));
+  }
 }

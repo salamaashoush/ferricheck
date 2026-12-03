@@ -39044,6 +39044,124 @@
         ]
       }
     },
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/wland": {
+      "get": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Connect to a session's Wayland (`wland`) display stream",
+        "description": "Binary WebSocket stream carrying the lossless `wland` display and input protocol for the signed-in user currently holding control of a Wayland-backed session.",
+        "operationId": "sessions_wland",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "Switches to a WebSocket"
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only a signed-in user who can drive the session may connect",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Session is using screencast display or caller does not hold control"
+          },
+          "410": {
+            "description": "The session has ended"
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "checks:read"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/orgs/{org}/projects/{project}/setup": {
       "get": {
         "tags": [
@@ -61780,6 +61898,14 @@
           }
         }
       },
+      "ActiveDisplay": {
+        "type": "string",
+        "description": "The display transport actively carrying a session's live view.",
+        "enum": [
+          "wayland",
+          "screencast"
+        ]
+      },
       "AgentAction": {
         "type": "object",
         "description": "What a run did or proposes with a tool that changes something.",
@@ -64666,6 +64792,7 @@
           "locationName",
           "kind",
           "browser",
+          "display",
           "recorder",
           "status",
           "maxSeconds",
@@ -64715,6 +64842,21 @@
           "browser": {
             "$ref": "#/components/schemas/BrowserName",
             "description": "The browser: `chromium`, `firefox`, `webkit` or `lightpanda`."
+          },
+          "display": {
+            "$ref": "#/components/schemas/SessionDisplay",
+            "description": "Requested live-view display transport (`auto`, `wayland`, or `screencast`)."
+          },
+          "activeDisplay": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ActiveDisplay",
+                "description": "Active live-view display transport reported by the runner once started."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "recorder": {
             "type": "boolean",
@@ -65279,6 +65421,13 @@
               "null"
             ],
             "description": "What `ferridriver --version` printed, once the runner has asked."
+          },
+          "wlandr": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`wlandr` version when `wlandr --version` advertises `profile:session` and `http`."
           },
           "os": {
             "type": "string",
@@ -73263,6 +73412,10 @@
             },
             "description": "Distinct `ferridriver` versions reported by online runners here, sorted."
           },
+          "wlandAvailable": {
+            "type": "boolean",
+            "description": "Whether any online runner here advertises Wayland (`wlandr`) display support."
+          },
           "outdatedRunners": {
             "type": "integer",
             "format": "int64",
@@ -78660,6 +78813,10 @@
                     "type": "string"
                   },
                   "description": "Distinct `ferridriver` versions reported by online runners here, sorted."
+                },
+                "wlandAvailable": {
+                  "type": "boolean",
+                  "description": "Whether any online runner here advertises Wayland (`wlandr`) display support."
                 },
                 "outdatedRunners": {
                   "type": "integer",
@@ -85369,6 +85526,31 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "Active live-view display transport and any available alternatives.",
+            "required": [
+              "active",
+              "type"
+            ],
+            "properties": {
+              "active": {
+                "$ref": "#/components/schemas/ActiveDisplay"
+              },
+              "available": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ActiveDisplay"
+                }
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "display"
+                ]
+              }
+            }
           }
         ],
         "description": "What the person recording receives, beside frames."
@@ -88959,6 +89141,15 @@
           }
         }
       },
+      "SessionDisplay": {
+        "type": "string",
+        "description": "Which live-view display transport a browser session asks for.",
+        "enum": [
+          "auto",
+          "wayland",
+          "screencast"
+        ]
+      },
       "SessionExport": {
         "type": "object",
         "description": "Recorded session code generated for a target framework.",
@@ -89056,6 +89247,10 @@
           "browser": {
             "$ref": "#/components/schemas/BrowserName",
             "description": "The browser: `chromium` (the default), `firefox`, `webkit` or\n`lightpanda`. Non-Chromium sessions are `mcp` or `ferridriver`\nsessions: only Chromium runs behind a `cdp` session."
+          },
+          "display": {
+            "$ref": "#/components/schemas/SessionDisplay",
+            "description": "Live-view display transport (`auto`, `wayland`, or `screencast`; default `auto`)."
           },
           "recorder": {
             "type": "boolean",

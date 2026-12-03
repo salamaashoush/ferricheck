@@ -194,6 +194,8 @@ pub struct CreateSession {
   /// `chromium` (the default), `firefox`, `webkit` or `lightpanda`. Only
   /// Chromium serves a `cdp` session, so the other engines take `kind` `mcp`.
   pub browser: Option<String>,
+  /// Live-view display transport (`auto`, `wayland`, or `screencast`; default `auto`).
+  pub display: Option<String>,
   /// The project, by slug, from `list_projects`.
   pub project: String,
   /// Where the browser runs: a location id from `list_locations`.

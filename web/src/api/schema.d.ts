@@ -4892,6 +4892,26 @@ export interface paths {
         patch: operations["sessions_update_tunnel"];
         trace?: never;
     };
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/wland": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Connect to a session's Wayland (`wland`) display stream
+         * @description Binary WebSocket stream carrying the lossless `wland` display and input protocol for the signed-in user currently holding control of a Wayland-backed session.
+         */
+        get: operations["sessions_wland"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/projects/{project}/setup": {
         parameters: {
             query?: never;
@@ -7640,6 +7660,11 @@ export interface components {
             SAMLResponse: string;
             RelayState?: string | null;
         };
+        /**
+         * @description The display transport actively carrying a session's live view.
+         * @enum {string}
+         */
+        ActiveDisplay: "wayland" | "screencast";
         /** @description What a run did or proposes with a tool that changes something. */
         AgentAction: {
             /** Format: uuid */
@@ -8776,6 +8801,9 @@ export interface components {
             kind: components["schemas"]["SessionKind"];
             /** @description The browser: `chromium`, `firefox`, `webkit` or `lightpanda`. */
             browser: components["schemas"]["BrowserName"];
+            /** @description Requested live-view display transport (`auto`, `wayland`, or `screencast`). */
+            display: components["schemas"]["SessionDisplay"];
+            activeDisplay?: components["schemas"]["ActiveDisplay"] | null;
             /** @description ferridriver's recorder runs on it: a recording. */
             recorder: boolean;
             name?: string | null;
@@ -8966,6 +8994,8 @@ export interface components {
             browsersProbed?: boolean;
             /** @description What `ferridriver --version` printed, once the runner has asked. */
             ferridriver?: string | null;
+            /** @description `wlandr` version when `wlandr --version` advertises `profile:session` and `http`. */
+            wlandr?: string | null;
             /** @description `linux`, `macos`, `windows`. */
             os: string;
             /** @description `x86_64`, `aarch64`. */
@@ -11846,6 +11876,8 @@ export interface components {
             browsers?: string[];
             /** @description Distinct `ferridriver` versions reported by online runners here, sorted. */
             ferridriverVersions?: string[];
+            /** @description Whether any online runner here advertises Wayland (`wlandr`) display support. */
+            wlandAvailable?: boolean;
             /**
              * Format: int64
              * @description Online runners older than the control plane.
@@ -13800,6 +13832,8 @@ export interface components {
                 browsers?: string[];
                 /** @description Distinct `ferridriver` versions reported by online runners here, sorted. */
                 ferridriverVersions?: string[];
+                /** @description Whether any online runner here advertises Wayland (`wlandr`) display support. */
+                wlandAvailable?: boolean;
                 /**
                  * Format: int64
                  * @description Online runners older than the control plane.
@@ -16258,6 +16292,11 @@ export interface components {
             t: number;
             /** @enum {string} */
             type: "pong";
+        } | {
+            active: components["schemas"]["ActiveDisplay"];
+            available?: components["schemas"]["ActiveDisplay"][];
+            /** @enum {string} */
+            type: "display";
         };
         /** @description What a recording wrote, once it ended. */
         RecordingOutput: {
@@ -17485,6 +17524,11 @@ export interface components {
             networkCount: number;
             failedNetworkCount: number;
         };
+        /**
+         * @description Which live-view display transport a browser session asks for.
+         * @enum {string}
+         */
+        SessionDisplay: "auto" | "wayland" | "screencast";
         /** @description Recorded session code generated for a target framework. */
         SessionExport: {
             format: string;
@@ -17532,6 +17576,8 @@ export interface components {
              *     sessions: only Chromium runs behind a `cdp` session.
              */
             browser?: components["schemas"]["BrowserName"];
+            /** @description Live-view display transport (`auto`, `wayland`, or `screencast`; default `auto`). */
+            display?: components["schemas"]["SessionDisplay"];
             /**
              * @description Run ferridriver's recorder: what is done in the live view becomes a
              *     browser check. Only a `ferridriver` session with a starting URL
@@ -48086,6 +48132,96 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    sessions_wland: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Switches to a WebSocket */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Only a signed-in user who can drive the session may connect */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Session is using screencast display or caller does not hold control */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The session has ended */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Too many requests; `Retry-After` says when to try again. */
             429: {

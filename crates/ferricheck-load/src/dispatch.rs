@@ -263,6 +263,7 @@ fn capabilities(slots: u32, free: u32) -> Capabilities {
     browsers: Vec::new(),
     browsers_probed: true,
     ferridriver: None,
+    wlandr: None,
     os: "linux".to_owned(),
     arch: "aarch64".to_owned(),
     slots: ResourceSlots {

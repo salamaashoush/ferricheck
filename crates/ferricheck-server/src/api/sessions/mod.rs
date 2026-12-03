@@ -31,6 +31,7 @@ use anyhow::Context as _;
 use axum::extract::State;
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
+use ferricheck_core::session::{ActiveDisplay, SessionDisplay};
 use ferricheck_core::{BrowserName, ColorScheme, Geolocation, ProjectRole, ScriptStyle, SessionKind, Viewport};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -302,6 +303,11 @@ pub struct BrowserSession {
   pub kind: SessionKind,
   /// The browser: `chromium`, `firefox`, `webkit` or `lightpanda`.
   pub browser: BrowserName,
+  /// Requested live-view display transport (`auto`, `wayland`, or `screencast`).
+  pub display: SessionDisplay,
+  /// Active live-view display transport reported by the runner once started.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub active_display: Option<ActiveDisplay>,
   /// ferridriver's recorder runs on it: a recording.
   pub recorder: bool,
   pub name: Option<String>,
@@ -521,6 +527,8 @@ impl Row {
         }),
       kind: self.kind.parse().unwrap_or_default(),
       browser: self.browser.parse().unwrap_or_default(),
+      display: SessionDisplay::Auto,
+      active_display: None,
       recorder: self.recorder,
       name: self.name,
       url: self.url,
@@ -651,6 +659,8 @@ pub(super) struct RowEmulation {
   pub timezone: Option<String>,
   pub geolocation: Option<Geolocation>,
   pub extra_headers: Vec<ferricheck_core::check::Header>,
+  pub display: SessionDisplay,
+  pub active_display: Option<ActiveDisplay>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -661,6 +671,8 @@ struct EmulationRow {
   timezone: Option<String>,
   geolocation: Option<serde_json::Value>,
   extra_headers: serde_json::Value,
+  display: String,
+  active_display: Option<String>,
 }
 
 fn parse_color_scheme(raw: Option<&str>) -> Option<ColorScheme> {
@@ -681,7 +693,7 @@ pub(super) async fn load_emulation(
   }
   // Static SQL with no user input (bound parameter only); keeps SQLX_OFFLINE green until `just prepare`.
   let rows: Vec<EmulationRow> = sqlx::query_as(
-    "SELECT id, color_scheme, locale, timezone, geolocation, extra_headers FROM browser_sessions WHERE id = ANY($1)",
+    "SELECT id, color_scheme, locale, timezone, geolocation, extra_headers, display, active_display FROM browser_sessions WHERE id = ANY($1)",
   )
   .bind(ids)
   .fetch_all(db)
@@ -695,6 +707,8 @@ pub(super) async fn load_emulation(
         timezone: row.timezone,
         geolocation: row.geolocation.and_then(|value| serde_json::from_value(value).ok()),
         extra_headers: serde_json::from_value(row.extra_headers).unwrap_or_default(),
+        display: row.display.parse().unwrap_or_default(),
+        active_display: row.active_display.as_deref().and_then(|value| value.parse().ok()),
       },
     );
   }
@@ -707,6 +721,8 @@ fn apply_emulation(session: &mut BrowserSession, emulation: RowEmulation) {
   session.timezone = emulation.timezone;
   session.geolocation = emulation.geolocation;
   session.extra_headers = emulation.extra_headers;
+  session.display = emulation.display;
+  session.active_display = emulation.active_display;
 }
 
 pub(crate) async fn load(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<BrowserSession> {
@@ -1067,6 +1083,9 @@ pub struct SessionInput {
   /// sessions: only Chromium runs behind a `cdp` session.
   #[serde(default)]
   pub browser: BrowserName,
+  /// Live-view display transport (`auto`, `wayland`, or `screencast`; default `auto`).
+  #[serde(default)]
+  pub display: SessionDisplay,
   /// Run ferridriver's recorder: what is done in the live view becomes a
   /// browser check. Only a `ferridriver` session with a starting URL
   /// records, and it takes the right to edit checks.
@@ -1154,6 +1173,7 @@ pub(crate) struct NewSession {
   pub tunnel_id: Option<Uuid>,
   pub kind: SessionKind,
   pub browser: BrowserName,
+  pub display: SessionDisplay,
   pub recorder: bool,
   pub url: Option<String>,
   pub device: Option<String>,
@@ -1255,21 +1275,24 @@ fn busy(code: &'static str, message: String, retry_after: u64) -> ApiError {
 /// Free browser slots at the location for a session: what the runners
 /// there that can host one last said they had, less the browser work
 /// already waiting for them.
-async fn room(state: &AppState, location: Uuid, browser: BrowserName) -> sqlx::Result<i64> {
-  sqlx::query_scalar!(
-    r#"SELECT (coalesce((
+async fn room(state: &AppState, location: Uuid, browser: BrowserName, display: SessionDisplay) -> sqlx::Result<i64> {
+  // Static SQL with bound parameters only; keeps SQLX_OFFLINE green until `just prepare`.
+  sqlx::query_scalar::<_, i64>(
+    r"SELECT (coalesce((
                SELECT sum(least((r.capabilities->'slots'->'browser'->>'free')::int,
                                 (r.capabilities->'slots'->'cpu'->>'free')::int))
                FROM runners r
                WHERE r.location_id = $1 AND r.revoked_at IS NULL AND r.capabilities IS NOT NULL
                  AND r.last_seen_at > now() - interval '1 minute'
+                 AND (NOT $3 OR r.wland_available)
                  AND job_fits(r.capabilities, 'session', 'browser', $2, '{}', '{}', 'process', true)), 0)
              - (SELECT count(*) FROM jobs j
                 WHERE j.location_id = $1 AND j.status IN ('queued', 'offered') AND j.resource = 'browser'
-                  AND j.scheduled_at <= now()))::bigint AS "room!""#,
-    location,
-    browser.as_str(),
+                  AND j.scheduled_at <= now()))::bigint",
   )
+  .bind(location)
+  .bind(browser.as_str())
+  .bind(display == SessionDisplay::Wayland)
   .fetch_one(&state.db)
   .await
 }
@@ -1375,34 +1398,63 @@ fn lifetime(state: &AppState, new: &NewSession, limits: &crate::plans::Limits) -
 
 /// Refuses a session the plan's quota has no room for, or that no runner
 /// at the location can take within a few seconds, rather than queueing it.
-async fn admit(state: &AppState, org: Uuid, location: Uuid, browser: BrowserName, max_sessions: i64) -> ApiResult<()> {
+async fn admit(
+  state: &AppState,
+  org: Uuid,
+  location: Uuid,
+  browser: BrowserName,
+  display: SessionDisplay,
+  max_sessions: i64,
+) -> ApiResult<()> {
   crate::billing::meter::admit_browser(state, org, location).await?;
   if open_count(&state.db, org).await? >= max_sessions {
     return Err(over_quota(max_sessions));
   }
   let waited = tokio::time::Instant::now() + ADMISSION_WAIT;
-  while room(state, location, browser).await? <= 0 {
+  while room(state, location, browser, display).await? <= 0 {
     if tokio::time::Instant::now() >= waited {
-      return Err(busy("no_capacity", no_room(state, location, browser).await?, 10));
+      return Err(busy(
+        "no_capacity",
+        no_room(state, location, browser, display).await?,
+        10,
+      ));
     }
     tokio::time::sleep(ADMISSION_POLL).await;
   }
   Ok(())
 }
 
+#[derive(sqlx::FromRow)]
+struct RoomRunners {
+  online: i64,
+  hosting: i64,
+  wland: i64,
+  name: Option<String>,
+}
+
 /// Why no runner at the location took a session, and what would help: one
 /// started there, one that runs sessions, or a browser freed.
-async fn no_room(state: &AppState, location: Uuid, browser: BrowserName) -> sqlx::Result<String> {
-  let runners = sqlx::query!(
-    r#"SELECT count(*) FILTER (WHERE r.last_seen_at > now() - interval '1 minute') AS "online!",
-              count(*) FILTER (WHERE r.last_seen_at > now() - interval '1 minute' AND r.capabilities IS NOT NULL
-                                 AND job_fits(r.capabilities, 'session', 'browser', $2, '{}', '{}',
-                                              'process', true)) AS "hosting!",
-              (SELECT l.name FROM locations l WHERE l.id = $1) AS "name"
-       FROM runners r WHERE r.location_id = $1 AND r.revoked_at IS NULL"#,
-    location,
-    browser.as_str(),
+async fn no_room(
+  state: &AppState,
+  location: Uuid,
+  browser: BrowserName,
+  display: SessionDisplay,
+) -> sqlx::Result<String> {
+  // Static SQL with bound parameters only; keeps SQLX_OFFLINE green until `just prepare`.
+  let runners = sqlx::query_as::<_, RoomRunners>(
+    r"SELECT count(*) FILTER (WHERE r.last_seen_at > now() - interval '1 minute') AS online,
+             count(*) FILTER (WHERE r.last_seen_at > now() - interval '1 minute' AND r.capabilities IS NOT NULL
+                                AND job_fits(r.capabilities, 'session', 'browser', $2, '{}', '{}',
+                                             'process', true)) AS hosting,
+             count(*) FILTER (WHERE r.last_seen_at > now() - interval '1 minute' AND r.capabilities IS NOT NULL
+                                AND r.wland_available
+                                AND job_fits(r.capabilities, 'session', 'browser', $2, '{}', '{}',
+                                             'process', true)) AS wland,
+             (SELECT l.name FROM locations l WHERE l.id = $1) AS name
+      FROM runners r WHERE r.location_id = $1 AND r.revoked_at IS NULL",
   )
+  .bind(location)
+  .bind(browser.as_str())
   .fetch_one(&state.db)
   .await?;
   let name = runners.name.unwrap_or_else(|| "this location".to_owned());
@@ -1418,6 +1470,8 @@ async fn no_room(state: &AppState, location: Uuid, browser: BrowserName) -> sqlx
         BrowserName::Lightpanda => "Lightpanda",
       }
     )
+  } else if display == SessionDisplay::Wayland && runners.wland == 0 {
+    format!("no online runner at {name} supports Wayland (wland); pick another location or use display: auto")
   } else {
     format!("every browser at {name} is in use; try again shortly, end a session there, or pick another location")
   })
@@ -1517,6 +1571,12 @@ fn engine_allows(new: &NewSession) -> ApiResult<()> {
     BrowserName::Lightpanda => "Lightpanda",
     BrowserName::Chromium => return Ok(()),
   };
+  if new.browser == BrowserName::Lightpanda && new.display == SessionDisplay::Wayland {
+    return Err(ApiError::invalid(
+      "display",
+      "Lightpanda is headless-only and does not support Wayland display",
+    ));
+  }
   if new.kind == SessionKind::Cdp {
     return Err(ApiError::invalid(
       "browser",
@@ -1724,7 +1784,15 @@ pub(crate) async fn open(state: &AppState, access: &ProjectAccess, new: NewSessi
   let checked = check(state, access, &new).await?;
   let project = access.project_id;
   let max_sessions = checked.limits.max_sessions;
-  admit(state, access.org_id, new.location_id, new.browser, max_sessions).await?;
+  admit(
+    state,
+    access.org_id,
+    new.location_id,
+    new.browser,
+    new.display,
+    max_sessions,
+  )
+  .await?;
   let starter_name = actor_name(state, access).await?;
 
   let mut tx = state.db.begin().await?;
@@ -1753,7 +1821,7 @@ pub(crate) async fn open(state: &AppState, access: &ProjectAccess, new: NewSessi
     id,
     access.actor.user_id(),
     START_DEADLINE_SECONDS,
-    json!({ "browser": new.browser.as_str() }),
+    json!({ "browser": new.browser.as_str(), "display": new.display.as_str() }),
   )
   .execute(&mut *tx)
   .await?;
@@ -1783,7 +1851,7 @@ pub(crate) async fn open(state: &AppState, access: &ProjectAccess, new: NewSessi
       "session.created"
     },
     id,
-    json!({ "kind": new.kind, "browser": new.browser, "url": checked.url.as_ref().map(url::Url::as_str),
+    json!({ "kind": new.kind, "browser": new.browser, "display": new.display, "url": checked.url.as_ref().map(url::Url::as_str),
             "locationId": new.location_id,
             "device": checked.device, "name": checked.name, "tunnelId": new.tunnel_id, "labels": new.labels,
             "record": checked.record, "browserFile": checked.browser_file.as_ref().map(|(_, name)| name),
@@ -1861,10 +1929,11 @@ async fn insert_row(
     || checked.timezone.is_some()
     || checked.geolocation.is_some()
     || !checked.extra_headers.is_empty()
+    || new.display != SessionDisplay::Auto
   {
     // Static SQL with no user input (bound parameters only); keeps SQLX_OFFLINE green until `just prepare`.
     sqlx::query(
-      "UPDATE browser_sessions SET color_scheme = $2, locale = $3, timezone = $4, geolocation = $5, extra_headers = $6 WHERE id = $1",
+      "UPDATE browser_sessions SET color_scheme = $2, locale = $3, timezone = $4, geolocation = $5, extra_headers = $6, display = $7 WHERE id = $1",
     )
     .bind(id)
     .bind(checked.color_scheme.map(ColorScheme::as_str))
@@ -1872,6 +1941,7 @@ async fn insert_row(
     .bind(checked.timezone.as_deref())
     .bind(checked.geolocation.map(|geo| json!(geo)))
     .bind(json!(&checked.extra_headers))
+    .bind(new.display.as_str())
     .execute(&mut *tx)
     .await?;
   }
@@ -1903,6 +1973,7 @@ async fn create(
       tunnel_id: input.tunnel_id,
       kind,
       browser: input.browser,
+      display: input.display,
       recorder: input.recorder,
       url: input.url,
       device: input.device,

@@ -134,6 +134,9 @@ pub struct Location {
   /// Distinct `ferridriver` versions reported by online runners here, sorted.
   #[serde(default)]
   pub ferridriver_versions: Vec<String>,
+  /// Whether any online runner here advertises Wayland (`wlandr`) display support.
+  #[serde(default)]
+  pub wland_available: bool,
   /// Online runners older than the control plane.
   pub outdated_runners: i64,
   /// Runners older than the control plane's minimum
@@ -363,6 +366,7 @@ impl From<LocationRow> for Location {
       versions,
       browsers: Vec::new(),
       ferridriver_versions: Vec::new(),
+      wland_available: false,
       outdated_runners: i64::try_from(outdated).unwrap_or(i64::MAX),
       unsupported_runners: 0,
       min_runner_version: None,
@@ -433,42 +437,62 @@ fn push_browsers(target: &mut std::collections::BTreeSet<String>, value: &serde_
   }
 }
 
-fn collect_runner_capabilities(
-  rows: &[OnlineRunnerCapsRow],
-) -> rustc_hash::FxHashMap<Uuid, (Vec<String>, Vec<String>)> {
-  let mut by_location: rustc_hash::FxHashMap<
-    Uuid,
-    (std::collections::BTreeSet<String>, std::collections::BTreeSet<String>),
-  > = rustc_hash::FxHashMap::default();
+#[derive(Debug, Default, PartialEq, Eq)]
+struct LocationRunnerCaps {
+  browsers: Vec<String>,
+  ferridriver_versions: Vec<String>,
+  wland_available: bool,
+}
+
+fn collect_runner_capabilities(rows: &[OnlineRunnerCapsRow]) -> rustc_hash::FxHashMap<Uuid, LocationRunnerCaps> {
+  #[derive(Default)]
+  struct Acc {
+    browsers: std::collections::BTreeSet<String>,
+    fd_versions: std::collections::BTreeSet<String>,
+    wland_available: bool,
+  }
+
+  let mut by_location: rustc_hash::FxHashMap<Uuid, Acc> = rustc_hash::FxHashMap::default();
   for row in rows {
-    let (browsers, fd_versions) = by_location.entry(row.location_id).or_default();
-    push_browsers(browsers, &row.browsers);
+    let acc = by_location.entry(row.location_id).or_default();
+    push_browsers(&mut acc.browsers, &row.browsers);
     if let Some(caps) = &row.capabilities {
       if let Some(cap_browsers) = caps.get("browsers") {
-        push_browsers(browsers, cap_browsers);
+        push_browsers(&mut acc.browsers, cap_browsers);
       }
       if row.ferridriver_version.is_none()
         && let Some(version) = caps.get("ferridriver").and_then(serde_json::Value::as_str)
       {
         let trimmed = version.trim();
         if !trimmed.is_empty() {
-          fd_versions.insert(trimmed.to_owned());
+          acc.fd_versions.insert(trimmed.to_owned());
         }
+      }
+      if caps
+        .get("wlandr")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|version| !version.trim().is_empty())
+      {
+        acc.wland_available = true;
       }
     }
     if let Some(version) = row.ferridriver_version.as_deref() {
       let trimmed = version.trim();
       if !trimmed.is_empty() {
-        fd_versions.insert(trimmed.to_owned());
+        acc.fd_versions.insert(trimmed.to_owned());
       }
     }
   }
   by_location
     .into_iter()
-    .map(|(location_id, (browsers, fd_versions))| {
+    .map(|(location_id, acc)| {
       (
         location_id,
-        (browsers.into_iter().collect(), fd_versions.into_iter().collect()),
+        LocationRunnerCaps {
+          browsers: acc.browsers.into_iter().collect(),
+          ferridriver_versions: acc.fd_versions.into_iter().collect(),
+          wland_available: acc.wland_available,
+        },
       )
     })
     .collect()
@@ -477,7 +501,7 @@ fn collect_runner_capabilities(
 async fn load_runner_capabilities(
   db: &sqlx::PgPool,
   location_ids: &[Uuid],
-) -> ApiResult<rustc_hash::FxHashMap<Uuid, (Vec<String>, Vec<String>)>> {
+) -> ApiResult<rustc_hash::FxHashMap<Uuid, LocationRunnerCaps>> {
   if location_ids.is_empty() {
     return Ok(rustc_hash::FxHashMap::default());
   }
@@ -567,8 +591,8 @@ async fn locations(state: &AppState, access: &OrgAccess, listing: Listing) -> Ap
     rows
       .into_iter()
       .map(|row| {
-        let (browsers, ferridriver_versions) = runner_caps.remove(&row.id).unwrap_or_default();
-        let mut location = finish_location(row, browsers, ferridriver_versions, minimum);
+        let caps = runner_caps.remove(&row.id).unwrap_or_default();
+        let mut location = finish_location(row, caps, minimum);
         if !location.grant.all_projects {
           for project in granted.iter().filter(|project| project.location_id == location.id) {
             if access.role_in(project.id).is_some() {
@@ -589,20 +613,16 @@ async fn locations(state: &AppState, access: &OrgAccess, listing: Listing) -> Ap
   )
 }
 
-fn finish_location(
-  row: LocationRow,
-  browsers: Vec<String>,
-  ferridriver_versions: Vec<String>,
-  minimum: Option<&str>,
-) -> Location {
+fn finish_location(row: LocationRow, caps: LocationRunnerCaps, minimum: Option<&str>) -> Location {
   let unsupported = row
     .versions
     .iter()
     .filter(|version| unsupported(version, minimum).is_some())
     .count();
   Location {
-    browsers,
-    ferridriver_versions,
+    browsers: caps.browsers,
+    ferridriver_versions: caps.ferridriver_versions,
+    wland_available: caps.wland_available,
     unsupported_runners: i64::try_from(unsupported).unwrap_or(i64::MAX),
     min_runner_version: minimum.map(str::to_owned),
     ..Location::from(row)
@@ -2464,12 +2484,13 @@ mod tests {
   use serde_json::json;
   use uuid::Uuid;
 
-  use super::{OnlineRunnerCapsRow, collect_runner_capabilities};
+  use super::{LocationRunnerCaps, OnlineRunnerCapsRow, collect_runner_capabilities};
 
   #[test]
   fn runner_capabilities_union_and_sort_browsers_and_ferridriver_versions() {
     let local = Uuid::from_u128(100);
     let eu = Uuid::from_u128(200);
+    let us = Uuid::from_u128(300);
     let rows = vec![
       OnlineRunnerCapsRow {
         location_id: local,
@@ -2482,7 +2503,8 @@ mod tests {
             { "name": "chromium", "version": "130.0" },
             { "name": "lightpanda", "version": "0.1.0" }
           ],
-          "ferridriver": "0.11.0"
+          "ferridriver": "0.11.0",
+          "wlandr": "0.2.0"
         })),
         ferridriver_version: Some("0.12.0".to_owned()),
       },
@@ -2501,27 +2523,38 @@ mod tests {
         capabilities: None,
         ferridriver_version: Some("0.12.0".to_owned()),
       },
+      OnlineRunnerCapsRow {
+        location_id: us,
+        browsers: json!(["chromium"]),
+        capabilities: Some(json!({
+          "wlandr": "   "
+        })),
+        ferridriver_version: None,
+      },
     ];
 
     let caps = collect_runner_capabilities(&rows);
     assert_eq!(
       caps[&local],
-      (
-        vec![
+      LocationRunnerCaps {
+        browsers: vec![
           "chromium".to_owned(),
           "firefox".to_owned(),
           "lightpanda".to_owned(),
           "webkit".to_owned(),
         ],
-        vec!["0.11.0".to_owned(), "0.12.0".to_owned()],
-      )
+        ferridriver_versions: vec!["0.11.0".to_owned(), "0.12.0".to_owned()],
+        wland_available: true,
+      }
     );
     assert_eq!(
       caps[&eu],
-      (
-        vec!["chromium".to_owned(), "firefox".to_owned()],
-        vec!["0.12.0".to_owned()],
-      )
+      LocationRunnerCaps {
+        browsers: vec!["chromium".to_owned(), "firefox".to_owned()],
+        ferridriver_versions: vec!["0.12.0".to_owned()],
+        wland_available: false,
+      }
     );
+    assert!(!caps[&us].wland_available);
   }
 }

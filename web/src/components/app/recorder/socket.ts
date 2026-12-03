@@ -8,6 +8,15 @@ export type ConsoleEntry = Schemas["ConsoleEntry"];
 export type NetworkEntry = Schemas["NetworkEntry"];
 export type EmulationState = Schemas["EmulationState"];
 export type SetEmulation = Schemas["SetEmulation"];
+export type ActiveDisplay = Schemas["ActiveDisplay"];
+export type DisplayState = { active: ActiveDisplay; available: ActiveDisplay[] };
+
+/** WebSocket URL for the session's wland Wayland compositor stream. */
+export function wlandSocketUrl(org: string, project: string, id: string): string {
+  const scheme = window.location.protocol === "https:" ? "wss" : "ws";
+  const segment = (value: string) => encodeURIComponent(value);
+  return `${scheme}://${window.location.host}/sockets/sessions/${segment(org)}/${segment(project)}/${segment(id)}/wland`;
+}
 
 /**
  * The steps with a recorded one in its place: appended, in place of the
@@ -72,6 +81,7 @@ export function useRecorderSocket({
   const [consoleEntries, setConsoleEntries] = useState<ConsoleEntry[]>([]);
   const [networkEntries, setNetworkEntries] = useState<NetworkEntry[]>([]);
   const [emulation, setEmulationState] = useState<EmulationState | null>(null);
+  const [display, setDisplay] = useState<DisplayState | null>(null);
   const offers = useRef(0);
   const socket = useRef<WebSocket | null>(null);
   const rttMsRef = useRef<number | null>(null);
@@ -121,10 +131,14 @@ export function useRecorderSocket({
     setConsoleEntries([]);
     setNetworkEntries([]);
     setEmulationState(null);
+    setDisplay(null);
   }, [org, project, id, cancelDevtoolsFlush]);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active) {
+      setDisplay(null);
+      return;
+    }
     let stopped = false;
     let attempt = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -188,6 +202,13 @@ export function useRecorderSocket({
           rttMsRef.current = rttMsRef.current === null ? sample : Math.round(rttMsRef.current * 0.6 + sample * 0.4);
           break;
         }
+        case "display": {
+          setDisplay({
+            active: update.active,
+            available: update.available && update.available.length > 0 ? update.available : [update.active],
+          });
+          break;
+        }
       }
     };
     const connect = () => {
@@ -239,6 +260,7 @@ export function useRecorderSocket({
         }
         if (event.code === 1000) {
           flushDevtools();
+          setDisplay(null);
           handlers.current.onEnded();
           return;
         }
@@ -307,6 +329,7 @@ export function useRecorderSocket({
     console: consoleEntries,
     network: networkEntries,
     emulation,
+    display,
     clearConsole,
     clearNetwork,
     navigate,

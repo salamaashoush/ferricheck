@@ -11,7 +11,8 @@ import { useAppForm } from "#/components/app/form";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { KeyValue } from "#/components/app/key-value";
 import { PageHeader, Panel, Section } from "#/components/app/page";
-import { useLive } from "#/components/app/session/live";
+import type { ActiveDisplay } from "#/components/app/recorder/socket";
+import { useLive, useOptionalLive } from "#/components/app/session/live";
 import { geolocationLabel } from "#/components/app/session/presets";
 import { StatusBadge, StatusDot } from "#/components/app/status";
 import { Elapsed, Remaining, Timestamp } from "#/components/app/time";
@@ -42,6 +43,16 @@ const EXTEND = [
 /** Who drives the page now, as one person's own control. */
 const drivenBy = (session: BrowserSession, me: string | undefined) =>
   session.driver ? (session.driver.userId === me ? "you" : session.driver.name) : undefined;
+
+/** The display transport active for the session, or requested while starting. */
+function displayLabel(session: BrowserSession, liveActive: ActiveDisplay | undefined, open: boolean): string {
+  const active = (open ? liveActive : undefined) ?? session.activeDisplay ?? undefined;
+  if (active === "wayland") return "Wayland (wland)";
+  if (active === "screencast") return "Screencast";
+  if (session.display === "screencast") return "Screencast";
+  if (session.display === "wayland") return "Wayland (wland)";
+  return "Auto (Wayland)";
+}
 
 /** The session's name, status and facts, with what the reader may do. */
 export function SessionHeader({
@@ -99,6 +110,7 @@ export function SessionHeader({
   const activeGeoLabel = geolocationLabel(activeGeo);
   const activeLocale = (open ? live.emulation?.locale : undefined) ?? session.locale ?? undefined;
   const activeTimezone = (open ? live.emulation?.timezone : undefined) ?? session.timezone ?? undefined;
+  const activeDisplay = (open ? live.display?.active : undefined) ?? session.activeDisplay ?? undefined;
 
   const control =
     may(session, "drive") && !session.recorder && me !== undefined ? (
@@ -197,6 +209,7 @@ export function SessionHeader({
           </span>,
           kindLabel(session),
           session.locationName,
+          sessionLive && activeDisplay === "wayland" ? "Wayland" : undefined,
           open && (idleSoon || limitUntil !== undefined) ? (
             <span key="left" className="inline-flex items-center gap-1.5">
               {idleSoon && idleUntil !== undefined ? (
@@ -572,6 +585,7 @@ function SessionTimeline({ org, project, session }: { org: string; project: stri
 
 /** Who, where and how long, beside the session's tabs. */
 export function SessionRail({ org, project, session }: { org: string; project: string; session: BrowserSession }) {
+  const live = useOptionalLive();
   const labels = Object.entries(session.labels);
   const { data: tunnelDetail } = useQuery({
     ...tunnelQuery(org, project, session.tunnel?.id ?? ""),
@@ -586,6 +600,7 @@ export function SessionRail({ org, project, session }: { org: string; project: s
             items={[
               { label: "Started by", value: startedBy(session) },
               { label: "Location", value: session.locationName },
+              { label: "Display", value: displayLabel(session, live?.display?.active, isOpen(session)) },
               ...(session.tunnel
                 ? [
                     {

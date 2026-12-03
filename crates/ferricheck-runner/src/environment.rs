@@ -5,7 +5,9 @@
 //! browser work it can start. Each browser is launched once at startup to
 //! find out, and again hourly, or within seconds when it would not launch.
 
+use std::ffi::OsString;
 use std::path::Path;
+use std::process::Stdio;
 use std::time::Duration;
 
 use ferricheck_core::BrowserName;
@@ -23,6 +25,8 @@ const BROWSER_TIMEOUT: Duration = Duration::from_secs(60);
 pub struct Environment {
   /// `ferridriver --version` without the program name: `0.5.0 (5235a169a, stable, x86_64-unknown-linux-gnu)`.
   pub ferridriver: Option<String>,
+  /// `wlandr` version when `wlandr --version` advertises `profile:session` and `http`.
+  pub wlandr: Option<String>,
   pub browsers: Vec<BrowserBuild>,
   /// Every browser has been asked at least once.
   pub probed: bool,
@@ -61,6 +65,62 @@ fn parse_version(stdout: &str) -> Option<String> {
   let line = stdout.lines().find(|line| !line.trim().is_empty())?.trim();
   let version = line.strip_prefix("ferridriver").unwrap_or(line).trim();
   (!version.is_empty()).then(|| version.to_owned())
+}
+
+/// Checks whether `wlandr` is available (on Linux hosts or inside a Linux
+/// sandbox container) and advertises both `profile:session` and `http`.
+pub(crate) async fn wlandr_version(ctx: &Context, dir: &Path) -> Option<String> {
+  if ctx.sandbox.is_none() && !cfg!(target_os = "linux") {
+    return None;
+  }
+  let mut command = if let Some(container) = &ctx.sandbox {
+    container
+      .exec(dir, &[], "wlandr", &[OsString::from("--version")])
+      .ok()?
+  } else {
+    let mut cmd = tokio::process::Command::new(&ctx.wlandr);
+    cmd
+      .arg("--version")
+      .current_dir(dir)
+      .stdin(Stdio::null())
+      .stdout(Stdio::piped())
+      .stderr(Stdio::piped())
+      .kill_on_drop(true);
+    cmd
+  };
+  let child = command.spawn().ok()?;
+  let output = tokio::time::timeout(VERSION_TIMEOUT, child.wait_with_output())
+    .await
+    .ok()?
+    .ok()?;
+  if !output.status.success() {
+    return None;
+  }
+  parse_wlandr_version(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// Parses `wlandr --version` stdout: line 1 must start with `"wlandr "` and
+/// carry a non-empty version; line 2 must start with `"features: "` and list
+/// both `"profile:session"` and `"http"` as whole space-separated tokens.
+pub(crate) fn parse_wlandr_version(stdout: &str) -> Option<String> {
+  let mut lines = stdout.lines();
+  let first = lines.next()?.trim();
+  let version = first.strip_prefix("wlandr ")?.trim();
+  if version.is_empty() {
+    return None;
+  }
+  let second = lines.next()?.trim();
+  let features = second.strip_prefix("features: ")?;
+  let mut has_session = false;
+  let mut has_http = false;
+  for token in features.split_whitespace() {
+    if token == "profile:session" {
+      has_session = true;
+    } else if token == "http" {
+      has_http = true;
+    }
+  }
+  (has_session && has_http).then(|| version.to_owned())
 }
 
 #[derive(Deserialize)]
@@ -119,5 +179,36 @@ mod tests {
     assert_eq!(browser_build("Chrome/155.0.8059.85").as_deref(), Some("155.0.8059.85"));
     assert_eq!(browser_build("firefox/158.0.1").as_deref(), Some("158.0.1"));
     assert_eq!(browser_build("17.4").as_deref(), Some("17.4"));
+  }
+
+  #[test]
+  fn parses_wlandr_version_and_required_features() {
+    assert_eq!(
+      parse_wlandr_version("wlandr 0.1.0-261125-0023837\nfeatures: http profile:session xwayland\n").as_deref(),
+      Some("0.1.0-261125-0023837")
+    );
+    assert_eq!(
+      parse_wlandr_version("wlandr 0.2.0\nfeatures: profile:session   http\n").as_deref(),
+      Some("0.2.0")
+    );
+    // Missing either required feature token.
+    assert_eq!(parse_wlandr_version("wlandr 0.1.0\nfeatures: http\n"), None);
+    assert_eq!(parse_wlandr_version("wlandr 0.1.0\nfeatures: profile:session\n"), None);
+    // Partial substring tokens must not match whole tokens.
+    assert_eq!(
+      parse_wlandr_version("wlandr 0.1.0\nfeatures: https profile:session-extra\n"),
+      None
+    );
+    // Malformed lines or empty version.
+    assert_eq!(
+      parse_wlandr_version("wlandr   \nfeatures: http profile:session\n"),
+      None
+    );
+    assert_eq!(parse_wlandr_version("wlandr 0.1.0\n"), None);
+    assert_eq!(
+      parse_wlandr_version("other 0.1.0\nfeatures: http profile:session\n"),
+      None
+    );
+    assert_eq!(parse_wlandr_version("wlandr 0.1.0\ncaps: http profile:session\n"), None);
   }
 }

@@ -927,6 +927,7 @@ impl View {
           }
         }
       },
+      Request::WlandActive(_) => {},
       Request::LastFrame(answer) => {
         if self.native_cast.is_none() {
           self.capture().await;

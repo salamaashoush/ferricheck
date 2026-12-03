@@ -17,7 +17,9 @@ use bytes::Bytes;
 use ferricheck_core::SessionKind;
 use ferricheck_core::mux::{Chunk, Control, DataKind, HttpRequestHead, Incoming, StreamReceiver};
 use ferricheck_core::recording::{RecorderCommand, RecorderUpdate, RunnerEvent};
-use ferricheck_core::session::{Binary, MAX_STREAM_MESSAGE, MCP_REQUEST_HEADERS, MCP_RESPONSE_HEADERS, decode_binary};
+use ferricheck_core::session::{
+  ActiveDisplay, Binary, MAX_STREAM_MESSAGE, MCP_REQUEST_HEADERS, MCP_RESPONSE_HEADERS, SessionDisplay, decode_binary,
+};
 use futures::{SinkExt as _, StreamExt as _};
 use serde_json::json;
 use tokio::sync::watch;
@@ -68,11 +70,15 @@ const VIEWER_UPDATE_BATCH_LIMIT: usize = 8;
 const PONG_QUEUE: usize = 16;
 /// Bounded text update queue for cross-replica proxied viewers.
 const PROXY_TEXT_QUEUE: usize = 256;
+/// Maximum inbound WebSocket message and frame size on a browser `/wland` client socket.
+const MAX_WLAND_CLIENT_MESSAGE: usize = 4 * 1024 * 1024;
+/// How long a `/wland` client waits for a newly-started runner to report its active display.
+const WLAND_DISPLAY_WAIT: Duration = Duration::from_secs(10);
 
 /// The live view, kept out of the request timeout and compression the other
 /// API routes go through.
 pub fn sockets() -> OpenApiRouter<AppState> {
-  OpenApiRouter::new().routes(routes!(socket))
+  OpenApiRouter::new().routes(routes!(socket)).routes(routes!(wland))
 }
 
 /// The endpoints clients drive the browser through, which also take a
@@ -97,6 +103,7 @@ pub fn streams() -> Router<AppState> {
     .route("/runner/v1/sessions/{job}/socket", axum::routing::get(runner_socket))
     .route("/internal/v1/sessions/{id}/socket", axum::routing::get(internal_socket))
     .route("/internal/v1/sessions/{id}/cdp", axum::routing::get(internal_cdp))
+    .route("/internal/v1/sessions/{id}/wland", axum::routing::get(internal_wland))
     .route("/internal/v1/sessions/{id}/mcp", axum::routing::any(internal_mcp))
     .route(
       "/internal/v1/sessions/{id}/command",
@@ -124,6 +131,7 @@ async fn runner_socket(
   Ok(
     upgrade
       .max_message_size(MAX_STREAM_MESSAGE + 64)
+      .max_frame_size(MAX_STREAM_MESSAGE + 64)
       .on_upgrade(move |socket| async move {
         if let Err(error) = serve_runner(&state, (org, project), id, kind, socket).await {
           tracing::warn!(session = %id, error = %format!("{error:#}"), "session relay failed");
@@ -164,6 +172,7 @@ async fn serve_runner(
       }
     }
   });
+  let (display_tx, display_writer) = spawn_display_writer(state.clone(), (org, project), id, session.ended.clone());
   match hold(state, org, id).await? {
     None => {
       session.command(RecorderCommand::Cancel).await;
@@ -195,6 +204,10 @@ async fn serve_runner(
             Ok(RunnerEvent::Deadlines { idle_ms, .. }) => {
               let _ = deadline_tx.send(Some(idle_ms));
             },
+            Ok(RunnerEvent::Display { active, available }) => {
+              session.runner_event(RunnerEvent::Display { active, available });
+              let _ = display_tx.send(Some(active));
+            },
             Ok(event) => session.runner_event(event),
             Err(error) => tracing::debug!(%error, "unreadable message from a runner"),
           },
@@ -217,6 +230,7 @@ async fn serve_runner(
   writer.abort();
   counter.abort();
   deadline_writer.abort();
+  display_writer.abort();
   // The runner came back on this replica, and the row names it already.
   if state.relay.get(id).is_some() {
     return Ok(());
@@ -288,6 +302,61 @@ async fn deadlines(
   }
 }
 
+/// Spawns a background writer that persists the latest active display transport
+/// without blocking the runner WebSocket read loop.
+fn spawn_display_writer(
+  state: AppState,
+  owner: (Uuid, Uuid),
+  id: Uuid,
+  ended: tokio_util::sync::CancellationToken,
+) -> (watch::Sender<Option<ActiveDisplay>>, tokio::task::JoinHandle<()>) {
+  let (tx, mut rx) = watch::channel::<Option<ActiveDisplay>>(None);
+  let task = tokio::spawn(async move {
+    loop {
+      tokio::select! {
+        changed = rx.changed() => {
+          if changed.is_err() {
+            return;
+          }
+          let next = *rx.borrow_and_update();
+          if let Some(active) = next {
+            persist_display(&state, owner, id, active).await;
+          }
+        },
+        () = ended.cancelled() => return,
+      }
+    }
+  });
+  (tx, task)
+}
+
+/// Persists the runner's active display transport on the session row and
+/// publishes a session update so API callers and web clients observe it.
+async fn persist_display(state: &AppState, (org, project): (Uuid, Uuid), id: Uuid, active: ActiveDisplay) {
+  let result = async {
+    let mut tx = state.db.begin().await?;
+    // Static SQL with no user input (bound parameters only); keeps SQLX_OFFLINE green until `just prepare`.
+    sqlx::query("UPDATE browser_sessions SET active_display = $2 WHERE id = $1")
+      .bind(id)
+      .bind(active.as_str())
+      .execute(&mut *tx)
+      .await?;
+    publish(
+      &mut *tx,
+      org,
+      Some(project),
+      EventKind::SessionUpdated,
+      json!({ "sessionId": id, "activeDisplay": active }),
+    )
+    .await?;
+    tx.commit().await
+  }
+  .await;
+  if let Err(error) = result {
+    tracing::debug!(session = %id, %error, "could not persist a session's active display");
+  }
+}
+
 /// Counts who is connected to the session held here, writes it on the row
 /// when it changes, and lets go of control for a person in control whose
 /// every live view has been closed for a while.
@@ -301,7 +370,7 @@ async fn count_clients(state: AppState, (org, project): (Uuid, Uuid), session: s
       () = session.ended.cancelled() => return,
     }
     let watching = session.watching();
-    let streams = u32::try_from(session.streams.len()).unwrap_or(u32::MAX);
+    let streams = u32::try_from(session.streams.len().saturating_sub(session.wland_stream_count())).unwrap_or(u32::MAX);
     let clients = super::Clients {
       viewers: u32::try_from(watching.len()).unwrap_or(u32::MAX),
       cdp: if session.kind == SessionKind::Cdp { streams } else { 0 },
@@ -1242,6 +1311,7 @@ enum Purpose {
   Socket,
   Cdp,
   Mcp,
+  Wland,
   Command,
   Devtools,
 }
@@ -1252,6 +1322,7 @@ impl Purpose {
       Self::Socket => "socket",
       Self::Cdp => "cdp",
       Self::Mcp => "mcp",
+      Self::Wland => "wland",
       Self::Command => "command",
       Self::Devtools => "devtools",
     }
@@ -1992,6 +2063,348 @@ async fn internal_cdp(
   )
 }
 
+// ── Wayland (`wland`) display stream ──
+
+/// Aborts its background task if the owning future is dropped (e.g. auth revocation).
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+  fn drop(&mut self) {
+    self.0.abort();
+  }
+}
+
+/// Connect to a session's Wayland (`wland`) display stream.
+///
+/// Binary WebSocket stream carrying the lossless `wland` display and input
+/// protocol for the signed-in user currently holding control of a
+/// Wayland-backed session.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/wland", tag = "sessions",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)),
+  responses(
+    (status = 101, description = "Switches to a WebSocket"),
+    (status = 403, description = "Only a signed-in user who can drive the session may connect"),
+    (status = 409, description = "Session is using screencast display or caller does not hold control"),
+    (status = 410, description = "The session has ended")
+  ))]
+async fn wland(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
+  headers: HeaderMap,
+  upgrade: WebSocketUpgrade,
+) -> ApiResult<Response> {
+  let (_, _, id) = path;
+  same_origin(&state, &access, &headers)?;
+  let session = drivable(&state, &access, id).await?;
+  let Some(me) = access.actor.user_id() else {
+    return Err(ApiError::Forbidden(
+      "only a signed-in user can connect to Wayland display",
+    ));
+  };
+  if !session.status.open() {
+    return Err(ApiError::Gone("the session has ended".to_owned()));
+  }
+  if session.display == SessionDisplay::Screencast || session.active_display == Some(ActiveDisplay::Screencast) {
+    return Err(ApiError::Conflict(
+      "this session is using screencast display, not Wayland".to_owned(),
+    ));
+  }
+  if session.driver.as_ref().map(|driver| driver.user_id) != Some(me) {
+    return Err(ApiError::Conflict(
+      "take control of the session before connecting to Wayland display".to_owned(),
+    ));
+  }
+  let needed = action(session.recorder);
+  let holder = crate::auth::Holder::of(&access, access.project_id).driving(super::starter_of(&session));
+  Ok(
+    upgrade
+      .max_message_size(MAX_WLAND_CLIENT_MESSAGE)
+      .max_frame_size(MAX_WLAND_CLIENT_MESSAGE)
+      .on_upgrade(move |socket| {
+        crate::auth::guarded(state.clone(), holder, needed, serve_wland(state, id, me, socket))
+      }),
+  )
+}
+
+/// Resolves once `me` no longer holds control of the session (released or
+/// taken over). Waits for updates from `follow_driver` so its initial `None`
+/// placeholder before the first DB read never false-triggers.
+async fn wait_driver_lost(driver: &mut watch::Receiver<Option<Uuid>>, me: Uuid) {
+  loop {
+    if driver.changed().await.is_err() || *driver.borrow_and_update() != Some(me) {
+      return;
+    }
+  }
+}
+
+/// Waits briefly for a newly-started runner to report its active display
+/// transport; returns `true` only once [`ActiveDisplay::Wayland`] is active.
+async fn wait_for_wayland_display(session: &Held) -> bool {
+  if let Some(active) = session.active_display() {
+    return active == ActiveDisplay::Wayland;
+  }
+  let mut display_rx = session.subscribe_display();
+  let deadline = tokio::time::Instant::now() + WLAND_DISPLAY_WAIT;
+  loop {
+    if let Some((active, _)) = *display_rx.borrow_and_update() {
+      return active == ActiveDisplay::Wayland;
+    }
+    tokio::select! {
+      changed = display_rx.changed() => {
+        if changed.is_err() {
+          return false;
+        }
+      },
+      () = tokio::time::sleep_until(deadline) => return false,
+      () = session.ended.cancelled() => return false,
+    }
+  }
+}
+
+async fn serve_wland(state: AppState, id: Uuid, me: Uuid, socket: WebSocket) {
+  let (mut driver, follower) = follow_driver(&state, id);
+  let _abort = AbortOnDrop(follower);
+  let found = tokio::select! {
+    found = find(&state, id, READY_WAIT) => found,
+    () = wait_driver_lost(&mut driver, me) => {
+      close_socket(socket, 4009, "control of the session was released or taken over").await;
+      return;
+    },
+  };
+  match found {
+    Found::Here(session) => {
+      wland_local(&state, socket, &session, Some(me), wait_driver_lost(&mut driver, me)).await;
+    },
+    Found::There(address) => {
+      let dialed = tokio::select! {
+        dialed = upstream(&state, &address, id, Purpose::Wland, Some(me), None) => dialed,
+        () = wait_driver_lost(&mut driver, me) => {
+          close_socket(socket, 4009, "control of the session was released or taken over").await;
+          return;
+        },
+      };
+      match dialed {
+        Ok(upstream) => pipe_wland(&state, socket, upstream, wait_driver_lost(&mut driver, me)).await,
+        Err(error) => {
+          tracing::warn!(session = %id, %address, error = %format!("{error:#}"), "could not reach the replica relaying a session");
+          close_socket(socket, 1011, "the replica holding the session could not be reached").await;
+        },
+      }
+    },
+    Found::Gone(reason) => close_socket(socket, 1011, reason).await,
+  }
+}
+
+/// Bridges a `/wland` WebSocket to a `StreamKind::Wland` mux stream on the
+/// locally-held session with strictly ordered, lossless binary framing.
+async fn wland_local(
+  state: &AppState,
+  socket: WebSocket,
+  session: &std::sync::Arc<Held>,
+  viewer: Option<Uuid>,
+  driver_lost: impl std::future::Future<Output = ()>,
+) {
+  // Count the driver in presence with (0, 0) view so CDP JPEG screencast encoding stays off.
+  let _counted = session.viewer(viewer, (0, 0));
+  tokio::pin!(driver_lost);
+  let ready = tokio::select! {
+    ready = wait_for_wayland_display(session) => ready,
+    () = &mut driver_lost => {
+      close_socket(socket, 4009, "control of the session was released or taken over").await;
+      return;
+    },
+    () = state.shutdown.cancelled() => {
+      close_socket(socket, 1001, "the server is shutting down").await;
+      return;
+    },
+  };
+  if !ready {
+    close_socket(socket, 4409, "Wayland display is not active on this session").await;
+    return;
+  }
+  let Some((sender, receiver, wland_guard)) = session.open_wland_stream().await else {
+    let (code, reason) = if session.active_display() == Some(ActiveDisplay::Wayland) {
+      (1013, "the session has as many connections as it takes")
+    } else {
+      (4409, "Wayland display is not active on this session")
+    };
+    close_socket(socket, code, reason).await;
+    return;
+  };
+  let (mut sink, stream) = socket.split();
+  let close = pump_wland_stream(
+    &mut sink,
+    stream,
+    sender,
+    receiver,
+    &mut driver_lost,
+    &session.ended,
+    &state.shutdown,
+  )
+  .await;
+  drop(wland_guard);
+  if let Some((code, reason)) = close {
+    let reason: String = reason.chars().take(120).collect();
+    let _ = sink
+      .send(Message::Close(Some(CloseFrame {
+        code,
+        reason: reason.into(),
+      })))
+      .await;
+  }
+}
+
+/// Pumps strictly ordered, lossless binary messages between a `/wland` client
+/// socket and its runner mux stream until either side ends, control is lost,
+/// or the session/server shuts down.
+async fn pump_wland_stream(
+  sink: &mut Sink,
+  mut stream: Stream,
+  sender: ferricheck_core::mux::StreamSender,
+  mut receiver: StreamReceiver,
+  driver_lost: impl std::future::Future<Output = ()>,
+  ended: &tokio_util::sync::CancellationToken,
+  shutdown: &tokio_util::sync::CancellationToken,
+) -> Option<(u16, String)> {
+  let up = async move {
+    while let Some(Ok(message)) = stream.next().await {
+      let sent = match &message {
+        Message::Binary(data) => sender.send(DataKind::Binary, data).await,
+        Message::Text(text) => sender.send(DataKind::Text, text.as_bytes()).await,
+        Message::Close(_) => break,
+        Message::Ping(_) | Message::Pong(_) => Ok(()),
+      };
+      if sent.is_err() {
+        return;
+      }
+    }
+    let _ = sender.finish().await;
+  };
+  let down = async {
+    let mut ping = tokio::time::interval(PING);
+    loop {
+      let message = tokio::select! {
+        incoming = receiver.recv() => match incoming {
+          Some(Incoming::Data(chunk)) => match chunk.kind {
+            DataKind::Binary | DataKind::Bytes => Message::Binary(chunk.payload),
+            DataKind::Text => match String::from_utf8(chunk.payload.to_vec()) {
+              Ok(text) => Message::Text(text.into()),
+              Err(_) => return Some((1007, "Wayland display sent invalid UTF-8 text".to_owned())),
+            },
+          },
+          Some(Incoming::Response { .. }) => continue,
+          Some(Incoming::End(None)) => return Some((1000, "the Wayland display closed the connection".to_owned())),
+          Some(Incoming::End(Some(error))) => return Some((1011, error)),
+          None => return Some((1011, "the runner's connection to the session dropped".to_owned())),
+        },
+        _ = ping.tick() => Message::Ping(Bytes::new()),
+      };
+      if sink.send(message).await.is_err() {
+        return None;
+      }
+    }
+  };
+  tokio::select! {
+    () = up => None,
+    close = down => close,
+    () = driver_lost => Some((4009, "control of the session was released or taken over".to_owned())),
+    () = ended.cancelled() => Some((1011, "the runner's connection to the session dropped".to_owned())),
+    () = shutdown.cancelled() => Some((1001, "the server is shutting down".to_owned())),
+  }
+}
+
+/// Bridges a `/wland` client socket to the holding replica's internal `/wland`
+/// socket with strictly ordered, lossless frames while enforcing driver control.
+async fn pipe_wland(
+  state: &AppState,
+  socket: WebSocket,
+  upstream: tokio_tungstenite::WebSocketStream<reqwest::Upgraded>,
+  driver_lost: impl std::future::Future<Output = ()>,
+) {
+  let (mut sink, mut stream) = socket.split();
+  let (mut to_holder, mut from_holder) = upstream.split();
+  let close = {
+    let up = async move {
+      while let Some(Ok(message)) = stream.next().await {
+        if matches!(message, Message::Close(_)) {
+          break;
+        }
+        if let Some(message) = to_upstream(message)
+          && to_holder.send(message).await.is_err()
+        {
+          return;
+        }
+      }
+      let _ = to_holder.close().await;
+    };
+    let down = async {
+      let mut ping = tokio::time::interval(PING);
+      loop {
+        let message = tokio::select! {
+          message = from_holder.next() => match message {
+            Some(Ok(Upstream::Text(text))) => Message::Text(text.as_str().into()),
+            Some(Ok(Upstream::Binary(data))) => Message::Binary(data),
+            Some(Ok(Upstream::Close(frame))) => {
+              return Some(frame.map(|UpstreamClose { code, reason }| CloseFrame {
+                code: code.into(),
+                reason: reason.as_str().into(),
+              }));
+            },
+            Some(Ok(_)) => continue,
+            Some(Err(_)) | None => {
+              return Some(Some(CloseFrame {
+                code: 1011,
+                reason: "the replica holding the session went away".into(),
+              }));
+            },
+          },
+          _ = ping.tick() => Message::Ping(Bytes::new()),
+        };
+        if sink.send(message).await.is_err() {
+          return None;
+        }
+      }
+    };
+    tokio::select! {
+      () = up => None,
+      close = down => close,
+      () = driver_lost => Some(Some(CloseFrame {
+        code: 4009,
+        reason: "control of the session was released or taken over".into(),
+      })),
+      () = state.shutdown.cancelled() => Some(Some(CloseFrame {
+        code: 1001,
+        reason: "the server is shutting down".into(),
+      })),
+    }
+  };
+  if let Some(frame) = close {
+    let _ = sink.send(Message::Close(frame)).await;
+  }
+}
+
+/// The Wayland (`wland`) display socket another replica opens to relay a
+/// driver of a session held here; that replica checked authentication and
+/// control, and passes `viewer` so presence stays counted here.
+async fn internal_wland(
+  State(state): State<AppState>,
+  Path(id): Path<Uuid>,
+  Query(relayed_for): Query<Relayed>,
+  headers: HeaderMap,
+  upgrade: WebSocketUpgrade,
+) -> ApiResult<Response> {
+  let session = relayed(&state, &headers, id, Purpose::Wland)?;
+  Ok(
+    upgrade
+      .max_message_size(MAX_STREAM_MESSAGE)
+      .max_frame_size(MAX_STREAM_MESSAGE)
+      .on_upgrade(move |socket| async move {
+        wland_local(&state, socket, &session, relayed_for.viewer, std::future::pending()).await;
+      }),
+  )
+}
+
 /// Send to a session's MCP endpoint.
 ///
 /// An `mcp` session's MCP endpoint (streamable HTTP): each request is
@@ -2323,7 +2736,12 @@ mod tests {
     let token = relay_token(&crypto, id, Purpose::Cdp).unwrap();
     assert!(relay_token_valid(&crypto, &token, id, Purpose::Cdp));
     assert!(!relay_token_valid(&crypto, &token, id, Purpose::Mcp));
+    assert!(!relay_token_valid(&crypto, &token, id, Purpose::Wland));
     assert!(!relay_token_valid(&crypto, &token, Uuid::now_v7(), Purpose::Cdp));
+    let wland_token = relay_token(&crypto, id, Purpose::Wland).unwrap();
+    assert!(relay_token_valid(&crypto, &wland_token, id, Purpose::Wland));
+    assert!(!relay_token_valid(&crypto, &wland_token, id, Purpose::Socket));
+    assert!(!relay_token_valid(&crypto, &wland_token, id, Purpose::Cdp));
     let other = Crypto::from_base64("HxwdHh8AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRo=").unwrap();
     assert!(
       !relay_token_valid(&other, &token, id, Purpose::Cdp),

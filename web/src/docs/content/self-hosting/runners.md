@@ -273,8 +273,9 @@ holds every other public pool to `sandbox`.
 
 `Dockerfile.sandbox` builds it: ferridriver at the commit the control plane
 pins, Chromium and axe-core (`--build-arg BROWSERS="chromium firefox webkit
-axe"` for more), and `ferricheck-sandbox`. Nothing of the control plane or
-the runner is in it.
+lightpanda axe"` for more), the static `wlandr` binary at `/usr/local/bin/wlandr`
+for native Wayland live sessions, and `ferricheck-sandbox`. Nothing of the
+control plane or the runner is in it.
 
 ```bash
 docker build -f Dockerfile.sandbox -t registry.example.com/ferricheck-job:0.2.0 .
@@ -384,6 +385,51 @@ FERRICHECK_SESSION_BROWSER_ARGS=--site-per-process ferricheck runner
   which of a location's runners ran it, and its browser may be Firefox or
   WebKit.
 - `serve --embedded-runner` takes the same setting.
+
+## Live session display (`wlandr`)
+
+Linux and Docker runners can host live browser sessions over native Wayland
+(`wland`) instead of browser-protocol Screencast by running a per-session
+headless Wayland compositor (`wlandr`).
+
+- **Official Docker images (`Dockerfile` and `Dockerfile.sandbox`):** Both
+  images bundle the static `wlandr` binary (`0.1.0-261125-0023837`) at
+  `/usr/local/bin/wlandr`. No GPU, display server or extra container privileges
+  are needed: `wlandr` binds only to loopback (`127.0.0.1`), runs with XWayland
+  disabled, keeps its Wayland socket under `/tmp/wland` and works out of the
+  box under `--read-only`, `--cap-drop ALL`, `--security-opt no-new-privileges`,
+  a non-root UID and `--tmpfs /tmp`.
+- **Bare-metal Linux runners:** On startup (and during capability probes), the
+  runner runs `wlandr --version` and verifies that `features:` lists both
+  `profile:session` and `http`. When present, the runner advertises the version
+  in `capabilities.wlandr` (and in the `wlandr` label of
+  `ferricheck_runner_info` on `/metrics`), and the location reports
+  `wlandAvailable: true`. Place `wlandr` on `PATH` (for example
+  `/usr/local/bin/wlandr`) or set its path explicitly with `--wlandr` /
+  `FERRICHECK_WLANDR` (`serve --embedded-runner` accepts the same option):
+
+  ```bash
+  FERRICHECK_WLANDR=/usr/local/bin/wlandr ferricheck runner
+  ```
+
+  On sandboxed runners, `wlandr --version` is probed inside the configured
+  sandbox job image rather than on the host.
+
+- **Mixed runner pools:** A session created with `display: "wayland"` is routed
+  only to online runners advertising `capabilities.wlandr` (and refused if none
+  are available at the location). A session using `display: "auto"` (the
+  default) works across mixed Linux, macOS and Windows pools: runners with
+  `wlandr` serve Chromium, Firefox and WebKit over Wayland, while macOS/Windows
+  runners, Linux runners without `wlandr`, and Lightpanda automatically fall
+  back to Screencast.
+- **Reverse proxies:** Wayland display traffic uses binary WebSocket frames up
+  to 32 MiB on `/sockets/sessions/{org}/{project}/{id}/wland` through the web
+  app (or `/api/v1/orgs/{org}/projects/{project}/sessions/{id}/wland` directly
+  to `ferricheck-server` or a session gateway). If you terminate TLS behind
+  Nginx, Caddy or a Kubernetes Ingress, pass WebSocket upgrades on those paths,
+  disable proxy buffering (for example `proxy_buffering off`), allow WebSocket
+  frames up to 32 MiB and keep idle connections open past the 20-second ping
+  interval.
 
 ## When a location loses its runners
 

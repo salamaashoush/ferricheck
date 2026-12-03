@@ -6,11 +6,13 @@ import { definePlugin } from "nitro";
 //
 // Scripts and styles allow 'unsafe-inline': the server-rendered pages carry
 // the router's state and the theme in inline scripts, and components set
-// style attributes. Everything else is held to this origin; images may come
-// from any HTTPS host, since a status page shows its owner's logo.
+// style attributes. Scripts also allow 'wasm-unsafe-eval' so
+// WebAssembly.instantiateStreaming can load wland.wasm without allowing JS
+// eval(). Everything else is held to this origin; images may come from any
+// HTTPS host, since a status page shows its owner's logo.
 const POLICY = [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-inline'",
+  "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
   "font-src 'self' data:",

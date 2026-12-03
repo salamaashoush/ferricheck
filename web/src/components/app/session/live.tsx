@@ -22,7 +22,7 @@ import {
   Terminal,
   X,
 } from "lucide-react";
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, createContext, lazy, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, ReactNode, RefObject } from "react";
 import { cn } from "cn";
 import { toast } from "sonner";
@@ -32,12 +32,15 @@ import { EmptyState } from "#/components/app/empty-state";
 import { Panel } from "#/components/app/page";
 import { readFrameViewport } from "#/components/app/recorder/input";
 import type { Command, Viewport } from "#/components/app/recorder/input";
+import { MODE_HINT } from "#/components/app/recorder/panel";
 import { Screen } from "#/components/app/recorder/screen";
 import type { ScreenHandle } from "#/components/app/recorder/screen";
-import { useRecorderSocket } from "#/components/app/recorder/socket";
+import { useRecorderSocket, wlandSocketUrl } from "#/components/app/recorder/socket";
 import type {
+  ActiveDisplay,
   Connection,
   ConsoleEntry,
+  DisplayState,
   EmulationState,
   NetworkEntry,
   Offered,
@@ -62,6 +65,7 @@ import {
 } from "#/components/app/session/presets";
 import type { ColorScheme, DeviceKind, DevicePreset, SetEmulation } from "#/components/app/session/presets";
 import { LiveTunnelPopover, extractAllowlistEntry, isLocalTargetUrl } from "#/components/app/session/tunnel-connect";
+import type { WaylandScreenHandle, WaylandScreenStatus } from "./wayland-screen";
 import { Button } from "#/components/ui/button";
 import {
   DropdownMenu,
@@ -76,10 +80,13 @@ import { Label } from "#/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "#/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Tabs, TabsList, TabsTrigger } from "#/components/ui/tabs";
+import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group";
 import { isOpen } from "#/lib/browser-sessions";
 import type { BrowserSession } from "#/lib/browser-sessions";
 import { count } from "#/lib/format";
 import { useServerMeta } from "#/lib/meta";
+
+const WaylandScreen = lazy(() => import("./wayland-screen"));
 
 const NONE = "none";
 const CUSTOM = "custom";
@@ -98,6 +105,7 @@ export type LiveControl = {
   setView: (size: View) => void;
   rttMsRef: RefObject<number | null>;
   emulation: EmulationState | null;
+  display: DisplayState | null;
   navigate: (url: string) => void;
   goBack: () => void;
   goForward: () => void;
@@ -174,6 +182,7 @@ export function LiveSession({
     console: consoleEntries,
     network: networkEntries,
     emulation,
+    display,
     clearConsole,
     clearNetwork,
     navigate,
@@ -200,6 +209,7 @@ export function LiveSession({
       setView,
       rttMsRef,
       emulation,
+      display,
       navigate,
       goBack,
       goForward,
@@ -224,6 +234,7 @@ export function LiveSession({
       setView,
       rttMsRef,
       emulation,
+      display,
       navigate,
       goBack,
       goForward,
@@ -266,6 +277,10 @@ export function useLive(): LiveControl {
   const live = useContext(LiveControlContext);
   if (!live) throw new Error("useLive outside a LiveSession");
   return live;
+}
+
+export function useOptionalLive(): LiveControl | null {
+  return useContext(LiveControlContext);
 }
 
 export function useLiveDevtools(): LiveDevtools {
@@ -711,12 +726,16 @@ export function SessionScreen({
   const effectiveProject = project ?? live.project;
   const stageRef = useRef<HTMLDivElement>(null);
   const urlInputRef = useRef<HTMLInputElement>(null);
+  const waylandRef = useRef<WaylandScreenHandle>(null);
   const [fullscreen, setFullscreen] = useState(false);
   const [devtoolsOpen, setDevtoolsOpen] = useState(false);
   const [editingUrl, setEditingUrl] = useState(false);
   const [urlDraft, setUrlDraft] = useState("");
   const [tunnelPopoverOpen, setTunnelPopoverOpen] = useState(false);
   const [suggestedTunnelHost, setSuggestedTunnelHost] = useState<string | null>(null);
+  const [preferredDisplay, setPreferredDisplay] = useState<ActiveDisplay | null>(null);
+  const [waylandFallback, setWaylandFallback] = useState(false);
+  const [waylandConnected, setWaylandConnected] = useState(false);
 
   useEffect(() => {
     const onFullscreen = () => {
@@ -726,8 +745,60 @@ export function SessionScreen({
     return () => document.removeEventListener("fullscreenchange", onFullscreen);
   }, []);
 
+  useEffect(() => {
+    setPreferredDisplay(null);
+    setWaylandFallback(false);
+    setWaylandConnected(false);
+  }, [session.id]);
+
   const pause = waiting(session, live.connection);
   const driving = !pause && session.driver?.userId !== undefined && session.driver.userId === me;
+
+  const prevDrivingRef = useRef(driving);
+  useEffect(() => {
+    if (driving && !prevDrivingRef.current) {
+      setWaylandFallback(false);
+    }
+    prevDrivingRef.current = driving;
+  }, [driving]);
+
+  const waylandAvailable = Boolean(
+    live.display?.available.includes("wayland") ||
+    live.display?.active === "wayland" ||
+    session.activeDisplay === "wayland",
+  );
+  const usingWayland = driving && waylandAvailable && !waylandFallback && preferredDisplay !== "screencast";
+  const wlandUrl = useMemo(
+    () =>
+      usingWayland && typeof window !== "undefined" ? wlandSocketUrl(effectiveOrg, effectiveProject, session.id) : "",
+    [usingWayland, effectiveOrg, effectiveProject, session.id],
+  );
+
+  // Stop JPEG screencast encoding while viewing the native Wayland stream;
+  // when toggling back, <Screen>'s layout effect resumes setView with its size.
+  useEffect(() => {
+    if (usingWayland) {
+      live.setView({ width: 0, height: 0 });
+    } else {
+      setWaylandConnected(false);
+    }
+  }, [usingWayland, live.setView]);
+
+  // Native <select> popups render directly in Wayland, so clear any screencast picker.
+  useEffect(() => {
+    if (usingWayland && live.picker) {
+      live.closePicker();
+    }
+  }, [usingWayland, live.picker, live.closePicker]);
+
+  const handleWaylandStatus = useCallback((status: WaylandScreenStatus) => {
+    setWaylandConnected(status === "connected");
+  }, []);
+
+  const handleWaylandFallback = useCallback((_reason: string) => {
+    setWaylandConnected(false);
+    setWaylandFallback(true);
+  }, []);
   const watched = live.pages.pages.find((tab) => tab.id === live.pages.watched)?.url;
   const currentUrl = watched && watched !== "about:blank" ? watched : (session.url ?? "about:blank");
 
@@ -789,12 +860,7 @@ export function SessionScreen({
     });
   };
 
-  const captureScreenshot = () => {
-    const canvas = stageRef.current?.querySelector("canvas");
-    if (!canvas || canvas.width === 0 || canvas.height === 0) {
-      toast.error("No live frame available yet");
-      return;
-    }
+  const captureScreenshot = async () => {
     const triggerDownload = (url: string, revoke: boolean) => {
       const anchor = document.createElement("a");
       anchor.href = url;
@@ -805,6 +871,20 @@ export function SessionScreen({
       if (revoke) URL.revokeObjectURL(url);
       toast.success("Screenshot saved");
     };
+    if (usingWayland) {
+      const blob = await waylandRef.current?.capturePng();
+      if (!blob) {
+        toast.error("No live frame available yet");
+        return;
+      }
+      triggerDownload(URL.createObjectURL(blob), true);
+      return;
+    }
+    const canvas = stageRef.current?.querySelector("canvas");
+    if (!canvas || canvas.width === 0 || canvas.height === 0) {
+      toast.error("No live frame available yet");
+      return;
+    }
     if (typeof canvas.toBlob === "function") {
       canvas.toBlob((blob) => {
         if (!blob) {
@@ -1068,16 +1148,45 @@ export function SessionScreen({
             />
           </div>
 
-          {/* DevTools, Screenshot & Fullscreen */}
+          {/* Display mode, DevTools, Screenshot & Fullscreen */}
           <div className="flex shrink-0 items-center gap-1">
+            {waylandAvailable && driving && (
+              <ToggleGroup
+                type="single"
+                variant="outline"
+                size="sm"
+                aria-label="Live display mode"
+                value={usingWayland ? "wayland" : "screencast"}
+                onValueChange={(next) => {
+                  if (next !== "wayland" && next !== "screencast") return;
+                  if (next === "wayland") setWaylandFallback(false);
+                  setPreferredDisplay(next);
+                }}
+              >
+                <ToggleGroupItem
+                  value="wayland"
+                  className="h-7 px-2 text-xs text-muted-foreground data-[state=on]:text-foreground"
+                  title="Native Wayland display (wland)"
+                >
+                  Wayland
+                </ToggleGroupItem>
+                <ToggleGroupItem
+                  value="screencast"
+                  className="h-7 px-2 text-xs text-muted-foreground data-[state=on]:text-foreground"
+                  title="Browser frame screencast"
+                >
+                  Screencast
+                </ToggleGroupItem>
+              </ToggleGroup>
+            )}
             <DevtoolsToggleButton open={devtoolsOpen} onToggle={() => setDevtoolsOpen((open) => !open)} />
             <Button
               type="button"
               variant="outline"
               size="sm"
               className="h-7 gap-1.5 px-2 text-xs"
-              disabled={!live.viewport}
-              onClick={captureScreenshot}
+              disabled={usingWayland ? !waylandConnected : !live.viewport}
+              onClick={() => void captureScreenshot()}
               title="Save PNG screenshot"
             >
               <Camera className="size-3.5" />
@@ -1098,23 +1207,59 @@ export function SessionScreen({
         </div>
       </div>
 
-      {/* Live canvas — pointer coordinates map strictly against the canvas bounding rect */}
-      <Screen
-        ref={live.screen}
-        send={live.send}
-        onView={live.setView}
-        picker={live.picker}
-        onPickerClose={live.closePicker}
-        rttMsRef={live.rttMsRef}
-        enabled={driving}
-        label={driving ? `${page}; you are in control` : page}
-        placeholder={pause ?? "Waiting for the first frame…"}
-      />
+      {session.recorder && driving && MODE_HINT[live.mode] && (
+        <p className="type-meta text-muted-foreground">{MODE_HINT[live.mode]}</p>
+      )}
+
+      {/* Live display surface */}
+      {usingWayland ? (
+        <Suspense
+          fallback={
+            <div
+              aria-busy="true"
+              className="relative mx-auto flex w-full items-center justify-center overflow-hidden rounded-lg border bg-sunken px-6 text-center text-muted-foreground"
+              style={{
+                aspectRatio: effectiveViewport ? effectiveViewport.width / effectiveViewport.height : 16 / 10,
+                maxWidth: `calc(70vh * ${effectiveViewport ? effectiveViewport.width / effectiveViewport.height : 16 / 10})`,
+              }}
+            >
+              Connecting to Wayland display…
+            </div>
+          }
+        >
+          <WaylandScreen
+            ref={waylandRef}
+            url={wlandUrl}
+            driving={driving}
+            label={driving ? `${page}; you are in control` : page}
+            aspectRatio={effectiveViewport ? effectiveViewport.width / effectiveViewport.height : 16 / 10}
+            placeholder={pause ?? "Connecting to Wayland display…"}
+            onStatus={handleWaylandStatus}
+            onFallback={handleWaylandFallback}
+          />
+        </Suspense>
+      ) : (
+        <Screen
+          ref={live.screen}
+          send={live.send}
+          onView={live.setView}
+          picker={live.picker}
+          onPickerClose={live.closePicker}
+          rttMsRef={live.rttMsRef}
+          enabled={driving}
+          label={driving ? `${page}; you are in control` : page}
+          placeholder={pause ?? "Waiting for the first frame…"}
+        />
+      )}
 
       <p className="type-meta text-faint">
         {driving
-          ? "You are in control: clicks, keys and scrolling reach the page."
-          : "Watching. The view follows the tab in use: the one opened, loaded or given input last, by anyone."}
+          ? usingWayland
+            ? "You are in control via Wayland: clicks, keys and scrolling reach the page."
+            : "You are in control: clicks, keys and scrolling reach the page."
+          : waylandAvailable
+            ? "Watching via screencast. Take control to switch to native Wayland."
+            : "Watching. The view follows the tab in use: the one opened, loaded or given input last, by anyone."}
         {live.notice && <span className="ml-2 text-warn-foreground">{live.notice}</span>}
       </p>
 

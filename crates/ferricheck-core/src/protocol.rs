@@ -154,6 +154,9 @@ pub struct Capabilities {
   /// What `ferridriver --version` printed, once the runner has asked.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub ferridriver: Option<String>,
+  /// `wlandr` version when `wlandr --version` advertises `profile:session` and `http`.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub wlandr: Option<String>,
   /// `linux`, `macos`, `windows`.
   pub os: String,
   /// `x86_64`, `aarch64`.
@@ -522,6 +525,9 @@ pub fn reserved_env_name(name: &str) -> bool {
     "MOZ_",
     "WEBKIT_",
     "GTK_",
+    "GDK_",
+    "GSK_",
+    "WAYLAND_",
     "GIO_",
     "DBUS_",
   ];
@@ -883,12 +889,40 @@ mod tests {
       "NODE_OPTIONS",
       "FERRIDRIVER_NO_INHERIT",
       "HTTPS_PROXY",
+      "WAYLAND_DISPLAY",
+      "WAYLAND_SOCKET",
+      "GDK_BACKEND",
+      "GSK_RENDERER",
     ] {
       assert!(reserved_env_name(name), "{name}");
     }
     for name in ["API_TOKEN", "BASE_URL", "PATHNAME", "HOMEPAGE_URL", "MFA_SECRET"] {
       assert!(!reserved_env_name(name), "{name}");
     }
+  }
+
+  #[test]
+  fn capabilities_deserializes_without_wlandr() {
+    let old: Capabilities = serde_json::from_value(serde_json::json!({
+      "kinds": ["run", "session"],
+      "os": "linux",
+      "arch": "x86_64",
+      "slots": {
+        "cpu": { "total": 4, "free": 4 },
+        "browser": { "total": 2, "free": 2 }
+      }
+    }))
+    .unwrap();
+    assert_eq!(old.wlandr, None);
+    let serialized = serde_json::to_value(&old).unwrap();
+    assert!(serialized.get("wlandr").is_none());
+
+    let mut with_wlandr = old;
+    with_wlandr.wlandr = Some("0.1.0-261125-0023837".into());
+    let serialized = serde_json::to_value(&with_wlandr).unwrap();
+    assert_eq!(serialized["wlandr"], "0.1.0-261125-0023837");
+    let round_trip: Capabilities = serde_json::from_value(serialized).unwrap();
+    assert_eq!(round_trip, with_wlandr);
   }
 
   #[test]

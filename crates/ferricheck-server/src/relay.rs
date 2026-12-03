@@ -12,16 +12,19 @@
 
 use std::collections::VecDeque;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use bytes::Bytes;
 use ferricheck_core::SessionKind;
 use ferricheck_core::detail::{ConsoleEntry, NetworkEntry};
-use ferricheck_core::mux::{Control, HttpRequestHead, Outgoing, StreamReceiver, StreamSender, Streams};
+use ferricheck_core::mux::{
+  Control, HttpRequestHead, Outgoing, StreamKind, StreamReceiver, StreamSender, Streams, WLAND_WINDOW_BYTES,
+};
 use ferricheck_core::recording::{
   EmulationState, MAX_LIVE_CONSOLE, MAX_LIVE_NETWORK, PageList, RecordedStep, RecorderCommand, RecorderMode,
   RecorderUpdate, RunnerEvent,
 };
-use ferricheck_core::session::MAX_STREAMS;
+use ferricheck_core::session::{ActiveDisplay, MAX_STREAMS};
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
@@ -286,6 +289,8 @@ impl Relay {
       streams: Streams::new(stream_sender, MAX_STREAMS),
       frames: watch::channel(None).0,
       updates: broadcast::channel(UPDATE_QUEUE).0,
+      display: watch::channel(None).0,
+      wland_streams: AtomicU32::new(0),
       state: Mutex::default(),
       viewers: Mutex::default(),
       view: watch::channel((0, 0)).0,
@@ -390,6 +395,11 @@ pub struct Session {
   /// The newest frame message, as viewers are sent it.
   frames: watch::Sender<Option<Bytes>>,
   updates: broadcast::Sender<RecorderUpdate>,
+  /// Active live-view display transport and alternatives advertised by the runner.
+  display: watch::Sender<Option<(ActiveDisplay, Vec<ActiveDisplay>)>>,
+  /// Active Wayland (`wland`) mux streams, tracked separately so `count_clients`
+  /// never counts them as CDP or MCP clients.
+  wland_streams: AtomicU32,
   state: Mutex<Told>,
   /// The live views open here, each by the person watching when there is
   /// one, for the session's count of who is connected.
@@ -435,6 +445,19 @@ impl Drop for Viewer {
     viewers.retain(|watcher| watcher.id != self.id);
     self.session.resize(&viewers);
     drop(viewers);
+    self.session.clients_changed.notify_one();
+  }
+}
+
+/// Counts an open Wayland (`wland`) mux stream separately from CDP/MCP streams
+/// until it is dropped.
+pub struct WlandStreamGuard {
+  session: Arc<Session>,
+}
+
+impl Drop for WlandStreamGuard {
+  fn drop(&mut self) {
+    self.session.wland_streams.fetch_sub(1, Ordering::Relaxed);
     self.session.clients_changed.notify_one();
   }
 }
@@ -496,6 +519,30 @@ impl Session {
     self.frames.send_replace(Some(message));
   }
 
+  /// Updates the active display transport and available alternatives reported
+  /// by the runner.
+  pub fn set_display(&self, active: ActiveDisplay, available: Vec<ActiveDisplay>) {
+    self.display.send_replace(Some((active, available)));
+  }
+
+  /// The display transport the runner most recently reported as active, if any.
+  #[must_use]
+  pub fn active_display(&self) -> Option<ActiveDisplay> {
+    self.display.borrow().as_ref().map(|(active, _)| *active)
+  }
+
+  /// Watches changes to the runner's active display transport.
+  #[must_use]
+  pub fn subscribe_display(&self) -> watch::Receiver<Option<(ActiveDisplay, Vec<ActiveDisplay>)>> {
+    self.display.subscribe()
+  }
+
+  /// Number of open Wayland (`wland`) mux streams on this session.
+  #[must_use]
+  pub fn wland_stream_count(&self) -> usize {
+    usize::try_from(self.wland_streams.load(Ordering::Relaxed)).unwrap_or(usize::MAX)
+  }
+
   /// Takes in what the runner reported and passes it on to every viewer.
   pub fn runner_event(&self, event: RunnerEvent) {
     let update = {
@@ -547,6 +594,10 @@ impl Session {
           state.emulation = Some(emulation.clone());
           RecorderUpdate::Emulation(emulation)
         },
+        RunnerEvent::Display { active, available } => {
+          self.set_display(active, available.clone());
+          RecorderUpdate::Display { active, available }
+        },
         // Deadlines go to the session's row, not to its viewers.
         RunnerEvent::Deadlines { .. } => return,
       }
@@ -555,8 +606,8 @@ impl Session {
     let _ = self.updates.send(update);
   }
 
-  /// Every step so far, the tabs, buffered `DevTools` entries, and active
-  /// emulation state, for a viewer that is new or fell behind.
+  /// Every step so far, the tabs, buffered `DevTools` entries, active
+  /// emulation state, and display state, for a viewer that is new or fell behind.
   #[must_use]
   pub fn snapshot(&self) -> Vec<RecorderUpdate> {
     let state = self.state.lock();
@@ -572,6 +623,10 @@ impl Session {
       });
     }
     updates.extend(state.emulation.clone().map(RecorderUpdate::Emulation));
+    drop(state);
+    if let Some((active, available)) = self.display.borrow().clone() {
+      updates.push(RecorderUpdate::Display { active, available });
+    }
     updates
   }
 
@@ -617,17 +672,44 @@ impl Session {
   /// runner's side as well; `None` when the session carries all the
   /// streams it may or the runner is gone.
   pub async fn open_stream(&self, request: Option<HttpRequestHead>) -> Option<(StreamSender, StreamReceiver)> {
+    self.open_stream_kind(StreamKind::from(self.kind), request).await
+  }
+
+  /// A stream to `endpoint` on the session's runner, using the larger Wayland
+  /// flow-control window for [`StreamKind::Wland`].
+  pub async fn open_stream_kind(
+    &self,
+    endpoint: StreamKind,
+    request: Option<HttpRequestHead>,
+  ) -> Option<(StreamSender, StreamReceiver)> {
     let id = self.streams.next_id();
-    let (sender, receiver) = self.streams.open(id)?;
+    let (sender, receiver) = if endpoint == StreamKind::Wland {
+      self.streams.open_with_window(id, 128, WLAND_WINDOW_BYTES)?
+    } else {
+      self.streams.open(id)?
+    };
     sender
       .announce(Control::StreamOpen {
         stream: id,
-        endpoint: self.kind,
+        endpoint,
         request,
       })
       .await
       .ok()?;
     Some((sender, receiver))
+  }
+
+  /// Opens a Wayland (`wland`) display stream, gated on the runner having
+  /// advertised [`ActiveDisplay::Wayland`] so older runners never receive an
+  /// unknown `StreamKind::Wland`.
+  pub async fn open_wland_stream(self: &Arc<Self>) -> Option<(StreamSender, StreamReceiver, WlandStreamGuard)> {
+    if self.active_display() != Some(ActiveDisplay::Wayland) {
+      return None;
+    }
+    self.wland_streams.fetch_add(1, Ordering::Relaxed);
+    let guard = WlandStreamGuard { session: self.clone() };
+    let (sender, receiver) = self.open_stream_kind(StreamKind::Wland, None).await?;
+    Some((sender, receiver, guard))
   }
 }
 
@@ -909,7 +991,7 @@ mod tests {
     let Some(Outgoing::Control(Control::StreamOpen { endpoint, request, .. })) = outbox.streams.recv().await else {
       panic!("the runner is told about the stream first");
     };
-    assert_eq!(endpoint, SessionKind::Cdp);
+    assert_eq!(endpoint, StreamKind::Cdp);
     assert!(request.is_none());
     session.touch();
     assert!(matches!(
@@ -1023,5 +1105,67 @@ mod tests {
       _ => None,
     });
     assert_eq!(emu_update, Some(&emu));
+  }
+
+  #[tokio::test]
+  async fn wland_stream_requires_wayland_active_display_and_tracks_count() {
+    let relay = Relay::new().unwrap();
+    let (session, mut outbox) = relay.open(Uuid::now_v7(), SessionKind::Cdp);
+    let (_, mut updates) = session.watch();
+
+    // Older runner that never announced Wayland: never sent StreamKind::Wland.
+    assert!(session.open_wland_stream().await.is_none());
+    assert!(outbox.streams.try_recv().is_err());
+    assert_eq!(session.wland_stream_count(), 0);
+
+    // Screencast active: still refused.
+    session.runner_event(RunnerEvent::Display {
+      active: ActiveDisplay::Screencast,
+      available: vec![ActiveDisplay::Screencast],
+    });
+    assert_eq!(session.active_display(), Some(ActiveDisplay::Screencast));
+    assert!(session.open_wland_stream().await.is_none());
+    assert!(outbox.streams.try_recv().is_err());
+
+    // Wayland active: broadcast to viewers, included in snapshot, and stream opens.
+    session.runner_event(RunnerEvent::Display {
+      active: ActiveDisplay::Wayland,
+      available: vec![ActiveDisplay::Wayland, ActiveDisplay::Screencast],
+    });
+    assert_eq!(session.active_display(), Some(ActiveDisplay::Wayland));
+    assert!(matches!(
+      updates.recv().await.unwrap(),
+      RecorderUpdate::Display {
+        active: ActiveDisplay::Screencast,
+        ..
+      }
+    ));
+    assert!(matches!(
+      updates.recv().await.unwrap(),
+      RecorderUpdate::Display {
+        active: ActiveDisplay::Wayland,
+        ..
+      }
+    ));
+    assert!(session.snapshot().iter().any(|update| matches!(
+      update,
+      RecorderUpdate::Display {
+        active: ActiveDisplay::Wayland,
+        available
+      } if available == &[ActiveDisplay::Wayland, ActiveDisplay::Screencast]
+    )));
+
+    let (_sender, _receiver, guard) = session.open_wland_stream().await.unwrap();
+    let Some(Outgoing::Control(Control::StreamOpen { endpoint, request, .. })) = outbox.streams.recv().await else {
+      panic!("expected StreamOpen for wland");
+    };
+    assert_eq!(endpoint, StreamKind::Wland);
+    assert!(request.is_none());
+    assert_eq!(session.streams.len(), 1);
+    assert_eq!(session.wland_stream_count(), 1);
+    assert_eq!(session.streams.len().saturating_sub(session.wland_stream_count()), 0);
+
+    drop(guard);
+    assert_eq!(session.wland_stream_count(), 0);
   }
 }

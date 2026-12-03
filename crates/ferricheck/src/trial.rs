@@ -263,6 +263,7 @@ async fn run_local(
     tls: http::TlsConfigs::new(&[])?,
     proxies: Arc::new(net::Proxies::from_env()),
     ferridriver: args.ferridriver.clone(),
+    wlandr: std::path::PathBuf::from("wlandr"),
     work_dir: work_dir.clone(),
     egress: None,
     sandbox: None,

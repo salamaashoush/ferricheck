@@ -75,6 +75,35 @@ values, save its sign-in as a browser file. The audit log records
 on its page and at `GET .../sessions/{id}/timeline`, records who took
 control from whom.
 
+## Display modes
+
+A live session's display transport (`display` in the API, **Display** in the
+New session dialog) controls how the remote browser renders to the web app:
+
+- **`auto` (default)**: Uses native Wayland (`wland`) whenever an online runner
+  in the location supports `wlandr` (Chromium, Firefox or WebKit on Linux or
+  Docker), and automatically falls back to browser Screencast on macOS or
+  Windows runners, on Lightpanda, or on runners without `wlandr`.
+- **`wayland`**: Streams the live browser through a per-session headless
+  Wayland compositor (`wlandr`) to the web app's WebAssembly client over
+  `/sockets/sessions/{org}/{project}/{id}/wland`, delivering full native
+  rendering, high-DPI crispness and low latency. Requires an online runner at
+  the location advertising `wlandr`; opening a `wayland` session is refused if
+  none is available.
+- **`screencast`**: Streams frames through the browser's own automation
+  protocol (CDP, WebDriver BiDi or WebKit). Works on every runner and browser.
+
+Chromium, Firefox and WebKit support Wayland (`wland`). Lightpanda is
+headless-only and always uses Screencast (requesting `display: "wayland"` with
+Lightpanda is refused).
+
+When a session runs on Wayland, the active driver gets native Wayland by
+default and can switch live between **Wayland** and **Screencast** from the
+session toolbar without restarting the browser. Additional viewers watching the
+same session stay on read-only Screencast; taking control automatically upgrades
+the new driver to Wayland when available, while the previous driver returns to
+read-only Screencast.
+
 ## Replays
 
 Every session keeps a replay unless it was opened with `record: false`
@@ -230,8 +259,10 @@ them.
 
 - The runner opens a WebSocket to `{FERRICHECK_URL}/runner/v1/sessions/{job}/socket`,
   through `HTTPS_PROXY` when one is set. Whatever sits in front of the web app and the control
-  plane must pass WebSocket upgrades on that path, on `/sockets/...` and on
-  the endpoints above, and keep an idle connection open for more than 20
+  plane must pass WebSocket upgrades on that path, on `/sockets/...` (including
+  `/sockets/sessions/{org}/{project}/{id}/wland` for Wayland display streams)
+  and on the endpoints above, allow binary WebSocket frames up to 32 MiB on the
+  `/wland` path, and keep an idle connection open for more than 20
   seconds; each side pings every 20.
 - With more than one replica, set `FERRICHECK_INTERNAL_URL` on each to an
   address the other replicas reach it at directly, not through the load
@@ -245,8 +276,8 @@ them.
   deploying them drops no session's clients. Run `ferricheck-server gateway` with
   the replicas' settings and an internal address of its own, after a
   replica of the same release has migrated the database. Route
-  `/api/v1/orgs/{org}/projects/{project}/sessions/{id}/cdp`, `.../mcp` and
-  `.../socket` and `/runner/v1/sessions/{job}/socket` to it, set
+  `/api/v1/orgs/{org}/projects/{project}/sessions/{id}/cdp`, `.../mcp`,
+  `.../socket` and `.../wland` and `/runner/v1/sessions/{job}/socket` to it, set
   `FERRICHECK_SESSION_URL` on every replica to where those paths reach it
   from outside, and `FERRICHECK_GATEWAY_URL` on the web app to its address.
   Connect URLs then name the gateway and runners open their sockets there.

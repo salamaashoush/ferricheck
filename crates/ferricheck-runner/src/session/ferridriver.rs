@@ -86,8 +86,8 @@ pub(crate) enum Bind<'a> {
 
 /// The host's ferridriver config: the page it opens takes the session's
 /// viewport, as a check's would.
-pub(super) fn host_config(task: &SessionTask, extra_headers: &[(String, String)]) -> serde_json::Value {
-  let mut browser = json!({ "headless": true });
+pub(super) fn host_config(task: &SessionTask, extra_headers: &[(String, String)], headed: bool) -> serde_json::Value {
+  let mut browser = json!({ "headless": !headed });
   if let Some(viewport) = task.viewport {
     browser["viewport"] = json!({ "width": viewport.width, "height": viewport.height });
   }
@@ -150,11 +150,17 @@ impl Session {
     extra_headers: &[(String, String)],
     registry: &Path,
     bind: Bind<'_>,
+    wayland_dir: Option<&Path>,
   ) -> anyhow::Result<Self> {
     let dir = job_dir(ctx, job);
     let registry = registry.to_path_buf();
+    let headed = wayland_dir.is_some();
     tokio::fs::create_dir_all(&dir).await?;
-    tokio::fs::write(dir.join("recorder.json"), host_config(task, extra_headers).to_string()).await?;
+    tokio::fs::write(
+      dir.join("recorder.json"),
+      host_config(task, extra_headers, headed).to_string(),
+    )
+    .await?;
     let mut session = Self {
       ctx: ctx.clone(),
       registry,
@@ -185,6 +191,10 @@ impl Session {
       },
       Bind::Launch => {
         open.args(["--browser", task.browser.as_str()]);
+        if let Some(runtime_dir) = wayland_dir {
+          open.arg("--headed");
+          super::served::apply_wayland_env(&mut open, runtime_dir);
+        }
         // Every context leaves through the job's proxy; the variable keeps
         // its credentials off the command line and out of the config file.
         if let Some(egress) = &ctx.egress {
@@ -642,16 +652,16 @@ impl Connection {
 
   /// Records an explicit address-bar navigation on the active recorder.
   pub(crate) async fn record_navigate(&mut self, url: &str) -> anyhow::Result<()> {
-    let reply = tokio::time::timeout(
-      COMMAND_TIMEOUT,
-      self.call("recorder.navigate", json!({ "url": url })),
-    )
-    .await
-    .map_err(|_| anyhow::anyhow!("the browser did not answer in time"))??;
+    let reply = tokio::time::timeout(COMMAND_TIMEOUT, self.call("recorder.navigate", json!({ "url": url })))
+      .await
+      .map_err(|_| anyhow::anyhow!("the browser did not answer in time"))??;
     if reply.ok {
       Ok(())
     } else {
-      anyhow::bail!("{}", reply.error.unwrap_or_else(|| "recorder.navigate failed".to_owned()));
+      anyhow::bail!(
+        "{}",
+        reply.error.unwrap_or_else(|| "recorder.navigate failed".to_owned())
+      );
     }
   }
 
@@ -1166,15 +1176,17 @@ mod tests {
   }
 
   #[test]
-  fn host_config_includes_extra_http_headers_when_present() {
+  fn host_config_includes_extra_http_headers_and_headed_flag() {
     let task: SessionTask = serde_json::from_value(json!({
       "sessionId": Uuid::nil(), "kind": "ferridriver", "maxSeconds": 900, "idleSeconds": 300,
     }))
     .unwrap();
-    let without = host_config(&task, &[]);
+    let without = host_config(&task, &[], false);
+    assert_eq!(without["mcp"]["browser"]["headless"], true);
     assert!(without["mcp"]["browser"].get("extraHTTPHeaders").is_none());
 
-    let with = host_config(&task, &[("X-WAF-Bypass".into(), "token-value".into())]);
+    let with = host_config(&task, &[("X-WAF-Bypass".into(), "token-value".into())], true);
+    assert_eq!(with["mcp"]["browser"]["headless"], false);
     assert_eq!(
       with["mcp"]["browser"]["extraHTTPHeaders"]["X-WAF-Bypass"],
       "token-value"

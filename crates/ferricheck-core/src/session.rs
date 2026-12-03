@@ -102,6 +102,98 @@ pub struct SessionTask {
   /// project variables or secrets as `{{NAME}}`.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub extra_headers: Vec<Header>,
+  /// Which live-view display transport the session requests (`auto`, `wayland`,
+  /// or `screencast`). Defaults to `auto` when omitted by older control planes.
+  #[serde(default)]
+  pub display: SessionDisplay,
+}
+
+/// Which live-view display transport a browser session asks for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SessionDisplay {
+  #[default]
+  Auto,
+  Wayland,
+  Screencast,
+}
+
+impl SessionDisplay {
+  pub const ALL: &'static [Self] = &[Self::Auto, Self::Wayland, Self::Screencast];
+
+  #[must_use]
+  pub const fn as_str(self) -> &'static str {
+    match self {
+      Self::Auto => "auto",
+      Self::Wayland => "wayland",
+      Self::Screencast => "screencast",
+    }
+  }
+}
+
+impl std::str::FromStr for SessionDisplay {
+  type Err = crate::model::UnknownVariant;
+
+  fn from_str(s: &str) -> Result<Self, Self::Err> {
+    match s {
+      "auto" => Ok(Self::Auto),
+      "wayland" => Ok(Self::Wayland),
+      "screencast" => Ok(Self::Screencast),
+      _ => Err(crate::model::UnknownVariant {
+        kind: "SessionDisplay",
+        value: s.to_owned(),
+      }),
+    }
+  }
+}
+
+impl std::fmt::Display for SessionDisplay {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.write_str(self.as_str())
+  }
+}
+
+/// The display transport actively carrying a session's live view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ActiveDisplay {
+  Wayland,
+  Screencast,
+}
+
+impl ActiveDisplay {
+  pub const ALL: &'static [Self] = &[Self::Wayland, Self::Screencast];
+
+  #[must_use]
+  pub const fn as_str(self) -> &'static str {
+    match self {
+      Self::Wayland => "wayland",
+      Self::Screencast => "screencast",
+    }
+  }
+}
+
+impl std::str::FromStr for ActiveDisplay {
+  type Err = crate::model::UnknownVariant;
+
+  fn from_str(s: &str) -> Result<Self, Self::Err> {
+    match s {
+      "wayland" => Ok(Self::Wayland),
+      "screencast" => Ok(Self::Screencast),
+      _ => Err(crate::model::UnknownVariant {
+        kind: "ActiveDisplay",
+        value: s.to_owned(),
+      }),
+    }
+  }
+}
+
+impl std::fmt::Display for ActiveDisplay {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.write_str(self.as_str())
+  }
 }
 
 /// Most extra HTTP headers a browser session may carry.
@@ -623,5 +715,35 @@ mod tests {
       })
       .collect();
     assert!(validate_extra_headers(&too_many).is_err());
+  }
+
+  #[test]
+  fn session_display_round_trips_and_defaults_to_auto() {
+    assert_eq!(SessionDisplay::default(), SessionDisplay::Auto);
+    for display in SessionDisplay::ALL {
+      assert_eq!(display.to_string(), display.as_str());
+      assert_eq!(display.as_str().parse::<SessionDisplay>().unwrap(), *display);
+      let json = serde_json::to_string(display).unwrap();
+      assert_eq!(serde_json::from_str::<SessionDisplay>(&json).unwrap(), *display);
+    }
+    assert!("invalid".parse::<SessionDisplay>().is_err());
+
+    for active in ActiveDisplay::ALL {
+      assert_eq!(active.to_string(), active.as_str());
+      assert_eq!(active.as_str().parse::<ActiveDisplay>().unwrap(), *active);
+      let json = serde_json::to_string(active).unwrap();
+      assert_eq!(serde_json::from_str::<ActiveDisplay>(&json).unwrap(), *active);
+    }
+    assert!("auto".parse::<ActiveDisplay>().is_err());
+
+    // Older control planes omit `display`; it must deserialize as `Auto`.
+    let task: SessionTask = serde_json::from_value(serde_json::json!({
+      "sessionId": Uuid::nil(),
+      "kind": "ferridriver",
+      "maxSeconds": 300,
+      "idleSeconds": 60,
+    }))
+    .unwrap();
+    assert_eq!(task.display, SessionDisplay::Auto);
   }
 }

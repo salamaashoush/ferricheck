@@ -24,21 +24,21 @@ mod served;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use bytes::Bytes;
+use ferricheck_core::BrowserName;
 use ferricheck_core::detail::{ConsoleEntry, NetworkEntry};
-use ferricheck_core::mux::{Chunk, Control, Outgoing, Streams};
+use ferricheck_core::mux::{Chunk, Control, Outgoing, StreamKind, Streams, WLAND_WINDOW_BYTES};
 use ferricheck_core::protocol::EnvVar;
 use ferricheck_core::recording::{
   EmulationState, MAX_LIVE_CONSOLE, MAX_LIVE_NETWORK, MouseButton, PageList, RecordedStep, RecorderCommand,
   RecorderMode, RunnerEvent, is_http_url,
 };
 use ferricheck_core::session::{
-  Binary, FilledSecret, MAX_STREAMS, SavedState, SessionEnd, SessionOutcome, SessionTask, decode_binary,
+  ActiveDisplay, Binary, FilledSecret, MAX_STREAMS, SavedState, SessionEnd, SessionOutcome, SessionTask, decode_binary,
 };
-use ferricheck_core::{BrowserName, SessionKind};
 use futures::{SinkExt as _, StreamExt as _};
 use parking_lot::Mutex;
 use rustc_hash::FxHashSet;
@@ -74,7 +74,7 @@ const DEADLINE_TICK: Duration = Duration::from_secs(5);
 const DEADLINE_SLACK: Duration = Duration::from_secs(5);
 
 /// How the runner starts every session's browser.
-#[derive(Debug, Clone, Default, clap::Args)]
+#[derive(Debug, Clone, clap::Args)]
 pub struct SessionConfig {
   /// Chromium switches every browser session's browser starts with,
   /// comma-separated: `--site-per-process` runs each site in a process of
@@ -90,6 +90,20 @@ pub struct SessionConfig {
     allow_hyphen_values = true
   )]
   pub browser_args: Vec<String>,
+
+  /// The `wlandr` headless Wayland compositor binary for headed live-view
+  /// sessions on Linux.
+  #[arg(long, env = "FERRICHECK_WLANDR", default_value = "wlandr")]
+  pub wlandr: PathBuf,
+}
+
+impl Default for SessionConfig {
+  fn default() -> Self {
+    Self {
+      browser_args: Vec::new(),
+      wlandr: PathBuf::from("wlandr"),
+    }
+  }
 }
 
 /// Live egress swap handle: switches a non-proxy session between its tunnel
@@ -108,7 +122,9 @@ impl TunnelSwap {
       let socket = TunnelSocket::new(self.plane.clone(), self.job);
       self.egress.set_upstream(Upstream::Tunnel(socket));
     } else if self.egress.is_tunnel() {
-      self.egress.set_upstream(Upstream::Direct(self.direct_ctx.clone()));
+      self
+        .egress
+        .set_upstream(Upstream::Direct(Box::new(self.direct_ctx.clone())));
     }
   }
 }
@@ -116,6 +132,7 @@ impl TunnelSwap {
 /// Hosts `task` and reports how it ended. `values` are the job's, of which
 /// the session holds the ones its task names for typing and renders any
 /// `{{NAME}}` placeholders in `task.extra_headers`.
+#[allow(clippy::too_many_arguments)]
 pub async fn host(
   ctx: &Context,
   direct_ctx: &Context,
@@ -124,6 +141,7 @@ pub async fn host(
   job: Uuid,
   task: &SessionTask,
   values: &[EnvVar],
+  wlandr_available: bool,
 ) {
   let fill: Vec<EnvVar> = values
     .iter()
@@ -136,7 +154,7 @@ pub async fn host(
     plane: plane.clone(),
     job,
   });
-  let (outcome, browser) = run(ctx, plane, job, task, values, fill, tunnel_swap).await;
+  let (outcome, browser) = run(ctx, plane, job, task, values, fill, tunnel_swap, wlandr_available).await;
   // A recording's spec goes up before the browser is closed, so the person
   // sees it as soon as possible.
   if outcome.end != SessionEnd::Cancelled
@@ -197,6 +215,26 @@ fn render_extra_headers(
     .collect()
 }
 
+fn initial_history(initial_emulation: &cdp::AppliedEmulation, has_wland: bool) -> Shared {
+  let history = Shared::default();
+  {
+    let mut guard = history.lock();
+    if initial_emulation.has_any() {
+      guard.emulation = Some(initial_emulation.to_state());
+    }
+    guard.display = if has_wland {
+      (
+        ActiveDisplay::Wayland,
+        vec![ActiveDisplay::Wayland, ActiveDisplay::Screencast],
+      )
+    } else {
+      (ActiveDisplay::Screencast, vec![ActiveDisplay::Screencast])
+    };
+  }
+  history
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn run(
   ctx: &Context,
   plane: &ControlPlane,
@@ -205,6 +243,7 @@ async fn run(
   values: &[EnvVar],
   fill: Vec<EnvVar>,
   tunnel_swap: Option<TunnelSwap>,
+  wlandr_available: bool,
 ) -> (SessionOutcome, Option<served::Served>) {
   if let Some(url) = &task.url
     && let Err(error) = check_startup_target(url, ctx).await
@@ -226,7 +265,7 @@ async fn run(
       secrets.redacting(&value.name, vec![value.value.clone()])
     });
   let extra_headers = Arc::new(render_extra_headers(&task.extra_headers, &session_secrets));
-  let served = match served::Served::start(ctx, job, task, &extra_headers).await {
+  let served = match served::Served::start(ctx, job, task, &extra_headers, wlandr_available).await {
     Ok(served) => served,
     Err(error) => return (failed(format!("{error:#}")), None),
   };
@@ -247,10 +286,7 @@ async fn run(
     .hides_anything()
     .then(|| Arc::new(session_secrets.clone()));
   let initial_emulation = cdp::AppliedEmulation::from_task(task);
-  let history = Shared::default();
-  if initial_emulation.has_any() {
-    history.lock().emulation = Some(initial_emulation.to_state());
-  }
+  let history = initial_history(&initial_emulation, served.wland_url.is_some());
   let (updates_tx, updates) = mpsc::unbounded_channel::<(u64, RunnerEvent)>();
   let devtools = Arc::new(DevtoolsQueue::default());
   let recorder = start_recorder(
@@ -524,6 +560,8 @@ async fn live(
   let url = task.url.as_deref().filter(|_| !task.recorder);
   let typed = ferridriver::Typed::new(Some(make_redactor(recorder, history.clone(), notices.clone())));
   let asserting = history.lock().asserting.clone();
+  let active_wland = Arc::new(AtomicBool::new(false));
+  let replay_mark = recorder.and_then(evidence::Recorder::marker);
   let input = cdp::watch(
     &served.cdp_url,
     local,
@@ -532,12 +570,14 @@ async fn live(
       url,
       viewport: task.viewport,
       tap: recorder.and_then(evidence::Recorder::tap),
+      replay_mark: replay_mark.clone(),
       pages: pages_tx,
       emulation,
       extra_headers,
       pacer: pacer.clone(),
       emit: make_event_sink(history.clone(), notices.clone()),
       asserting,
+      wland_active: active_wland.clone(),
       // A sandbox's browser runs in a Linux container, whatever the host.
       mac: cfg!(target_os = "macos") && state.ctx.sandbox.is_none(),
     },
@@ -566,9 +606,11 @@ async fn live(
       session,
       scripted: false,
     },
-    (Some(state.ctx.clone()), recorder.and_then(evidence::Recorder::marker)),
+    (Some(state.ctx.clone()), replay_mark),
     Some(done),
     served.endpoint(),
+    served.wland_url.clone(),
+    active_wland,
   );
   live.typed = Some(typed);
   live.state = Some(state);
@@ -633,6 +675,8 @@ async fn watch_engine(
     (Some(state.ctx.clone()), recorder.and_then(evidence::Recorder::marker)),
     Some(done),
     served.endpoint(),
+    served.wland_url.clone(),
+    Arc::new(AtomicBool::new(false)),
   );
   live.typed = Some(typed);
   live.state = Some(state);
@@ -772,15 +816,18 @@ async fn alive(pid: u32) -> bool {
     .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).contains(&pid.to_string()))
 }
 
-/// Whether `pid` is still a ferridriver process, and not another that took
-/// its number since.
+/// Whether `pid` is still a ferridriver or `wlandr` process, and not another
+/// that took its number since.
 #[cfg(unix)]
 async fn is_ferridriver(pid: u32) -> bool {
   tokio::process::Command::new("ps")
     .args(["-p", &pid.to_string(), "-o", "comm="])
     .output()
     .await
-    .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).contains("ferridriver"))
+    .is_ok_and(|output| {
+      let comm = String::from_utf8_lossy(&output.stdout);
+      comm.contains("ferridriver") || comm.contains("wlandr")
+    })
 }
 
 #[cfg(not(unix))]
@@ -789,7 +836,10 @@ async fn is_ferridriver(pid: u32) -> bool {
     .args(["/FI", &format!("PID eq {pid}"), "/NH"])
     .output()
     .await
-    .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).contains("ferridriver"))
+    .is_ok_and(|output| {
+      let out = String::from_utf8_lossy(&output.stdout);
+      out.contains("ferridriver") || out.contains("wlandr")
+    })
 }
 
 #[cfg(unix)]
@@ -835,7 +885,6 @@ const fn is_asserting_mode(mode: RecorderMode) -> bool {
 /// What was recorded so far, plus recent live `DevTools` entries and active
 /// emulation state, numbered so a reconnected socket's snapshot and the
 /// updates queued behind it never repeat an event.
-#[derive(Default)]
 struct History {
   steps: Vec<RecordedStep>,
   mode: RecorderMode,
@@ -845,7 +894,24 @@ struct History {
   console: VecDeque<ConsoleEntry>,
   network: VecDeque<NetworkEntry>,
   emulation: Option<EmulationState>,
+  /// Active live-view display transport and any available alternatives.
+  display: (ActiveDisplay, Vec<ActiveDisplay>),
   sequence: u64,
+}
+
+impl Default for History {
+  fn default() -> Self {
+    Self {
+      steps: Vec::new(),
+      mode: RecorderMode::default(),
+      asserting: Arc::new(AtomicBool::new(false)),
+      console: VecDeque::new(),
+      network: VecDeque::new(),
+      emulation: None,
+      display: (ActiveDisplay::Screencast, vec![ActiveDisplay::Screencast]),
+      sequence: 0,
+    }
+  }
 }
 
 impl History {
@@ -1210,13 +1276,24 @@ struct Live {
   done: Option<oneshot::Receiver<anyhow::Result<()>>>,
   /// Where clients' streams go on this machine.
   endpoint: Option<bridge::Endpoint>,
+  /// `wlandr` WebSocket endpoint (`ws://127.0.0.1:<port>/ws`), when Wayland is active.
+  wland_url: Option<String>,
+  /// Open CDP/MCP client streams; while > 0 the session will not time out idle.
+  api_streams: Arc<AtomicUsize>,
+  /// Open `wland` viewer streams; kept separate from `api_streams` so an idle
+  /// viewer does not defeat the idle timeout.
+  wland_streams: Arc<AtomicUsize>,
+  /// True while at least one `wland` viewer stream is open; shared with `cdp::Watching`.
+  active_wland: Arc<AtomicBool>,
+  /// Signalled whenever inbound client->`wlandr` data arrives so active Wayland
+  /// input refreshes the idle deadline.
+  wland_activity: Arc<Notify>,
   recorder: bool,
   started: Instant,
   limit: Instant,
   idle: Instant,
   idle_for: Duration,
-  /// The streams of the connection in use; open ones keep the session
-  /// from going idle.
+  /// The streams of the connection in use.
   streams: Option<Arc<Streams>>,
   /// The values the built-in agent may have typed into the page.
   fill: Arc<Vec<EnvVar>>,
@@ -1251,6 +1328,8 @@ impl Live {
     (ctx, mark): (Option<Context>, Option<evidence::InputMark>),
     done: Option<oneshot::Receiver<anyhow::Result<()>>>,
     endpoint: Option<bridge::Endpoint>,
+    wland_url: Option<String>,
+    active_wland: Arc<AtomicBool>,
   ) -> Self {
     let now = Instant::now();
     let idle_for = Duration::from_secs(u64::from(task.idle_seconds));
@@ -1281,6 +1360,11 @@ impl Live {
       input_worker: Some(input_worker),
       done,
       endpoint,
+      wland_url,
+      api_streams: Arc::new(AtomicUsize::new(0)),
+      wland_streams: Arc::new(AtomicUsize::new(0)),
+      active_wland,
+      wland_activity: Arc::new(Notify::new()),
       recorder: task.recorder,
       started: now,
       limit: now + Duration::from_secs(u64::from(task.max_seconds)),
@@ -1305,7 +1389,7 @@ impl Live {
   /// that moved since it last heard, or at once with `force`.
   fn report_deadlines(&mut self, force: bool) {
     let now = Instant::now();
-    let busy = self.streams.as_ref().is_some_and(|streams| !streams.is_empty());
+    let busy = self.api_streams.load(Ordering::Relaxed) > 0;
     let idle = (!busy).then_some(self.idle);
     let moved = match self.reported {
       None => true,
@@ -1330,14 +1414,15 @@ impl Live {
     });
   }
 
-  /// Resolves when a limit is reached or the browser ends on its own. A
-  /// client connected keeps the session from going idle.
+  /// Resolves when a limit is reached or the browser ends on its own. An API
+  /// client (`cdp`/`mcp`) connected keeps the session from going idle; an open
+  /// `wland` viewer alone does not.
   async fn ended(&mut self) -> Ending {
     loop {
       tokio::select! {
         () = tokio::time::sleep_until(self.limit) => return Ending::End(SessionEnd::TimeLimit),
         () = tokio::time::sleep_until(self.idle) => {
-          if self.streams.as_ref().is_some_and(|streams| !streams.is_empty()) {
+          if self.api_streams.load(Ordering::Relaxed) > 0 {
             self.active();
             continue;
           }
@@ -1364,27 +1449,84 @@ impl Live {
     bridges: &mut JoinSet<()>,
     local: &reqwest::Client,
     stream: u32,
-    endpoint: SessionKind,
+    endpoint: StreamKind,
     request: Option<ferricheck_core::mux::HttpRequestHead>,
   ) {
+    if endpoint == StreamKind::Wland {
+      let Some(url) = self.wland_url.clone() else {
+        streams.refuse(stream, "this session has no wland endpoint");
+        return;
+      };
+      let Some((sender, receiver)) = streams.open_with_window(stream, 128, WLAND_WINDOW_BYTES) else {
+        streams.refuse(stream, "this session has no room for another client");
+        return;
+      };
+      let wland_streams = self.wland_streams.clone();
+      let active_wland = self.active_wland.clone();
+      let input = self.input.clone();
+      let activity = self.wland_activity.clone();
+      let on_activity: bridge::ActivityCallback = Arc::new(move || {
+        activity.notify_one();
+      });
+      if wland_streams.fetch_add(1, Ordering::AcqRel) == 0 {
+        active_wland.store(true, Ordering::Release);
+        input.set_wland_active(true);
+      }
+      let local = local.clone();
+      bridges.spawn(async move {
+        struct WlandGuard {
+          count: Arc<AtomicUsize>,
+          active: Arc<AtomicBool>,
+          input: cdp::Input,
+        }
+        impl Drop for WlandGuard {
+          fn drop(&mut self) {
+            if self.count.fetch_sub(1, Ordering::AcqRel) == 1 {
+              self.active.store(false, Ordering::Release);
+              self.input.set_wland_active(false);
+            }
+          }
+        }
+        let _guard = WlandGuard {
+          count: wland_streams,
+          active: active_wland,
+          input,
+        };
+        bridge::run(
+          bridge::Endpoint::Wland { url },
+          local,
+          None,
+          (sender, receiver),
+          None,
+          Some(on_activity),
+        )
+        .await;
+      });
+      return;
+    }
     let target = self.endpoint.clone().filter(|target| target.kind() == endpoint);
     let opened = target.and_then(|target| streams.open(stream).map(|halves| (target, halves)));
     let Some((target, (sender, receiver))) = opened else {
-      let _ = streams.sender().try_send(Outgoing::Control(Control::StreamEnd {
+      streams.refuse(
         stream,
-        error: Some(format!(
-          "this session has no {endpoint} endpoint, or no room for another client"
-        )),
-      }));
+        &format!("this session has no {endpoint} endpoint, or no room for another client"),
+      );
       return;
     };
-    bridges.spawn(bridge::run(
-      target,
-      local.clone(),
-      request,
-      (sender, receiver),
-      self.hidden.clone(),
-    ));
+    let api_streams = self.api_streams.clone();
+    api_streams.fetch_add(1, Ordering::AcqRel);
+    let local = local.clone();
+    let hidden = self.hidden.clone();
+    bridges.spawn(async move {
+      struct ApiGuard(Arc<AtomicUsize>);
+      impl Drop for ApiGuard {
+        fn drop(&mut self) {
+          self.0.fetch_sub(1, Ordering::AcqRel);
+        }
+      }
+      let _guard = ApiGuard(api_streams);
+      bridge::run(target, local, request, (sender, receiver), hidden, None).await;
+    });
   }
 
   /// Relays over one connection to the control plane until it drops
@@ -1415,12 +1557,17 @@ impl Live {
     ));
     self.report_deadlines(true);
     let mut tick = tokio::time::interval(DEADLINE_TICK);
+    let wland_activity = self.wland_activity.clone();
     let ending = loop {
       let message = tokio::select! {
         ending = self.ended() => break Some(ending),
         message = stream.next() => message,
         // Finished bridges are reaped as they go, so the set stays small.
         Some(_) = bridges.join_next(), if !bridges.is_empty() => continue,
+        () = wland_activity.notified() => {
+          self.active();
+          continue;
+        },
         _ = tick.tick() => {
           self.report_deadlines(false);
           continue;
@@ -1428,28 +1575,35 @@ impl Live {
       };
       match message {
         Some(Ok(Message::Binary(message))) => {
-          self.active();
+          if self.api_streams.load(Ordering::Relaxed) > 0 {
+            self.active();
+          }
           if let Some(Binary::Data { stream, kind, payload }) = decode_binary(&message) {
             let payload = message.slice(message.len() - payload.len()..);
             streams.deliver(stream, Chunk { kind, payload });
           }
         },
         Some(Ok(Message::Text(text))) => {
-          self.active();
           if let Some(control) = Control::parse(&text) {
             match control {
               Control::StreamOpen {
                 stream,
                 endpoint,
                 request,
-              } => self.accept(&streams, &mut bridges, local, stream, endpoint, request),
-              Control::Touch => {},
+              } => {
+                self.active();
+                self.accept(&streams, &mut bridges, local, stream, endpoint, request);
+              },
+              Control::Touch => self.active(),
+              // Flow-control credit and stream close frames must not keep an
+              // idle `wland` viewer's session alive.
               other => {
                 streams.control(&other);
               },
             }
             continue;
           }
+          self.active();
           let Ok(command) = serde_json::from_str::<RecorderCommand>(&text) else {
             continue;
           };
@@ -1463,6 +1617,11 @@ impl Live {
     };
     streams.close_all();
     bridges.shutdown().await;
+    self.api_streams.store(0, Ordering::Release);
+    self.wland_streams.store(0, Ordering::Release);
+    if self.active_wland.swap(false, Ordering::AcqRel) {
+      self.input.set_wland_active(false);
+    }
     self.streams = None;
     stop.cancel();
     match uploader.await {
@@ -1740,21 +1899,27 @@ async fn upload(
   mut outgoing: mpsc::Receiver<Outgoing>,
   stop: CancellationToken,
 ) -> mpsc::UnboundedReceiver<(u64, RunnerEvent)> {
-  let (snapshot, devtools_snapshot, emulation, seen) = {
+  let (snapshot, display_snapshot, devtools_snapshot, emulation, seen) = {
     let history = history.lock();
     let steps = RunnerEvent::Steps {
       steps: history.steps.clone(),
       mode: history.mode,
     };
+    let (active, available) = history.display.clone();
+    let display = RunnerEvent::Display { active, available };
     let devtools_snapshot =
       (!history.console.is_empty() || !history.network.is_empty()).then(|| RunnerEvent::Devtools {
         console: history.console.iter().cloned().collect(),
         network: history.network.iter().cloned().collect(),
       });
     let emulation = history.emulation.clone().map(RunnerEvent::Emulation);
-    (steps, devtools_snapshot, emulation, history.sequence)
+    (steps, display, devtools_snapshot, emulation, history.sequence)
   };
   if sink.send(encode_event(&snapshot)).await.is_err() {
+    pacer.reset();
+    return updates;
+  }
+  if sink.send(encode_event(&display_snapshot)).await.is_err() {
     pacer.reset();
     return updates;
   }
@@ -2022,6 +2187,8 @@ mod tests {
       ),
       None,
       None,
+      None,
+      Arc::new(AtomicBool::new(false)),
     );
 
     // Loopback and cloud metadata IPs must be refused when ctx.egress is None.
@@ -2156,7 +2323,9 @@ mod tests {
     );
 
     // With egress wired, tunnel-only private hostnames pass startup without local DNS failure.
-    let egress = Egress::start(Upstream::Direct(direct_ctx.clone())).await.unwrap();
+    let egress = Egress::start(Upstream::Direct(Box::new(direct_ctx.clone())))
+      .await
+      .unwrap();
     let through_ctx = direct_ctx.through(egress.settings());
     assert!(
       check_startup_target("http://app.internal.invalid:3000", &through_ctx)
@@ -2171,7 +2340,11 @@ mod tests {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
     let direct_ctx = crate::exec::testing::ctx(false, crate::exec::net::Proxies::none());
-    let egress = Arc::new(Egress::start(Upstream::Direct(direct_ctx.clone())).await.unwrap());
+    let egress = Arc::new(
+      Egress::start(Upstream::Direct(Box::new(direct_ctx.clone())))
+        .await
+        .unwrap(),
+    );
     let settings = egress.settings().clone();
     let plane = ControlPlane::new("http://127.0.0.1:1".parse().unwrap(), "token", &[]).unwrap();
 
@@ -2195,6 +2368,8 @@ mod tests {
       (None, None),
       None,
       None,
+      None,
+      Arc::new(AtomicBool::new(false)),
     );
     live.tunnel_swap = Some(TunnelSwap {
       egress: egress.clone(),
@@ -2300,5 +2475,60 @@ mod tests {
       "Bearer <secret>WAF_TOKEN</secret>",
       "secret values interpolated into extra headers are redacted"
     );
+  }
+
+  #[test]
+  fn session_config_defaults_wlandr_binary_name() {
+    let config = SessionConfig::default();
+    assert_eq!(config.browser_args, Vec::<String>::new());
+    assert_eq!(config.wlandr, PathBuf::from("wlandr"));
+  }
+
+  #[tokio::test]
+  async fn idle_wland_viewer_does_not_suppress_idle_timeout_while_api_stream_does() {
+    let mut task = dummy_task();
+    task.idle_seconds = 1;
+    let (_frames_tx, frames) = watch::channel(None);
+    let (_pages_tx, pages) = watch::channel(PageList::default());
+    let (notices, _updates) = mpsc::unbounded_channel();
+    let (req_tx, _req_rx) = mpsc::channel(8);
+    let active_wland = Arc::new(AtomicBool::new(true));
+    let mut live = Live::new(
+      &task,
+      (frames, pages),
+      Shared::default(),
+      (notices, mpsc::unbounded_channel().1),
+      Arc::new(DevtoolsQueue::default()),
+      Arc::new(cdp::FramePacer::default()),
+      Driver {
+        input: cdp::Input::from_sender(req_tx),
+        session: None,
+        scripted: false,
+      },
+      (None, None),
+      None,
+      None,
+      Some("ws://127.0.0.1:9999/ws".to_owned()),
+      active_wland,
+    );
+    live.wland_streams.store(1, Ordering::Relaxed);
+    live.idle = Instant::now() + Duration::from_millis(20);
+
+    // An open `wland` stream alone does not prevent idle expiry.
+    let ended = tokio::time::timeout(Duration::from_secs(1), live.ended())
+      .await
+      .expect("wland stream alone must not block idle timeout");
+    assert!(matches!(ended, Ending::End(SessionEnd::Idle)));
+
+    // An open API stream suppresses idle expiry.
+    live.api_streams.store(1, Ordering::Relaxed);
+    live.idle = Instant::now() + Duration::from_millis(20);
+    assert!(
+      tokio::time::timeout(Duration::from_millis(80), live.ended())
+        .await
+        .is_err(),
+      "open API stream must suppress idle timeout"
+    );
+    live.input_queue.close();
   }
 }

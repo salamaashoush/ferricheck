@@ -99,6 +99,40 @@ function Troubleshooting() {
   );
 }
 
+function BareMetalWaylandDisclosure() {
+  return (
+    <Disclosure label="Optional: enable native Wayland live sessions on Linux (wlandr)">
+      <div className="flex max-w-[72ch] flex-col gap-2 pl-[18px] type-prose text-muted-foreground">
+        <p>
+          Official Docker and Kubernetes runner images already bundle{" "}
+          <code className="font-mono type-meta">wlandr</code> with no extra container privileges. On a bare-metal Linux
+          host, install the static <code className="font-mono type-meta">wlandr</code> binary on{" "}
+          <code className="font-mono type-meta">PATH</code> (such as{" "}
+          <code className="font-mono type-meta">/usr/local/bin/wlandr</code>) or point the runner at it with{" "}
+          <code className="font-mono type-meta">--wlandr</code> or{" "}
+          <code className="font-mono type-meta">FERRICHECK_WLANDR</code>:
+        </p>
+        <ul className="flex list-disc flex-col gap-1.5 pl-5">
+          <li>
+            On startup, the runner runs <code className="font-mono type-meta">wlandr --version</code> and advertises
+            Wayland (<code className="font-mono type-meta">wland</code>) support when{" "}
+            <code className="font-mono type-meta">profile:session</code> and{" "}
+            <code className="font-mono type-meta">http</code> are present.
+          </li>
+          <li>
+            No display server, GPU, or elevated privileges are required;{" "}
+            <code className="font-mono type-meta">wlandr</code> runs headless as the runner&apos;s user.
+          </li>
+          <li>
+            macOS and Windows runners, as well as Linux hosts without{" "}
+            <code className="font-mono type-meta">wlandr</code>, automatically fall back to browser Screencast.
+          </li>
+        </ul>
+      </div>
+    </Disclosure>
+  );
+}
+
 function Connection({
   org,
   locationId,
@@ -111,6 +145,7 @@ function Connection({
   onAnother: () => void;
 }) {
   const caps = runner?.capabilities;
+  const wlandrVersion = caps?.wlandr?.trim();
   return (
     <SettingsCard
       id="connection"
@@ -149,6 +184,7 @@ function Connection({
                 : caps && !caps.browsersProbed
                   ? "looking for browsers"
                   : "no browser found",
+              wlandrVersion && `Wayland (wland) ${wlandrVersion}`,
               plural(runner.slots, "job slot"),
               caps && plural(caps.slots.browser.total, "browser slot"),
               caps?.isolation === "sandbox" && "sandboxed",
@@ -481,7 +517,13 @@ function AddRunner() {
             )
           }
         >
-          <InstallTabs commands={commands} />
+          <InstallTabs
+            commands={commands}
+            extras={{
+              systemd: <BareMetalWaylandDisclosure />,
+              binary: <BareMetalWaylandDisclosure />,
+            }}
+          />
         </SettingsCard>
 
         {watched && <Connection org={org} locationId={locationId} runner={joined} onAnother={() => void watch()} />}

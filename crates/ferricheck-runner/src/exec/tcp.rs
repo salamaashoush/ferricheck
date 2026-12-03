@@ -347,6 +347,7 @@ mod tests {
       tls: http::TlsConfigs::new(&[]).unwrap(),
       proxies: std::sync::Arc::new(crate::exec::net::Proxies::none()),
       ferridriver: "ferridriver".into(),
+      wlandr: "wlandr".into(),
       work_dir: std::env::temp_dir(),
       egress: None,
       sandbox: None,

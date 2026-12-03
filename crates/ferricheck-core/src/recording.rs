@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::check::{ColorScheme, Geolocation, Viewport};
 use crate::detail::{ConsoleEntry, NetworkEntry};
-use crate::session::DeviceScreen;
+use crate::session::{ActiveDisplay, DeviceScreen};
 
 /// Bytes before the JPEG in a frame message.
 pub const FRAME_HEADER: usize = 8;
@@ -627,6 +627,12 @@ pub enum RunnerEvent {
   },
   /// The browser's current emulation state.
   Emulation(EmulationState),
+  /// Active live-view display transport and any available alternatives.
+  Display {
+    active: ActiveDisplay,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    available: Vec<ActiveDisplay>,
+  },
 }
 
 /// What the person recording receives, beside frames.
@@ -678,6 +684,12 @@ pub enum RecorderUpdate {
   Pong {
     t: u64,
   },
+  /// Active live-view display transport and any available alternatives.
+  Display {
+    active: ActiveDisplay,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    available: Vec<ActiveDisplay>,
+  },
 }
 
 /// The server answered a WebSocket handshake with something else.
@@ -724,11 +736,15 @@ pub async fn websocket(
     anyhow::bail!("the WebSocket handshake answered with the wrong accept key");
   }
   let upgraded = response.upgrade().await?;
+  let max_size = crate::session::MAX_STREAM_MESSAGE + 64;
+  let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
+    .max_frame_size(Some(max_size))
+    .max_message_size(Some(max_size));
   Ok(
     tokio_tungstenite::WebSocketStream::from_raw_socket(
       upgraded,
       tokio_tungstenite::tungstenite::protocol::Role::Client,
-      None,
+      Some(config),
     )
     .await,
   )
@@ -1020,5 +1036,37 @@ mod tests {
     ] {
       assert!(!ok(bad_geo));
     }
+  }
+
+  #[test]
+  fn display_events_serialize_and_deserialize() {
+    let event = RunnerEvent::Display {
+      active: ActiveDisplay::Wayland,
+      available: vec![ActiveDisplay::Wayland, ActiveDisplay::Screencast],
+    };
+    let json = serde_json::to_value(&event).unwrap();
+    assert_eq!(
+      json,
+      serde_json::json!({
+        "type": "display",
+        "active": "wayland",
+        "available": ["wayland", "screencast"]
+      })
+    );
+    assert_eq!(serde_json::from_value::<RunnerEvent>(json).unwrap(), event);
+
+    let update = RecorderUpdate::Display {
+      active: ActiveDisplay::Screencast,
+      available: Vec::new(),
+    };
+    let json = serde_json::to_value(&update).unwrap();
+    assert_eq!(
+      json,
+      serde_json::json!({
+        "type": "display",
+        "active": "screencast"
+      })
+    );
+    assert_eq!(serde_json::from_value::<RecorderUpdate>(json).unwrap(), update);
   }
 }

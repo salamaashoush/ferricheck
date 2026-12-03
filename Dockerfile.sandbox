@@ -28,6 +28,21 @@ RUN case "$TARGETARCH" in \
  && sha256sum -c "$file.sha256" \
  && tar -xzf "$file" -C / ferridriver
 
+ARG WLAND_VERSION=0.1.0-261125-0023837
+FROM alpine:3 AS wlandr
+ARG WLAND_VERSION
+ARG TARGETARCH
+RUN case "$TARGETARCH" in \
+      amd64) arch=x64; sum=6e4a225d530ea4ae60c5a99914239dfdf6ecc3a478b14d49afe55fd674b7966d ;; \
+      arm64) arch=arm64; sum=72d7b5d68fdf1d36424e62cab7b478d90e5937715dcbce25dbaf9b58cb9ccb4c ;; \
+      *) echo "wlandr has no Linux release for $TARGETARCH" >&2; exit 1 ;; \
+    esac \
+ && file="wlandr-linux-${arch}.tar.gz" \
+ && wget -q "https://github.com/pithings/wland/releases/download/v${WLAND_VERSION}/${file}" \
+ && printf '%s  %s\n' "$sum" "$file" | sha256sum -c - \
+ && tar -xzf "$file" -C / wlandr \
+ && chmod 0755 /wlandr
+
 # Only the two crates the bridge is made of: the workspace's other members
 # pull in git dependencies this build has no use for. The lock file keeps
 # every version it names; without the other members cargo drops their
@@ -52,6 +67,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
  && rm -rf /var/lib/apt/lists/*
 COPY docker/fonts.conf /etc/fonts/local.conf
 COPY --from=ferridriver /ferridriver /usr/local/bin/ferridriver
+COPY --from=wlandr /wlandr /usr/local/bin/wlandr
 # Installed as root, since the browsers' libraries come from apt, into a
 # directory every user reads and none writes: the container's root file
 # system is read-only when a job runs. Firefox and WebKit are here for

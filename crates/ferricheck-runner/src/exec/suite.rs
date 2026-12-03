@@ -1037,6 +1037,7 @@ mod tests {
       tls: crate::exec::http::TlsConfigs::new(&[]).unwrap(),
       proxies: Arc::new(crate::exec::net::Proxies::none()),
       ferridriver: PathBuf::from("ferridriver"),
+      wlandr: PathBuf::from("wlandr"),
       work_dir: work.clone(),
       egress: None,
       sandbox: None,

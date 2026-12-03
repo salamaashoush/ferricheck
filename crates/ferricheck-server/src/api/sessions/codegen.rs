@@ -1359,9 +1359,15 @@ mod tests {
       }
     ]);
     let fd = emit(CodegenFormat::Ferridriver, &actions, &[], None, None);
-    assert!(fd.code.contains("await page.getByRole('button', { name: 'Solutions' }).hover();"));
+    assert!(
+      fd.code
+        .contains("await page.getByRole('button', { name: 'Solutions' }).hover();")
+    );
     let pw = emit(CodegenFormat::Playwright, &actions, &[], None, None);
-    assert!(pw.code.contains("await page.getByRole('button', { name: 'Solutions' }).hover();"));
+    assert!(
+      pw.code
+        .contains("await page.getByRole('button', { name: 'Solutions' }).hover();")
+    );
     let rs = emit(CodegenFormat::Rust, &actions, &[], None, None);
     assert!(
       rs.code

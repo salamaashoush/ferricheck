@@ -50,7 +50,7 @@ pub enum Upstream {
   Tunnel(Arc<TunnelSocket>),
   /// Straight out, refusing what the runner's policy refuses: private
   /// addresses, unless the runner may reach them.
-  Direct(Context),
+  Direct(Box<Context>),
   /// Through the customer's own proxy, which the runner's policy holds as
   /// it would any host; the proxy resolves and reaches the target.
   Proxy(Box<Chained>),
@@ -1053,7 +1053,7 @@ mod tests {
   }
 
   async fn proxy(allow_private: bool) -> Egress {
-    Egress::start(Upstream::Direct(ctx(allow_private, Proxies::none())))
+    Egress::start(Upstream::Direct(Box::new(ctx(allow_private, Proxies::none()))))
       .await
       .unwrap()
   }
@@ -1501,7 +1501,7 @@ mod tests {
     assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
 
     // Swap upstream live to allow private addresses without restarting the listener.
-    egress.set_upstream(Upstream::Direct(ctx(true, Proxies::none())));
+    egress.set_upstream(Upstream::Direct(Box::new(ctx(true, Proxies::none()))));
 
     let (answer, mut stream) = through_egress(&settings, &target.to_string()).await;
     assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
@@ -1511,7 +1511,7 @@ mod tests {
     assert_eq!(&back, b"swapped");
 
     // Swap back to refusing private addresses; new connections are refused again.
-    egress.set_upstream(Upstream::Direct(ctx(false, Proxies::none())));
+    egress.set_upstream(Upstream::Direct(Box::new(ctx(false, Proxies::none()))));
     let (answer, _) = through_egress(&settings, &target.to_string()).await;
     assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
   }

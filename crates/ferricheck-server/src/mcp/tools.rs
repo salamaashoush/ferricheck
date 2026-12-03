@@ -2134,6 +2134,9 @@ impl Mcp {
         if let Some(device) = &p.device {
           body["device"] = json!(device);
         }
+        if let Some(display) = &p.display {
+          body["display"] = json!(display);
+        }
         if let Some(viewport) = &p.viewport {
           body["viewport"] = viewport_json(viewport);
         }

@@ -186,6 +186,19 @@
           "values": []
         },
         {
+          "default": "wlandr",
+          "env": "FERRICHECK_WLANDR",
+          "help": "The `wlandr` headless Wayland compositor binary for headed live-view sessions on Linux.",
+          "long": "wlandr",
+          "name": "--wlandr",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "WLANDR",
+          "values": []
+        },
+        {
           "default": null,
           "env": "FERRICHECK_SANDBOX",
           "help": "Run every browser job in a fresh container of `--sandbox-image`, made through this runtime: `docker`, `podman`, or `kubernetes` for a pod per job made through `kubectl`. The runner then advertises `sandbox` isolation, which public pools require for work that runs customer code. Without it, jobs run as processes of the runner.",

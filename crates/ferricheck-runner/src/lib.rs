@@ -352,6 +352,7 @@ impl Runner {
       browsers: environment.browsers.clone(),
       browsers_probed: environment.probed,
       ferridriver: environment.ferridriver.clone(),
+      wlandr: environment.wlandr.clone(),
       os: std::env::consts::OS.to_owned(),
       arch: std::env::consts::ARCH.to_owned(),
       slots: ResourceSlots {
@@ -506,6 +507,7 @@ async fn start(config: &RunnerConfig) -> anyhow::Result<Runner> {
       tls: exec::http::TlsConfigs::new(&roots)?,
       proxies: Arc::new(exec::net::Proxies::from_env()),
       ferridriver: config.ferridriver.clone(),
+      wlandr: config.sessions.wlandr.clone(),
       work_dir: work_dir.clone(),
       egress: None,
       sandbox: None,
@@ -927,13 +929,24 @@ async fn probe_context(runner: &Runner) -> anyhow::Result<(Context, Option<Arc<s
   Ok((ctx, Some(container)))
 }
 
-/// Asks ferridriver and each browser whose answer no longer stands; false
-/// when ferridriver itself cannot be run.
+/// Asks ferridriver, `wlandr`, and each browser whose answer no longer stands;
+/// false when ferridriver itself cannot be run.
 async fn probe_with(runner: &Arc<Runner>, ctx: &Context) -> bool {
-  let found = environment::ferridriver_version(ctx, &ctx.work_dir).await;
-  tracing::info!(ferridriver = found.as_deref().unwrap_or("not found"), "environment");
+  let (found, wlandr) = tokio::join!(
+    environment::ferridriver_version(ctx, &ctx.work_dir),
+    environment::wlandr_version(ctx, &ctx.work_dir),
+  );
+  tracing::info!(
+    ferridriver = found.as_deref().unwrap_or("not found"),
+    wlandr = wlandr.as_deref().unwrap_or("not available"),
+    "environment"
+  );
   let present = found.is_some();
-  runner.environment.write().ferridriver = found;
+  {
+    let mut environment = runner.environment.write();
+    environment.ferridriver = found;
+    environment.wlandr = wlandr;
+  }
   runner.advertised.notify_one();
   if present {
     futures::future::join_all(BrowserName::ALL.map(|name| async move {
@@ -1184,7 +1197,7 @@ async fn egress_for(runner: &Runner, plane: &ControlPlane, job: &Job) -> std::io
   } else if matches!(job.task, Task::Session(_))
     || ((runner.egress_proxy || runner.sandbox.is_some()) && needs_browser(&job.task))
   {
-    egress::Upstream::Direct(runner.ctx.clone())
+    egress::Upstream::Direct(Box::new(runner.ctx.clone()))
   } else {
     return Ok(None);
   };
@@ -1227,9 +1240,12 @@ async fn handle(runner: &Runner, plane: &ControlPlane, job: &Job, stop: &Cancell
   match &job.task {
     // A session that is taken away ends at once; its socket and browser go
     // with it.
-    Task::Session(task) => tokio::select! {
-      () = session::host(&ctx, &runner.ctx, egress.clone(), plane, job.id, task, &job.env) => {},
-      () = stop.cancelled() => tracing::info!(job = %job.id, "session stopped"),
+    Task::Session(task) => {
+      let wlandr_available = session_wlandr_available(runner, &ctx, job.id, task).await;
+      tokio::select! {
+        () = session::host(&ctx, &runner.ctx, egress.clone(), plane, job.id, task, &job.env, wlandr_available) => {},
+        () = stop.cancelled() => tracing::info!(job = %job.id, "session stopped"),
+      }
     },
     Task::Suite(task) => run_unit(runner, &ctx, plane, job, task, stop).await,
     Task::Listing(task) => run_listing(runner, &ctx, plane, job, task).await,
@@ -1238,6 +1254,38 @@ async fn handle(runner: &Runner, plane: &ControlPlane, job: &Job, stop: &Cancell
   if let Some(container) = sandbox {
     container.destroy().await;
   }
+}
+
+/// Returns whether `wlandr` is available for `task`, reusing the cached
+/// startup probe or probing on-demand if a session arrives before the initial
+/// background probe completes.
+async fn session_wlandr_available(
+  runner: &Runner,
+  ctx: &Context,
+  job: Uuid,
+  task: &ferricheck_core::session::SessionTask,
+) -> bool {
+  if task.browser == BrowserName::Lightpanda || task.display == ferricheck_core::session::SessionDisplay::Screencast {
+    return false;
+  }
+  let (known, probed) = {
+    let env = runner.environment.read();
+    (env.wlandr.is_some(), env.probed)
+  };
+  if known {
+    return true;
+  }
+  if probed {
+    return false;
+  }
+  let (probe_ctx, dir) = probe_place(runner, ctx, job);
+  let version = environment::wlandr_version(probe_ctx, &dir).await;
+  let available = version.is_some();
+  if available {
+    runner.environment.write().wlandr = version;
+    runner.advertised.notify_one();
+  }
+  available
 }
 
 /// A job's sandbox, sharing its directory and, for a session, the

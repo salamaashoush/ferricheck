@@ -40,5 +40,6 @@ pub use model::{
   RetryBackoff, Role, RunStatus, RunStrategy, SessionKind, Severity, SuiteMode, Trigger,
 };
 pub use policy::RunPolicy;
+pub use session::{ActiveDisplay, SessionDisplay};
 pub use tls::TlsOptions;
 pub use trace::TraceContext;

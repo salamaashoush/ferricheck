@@ -1,6 +1,7 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import type { ReactNode } from "react";
 import { cn } from "cn";
 import { CircleStop, MoreHorizontal, Pause, Pencil, Play, Plus, Trash2 } from "lucide-react";
 import { api, unwrap } from "#/api/client";
@@ -276,17 +277,58 @@ export function FerridriverVersionBadges({ versions }: { versions?: readonly str
   );
 }
 
-/** Combined browser + ferridriver capability cell for location tables. */
+/** Wayland (`wlandr`) live-session display pill, with version details on hover. */
+export function WaylandCapabilityBadge({
+  available,
+  version,
+  compact = true,
+  showUnavailable = false,
+}: {
+  available?: boolean;
+  /** `wlandr` version reported by a specific runner, shown in the tooltip. */
+  version?: string | null;
+  /** Compact table-cell height (`h-5`) vs standard badge height for detail panels. */
+  compact?: boolean;
+  /** Render a muted "Screencast only" state when unavailable (for detail panels). */
+  showUnavailable?: boolean;
+}) {
+  const trimmed = version?.trim();
+  const hasWayland = Boolean(available || trimmed);
+  if (!hasWayland) {
+    return showUnavailable ? <span className="type-meta text-faint">Screencast only</span> : null;
+  }
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Badge
+          variant="outline"
+          className={cn("gap-1 font-medium text-foreground", compact && "h-5 px-1.5 text-[11px]")}
+        >
+          Wayland
+        </Badge>
+      </TooltipTrigger>
+      <TooltipContent>
+        {trimmed
+          ? `Native Wayland live sessions (wlandr ${trimmed})`
+          : "Native Wayland live sessions (wland) available"}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** Combined browser + ferridriver + Wayland capability cell for location tables. */
 export function LocationCapabilitiesCell({ location }: { location: Location }) {
   const hasBrowsers = (location.browsers?.length ?? 0) > 0;
   const hasVersions = (location.ferridriverVersions?.length ?? 0) > 0;
-  if (!hasBrowsers && !hasVersions) {
+  const hasWayland = Boolean(location.wlandAvailable);
+  if (!hasBrowsers && !hasVersions && !hasWayland) {
     return <span className="text-faint">—</span>;
   }
   return (
     <span className="inline-flex flex-wrap items-center gap-1.5">
       <BrowserCapabilityBadges browsers={location.browsers} />
       <FerridriverVersionBadges versions={location.ferridriverVersions} />
+      <WaylandCapabilityBadge available={hasWayland} />
     </span>
   );
 }
@@ -335,6 +377,7 @@ export function LocationCapabilitiesPanel({ location }: { location: Location }) 
           <span className="type-meta text-muted-foreground">Runtime & isolation</span>
           <span className="flex flex-wrap items-center gap-1.5">
             <Badge variant="outline">{location.isolation === "sandbox" ? "Sandboxed" : "Processes"}</Badge>
+            <WaylandCapabilityBadge available={location.wlandAvailable} compact={false} showUnavailable />
             {location.versions.length > 0 && (
               <span className="font-mono type-meta text-muted-foreground">{location.versions.join(", ")}</span>
             )}
@@ -817,12 +860,13 @@ const PLATFORMS: { value: keyof InstallCommands; label: string }[] = [
 
 export const RUNNER_NOTES: Record<keyof InstallCommands, string> = {
   docker:
-    "The image has ferridriver and Chromium. Each container joins as a runner of its own, named after the machine.",
-  compose: "Add the service to a compose file on a machine inside the network, then docker compose up -d.",
+    "The official ferricheck-runner and ferricheck-job images include ferridriver, Chromium, and wlandr for native Wayland live browser sessions (wland) with no extra container privileges. Each container joins as a runner of its own, named after the machine.",
+  compose:
+    "Add the service to a compose file on a machine inside the network, then docker compose up -d. The official runner and job images bundle wlandr for native Wayland live browser sessions (wland) with no extra privileges.",
   kubernetes:
-    "kubectl apply -f this file. Each pod joins as a runner of its own, named after the pod; scale replicas freely.",
+    "kubectl apply -f this file. Each pod joins as a runner of its own, named after the pod; scale replicas freely. The official runner and job images bundle wlandr for native Wayland live browser sessions (wland) with no extra pod privileges.",
   systemd:
-    "Then sudo systemctl enable --now ferricheck-runner. The machine needs ferricheck and ferridriver on its path.",
+    "Then sudo systemctl enable --now ferricheck-runner. The machine needs ferricheck and ferridriver on its path; add wlandr on Linux for native Wayland live browser sessions (wland).",
   binary:
     "In a shell on the machine. Browser checks need ferridriver and its browsers: ferridriver install --with-deps chromium.",
 };
@@ -831,9 +875,12 @@ export const RUNNER_NOTES: Record<keyof InstallCommands, string> = {
 export function InstallTabs({
   commands,
   notes = RUNNER_NOTES,
+  extras,
 }: {
   commands: InstallCommands;
   notes?: Record<keyof InstallCommands, string>;
+  /** Optional per-tab supplementary content (such as collapsed disclosures) rendered beneath the note. */
+  extras?: Partial<Record<keyof InstallCommands, ReactNode>>;
 }) {
   return (
     <Tabs defaultValue="docker" className="gap-4">
@@ -848,6 +895,7 @@ export function InstallTabs({
         <TabsContent key={platform.value} value={platform.value} className="flex flex-col gap-3">
           <CodeBlock code={commands[platform.value]} label={`Copy ${platform.label} command`} />
           <p className="type-meta text-muted-foreground">{notes[platform.value]}</p>
+          {extras?.[platform.value]}
         </TabsContent>
       ))}
     </Tabs>

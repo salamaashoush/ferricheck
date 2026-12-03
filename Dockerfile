@@ -24,6 +24,21 @@ RUN case "$TARGETARCH" in \
  && sha256sum -c "$file.sha256" \
  && tar -xzf "$file" -C / ferridriver
 
+ARG WLAND_VERSION=0.1.0-261125-0023837
+FROM alpine:3 AS wlandr
+ARG WLAND_VERSION
+ARG TARGETARCH
+RUN case "$TARGETARCH" in \
+      amd64) arch=x64; sum=6e4a225d530ea4ae60c5a99914239dfdf6ecc3a478b14d49afe55fd674b7966d ;; \
+      arm64) arch=arm64; sum=72d7b5d68fdf1d36424e62cab7b478d90e5937715dcbce25dbaf9b58cb9ccb4c ;; \
+      *) echo "wlandr has no Linux release for $TARGETARCH" >&2; exit 1 ;; \
+    esac \
+ && file="wlandr-linux-${arch}.tar.gz" \
+ && wget -q "https://github.com/pithings/wland/releases/download/v${WLAND_VERSION}/${file}" \
+ && printf '%s  %s\n' "$sum" "$file" | sha256sum -c - \
+ && tar -xzf "$file" -C / wlandr \
+ && chmod 0755 /wlandr
+
 # The dependencies build in a layer of their own, from a recipe made of the
 # manifests alone, so a change to the workspace's code reuses it.
 FROM rust:1-bookworm AS chef
@@ -68,6 +83,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 COPY docker/fonts.conf /etc/fonts/local.conf
 COPY --from=build /ferricheck /ferricheck-server /usr/local/bin/
 COPY --from=ferridriver /ferridriver /usr/local/bin/ferridriver
+COPY --from=wlandr /wlandr /usr/local/bin/wlandr
 # Browsers and their system libraries, for runners, and axe-core, the
 # engine accessibility checks run in the page. Installed as root (the
 # libraries come from apt) into a cache the unprivileged user can read.

@@ -378,6 +378,9 @@ pub(super) enum Request {
   LastFrame(oneshot::Sender<()>),
   /// How large the viewers show the live view, 0 by 0 when nobody does.
   View(u32, u32),
+  /// Whether a Wayland (`wland`) viewer stream is active: disables the
+  /// synthetic `<select>` picker interception so native Wayland popups open.
+  WlandActive(bool),
   /// Show and drive this tab.
   Select(String, oneshot::Sender<()>),
   /// Close this tab (refused when it is the last remaining tab).
@@ -504,6 +507,17 @@ impl Input {
   /// is busy.
   pub(crate) fn view_nonblocking(&self, width: u32, height: u32) {
     if let Err(mpsc::error::TrySendError::Full(req)) = self.requests.try_send(Request::View(width, height)) {
+      let requests = self.requests.clone();
+      tokio::spawn(async move {
+        let _ = requests.send(req).await;
+      });
+    }
+  }
+
+  /// Syncs `globalThis.__fcLivePick` across attached pages when Wayland
+  /// (`wland`) viewing starts or stops, without blocking the caller.
+  pub(crate) fn set_wland_active(&self, active: bool) {
+    if let Err(mpsc::error::TrySendError::Full(req)) = self.requests.try_send(Request::WlandActive(active)) {
       let requests = self.requests.clone();
       tokio::spawn(async move {
         let _ = requests.send(req).await;
@@ -663,6 +677,7 @@ const ACTIVITY_SCRIPT: &str = r"(() => {
   for (const type of ['pointerdown', 'keydown', 'wheel', 'input'])
     addEventListener(type, report, { capture: true, passive: true });
   addEventListener('mousedown', (event) => {
+    if (globalThis.__fcLivePick === false) return;
     if (!event.isTrusted || event.button !== 0) return;
     let el = event.target;
     if (el instanceof HTMLOptionElement || el instanceof HTMLOptGroupElement) el = el.closest('select');
@@ -1129,6 +1144,9 @@ pub(crate) struct Watching<'a> {
   pub viewport: Option<Viewport>,
   /// Where every frame of the watched page also goes: the replay.
   pub tap: Option<super::evidence::FrameTap>,
+  /// Tells the replay that user input reached the page (including when driving
+  /// over Wayland rather than CDP commands).
+  pub replay_mark: Option<super::evidence::InputMark>,
   /// The tabs, for viewers.
   pub pages: watch::Sender<PageList>,
   /// Initial emulation overrides applied to the session's own pages.
@@ -1142,6 +1160,9 @@ pub(crate) struct Watching<'a> {
   /// True while the recorder is in an element-assertion mode (`Asserting*`),
   /// suppressing the `<select>` picker overlay so clicks reach the recorder.
   pub asserting: Arc<AtomicBool>,
+  /// True while a Wayland (`wland`) viewer stream is active, letting native
+  /// Wayland `<select>` popups render instead of the synthetic picker overlay.
+  pub wland_active: Arc<AtomicBool>,
   /// The browser runs on macOS.
   pub mac: bool,
 }
@@ -1221,12 +1242,14 @@ pub(crate) async fn watch(
     url,
     viewport,
     tap,
+    replay_mark,
     pages,
     emulation,
     extra_headers,
     pacer,
     emit,
     asserting,
+    wland_active,
     mac,
   } = watching;
   let replay = tap.clone();
@@ -1273,6 +1296,12 @@ pub(crate) async fn watch(
     follow(&cdp, &watched, &touching, &mut tabs, &first).await;
   }
   report(&pages, &tabs, &watched);
+  let hooks = WatcherHooks {
+    emit,
+    asserting,
+    wland_active,
+    replay_mark,
+  };
   let (requests, commands) = mpsc::channel::<Request>(64);
   tokio::spawn(run_watcher(
     cdp,
@@ -1283,8 +1312,7 @@ pub(crate) async fn watch(
     replay,
     fast.clone(),
     pacer,
-    emit,
-    asserting,
+    hooks,
     events,
     commands,
     reader,
@@ -1329,6 +1357,13 @@ fn spawn_settle_capture(
   });
 }
 
+struct WatcherHooks {
+  emit: EventSink,
+  asserting: Arc<AtomicBool>,
+  wland_active: Arc<AtomicBool>,
+  replay_mark: Option<super::evidence::InputMark>,
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn run_watcher(
   cdp: Cdp,
@@ -1339,8 +1374,7 @@ async fn run_watcher(
   replay: Option<super::evidence::FrameTap>,
   fast: Arc<FastInput>,
   pacer: Arc<FramePacer>,
-  emit: EventSink,
-  asserting: Arc<AtomicBool>,
+  hooks: WatcherHooks,
   mut events: mpsc::Receiver<Value>,
   mut commands: mpsc::Receiver<Request>,
   mut reader: tokio::task::JoinHandle<()>,
@@ -1358,7 +1392,7 @@ async fn run_watcher(
     tokio::select! {
       event = events.recv() => match event {
         Some(event) => {
-          on_event(&cdp, &watched, &touching, &mut tabs, &mut picking, &mut contexts, &emit, &asserting, &event).await;
+          on_event(&cdp, &watched, &touching, &mut tabs, &mut picking, &mut contexts, &hooks, &event).await;
           report(&pages, &tabs, &watched);
         },
         None => break anyhow::anyhow!("the browser closed"),
@@ -1380,6 +1414,7 @@ async fn run_watcher(
             resize(&cdp, &watched, (width, height)).await;
           }
         },
+        Some(Request::WlandActive(active)) => sync_live_pick(&cdp, &contexts, active).await,
         Some(request) => handle_request(
           request, &cdp, &watched, &touching, &mut tabs, &pages, replay.as_ref(), &mut picking, &fast,
         ).await,
@@ -1471,6 +1506,7 @@ async fn handle_request(
       let _ = answer.send(());
     },
     Request::View(width, height) => resize(cdp, watched, (width, height)).await,
+    Request::WlandActive(_) => {},
     Request::Select(page, done) => {
       if tabs.choose(&page) {
         follow(cdp, watched, touching, tabs, &page).await;
@@ -1620,7 +1656,24 @@ async fn read(
   }
 }
 
-async fn listen_again(cdp: &Cdp, session: &str, frame: &str) {
+async fn sync_live_pick(cdp: &Cdp, contexts: &FxHashMap<(String, i64), String>, wland_active: bool) {
+  let expression = if wland_active {
+    "globalThis.__fcLivePick = false"
+  } else {
+    "globalThis.__fcLivePick = true"
+  };
+  for (session, context_id) in contexts.keys() {
+    let _ = cdp
+      .call(
+        "Runtime.evaluate",
+        json!({ "expression": expression, "contextId": context_id }),
+        Some(session),
+      )
+      .await;
+  }
+}
+
+async fn listen_again(cdp: &Cdp, session: &str, frame: &str, wland_active: bool) {
   let listened = async {
     let world = cdp
       .call(
@@ -1629,6 +1682,15 @@ async fn listen_again(cdp: &Cdp, session: &str, frame: &str) {
         Some(session),
       )
       .await?;
+    if wland_active {
+      let _ = cdp
+        .call(
+          "Runtime.evaluate",
+          json!({ "expression": "globalThis.__fcLivePick = false", "contextId": world["executionContextId"] }),
+          Some(session),
+        )
+        .await;
+    }
     cdp
       .call(
         "Runtime.evaluate",
@@ -2541,8 +2603,7 @@ async fn on_binding_called(
   tabs: &mut Tabs,
   picking: &mut Option<Picking>,
   contexts: &FxHashMap<(String, i64), String>,
-  emit: &EventSink,
-  asserting: &AtomicBool,
+  hooks: &WatcherHooks,
   event: &Value,
 ) {
   let params = &event["params"];
@@ -2558,7 +2619,7 @@ async fn on_binding_called(
       tab.title = title.chars().take(MAX_TITLE).collect();
     }
   } else if let Some(raw_picker) = payload.strip_prefix("picker:") {
-    if asserting.load(Ordering::Relaxed) {
+    if hooks.asserting.load(Ordering::Relaxed) || hooks.wland_active.load(Ordering::Relaxed) {
       return;
     }
     if watched.lock().session.as_deref() != Some(session) {
@@ -2581,18 +2642,20 @@ async fn on_binding_called(
       session: session.to_owned(),
       context_id,
     });
-    emit(RunnerEvent::Picker(Picker {
+    (hooks.emit)(RunnerEvent::Picker(Picker {
       options: parsed.options,
       x: parsed.x,
       y: parsed.y,
       width: parsed.width,
       height: parsed.height,
     }));
-  } else if let Some(at) = payload.strip_prefix("input:").and_then(|at| at.parse::<f64>().ok())
-    && tabs.after_choice(at)
-    && tabs.used(&target)
-  {
-    follow(cdp, watched, touching, tabs, &target).await;
+  } else if let Some(at) = payload.strip_prefix("input:").and_then(|at| at.parse::<f64>().ok()) {
+    if let Some(mark) = &hooks.replay_mark {
+      mark();
+    }
+    if tabs.after_choice(at) && tabs.used(&target) {
+      follow(cdp, watched, touching, tabs, &target).await;
+    }
   }
 }
 
@@ -2634,8 +2697,7 @@ async fn on_event(
   tabs: &mut Tabs,
   picking: &mut Option<Picking>,
   contexts: &mut FxHashMap<(String, i64), String>,
-  emit: &EventSink,
-  asserting: &AtomicBool,
+  hooks: &WatcherHooks,
   event: &Value,
 ) {
   let params = &event["params"];
@@ -2648,6 +2710,15 @@ async fn on_event(
         params["context"]["auxData"]["frameId"].as_str(),
       ) {
         contexts.insert((session.to_owned(), context_id), frame_id.to_owned());
+        if hooks.wland_active.load(Ordering::Relaxed) {
+          let _ = cdp
+            .call(
+              "Runtime.evaluate",
+              json!({ "expression": "globalThis.__fcLivePick = false", "contextId": context_id }),
+              Some(session),
+            )
+            .await;
+        }
       }
     },
     Some("Runtime.executionContextDestroyed") => {
@@ -2661,7 +2732,7 @@ async fn on_event(
       }
     },
     Some("Runtime.bindingCalled") if params["name"] == ACTIVITY_BINDING => {
-      on_binding_called(cdp, watched, touching, tabs, picking, contexts, emit, asserting, event).await;
+      on_binding_called(cdp, watched, touching, tabs, picking, contexts, hooks, event).await;
     },
     // A document written over the one there (`document.open`, a client's
     // `setContent`) erases the window's listeners and makes no new world
@@ -2671,7 +2742,7 @@ async fn on_event(
         if watched.lock().session.as_deref() == Some(session) {
           cdp.bump_frame_seq();
         }
-        listen_again(cdp, session, frame).await;
+        listen_again(cdp, session, frame, hooks.wland_active.load(Ordering::Relaxed)).await;
       }
     },
     Some("Target.targetCreated") if info["type"] == "page" => {
@@ -3280,8 +3351,16 @@ mod tests {
     assert_eq!(calls[1]["params"]["headers"]["CF-Access-Client-Id"], "client-123");
   }
 
-  #[tokio::test]
-  async fn picker_binding_is_suppressed_while_asserting() {
+  struct BindingFixture {
+    cdp: Cdp,
+    tabs: Tabs,
+    watched: Mutex<Watched>,
+    emitted: Arc<Mutex<Vec<RunnerEvent>>>,
+    marked: Arc<AtomicU32>,
+    hooks: WatcherHooks,
+  }
+
+  fn binding_test_fixture() -> BindingFixture {
     let (writer, _sent) = mpsc::channel(8);
     let (frames, _) = watch::channel(None);
     let cdp = Cdp {
@@ -3307,14 +3386,35 @@ mod tests {
       shown: true,
       touch: false,
     });
-    let touching = AtomicBool::new(false);
-    let contexts = FxHashMap::default();
     let emitted = Arc::new(Mutex::new(Vec::<RunnerEvent>::new()));
     let emit: EventSink = {
       let emitted = emitted.clone();
       Arc::new(move |event| emitted.lock().push(event))
     };
-    let event = json!({
+    let marked = Arc::new(AtomicU32::new(0));
+    let hooks = WatcherHooks {
+      emit,
+      asserting: Arc::new(AtomicBool::new(false)),
+      wland_active: Arc::new(AtomicBool::new(false)),
+      replay_mark: Some({
+        let marked = marked.clone();
+        Arc::new(move || {
+          marked.fetch_add(1, Ordering::Relaxed);
+        })
+      }),
+    };
+    BindingFixture {
+      cdp,
+      tabs,
+      watched,
+      emitted,
+      marked,
+      hooks,
+    }
+  }
+
+  fn picker_binding_event() -> Value {
+    json!({
       "method": "Runtime.bindingCalled",
       "sessionId": "s1",
       "params": {
@@ -3322,43 +3422,98 @@ mod tests {
         "executionContextId": 42,
         "payload": "picker:{\"options\":[{\"label\":\"One\",\"selected\":true,\"disabled\":false}],\"x\":10,\"y\":20,\"width\":100,\"height\":30,\"crossOriginFrame\":false}"
       }
-    });
+    })
+  }
+
+  #[tokio::test]
+  async fn picker_binding_is_suppressed_while_asserting() {
+    let mut fixture = binding_test_fixture();
+    let touching = AtomicBool::new(false);
+    let contexts = FxHashMap::default();
+    let event = picker_binding_event();
+    let mut picking = None;
 
     // While asserting is true, picker overlay must not open and picking stays None.
-    let mut picking = None;
-    let asserting = AtomicBool::new(true);
+    fixture.hooks.asserting.store(true, Ordering::Relaxed);
     on_binding_called(
-      &cdp,
-      &watched,
+      &fixture.cdp,
+      &fixture.watched,
       &touching,
-      &mut tabs,
+      &mut fixture.tabs,
       &mut picking,
       &contexts,
-      &emit,
-      &asserting,
+      &fixture.hooks,
       &event,
     )
     .await;
     assert!(picking.is_none());
-    assert!(emitted.lock().is_empty());
+    assert!(fixture.emitted.lock().is_empty());
 
     // Once asserting returns to false, picker overlay opens normally.
-    asserting.store(false, Ordering::Relaxed);
+    fixture.hooks.asserting.store(false, Ordering::Relaxed);
     on_binding_called(
-      &cdp,
-      &watched,
+      &fixture.cdp,
+      &fixture.watched,
       &touching,
-      &mut tabs,
+      &mut fixture.tabs,
       &mut picking,
       &contexts,
-      &emit,
-      &asserting,
+      &fixture.hooks,
       &event,
     )
     .await;
     assert!(picking.is_some());
-    assert_eq!(emitted.lock().len(), 1);
-    assert!(matches!(emitted.lock()[0], RunnerEvent::Picker(_)));
+    assert_eq!(fixture.emitted.lock().len(), 1);
+    assert!(matches!(fixture.emitted.lock()[0], RunnerEvent::Picker(_)));
+  }
+
+  #[tokio::test]
+  async fn wland_active_suppresses_picker_and_input_marks_replay() {
+    let mut fixture = binding_test_fixture();
+    let touching = AtomicBool::new(false);
+    let contexts = FxHashMap::default();
+    let event = picker_binding_event();
+    let mut picking = None;
+
+    // While Wayland is active, synthetic picker overlay is suppressed.
+    fixture.hooks.wland_active.store(true, Ordering::Relaxed);
+    on_binding_called(
+      &fixture.cdp,
+      &fixture.watched,
+      &touching,
+      &mut fixture.tabs,
+      &mut picking,
+      &contexts,
+      &fixture.hooks,
+      &event,
+    )
+    .await;
+    assert!(picking.is_none());
+    assert!(fixture.emitted.lock().is_empty());
+
+    // Activity `"input:<ts>"` invokes `replay_mark` so Replay still captures
+    // post-input frames while driving over Wayland.
+    let input_event = json!({
+      "method": "Runtime.bindingCalled",
+      "sessionId": "s1",
+      "params": {
+        "name": ACTIVITY_BINDING,
+        "executionContextId": 42,
+        "payload": "input:1700000000000"
+      }
+    });
+    on_binding_called(
+      &fixture.cdp,
+      &fixture.watched,
+      &touching,
+      &mut fixture.tabs,
+      &mut picking,
+      &contexts,
+      &fixture.hooks,
+      &input_event,
+    )
+    .await;
+    assert_eq!(fixture.marked.load(Ordering::Relaxed), 1);
   }
 
   #[tokio::test]

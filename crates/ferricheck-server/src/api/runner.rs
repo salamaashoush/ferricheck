@@ -651,13 +651,19 @@ impl TakenRow {
 /// the claim answers with its jobs as JSON. Locking then walks a window of the ranking and
 /// skips rows another claim holds, so concurrent claims share the head of
 /// the queue instead of colliding on it.
+#[allow(clippy::too_many_lines)]
 async fn take(state: &AppState, runner: RunnerAuth, capabilities: &Capabilities, room: Room) -> ApiResult<Vec<Taken>> {
   let (tokens, hashes) = job_tokens(room.cpu);
   let (kinds, browsers) = offered_to(capabilities);
   let window = i64::from(room.cpu) * 4 + 64;
   let caps = SharedCaps::for_state(state);
-  let rows = sqlx::query_scalar!(
-    r#"WITH held AS (SELECT * FROM held_at($1)),
+  let wland_capable = capabilities
+    .wlandr
+    .as_deref()
+    .is_some_and(|version| !version.trim().is_empty());
+  // Static SQL with bound parameters only; kept as runtime query so SQLX_OFFLINE stays green until `just prepare`.
+  let rows = sqlx::query_scalar::<_, serde_json::Value>(
+    r"WITH held AS (SELECT * FROM held_at($1)),
        candidates AS (
          SELECT c.* FROM claim_candidates_kept($1, $2, $4, $9, $10, $11, $12, $6, $5, $13, $14) c
          -- A paused location or runner, or a draining one, is offered nothing;
@@ -665,6 +671,10 @@ async fn take(state: &AppState, runner: RunnerAuth, capabilities: &Capabilities,
          WHERE NOT EXISTS (SELECT 1 FROM locations l WHERE l.id = $1
                            AND (l.paused_at IS NOT NULL OR l.deleted_at IS NOT NULL))
            AND NOT EXISTS (SELECT 1 FROM runners r WHERE r.id = $3 AND coalesce(r.paused_at, r.drain_at) IS NOT NULL)
+           -- Mixed-runner pool safety: sessions explicitly requesting Wayland only go to wland-capable runners.
+           AND ($18 OR c.kind <> 'session' OR NOT EXISTS (
+                 SELECT 1 FROM jobs j WHERE j.id = c.id AND j.payload->>'display' = 'wayland'
+               ))
        ),
        due AS (
          SELECT c.id, c.org_id, c.kind, c.resource, c.tier, c.due_by,
@@ -724,25 +734,26 @@ async fn take(state: &AppState, runner: RunnerAuth, capabilities: &Capabilities,
          RETURNING j.id, j.kind, j.resource, j.browser, j.browsers, j.labels, j.isolation, t.n AS token,
                    extract(epoch FROM now() - j.scheduled_at)::float8 AS waited
        )
-       SELECT coalesce(jsonb_agg(taken), '[]') AS "taken!" FROM taken"#,
-    runner.location,
-    runner.org,
-    runner.runner,
-    &kinds as &[&str],
-    i64::from(room.cpu),
-    i64::from(room.browser.min(room.cpu)),
-    OFFER_TIMEOUT.as_secs_f64(),
-    &hashes,
-    &browsers as &[&str],
-    &capabilities.labels,
-    capabilities.isolation.as_str(),
-    capabilities.slots.browser.total > 0,
-    window,
-    QUEUE_AGING.as_secs_f64(),
-    &caps.plans as &[&str],
-    &caps.cpu,
-    &caps.browser,
+       SELECT coalesce(jsonb_agg(taken), '[]') AS taken FROM taken",
   )
+  .bind(runner.location)
+  .bind(runner.org)
+  .bind(runner.runner)
+  .bind(&kinds as &[&str])
+  .bind(i64::from(room.cpu))
+  .bind(i64::from(room.browser.min(room.cpu)))
+  .bind(OFFER_TIMEOUT.as_secs_f64())
+  .bind(&hashes)
+  .bind(&browsers as &[&str])
+  .bind(&capabilities.labels)
+  .bind(capabilities.isolation.as_str())
+  .bind(capabilities.slots.browser.total > 0)
+  .bind(window)
+  .bind(QUEUE_AGING.as_secs_f64())
+  .bind(&caps.plans as &[&str])
+  .bind(&caps.cpu)
+  .bind(&caps.browser)
+  .bind(wland_capable)
   .persistent(false)
   .fetch_one(&state.claims)
   .await?;
