@@ -229,9 +229,9 @@ export function ConnectAgentDialog({ open, onOpenChange }: { open: boolean; onOp
       }
     >
       <Tabs value={client} onValueChange={setClient}>
-        <TabsList variant="line" className="-mx-1 max-w-full overflow-x-auto">
+        <TabsList variant="line" className="w-full justify-start overflow-x-auto">
           {all.map((setup) => (
-            <TabsTrigger key={setup.key} value={setup.key}>
+            <TabsTrigger key={setup.key} value={setup.key} className="shrink-0">
               {setup.label}
             </TabsTrigger>
           ))}
