@@ -25624,6 +25624,143 @@
         ]
       }
     },
+    "/api/v1/orgs/{org}/projects/{project}/checks/{id}/accessibility-trends": {
+      "get": {
+        "tags": [
+          "checks"
+        ],
+        "summary": "Get a check's accessibility trends",
+        "description": "Lighthouse accessibility, SEO, best-practices and security scores plus violation counts by impact from each accessibility run in the window, oldest first (up to 2,000 runs).",
+        "operationId": "checks_accessibility_trends",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "window",
+            "in": "query",
+            "description": "`24h`, `7d` or `30d` (`7d` when omitted).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "location",
+            "in": "query",
+            "description": "Only this location's runs.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_AccessibilityTrendPoint"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "checks:read"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/orgs/{org}/projects/{project}/checks/{id}/alerting": {
       "get": {
         "tags": [
@@ -26666,6 +26803,16 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "location",
+            "in": "query",
+            "description": "Only this location's runs.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
           }
         ],
         "responses": {
@@ -26792,6 +26939,143 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Page_CheckTest"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "checks:read"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/checks/{id}/timings": {
+      "get": {
+        "tags": [
+          "checks"
+        ],
+        "summary": "Get a check's HTTP phase timings",
+        "description": "Mean DNS, connect, TLS, time-to-first-byte, download and total timings from settled runs in the window, bucketed hourly up to 7 days and daily beyond, oldest first.",
+        "operationId": "checks_check_timings",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "window",
+            "in": "query",
+            "description": "`24h`, `7d`, `30d` or `90d`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "location",
+            "in": "query",
+            "description": "Only this location's runs.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_TimingPoint"
                 }
               }
             }
@@ -35379,6 +35663,139 @@
         ]
       }
     },
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/export": {
+      "get": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Export a recorded session as code",
+        "description": "Generates runnable test code from a recording's actions in `@ferridriver/test`, Playwright, Rust, or Gherkin format.",
+        "operationId": "sessions_export_session",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "description": "Target format: `ferridriver` (default), `playwright`, `rust`, or `gherkin`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ferridriver",
+                "playwright",
+                "rust",
+                "gherkin"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionExport"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "checks:read"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/extend": {
       "post": {
         "tags": [
@@ -38869,6 +39286,24 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "browser",
+            "in": "query",
+            "description": "`chromium`, `firefox`, `webkit` or `lightpanda`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "buildId",
+            "in": "query",
+            "description": "Exact CI build id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -39385,6 +39820,135 @@
           {
             "api_key": [
               "suites:run"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/export": {
+      "get": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "Export a suite run report",
+        "description": "Downloads a suite run's test outcomes as `JUnit` XML, JSON, or GitHub-flavored Markdown.",
+        "operationId": "suites_export_suite_run",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "description": "Report format: `junit` (default), `json`, or `markdown`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "junit",
+                "json",
+                "markdown"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Suite run report in the requested format",
+            "content": {
+              "application/xml": {}
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "checks:read"
             ]
           },
           {
@@ -40732,6 +41296,152 @@
         ]
       }
     },
+    "/api/v1/orgs/{org}/projects/{project}/suites/{id}/matrix": {
+      "get": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "Get a suite's cross-browser matrix",
+        "description": "Compares test outcomes across sibling browser runs sharing a build, commit, or reference run.",
+        "operationId": "suites_suite_matrix",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "buildId",
+            "in": "query",
+            "description": "CI build id whose runs form the matrix.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "commit",
+            "in": "query",
+            "description": "Commit SHA (exact or prefix) whose runs form the matrix.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "runId",
+            "in": "query",
+            "description": "Reference run whose build id or commit selects sibling runs in the suite.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuiteMatrix"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "checks:read"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/orgs/{org}/projects/{project}/suites/{id}/tests": {
       "get": {
         "tags": [
@@ -40812,6 +41522,143 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SuiteTests"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "checks:read"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/suites/{id}/trends": {
+      "get": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "Get suite observability trends",
+        "description": "Daily pass rate, run counts, flaky test totals, and p50/p95 duration over settled runs of a suite.",
+        "operationId": "suites_suite_trends",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "description": "How many days back, 1 to 90; 30 by default.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "branch",
+            "in": "query",
+            "description": "Only runs on this branch; every branch when omitted.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuiteTrends"
                 }
               }
             }
@@ -46040,6 +46887,126 @@
           {
             "api_key": [
               "admin"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orgs/{org}/reports/reliability": {
+      "get": {
+        "tags": [
+          "reports"
+        ],
+        "summary": "Get reliability metrics",
+        "description": "Incident volume, MTTA, MTTR, failure cause distribution and top failing checks across the organization (or one project) over the last 1 to 90 days.",
+        "operationId": "reports_reliability",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "description": "Days to look back (1 to 90; 30 when omitted).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Only this project's incidents and runs, by slug or id; without it,\nevery project the caller reaches.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReliabilityReport"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "checks:read"
             ]
           },
           {
@@ -54715,6 +55682,24 @@
             }
           },
           {
+            "name": "browser",
+            "in": "query",
+            "description": "`chromium`, `firefox`, `webkit` or `lightpanda`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "buildId",
+            "in": "query",
+            "description": "Exact CI build id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "project",
             "in": "query",
             "description": "Only these projects', each by slug or id; repeat it for more than\none. A project the caller does not reach is not found.",
@@ -59237,6 +60222,86 @@
           }
         }
       },
+      "AccessibilityTrendPoint": {
+        "type": "object",
+        "description": "One settled run's accessibility, SEO, best-practices and security scores.",
+        "required": [
+          "startedAt",
+          "status",
+          "critical",
+          "serious",
+          "moderate",
+          "minor"
+        ],
+        "properties": {
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "locationId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string"
+          },
+          "lighthouseScore": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "seo": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "bestPractices": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "security": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "critical": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "serious": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "moderate": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "minor": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
       "AccessibilityViolation": {
         "type": "object",
         "description": "A rule the page violates, with the elements behind it.",
@@ -62375,6 +63440,28 @@
           }
         }
       },
+      "BurnDownPoint": {
+        "type": "object",
+        "description": "One day on the SLA error-budget burn-down curve.",
+        "required": [
+          "date",
+          "downtimeMinutes",
+          "budgetRemainingPct"
+        ],
+        "properties": {
+          "date": {
+            "type": "string"
+          },
+          "downtimeMinutes": {
+            "type": "number",
+            "format": "double"
+          },
+          "budgetRemainingPct": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
       "CalendarFeed": {
         "type": "object",
         "required": [
@@ -63736,6 +64823,13 @@
                 "items": {
                   "$ref": "#/components/schemas/CheckState"
                 }
+              },
+              "recentRuns": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/RecentRunSummary"
+                },
+                "description": "Up to the last 20 settled runs over the past 30 days, oldest first."
               },
               "openIncident": {
                 "type": [
@@ -67335,6 +68429,37 @@
         },
         "additionalProperties": false
       },
+      "FailingCheckSummary": {
+        "type": "object",
+        "description": "One of the checks contributing the most incidents and downtime.",
+        "required": [
+          "checkId",
+          "checkName",
+          "projectSlug",
+          "incidents",
+          "downtimeSeconds"
+        ],
+        "properties": {
+          "checkId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "checkName": {
+            "type": "string"
+          },
+          "projectSlug": {
+            "type": "string"
+          },
+          "incidents": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "downtimeSeconds": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "FailureCategory": {
         "type": "string",
         "enum": [
@@ -67344,6 +68469,23 @@
           "flaky",
           "unknown"
         ]
+      },
+      "FailureCauseCount": {
+        "type": "object",
+        "description": "Count of failed runs attributed to one failure cause.",
+        "required": [
+          "kind",
+          "count"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
       },
       "FailureKind": {
         "type": "string",
@@ -67449,6 +68591,35 @@
               "null"
             ],
             "description": "Whether availability is at or above the target."
+          },
+          "p50Ms": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "p95Ms": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "p99Ms": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "apdex": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Apdex score `(passed_fast + 0.5 * degraded) / runs`, rounded to 3 decimals."
           }
         }
       },
@@ -70225,6 +71396,20 @@
             },
             "description": "The ferricheck versions the online runners run, oldest first."
           },
+          "browsers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Distinct browser engines reported by online runners here (e.g.\n`chromium`, `firefox`, `webkit`, `lightpanda`), sorted."
+          },
+          "ferridriverVersions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Distinct `ferridriver` versions reported by online runners here, sorted."
+          },
           "outdatedRunners": {
             "type": "integer",
             "format": "int64",
@@ -70633,6 +71818,45 @@
           }
         }
       },
+      "LocationSlaRow": {
+        "type": "object",
+        "description": "Availability and latency grouped by location.",
+        "required": [
+          "locationId",
+          "locationName",
+          "runs",
+          "failures",
+          "uptime"
+        ],
+        "properties": {
+          "locationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "locationName": {
+            "type": "string"
+          },
+          "runs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "failures": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "uptime": {
+            "type": "number",
+            "format": "double"
+          },
+          "p95Ms": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          }
+        }
+      },
       "LocationStats": {
         "allOf": [
           {
@@ -70829,6 +72053,124 @@
           "exact",
           "glob"
         ]
+      },
+      "MatrixCell": {
+        "type": "object",
+        "description": "One test's outcome in a single matrix column.",
+        "required": [
+          "column",
+          "runId",
+          "testId",
+          "status",
+          "flaky"
+        ],
+        "properties": {
+          "column": {
+            "type": "string"
+          },
+          "runId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "testId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string"
+          },
+          "durationMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "flaky": {
+            "type": "boolean"
+          }
+        }
+      },
+      "MatrixRow": {
+        "type": "object",
+        "description": "One test across the matrix's browser/project columns.",
+        "required": [
+          "file",
+          "titlePath",
+          "cells"
+        ],
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "titlePath": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "cells": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MatrixCell"
+            }
+          }
+        }
+      },
+      "MatrixRun": {
+        "type": "object",
+        "description": "One sibling run participating in a cross-browser matrix.",
+        "required": [
+          "id",
+          "browser",
+          "status",
+          "passed",
+          "failed",
+          "flaky",
+          "skipped"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "browser": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "passed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "failed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "flaky": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "skipped": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "durationMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "startedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
       },
       "Me": {
         "type": "object",
@@ -72808,6 +74150,104 @@
               "boolean",
               "null"
             ]
+          }
+        }
+      },
+      "Page_AccessibilityTrendPoint": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "One settled run's accessibility, SEO, best-practices and security scores.",
+              "required": [
+                "startedAt",
+                "status",
+                "critical",
+                "serious",
+                "moderate",
+                "minor"
+              ],
+              "properties": {
+                "startedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "locationId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "lighthouseScore": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "seo": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "bestPractices": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "security": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "critical": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "serious": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "moderate": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "minor": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
           }
         }
       },
@@ -75097,6 +76537,20 @@
                     "type": "string"
                   },
                   "description": "The ferricheck versions the online runners run, oldest first."
+                },
+                "browsers": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Distinct browser engines reported by online runners here (e.g.\n`chromium`, `firefox`, `webkit`, `lightpanda`), sorted."
+                },
+                "ferridriverVersions": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Distinct `ferridriver` versions reported by online runners here, sorted."
                 },
                 "outdatedRunners": {
                   "type": "integer",
@@ -78008,6 +79462,84 @@
           }
         }
       },
+      "Page_TimingPoint": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "Mean HTTP request phase timings over one time bucket.",
+              "required": [
+                "at",
+                "samples"
+              ],
+              "properties": {
+                "at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "samples": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "dnsMs": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "format": "double"
+                },
+                "connectMs": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "format": "double"
+                },
+                "tlsMs": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "format": "double"
+                },
+                "firstByteMs": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "format": "double"
+                },
+                "downloadMs": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "format": "double"
+                },
+                "totalMs": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "format": "double"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
       "Page_Tunnel": {
         "type": "object",
         "required": [
@@ -80805,6 +82337,35 @@
           }
         }
       },
+      "RecentRunSummary": {
+        "type": "object",
+        "description": "One bar in a check's recent-runs strip.",
+        "required": [
+          "id",
+          "status",
+          "startedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string"
+          },
+          "durationMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "RecordType": {
         "type": "string",
         "enum": [
@@ -81584,6 +83145,72 @@
               "null"
             ],
             "format": "uuid"
+          }
+        }
+      },
+      "ReliabilityReport": {
+        "type": "object",
+        "description": "Incident response speed, failure causes and top failing checks over a window.",
+        "required": [
+          "days",
+          "from",
+          "to",
+          "incidentsTotal",
+          "incidentsOpen",
+          "incidentsResolved",
+          "failureCauses",
+          "topFailingChecks"
+        ],
+        "properties": {
+          "days": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "incidentsTotal": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "incidentsOpen": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "incidentsResolved": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "mttaSeconds": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "mttrSeconds": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "failureCauses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FailureCauseCount"
+            }
+          },
+          "topFailingChecks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FailingCheckSummary"
+            }
           }
         }
       },
@@ -84702,6 +86329,30 @@
           }
         }
       },
+      "SessionExport": {
+        "type": "object",
+        "description": "Recorded session code generated for a target framework.",
+        "required": [
+          "format",
+          "filename",
+          "language",
+          "code"
+        ],
+        "properties": {
+          "format": {
+            "type": "string"
+          },
+          "filename": {
+            "type": "string"
+          },
+          "language": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          }
+        }
+      },
       "SessionFilter": {
         "type": "string",
         "description": "Which sessions a list holds, by how they stand.",
@@ -85396,6 +87047,20 @@
             "items": {
               "$ref": "#/components/schemas/TagSla"
             }
+          },
+          "burnDown": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BurnDownPoint"
+            },
+            "description": "Daily error-budget burn-down over the range."
+          },
+          "byLocation": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LocationSlaRow"
+            },
+            "description": "Uptime and p95 latency per location over the range."
           }
         }
       },
@@ -86935,6 +88600,20 @@
             "type": "integer",
             "format": "int32"
           },
+          "startedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "workerIndex": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
           "error": {
             "type": [
               "string",
@@ -87134,6 +88813,35 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "SuiteMatrix": {
+        "type": "object",
+        "description": "Cross-browser comparison of sibling runs in a suite.",
+        "required": [
+          "runs",
+          "columns",
+          "rows"
+        ],
+        "properties": {
+          "runs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MatrixRun"
+            }
+          },
+          "columns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MatrixRow"
+            }
           }
         }
       },
@@ -87980,6 +89688,13 @@
                 "type": "null"
               }
             ]
+          },
+          "recentOutcomes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The last 12 settled attempt statuses for this test, oldest first."
           }
         }
       },
@@ -88006,6 +89721,72 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/SuiteTestStat"
+            }
+          }
+        }
+      },
+      "SuiteTrendPoint": {
+        "type": "object",
+        "description": "Daily aggregated health and duration percentiles for a suite.",
+        "required": [
+          "date",
+          "runs",
+          "passed",
+          "failed",
+          "flakyTests",
+          "passRate"
+        ],
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "runs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "passed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "failed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "flakyTests": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "passRate": {
+            "type": "number",
+            "format": "double"
+          },
+          "p50DurationMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "p95DurationMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
+      },
+      "SuiteTrends": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SuiteTrendPoint"
             }
           }
         }
@@ -88737,6 +90518,66 @@
           },
           "data": {
             "type": "object"
+          }
+        }
+      },
+      "TimingPoint": {
+        "type": "object",
+        "description": "Mean HTTP request phase timings over one time bucket.",
+        "required": [
+          "at",
+          "samples"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "samples": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "dnsMs": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "connectMs": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "tlsMs": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "firstByteMs": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "downloadMs": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "totalMs": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
           }
         }
       },

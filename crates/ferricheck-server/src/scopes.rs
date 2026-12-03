@@ -595,6 +595,22 @@ mod tests {
     assert!(!Scopes::for_role(Role::Viewer).allows(Scope::SessionsRun));
   }
 
+  #[test]
+  fn suite_analytics_and_export_routes_need_checks_read() {
+    for path in [
+      "/api/v1/orgs/{org}/projects/{project}/suites/{id}/trends",
+      "/api/v1/orgs/{org}/projects/{project}/suites/{id}/matrix",
+      "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/export",
+      "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/export",
+    ] {
+      assert_eq!(
+        for_route(&Method::GET, path),
+        Some(Need::Scope(Scope::ChecksRead)),
+        "{path}"
+      );
+    }
+  }
+
   /// Every organization route in the API has a scope; one missing would be
   /// closed to every key short of admin.
   #[test]

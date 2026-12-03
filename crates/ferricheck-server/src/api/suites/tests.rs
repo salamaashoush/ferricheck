@@ -52,6 +52,10 @@ pub struct SuiteAttempt {
   pub attempt: i16,
   pub status: String,
   pub duration_ms: i32,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub started_at: Option<DateTime<Utc>>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub worker_index: Option<i32>,
   pub error: Option<String>,
   pub artifacts: Vec<ResultArtifact>,
   pub runner: Option<String>,
@@ -166,6 +170,25 @@ pub(crate) fn fold_tests(
   out
 }
 
+#[derive(sqlx::FromRow)]
+struct ChainAttemptRow {
+  id: Uuid,
+  test_id: Uuid,
+  run_id: Uuid,
+  location_id: Option<Uuid>,
+  delivery: i16,
+  attempt: i16,
+  #[sqlx(rename = "final")]
+  is_final: bool,
+  status: String,
+  duration_ms: i32,
+  started_at: Option<DateTime<Utc>>,
+  worker_index: Option<i32>,
+  error: Option<String>,
+  artifacts: serde_json::Value,
+  runner_name: Option<String>,
+}
+
 /// Every test of a browser check run, with its attempts across the run's
 /// retry chain: each of a check's attempts is a run of its own.
 pub(crate) async fn chain_tests(state: &AppState, run: Uuid) -> ApiResult<Vec<SuiteTest>> {
@@ -180,19 +203,20 @@ pub(crate) async fn chain_tests(state: &AppState, run: Uuid) -> ApiResult<Vec<Su
   )
   .fetch_all(&state.db)
   .await?;
-  let attempts = sqlx::query!(
-    r#"SELECT r.id, r.test_id, r.run_id AS "run_id!", r.location_id, r.delivery, r.attempt, r.final, r.status,
-              r.duration_ms, r.error, r.artifacts, r.runner_name
-       FROM test_results r
-       WHERE r.first_run_id = $1 ORDER BY r.attempt, r.delivery, r.run_id, r.seq"#,
-    first,
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  let attempts = sqlx::query_as::<_, ChainAttemptRow>(
+    "SELECT r.id, r.test_id, r.run_id, r.location_id, r.delivery, r.attempt, r.final, r.status,
+            r.duration_ms, r.started_at, r.worker_index, r.error, r.artifacts, r.runner_name
+     FROM test_results r
+     WHERE r.first_run_id = $1 ORDER BY r.attempt, r.delivery, r.run_id, r.seq",
   )
+  .bind(first)
   .fetch_all(&state.db)
   .await?
   .into_iter()
   .map(|row| AttemptRow {
     test_id: row.test_id,
-    r#final: row.r#final,
+    r#final: row.is_final,
     attempt: SuiteAttempt {
       result_id: row.id,
       unit: None,
@@ -202,6 +226,8 @@ pub(crate) async fn chain_tests(state: &AppState, run: Uuid) -> ApiResult<Vec<Su
       attempt: row.attempt,
       status: row.status,
       duration_ms: row.duration_ms,
+      started_at: row.started_at,
+      worker_index: row.worker_index,
       error: row.error,
       artifacts: artifacts_of(row.artifacts),
       runner: row.runner_name,
@@ -346,6 +372,8 @@ fn history_of(
       attempt: row.attempt,
       status: row.status,
       duration_ms: row.duration_ms,
+      started_at: None,
+      worker_index: None,
       error: row.error,
       artifacts: Vec::new(),
       runner: None,
@@ -611,6 +639,9 @@ pub struct SuiteTestStat {
   pub p95_ms: Option<i64>,
   pub last_failed_at: Option<DateTime<Utc>>,
   pub mute: Option<TestMute>,
+  /// The last 12 settled attempt statuses for this test, oldest first.
+  #[serde(default)]
+  pub recent_outcomes: Vec<String>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -675,8 +706,56 @@ impl From<StatRow> for SuiteTestStat {
       p95_ms: row.p95_ms,
       last_failed_at: row.last_failed_at,
       mute: mute_of(row.mute_reason, row.mute_until, row.by_name, row.muted_at),
+      recent_outcomes: Vec::new(),
     }
   }
+}
+
+#[derive(sqlx::FromRow)]
+struct RecentOutcomeRow {
+  test_id: Uuid,
+  status: String,
+}
+
+async fn recent_outcomes_for(
+  state: &AppState,
+  suite_id: Uuid,
+  test_ids: &[Uuid],
+  branch: Option<&str>,
+) -> ApiResult<HashMap<Uuid, Vec<String>>> {
+  if test_ids.is_empty() {
+    return Ok(HashMap::new());
+  }
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  let recent_rows = sqlx::query_as::<_, RecentOutcomeRow>(
+    "SELECT test_id, status
+     FROM (
+       SELECT tr.test_id,
+              tr.status,
+              row_number() OVER (
+                PARTITION BY tr.test_id
+                ORDER BY tr.suite_run_id DESC, tr.delivery DESC, tr.attempt DESC, tr.seq DESC
+              ) AS rn
+       FROM test_results tr
+       JOIN suite_runs r ON r.id = tr.suite_run_id
+       WHERE r.suite_id = $1
+         AND tr.test_id = ANY($2)
+         AND tr.final
+         AND ($3::text IS NULL OR r.branch = $3)
+     ) ranked
+     WHERE rn <= 12
+     ORDER BY test_id, rn DESC",
+  )
+  .bind(suite_id)
+  .bind(test_ids)
+  .bind(branch)
+  .fetch_all(&state.db)
+  .await?;
+  let mut by_test: HashMap<Uuid, Vec<String>> = HashMap::new();
+  for row in recent_rows {
+    by_test.entry(row.test_id).or_default().push(row.status);
+  }
+  Ok(by_test)
 }
 
 /// List a suite's tests.
@@ -766,7 +845,14 @@ async fn suite_tests(
   )
   .fetch_all(&state.db)
   .await?;
-  let items = rows.into_iter().map(SuiteTestStat::from).collect();
+  let mut items: Vec<SuiteTestStat> = rows.into_iter().map(SuiteTestStat::from).collect();
+  let test_ids: Vec<Uuid> = items.iter().map(|item| item.test_id).collect();
+  let mut recent = recent_outcomes_for(&state, id, &test_ids, branch.as_deref()).await?;
+  for item in &mut items {
+    if let Some(outcomes) = recent.remove(&item.test_id) {
+      item.recent_outcomes = outcomes;
+    }
+  }
   Ok(Json(SuiteTests { branch, days, items }))
 }
 

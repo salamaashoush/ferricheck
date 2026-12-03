@@ -21,6 +21,8 @@ pub fn router() -> OpenApiRouter<AppState> {
     .routes(routes!(check_stats))
     .routes(routes!(check_metrics))
     .routes(routes!(vitals))
+    .routes(routes!(accessibility_trends))
+    .routes(routes!(check_timings))
     .routes(routes!(check_history))
     .routes(routes!(overview))
     .routes(routes!(usage))
@@ -65,6 +67,34 @@ pub struct WindowQuery {
   #[serde(default)]
   #[param(value_type = Option<String>)]
   pub window: StatsWindow,
+}
+
+const fn default_week() -> StatsWindow {
+  StatsWindow::Week
+}
+
+#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+#[serde(rename_all = "camelCase")]
+#[into_params(parameter_in = Query)]
+pub struct StatsQuery {
+  /// `24h`, `7d`, `30d` or `90d`.
+  #[serde(default)]
+  #[param(value_type = Option<String>)]
+  pub window: StatsWindow,
+  /// Only this location's runs.
+  pub location: Option<Uuid>,
+}
+
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+#[serde(rename_all = "camelCase")]
+#[into_params(parameter_in = Query)]
+pub struct AccessibilityTrendsQuery {
+  /// `24h`, `7d` or `30d` (`7d` when omitted).
+  #[serde(default = "default_week")]
+  #[param(value_type = Option<String>)]
+  pub window: StatsWindow,
+  /// Only this location's runs.
+  pub location: Option<Uuid>,
 }
 
 #[derive(Debug, Default, Serialize, utoipa::ToSchema)]
@@ -318,14 +348,58 @@ struct Gathered {
   points: Vec<(DateTime<Utc>, MetricAccumulator)>,
 }
 
+struct StatsHourRow {
+  location_id: Uuid,
+  hour: DateTime<Utc>,
+  hour_row: HourRow,
+}
+
+fn aggregate_check_stats(rows: Vec<StatsHourRow>, window: StatsWindow, location: Option<Uuid>) -> CheckStats {
+  let mut total = Accumulator::default();
+  let mut locations: FxHashMap<Uuid, Accumulator> = FxHashMap::default();
+  let mut series: Vec<(DateTime<Utc>, Accumulator)> = Vec::new();
+  for row in rows {
+    locations.entry(row.location_id).or_default().add(&row.hour_row);
+    if location.is_none_or(|only| row.location_id == only) {
+      total.add(&row.hour_row);
+      let at = row.hour.duration_trunc(window.step()).unwrap_or(row.hour);
+      if series.last().is_none_or(|(last, _)| *last != at) {
+        series.push((at, Accumulator::default()));
+      }
+      if let Some((_, point)) = series.last_mut() {
+        point.add(&row.hour_row);
+      }
+    }
+  }
+  let mut locations: Vec<LocationStats> = locations
+    .into_iter()
+    .map(|(location_id, acc)| LocationStats {
+      location_id,
+      stats: acc.finish(),
+    })
+    .collect();
+  locations.sort_by_key(|l| l.location_id);
+  CheckStats {
+    total: total.finish(),
+    locations,
+    series: series
+      .into_iter()
+      .map(|(at, acc)| Point {
+        at,
+        stats: acc.finish(),
+      })
+      .collect(),
+  }
+}
+
 /// Get a check's statistics.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/checks/{id}/stats", tag = "checks",
-  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), WindowQuery), responses((status = 200, body = CheckStats)))]
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), StatsQuery), responses((status = 200, body = CheckStats)))]
 async fn check_stats(
   State(state): State<AppState>,
   access: ProjectAccess,
   Path(path): Path<(String, String, Uuid)>,
-  Query(query): Query<WindowQuery>,
+  Query(query): Query<StatsQuery>,
 ) -> ApiResult<Json<CheckStats>> {
   let (_, _, id) = path;
   let owned = sqlx::query_scalar!(
@@ -351,47 +425,22 @@ async fn check_stats(
   .fetch_all(&state.db)
   .await?;
 
-  let mut total = Accumulator::default();
-  let mut locations: FxHashMap<Uuid, Accumulator> = FxHashMap::default();
-  let mut series: Vec<(DateTime<Utc>, Accumulator)> = Vec::new();
-  for row in rows {
-    let hour = HourRow {
-      runs: row.runs,
-      failures: row.failures,
-      degraded: row.degraded,
-      flaky: row.flaky,
-      duration_sum: row.duration_sum,
-      histogram: row.histogram,
-    };
-    total.add(&hour);
-    locations.entry(row.location_id).or_default().add(&hour);
-    let at = row.hour.duration_trunc(window.step()).unwrap_or(row.hour);
-    if series.last().is_none_or(|(last, _)| *last != at) {
-      series.push((at, Accumulator::default()));
-    }
-    if let Some((_, point)) = series.last_mut() {
-      point.add(&hour);
-    }
-  }
-  let mut locations: Vec<LocationStats> = locations
+  let stats_rows = rows
     .into_iter()
-    .map(|(location_id, acc)| LocationStats {
-      location_id,
-      stats: acc.finish(),
+    .map(|row| StatsHourRow {
+      location_id: row.location_id,
+      hour: row.hour,
+      hour_row: HourRow {
+        runs: row.runs,
+        failures: row.failures,
+        degraded: row.degraded,
+        flaky: row.flaky,
+        duration_sum: row.duration_sum,
+        histogram: row.histogram,
+      },
     })
     .collect();
-  locations.sort_by_key(|l| l.location_id);
-  Ok(Json(CheckStats {
-    total: total.finish(),
-    locations,
-    series: series
-      .into_iter()
-      .map(|(at, acc)| Point {
-        at,
-        stats: acc.finish(),
-      })
-      .collect(),
-  }))
+  Ok(Json(aggregate_check_stats(stats_rows, window, query.location)))
 }
 
 /// One hour of a check's history.
@@ -603,6 +652,285 @@ async fn vitals(
     })
   }));
   Ok(Json(Page::all(points)))
+}
+
+async fn ensure_check_owned(db: &sqlx::PgPool, check_id: Uuid, project_id: Uuid) -> ApiResult<()> {
+  // Static SQL with bound parameters; kept as runtime query so SQLX_OFFLINE builds stay green until `just prepare`.
+  let owned: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM checks WHERE id = $1 AND project_id = $2)")
+    .bind(check_id)
+    .bind(project_id)
+    .fetch_one(db)
+    .await?;
+  if !owned {
+    return Err(ApiError::NotFound("check"));
+  }
+  Ok(())
+}
+
+/// One settled run's accessibility, SEO, best-practices and security scores.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AccessibilityTrendPoint {
+  pub started_at: DateTime<Utc>,
+  pub location_id: Option<Uuid>,
+  pub status: String,
+  pub lighthouse_score: Option<u8>,
+  pub seo: Option<u8>,
+  pub best_practices: Option<u8>,
+  pub security: Option<u8>,
+  pub critical: u32,
+  pub serious: u32,
+  pub moderate: u32,
+  pub minor: u32,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AccessibilityTrendAudit {
+  #[serde(default)]
+  lighthouse_score: Option<u8>,
+  #[serde(default)]
+  counts: ferricheck_core::accessibility::ImpactCounts,
+  #[serde(default)]
+  page_quality: Option<AccessibilityTrendQuality>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AccessibilityTrendQuality {
+  #[serde(default)]
+  seo: Option<u8>,
+  #[serde(default)]
+  best_practices: Option<u8>,
+  #[serde(default)]
+  security: Option<u8>,
+}
+
+#[derive(sqlx::FromRow)]
+struct AccessibilityRunRow {
+  started_at: DateTime<Utc>,
+  location_id: Option<Uuid>,
+  status: String,
+  audit: serde_json::Value,
+}
+
+fn parse_accessibility_point(
+  started_at: DateTime<Utc>,
+  location_id: Option<Uuid>,
+  status: String,
+  audit: serde_json::Value,
+) -> Option<AccessibilityTrendPoint> {
+  let parsed: AccessibilityTrendAudit = serde_json::from_value(audit).ok()?;
+  let quality = parsed.page_quality.unwrap_or_default();
+  Some(AccessibilityTrendPoint {
+    started_at,
+    location_id,
+    status,
+    lighthouse_score: parsed.lighthouse_score,
+    seo: quality.seo,
+    best_practices: quality.best_practices,
+    security: quality.security,
+    critical: parsed.counts.critical,
+    serious: parsed.counts.serious,
+    moderate: parsed.counts.moderate,
+    minor: parsed.counts.minor,
+  })
+}
+
+/// Get a check's accessibility trends.
+///
+/// Lighthouse accessibility, SEO, best-practices and security scores plus
+/// violation counts by impact from each accessibility run in the window,
+/// oldest first (up to 2,000 runs).
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/checks/{id}/accessibility-trends", tag = "checks",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), AccessibilityTrendsQuery),
+  responses((status = 200, body = Page<AccessibilityTrendPoint>)))]
+async fn accessibility_trends(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
+  Query(query): Query<AccessibilityTrendsQuery>,
+) -> ApiResult<Json<Page<AccessibilityTrendPoint>>> {
+  let (_, _, id) = path;
+  ensure_check_owned(&state.db, id, access.project_id).await?;
+  let since = Utc::now() - query.window.span();
+  // Static SQL with bound parameters; kept as runtime query so SQLX_OFFLINE builds stay green until `just prepare`.
+  let rows = sqlx::query_as::<_, AccessibilityRunRow>(
+    "SELECT r.started_at, r.location_id, r.status, r.detail->'accessibility' AS audit
+     FROM runs r
+     JOIN checks c ON c.id = r.check_id
+     WHERE r.check_id = $1
+       AND c.project_id = $2
+       AND r.id >= uuid_floor($3::timestamptz - interval '1 day')
+       AND r.started_at >= $3
+       AND ($4::uuid IS NULL OR r.location_id = $4)
+       AND r.detail ? 'accessibility'
+     ORDER BY r.id
+     LIMIT 2000",
+  )
+  .bind(id)
+  .bind(access.project_id)
+  .bind(since)
+  .bind(query.location)
+  .fetch_all(&state.db)
+  .await?;
+  let points = rows
+    .into_iter()
+    .filter_map(|row| parse_accessibility_point(row.started_at, row.location_id, row.status, row.audit))
+    .collect();
+  Ok(Json(Page::all(points)))
+}
+
+/// Mean HTTP request phase timings over one time bucket.
+#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TimingPoint {
+  pub at: DateTime<Utc>,
+  pub samples: i64,
+  pub dns_ms: Option<f64>,
+  pub connect_ms: Option<f64>,
+  pub tls_ms: Option<f64>,
+  pub first_byte_ms: Option<f64>,
+  pub download_ms: Option<f64>,
+  pub total_ms: Option<f64>,
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct TimingHourRow {
+  bucket: DateTime<Utc>,
+  samples: i64,
+  dns_samples: i64,
+  dns_sum: f64,
+  connect_samples: i64,
+  connect_sum: f64,
+  tls_samples: i64,
+  tls_sum: f64,
+  first_byte_samples: i64,
+  first_byte_sum: f64,
+  download_samples: i64,
+  download_sum: f64,
+  total_samples: i64,
+  total_sum: f64,
+}
+
+#[derive(Debug, Default)]
+struct TimingAccumulator {
+  samples: i64,
+  dns_samples: i64,
+  dns_sum: f64,
+  connect_samples: i64,
+  connect_sum: f64,
+  tls_samples: i64,
+  tls_sum: f64,
+  first_byte_samples: i64,
+  first_byte_sum: f64,
+  download_samples: i64,
+  download_sum: f64,
+  total_samples: i64,
+  total_sum: f64,
+}
+
+impl TimingAccumulator {
+  fn add(&mut self, row: &TimingHourRow) {
+    self.samples = self.samples.saturating_add(row.samples);
+    self.dns_samples = self.dns_samples.saturating_add(row.dns_samples);
+    self.dns_sum += row.dns_sum;
+    self.connect_samples = self.connect_samples.saturating_add(row.connect_samples);
+    self.connect_sum += row.connect_sum;
+    self.tls_samples = self.tls_samples.saturating_add(row.tls_samples);
+    self.tls_sum += row.tls_sum;
+    self.first_byte_samples = self.first_byte_samples.saturating_add(row.first_byte_samples);
+    self.first_byte_sum += row.first_byte_sum;
+    self.download_samples = self.download_samples.saturating_add(row.download_samples);
+    self.download_sum += row.download_sum;
+    self.total_samples = self.total_samples.saturating_add(row.total_samples);
+    self.total_sum += row.total_sum;
+  }
+
+  fn mean(samples: i64, sum: f64) -> Option<f64> {
+    let count = u32::try_from(samples).unwrap_or(u32::MAX);
+    (count > 0).then(|| sum / f64::from(count))
+  }
+
+  fn finish(&self, at: DateTime<Utc>) -> TimingPoint {
+    TimingPoint {
+      at,
+      samples: self.samples,
+      dns_ms: Self::mean(self.dns_samples, self.dns_sum),
+      connect_ms: Self::mean(self.connect_samples, self.connect_sum),
+      tls_ms: Self::mean(self.tls_samples, self.tls_sum),
+      first_byte_ms: Self::mean(self.first_byte_samples, self.first_byte_sum),
+      download_ms: Self::mean(self.download_samples, self.download_sum),
+      total_ms: Self::mean(self.total_samples, self.total_sum),
+    }
+  }
+}
+
+fn aggregate_timings(rows: &[TimingHourRow], step: Duration) -> Vec<TimingPoint> {
+  let mut series: Vec<(DateTime<Utc>, TimingAccumulator)> = Vec::new();
+  for row in rows {
+    let at = row.bucket.duration_trunc(step).unwrap_or(row.bucket);
+    if series.last().is_none_or(|(last, _)| *last != at) {
+      series.push((at, TimingAccumulator::default()));
+    }
+    if let Some((_, acc)) = series.last_mut() {
+      acc.add(row);
+    }
+  }
+  series.into_iter().map(|(at, acc)| acc.finish(at)).collect()
+}
+
+/// Get a check's HTTP phase timings.
+///
+/// Mean DNS, connect, TLS, time-to-first-byte, download and total timings
+/// from settled runs in the window, bucketed hourly up to 7 days and daily
+/// beyond, oldest first.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/checks/{id}/timings", tag = "checks",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), StatsQuery),
+  responses((status = 200, body = Page<TimingPoint>)))]
+async fn check_timings(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
+  Query(query): Query<StatsQuery>,
+) -> ApiResult<Json<Page<TimingPoint>>> {
+  let (_, _, id) = path;
+  ensure_check_owned(&state.db, id, access.project_id).await?;
+  let since = Utc::now() - query.window.span();
+  // Static SQL with bound parameters; kept as runtime query so SQLX_OFFLINE builds stay green until `just prepare`.
+  let rows = sqlx::query_as::<_, TimingHourRow>(
+    "SELECT date_trunc('hour', r.started_at) AS bucket,
+            count(*)::bigint AS samples,
+            count((r.detail->'timings'->>'dnsMs')::float8)::bigint AS dns_samples,
+            coalesce(sum((r.detail->'timings'->>'dnsMs')::float8), 0)::float8 AS dns_sum,
+            count((r.detail->'timings'->>'connectMs')::float8)::bigint AS connect_samples,
+            coalesce(sum((r.detail->'timings'->>'connectMs')::float8), 0)::float8 AS connect_sum,
+            count((r.detail->'timings'->>'tlsMs')::float8)::bigint AS tls_samples,
+            coalesce(sum((r.detail->'timings'->>'tlsMs')::float8), 0)::float8 AS tls_sum,
+            count((r.detail->'timings'->>'firstByteMs')::float8)::bigint AS first_byte_samples,
+            coalesce(sum((r.detail->'timings'->>'firstByteMs')::float8), 0)::float8 AS first_byte_sum,
+            count((r.detail->'timings'->>'downloadMs')::float8)::bigint AS download_samples,
+            coalesce(sum((r.detail->'timings'->>'downloadMs')::float8), 0)::float8 AS download_sum,
+            count((r.detail->'timings'->>'totalMs')::float8)::bigint AS total_samples,
+            coalesce(sum((r.detail->'timings'->>'totalMs')::float8), 0)::float8 AS total_sum
+     FROM runs r
+     JOIN checks c ON c.id = r.check_id
+     WHERE r.check_id = $1
+       AND c.project_id = $2
+       AND r.id >= uuid_floor($3::timestamptz - interval '1 day')
+       AND r.started_at >= $3
+       AND ($4::uuid IS NULL OR r.location_id = $4)
+       AND r.detail ? 'timings'
+     GROUP BY 1
+     ORDER BY 1",
+  )
+  .bind(id)
+  .bind(access.project_id)
+  .bind(since)
+  .bind(query.location)
+  .fetch_all(&state.db)
+  .await?;
+  Ok(Json(Page::all(aggregate_timings(&rows, query.window.step()))))
 }
 
 #[derive(Debug, Default, Serialize, utoipa::ToSchema)]
@@ -852,4 +1180,186 @@ async fn usage(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Js
     members: row.members,
     days,
   }))
+}
+
+#[cfg(test)]
+mod tests {
+  use chrono::{Duration, TimeZone, Utc};
+  use ferricheck_core::stats;
+  use serde_json::json;
+  use uuid::Uuid;
+
+  use super::{
+    HourRow, StatsHourRow, StatsWindow, TimingHourRow, aggregate_check_stats, aggregate_timings,
+    parse_accessibility_point,
+  };
+
+  #[test]
+  fn location_filter_narrows_total_and_series_while_keeping_all_locations() {
+    let loc_a = Uuid::from_u128(10);
+    let loc_b = Uuid::from_u128(20);
+    let h1 = Utc.with_ymd_and_hms(2026, 10, 1, 10, 0, 0).unwrap();
+    let h2 = Utc.with_ymd_and_hms(2026, 10, 1, 11, 0, 0).unwrap();
+
+    let rows = vec![
+      StatsHourRow {
+        location_id: loc_a,
+        hour: h1,
+        hour_row: HourRow {
+          runs: 10,
+          failures: 1,
+          degraded: 0,
+          flaky: 0,
+          duration_sum: 1_000,
+          histogram: stats::single(100).to_vec(),
+        },
+      },
+      StatsHourRow {
+        location_id: loc_b,
+        hour: h1,
+        hour_row: HourRow {
+          runs: 20,
+          failures: 0,
+          degraded: 2,
+          flaky: 1,
+          duration_sum: 4_000,
+          histogram: stats::single(200).to_vec(),
+        },
+      },
+      StatsHourRow {
+        location_id: loc_b,
+        hour: h2,
+        hour_row: HourRow {
+          runs: 5,
+          failures: 0,
+          degraded: 0,
+          flaky: 0,
+          duration_sum: 1_000,
+          histogram: stats::single(200).to_vec(),
+        },
+      },
+    ];
+
+    let filtered = aggregate_check_stats(rows, StatsWindow::Day, Some(loc_a));
+    assert_eq!(filtered.total.runs, 10);
+    assert_eq!(filtered.total.failures, 1);
+    assert_eq!(filtered.series.len(), 1);
+    assert_eq!(filtered.series[0].at, h1);
+    assert_eq!(filtered.series[0].stats.runs, 10);
+    assert_eq!(filtered.locations.len(), 2, "all locations remain listed");
+    assert_eq!(filtered.locations[0].location_id, loc_a);
+    assert_eq!(filtered.locations[0].stats.runs, 10);
+    assert_eq!(filtered.locations[1].location_id, loc_b);
+    assert_eq!(filtered.locations[1].stats.runs, 25);
+  }
+
+  #[test]
+  fn accessibility_point_extracts_scores_and_counts() {
+    let at = Utc.with_ymd_and_hms(2026, 10, 2, 12, 0, 0).unwrap();
+    let loc = Some(Uuid::from_u128(42));
+    let audit = json!({
+      "engine": "axe-core/4.12.1",
+      "url": "https://example.com/",
+      "lighthouseScore": 94,
+      "counts": { "critical": 1, "serious": 2, "moderate": 3, "minor": 4 },
+      "pageQuality": { "seo": 88, "bestPractices": 96, "security": 80, "audits": [] }
+    });
+    let point = parse_accessibility_point(at, loc, "failed".to_owned(), audit).unwrap();
+    assert_eq!(point.started_at, at);
+    assert_eq!(point.location_id, loc);
+    assert_eq!(point.status, "failed");
+    assert_eq!(point.lighthouse_score, Some(94));
+    assert_eq!(point.seo, Some(88));
+    assert_eq!(point.best_practices, Some(96));
+    assert_eq!(point.security, Some(80));
+    assert_eq!(
+      (point.critical, point.serious, point.moderate, point.minor),
+      (1, 2, 3, 4)
+    );
+
+    let legacy = parse_accessibility_point(at, None, "passed".to_owned(), json!({})).unwrap();
+    assert_eq!(legacy.lighthouse_score, None);
+    assert_eq!((legacy.seo, legacy.best_practices, legacy.security), (None, None, None));
+    assert_eq!(
+      (legacy.critical, legacy.serious, legacy.moderate, legacy.minor),
+      (0, 0, 0, 0)
+    );
+  }
+
+  #[test]
+  fn timing_aggregation_buckets_hourly_and_weighted_daily() {
+    let d1_h1 = Utc.with_ymd_and_hms(2026, 10, 1, 1, 0, 0).unwrap();
+    let d1_h2 = Utc.with_ymd_and_hms(2026, 10, 1, 14, 0, 0).unwrap();
+    let d2_h1 = Utc.with_ymd_and_hms(2026, 10, 2, 3, 0, 0).unwrap();
+    let rows = vec![
+      TimingHourRow {
+        bucket: d1_h1,
+        samples: 2,
+        dns_samples: 2,
+        dns_sum: 20.0,
+        connect_samples: 2,
+        connect_sum: 40.0,
+        tls_samples: 0,
+        tls_sum: 0.0,
+        first_byte_samples: 2,
+        first_byte_sum: 200.0,
+        download_samples: 2,
+        download_sum: 10.0,
+        total_samples: 2,
+        total_sum: 270.0,
+      },
+      TimingHourRow {
+        bucket: d1_h2,
+        samples: 8,
+        dns_samples: 8,
+        dns_sum: 160.0,
+        connect_samples: 8,
+        connect_sum: 240.0,
+        tls_samples: 4,
+        tls_sum: 120.0,
+        first_byte_samples: 8,
+        first_byte_sum: 1_200.0,
+        download_samples: 8,
+        download_sum: 80.0,
+        total_samples: 8,
+        total_sum: 1_800.0,
+      },
+      TimingHourRow {
+        bucket: d2_h1,
+        samples: 5,
+        dns_samples: 5,
+        dns_sum: 50.0,
+        connect_samples: 5,
+        connect_sum: 100.0,
+        tls_samples: 5,
+        tls_sum: 150.0,
+        first_byte_samples: 5,
+        first_byte_sum: 500.0,
+        download_samples: 0,
+        download_sum: 0.0,
+        total_samples: 5,
+        total_sum: 800.0,
+      },
+    ];
+
+    let hourly = aggregate_timings(&rows, Duration::hours(1));
+    assert_eq!(hourly.len(), 3);
+    assert_eq!(hourly[0].at, d1_h1);
+    assert_eq!(hourly[0].samples, 2);
+    assert_eq!(hourly[0].dns_ms, Some(10.0));
+    assert_eq!(hourly[0].tls_ms, None);
+
+    let daily = aggregate_timings(&rows, Duration::days(1));
+    assert_eq!(daily.len(), 2);
+    assert_eq!(daily[0].at, Utc.with_ymd_and_hms(2026, 10, 1, 0, 0, 0).unwrap());
+    assert_eq!(daily[0].samples, 10);
+    assert!((daily[0].dns_ms.unwrap() - 18.0).abs() < 1e-9);
+    assert!((daily[0].connect_ms.unwrap() - 28.0).abs() < 1e-9);
+    assert!((daily[0].tls_ms.unwrap() - 30.0).abs() < 1e-9);
+    assert!((daily[0].first_byte_ms.unwrap() - 140.0).abs() < 1e-9);
+    assert!((daily[0].download_ms.unwrap() - 9.0).abs() < 1e-9);
+    assert!((daily[0].total_ms.unwrap() - 207.0).abs() < 1e-9);
+    assert_eq!(daily[1].samples, 5);
+    assert_eq!(daily[1].download_ms, None);
+  }
 }

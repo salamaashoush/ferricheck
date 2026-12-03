@@ -3247,6 +3247,26 @@ export interface paths {
         patch: operations["checks_patch"];
         trace?: never;
     };
+    "/api/v1/orgs/{org}/projects/{project}/checks/{id}/accessibility-trends": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a check's accessibility trends
+         * @description Lighthouse accessibility, SEO, best-practices and security scores plus violation counts by impact from each accessibility run in the window, oldest first (up to 2,000 runs).
+         */
+        get: operations["checks_accessibility_trends"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/projects/{project}/checks/{id}/alerting": {
         parameters: {
             query?: never;
@@ -3413,6 +3433,26 @@ export interface paths {
          * @description The tests of a browser check's script, each with its flake rate and duration over the check's latest 50 runs.
          */
         get: operations["checks_check_tests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/checks/{id}/timings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a check's HTTP phase timings
+         * @description Mean DNS, connect, TLS, time-to-first-byte, download and total timings from settled runs in the window, bucketed hourly up to 7 days and daily beyond, oldest first.
+         */
+        get: operations["checks_check_timings"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4419,6 +4459,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export a recorded session as code
+         * @description Generates runnable test code from a recording's actions in `@ferridriver/test`, Playwright, Rust, or Gherkin format.
+         */
+        get: operations["sessions_export_session"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/extend": {
         parameters: {
             query?: never;
@@ -4933,6 +4993,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export a suite run report
+         * @description Downloads a suite run's test outcomes as `JUnit` XML, JSON, or GitHub-flavored Markdown.
+         */
+        get: operations["suites_export_suite_run"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/results": {
         parameters: {
             query?: never;
@@ -5117,6 +5197,26 @@ export interface paths {
         patch: operations["suites_update_suite"];
         trace?: never;
     };
+    "/api/v1/orgs/{org}/projects/{project}/suites/{id}/matrix": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a suite's cross-browser matrix
+         * @description Compares test outcomes across sibling browser runs sharing a build, commit, or reference run.
+         */
+        get: operations["suites_suite_matrix"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/projects/{project}/suites/{id}/tests": {
         parameters: {
             query?: never;
@@ -5129,6 +5229,26 @@ export interface paths {
          * @description A suite's tests over its recent runs on a branch: the flaky, the failing, or the slowest first.
          */
         get: operations["suites_suite_tests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/suites/{id}/trends": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get suite observability trends
+         * @description Daily pass rate, run counts, flaky test totals, and p50/p95 duration over settled runs of a suite.
+         */
+        get: operations["suites_suite_trends"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5704,6 +5824,26 @@ export interface paths {
          * @description Where a project keeps its baselines, its default branch, and what a screenshot with no baseline does. Switching to managed baselines starts with none: each screenshot is new until approved.
          */
         put: operations["visual_put_settings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/reports/reliability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get reliability metrics
+         * @description Incident volume, MTTA, MTTR, failure cause distribution and top failing checks across the organization (or one project) over the last 1 to 90 days.
+         */
+        get: operations["reports_reliability"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -7288,6 +7428,30 @@ export interface components {
             /** Format: int32 */
             nodeCount: number;
         };
+        /** @description One settled run's accessibility, SEO, best-practices and security scores. */
+        AccessibilityTrendPoint: {
+            /** Format: date-time */
+            startedAt: string;
+            /** Format: uuid */
+            locationId?: string | null;
+            status: string;
+            /** Format: int32 */
+            lighthouseScore?: number | null;
+            /** Format: int32 */
+            seo?: number | null;
+            /** Format: int32 */
+            bestPractices?: number | null;
+            /** Format: int32 */
+            security?: number | null;
+            /** Format: int32 */
+            critical: number;
+            /** Format: int32 */
+            serious: number;
+            /** Format: int32 */
+            moderate: number;
+            /** Format: int32 */
+            minor: number;
+        };
         /** @description A rule the page violates, with the elements behind it. */
         AccessibilityViolation: {
             id: string;
@@ -8498,6 +8662,14 @@ export interface components {
             /** @description `run`: the queued jobs. */
             jobs: string[];
         };
+        /** @description One day on the SLA error-budget burn-down curve. */
+        BurnDownPoint: {
+            date: string;
+            /** Format: double */
+            downtimeMinutes: number;
+            /** Format: double */
+            budgetRemainingPct: number;
+        };
         CalendarFeed: {
             /**
              * @description A calendar app subscribes to it; shown this once, and a new one
@@ -8891,6 +9063,8 @@ export interface components {
              */
             status: string;
             states: components["schemas"]["CheckState"][];
+            /** @description Up to the last 20 settled runs over the past 30 days, oldest first. */
+            recentRuns?: components["schemas"]["RecentRunSummary"][];
             /** Format: uuid */
             openIncident?: string | null;
             /** Format: double */
@@ -10222,8 +10396,25 @@ export interface components {
             /** @description The `PublicKeyCredential` `get` answered, as its `toJSON()`. */
             credential?: unknown;
         };
+        /** @description One of the checks contributing the most incidents and downtime. */
+        FailingCheckSummary: {
+            /** Format: uuid */
+            checkId: string;
+            checkName: string;
+            projectSlug: string;
+            /** Format: int64 */
+            incidents: number;
+            /** Format: int64 */
+            downtimeSeconds: number;
+        };
         /** @enum {string} */
         FailureCategory: "app_regression" | "check_drift" | "network" | "flaky" | "unknown";
+        /** @description Count of failed runs attributed to one failure cause. */
+        FailureCauseCount: {
+            kind: string;
+            /** Format: int64 */
+            count: number;
+        };
         /** @enum {string} */
         FailureKind: "dns" | "connect" | "tls" | "timeout" | "http_status" | "assertion" | "element_not_found" | "navigation" | "script_error" | "page_crash" | "budget" | "heartbeat_missed" | "runner";
         /** @description What a check falling back from a deleted variable reads instead. */
@@ -10270,6 +10461,17 @@ export interface components {
             budgetRemaining?: number | null;
             /** @description Whether availability is at or above the target. */
             met?: boolean | null;
+            /** Format: double */
+            p50Ms?: number | null;
+            /** Format: double */
+            p95Ms?: number | null;
+            /** Format: double */
+            p99Ms?: number | null;
+            /**
+             * Format: double
+             * @description Apdex score `(passed_fast + 0.5 * degraded) / runs`, rounded to 3 decimals.
+             */
+            apdex?: number | null;
         };
         FileUser: {
             /** Format: uuid */
@@ -11350,6 +11552,13 @@ export interface components {
             /** @description The ferricheck versions the online runners run, oldest first. */
             versions: string[];
             /**
+             * @description Distinct browser engines reported by online runners here (e.g.
+             *     `chromium`, `firefox`, `webkit`, `lightpanda`), sorted.
+             */
+            browsers?: string[];
+            /** @description Distinct `ferridriver` versions reported by online runners here, sorted. */
+            ferridriverVersions?: string[];
+            /**
              * Format: int64
              * @description Online runners older than the control plane.
              */
@@ -11567,6 +11776,20 @@ export interface components {
              */
             maxRunning?: number | null;
         };
+        /** @description Availability and latency grouped by location. */
+        LocationSlaRow: {
+            /** Format: uuid */
+            locationId: string;
+            locationName: string;
+            /** Format: int64 */
+            runs: number;
+            /** Format: int64 */
+            failures: number;
+            /** Format: double */
+            uptime: number;
+            /** Format: double */
+            p95Ms?: number | null;
+        };
         LocationStats: components["schemas"]["Aggregate"] & {
             /** Format: uuid */
             locationId: string;
@@ -11637,6 +11860,43 @@ export interface components {
         };
         /** @enum {string} */
         Match: "exact" | "glob";
+        /** @description One test's outcome in a single matrix column. */
+        MatrixCell: {
+            column: string;
+            /** Format: uuid */
+            runId: string;
+            /** Format: uuid */
+            testId: string;
+            status: string;
+            /** Format: int32 */
+            durationMs?: number | null;
+            flaky: boolean;
+        };
+        /** @description One test across the matrix's browser/project columns. */
+        MatrixRow: {
+            file: string;
+            titlePath: string[];
+            cells: components["schemas"]["MatrixCell"][];
+        };
+        /** @description One sibling run participating in a cross-browser matrix. */
+        MatrixRun: {
+            /** Format: uuid */
+            id: string;
+            browser: string;
+            status: string;
+            /** Format: int64 */
+            passed: number;
+            /** Format: int64 */
+            failed: number;
+            /** Format: int64 */
+            flaky: number;
+            /** Format: int64 */
+            skipped: number;
+            /** Format: int64 */
+            durationMs?: number | null;
+            /** Format: date-time */
+            startedAt?: string | null;
+        };
         Me: {
             user: components["schemas"]["User"];
             /** @description The organizations whose allowlist admits the address asking. */
@@ -12362,6 +12622,33 @@ export interface components {
             emailSubscriptions?: boolean | null;
             webhookSubscriptions?: boolean | null;
             feeds?: boolean | null;
+        };
+        Page_AccessibilityTrendPoint: {
+            items: {
+                /** Format: date-time */
+                startedAt: string;
+                /** Format: uuid */
+                locationId?: string | null;
+                status: string;
+                /** Format: int32 */
+                lighthouseScore?: number | null;
+                /** Format: int32 */
+                seo?: number | null;
+                /** Format: int32 */
+                bestPractices?: number | null;
+                /** Format: int32 */
+                security?: number | null;
+                /** Format: int32 */
+                critical: number;
+                /** Format: int32 */
+                serious: number;
+                /** Format: int32 */
+                moderate: number;
+                /** Format: int32 */
+                minor: number;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
         };
         Page_AgentRun: {
             items: {
@@ -13162,6 +13449,13 @@ export interface components {
                 lastSeenAt?: string | null;
                 /** @description The ferricheck versions the online runners run, oldest first. */
                 versions: string[];
+                /**
+                 * @description Distinct browser engines reported by online runners here (e.g.
+                 *     `chromium`, `firefox`, `webkit`, `lightpanda`), sorted.
+                 */
+                browsers?: string[];
+                /** @description Distinct `ferridriver` versions reported by online runners here, sorted. */
+                ferridriverVersions?: string[];
                 /**
                  * Format: int64
                  * @description Online runners older than the control plane.
@@ -14228,6 +14522,28 @@ export interface components {
                  *     none without a baseline.
                  */
                 onBaseline?: string | null;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_TimingPoint: {
+            items: {
+                /** Format: date-time */
+                at: string;
+                /** Format: int64 */
+                samples: number;
+                /** Format: double */
+                dnsMs?: number | null;
+                /** Format: double */
+                connectMs?: number | null;
+                /** Format: double */
+                tlsMs?: number | null;
+                /** Format: double */
+                firstByteMs?: number | null;
+                /** Format: double */
+                downloadMs?: number | null;
+                /** Format: double */
+                totalMs?: number | null;
             }[];
             /** Format: uuid */
             nextCursor?: string | null;
@@ -15378,6 +15694,16 @@ export interface components {
              */
             outcome: string;
         };
+        /** @description One bar in a check's recent-runs strip. */
+        RecentRunSummary: {
+            /** Format: uuid */
+            id: string;
+            status: string;
+            /** Format: int32 */
+            durationMs?: number | null;
+            /** Format: date-time */
+            startedAt: string;
+        };
         /** @enum {string} */
         RecordType: "A" | "AAAA" | "CNAME" | "MX" | "TXT" | "NS" | "CAA" | "SOA" | "SRV";
         /** @description One action the recorder turned into code. */
@@ -15598,6 +15924,27 @@ export interface components {
             projectSlug: string;
             /** Format: uuid */
             checkId?: string | null;
+        };
+        /** @description Incident response speed, failure causes and top failing checks over a window. */
+        ReliabilityReport: {
+            /** Format: int64 */
+            days: number;
+            /** Format: date-time */
+            from: string;
+            /** Format: date-time */
+            to: string;
+            /** Format: int64 */
+            incidentsTotal: number;
+            /** Format: int64 */
+            incidentsOpen: number;
+            /** Format: int64 */
+            incidentsResolved: number;
+            /** Format: double */
+            mttaSeconds?: number | null;
+            /** Format: double */
+            mttrSeconds?: number | null;
+            failureCauses: components["schemas"]["FailureCauseCount"][];
+            topFailingChecks: components["schemas"]["FailingCheckSummary"][];
         };
         /**
          * @description A session's replay: its frames, each served by `.../replay/frames/{n}`,
@@ -16690,6 +17037,13 @@ export interface components {
             /** Format: int64 */
             failed: number;
         };
+        /** @description Recorded session code generated for a target framework. */
+        SessionExport: {
+            format: string;
+            filename: string;
+            language: string;
+            code: string;
+        };
         /**
          * @description Which sessions a list holds, by how they stand.
          * @enum {string}
@@ -16984,6 +17338,10 @@ export interface components {
             overall: components["schemas"]["Figures"];
             checks: components["schemas"]["CheckSla"][];
             tags: components["schemas"]["TagSla"][];
+            /** @description Daily error-budget burn-down over the range. */
+            burnDown?: components["schemas"]["BurnDownPoint"][];
+            /** @description Uptime and p95 latency per location over the range. */
+            byLocation?: components["schemas"]["LocationSlaRow"][];
         };
         Slot: {
             /** Format: int32 */
@@ -17544,6 +17902,10 @@ export interface components {
             status: string;
             /** Format: int32 */
             durationMs: number;
+            /** Format: date-time */
+            startedAt?: string | null;
+            /** Format: int32 */
+            workerIndex?: number | null;
             error?: string | null;
             artifacts: components["schemas"]["ResultArtifact"][];
             runner?: string | null;
@@ -17618,6 +17980,12 @@ export interface components {
             /** @description What keeps the suite from running as listed, one line each. */
             problems: string[];
             error?: string | null;
+        };
+        /** @description Cross-browser comparison of sibling runs in a suite. */
+        SuiteMatrix: {
+            runs: components["schemas"]["MatrixRun"][];
+            columns: string[];
+            rows: components["schemas"]["MatrixRow"][];
         };
         /**
          * @description Which ferridriver command runs a suite: `test` for JS/TS specs, `bdd`
@@ -17928,6 +18296,8 @@ export interface components {
             /** Format: date-time */
             lastFailedAt?: string | null;
             mute?: components["schemas"]["TestMute"] | null;
+            /** @description The last 12 settled attempt statuses for this test, oldest first. */
+            recentOutcomes?: string[];
         };
         SuiteTests: {
             /** @description The branch read; none for every branch. */
@@ -17935,6 +18305,28 @@ export interface components {
             /** Format: int32 */
             days: number;
             items: components["schemas"]["SuiteTestStat"][];
+        };
+        /** @description Daily aggregated health and duration percentiles for a suite. */
+        SuiteTrendPoint: {
+            /** Format: date-time */
+            date: string;
+            /** Format: int64 */
+            runs: number;
+            /** Format: int64 */
+            passed: number;
+            /** Format: int64 */
+            failed: number;
+            /** Format: int64 */
+            flakyTests: number;
+            /** Format: double */
+            passRate: number;
+            /** Format: int64 */
+            p50DurationMs?: number | null;
+            /** Format: int64 */
+            p95DurationMs?: number | null;
+        };
+        SuiteTrends: {
+            items: components["schemas"]["SuiteTrendPoint"][];
         };
         SuiteUnit: {
             /** Format: uuid */
@@ -18231,6 +18623,25 @@ export interface components {
             kind: string;
             actor?: string | null;
             data: Record<string, never>;
+        };
+        /** @description Mean HTTP request phase timings over one time bucket. */
+        TimingPoint: {
+            /** Format: date-time */
+            at: string;
+            /** Format: int64 */
+            samples: number;
+            /** Format: double */
+            dnsMs?: number | null;
+            /** Format: double */
+            connectMs?: number | null;
+            /** Format: double */
+            tlsMs?: number | null;
+            /** Format: double */
+            firstByteMs?: number | null;
+            /** Format: double */
+            downloadMs?: number | null;
+            /** Format: double */
+            totalMs?: number | null;
         };
         /** @description Milliseconds per phase of an HTTP request. */
         Timings: {
@@ -38366,6 +38777,88 @@ export interface operations {
             };
         };
     };
+    checks_accessibility_trends: {
+        parameters: {
+            query?: {
+                /** @description `24h`, `7d` or `30d` (`7d` when omitted). */
+                window?: string;
+                /** @description Only this location's runs. */
+                location?: string;
+            };
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_AccessibilityTrendPoint"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     alerting_check_alerting: {
         parameters: {
             query?: never;
@@ -38991,6 +39484,8 @@ export interface operations {
             query?: {
                 /** @description `24h`, `7d`, `30d` or `90d`. */
                 window?: string;
+                /** @description Only this location's runs. */
+                location?: string;
             };
             header?: never;
             path: {
@@ -39085,6 +39580,88 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Page_CheckTest"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    checks_check_timings: {
+        parameters: {
+            query?: {
+                /** @description `24h`, `7d`, `30d` or `90d`. */
+                window?: string;
+                /** @description Only this location's runs. */
+                location?: string;
+            };
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_TimingPoint"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -44736,6 +45313,86 @@ export interface operations {
             };
         };
     };
+    sessions_export_session: {
+        parameters: {
+            query?: {
+                /** @description Target format: `ferridriver` (default), `playwright`, `rust`, or `gherkin`. */
+                format?: "ferridriver" | "playwright" | "rust" | "gherkin";
+            };
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionExport"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     sessions_extend: {
         parameters: {
             query?: never;
@@ -47075,6 +47732,10 @@ export interface operations {
                 trigger?: string;
                 /** @description `running`, `passed`, `failed`, `not_judged` or `cancelled`. */
                 status?: string;
+                /** @description `chromium`, `firefox`, `webkit` or `lightpanda`. */
+                browser?: string;
+                /** @description Exact CI build id. */
+                buildId?: string;
             };
             header?: never;
             path: {
@@ -47413,6 +48074,87 @@ export interface operations {
             };
             /** @description The input is not valid; `field` names the part at fault. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    suites_export_suite_run: {
+        parameters: {
+            query?: {
+                /** @description Report format: `junit` (default), `json`, or `markdown`. */
+                format?: "junit" | "json" | "markdown";
+            };
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Suite run report in the requested format */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/xml": unknown;
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -48281,6 +49023,90 @@ export interface operations {
             };
         };
     };
+    suites_suite_matrix: {
+        parameters: {
+            query?: {
+                /** @description CI build id whose runs form the matrix. */
+                buildId?: string;
+                /** @description Commit SHA (exact or prefix) whose runs form the matrix. */
+                commit?: string;
+                /** @description Reference run whose build id or commit selects sibling runs in the suite. */
+                runId?: string;
+            };
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuiteMatrix"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     suites_suite_tests: {
         parameters: {
             query?: {
@@ -48316,6 +49142,88 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SuiteTests"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    suites_suite_trends: {
+        parameters: {
+            query?: {
+                /** @description How many days back, 1 to 90; 30 by default. */
+                days?: number;
+                /** @description Only runs on this branch; every branch when omitted. */
+                branch?: string;
+            };
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuiteTrends"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -51854,6 +52762,89 @@ export interface operations {
             };
             /** @description The input is not valid; `field` names the part at fault. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    reports_reliability: {
+        parameters: {
+            query?: {
+                /** @description Days to look back (1 to 90; 30 when omitted). */
+                days?: number;
+                /**
+                 * @description Only this project's incidents and runs, by slug or id; without it,
+                 *     every project the caller reaches.
+                 */
+                project?: string;
+            };
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReliabilityReport"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -57831,6 +58822,10 @@ export interface operations {
                 trigger?: string;
                 /** @description `running`, `passed`, `failed`, `not_judged` or `cancelled`. */
                 status?: string;
+                /** @description `chromium`, `firefox`, `webkit` or `lightpanda`. */
+                browser?: string;
+                /** @description Exact CI build id. */
+                buildId?: string;
                 /**
                  * @description Only these projects', each by slug or id; repeat it for more than
                  *     one. A project the caller does not reach is not found.

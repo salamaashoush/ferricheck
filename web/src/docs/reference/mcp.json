@@ -4106,6 +4106,35 @@
           ],
           "type": "object"
         },
+        "RecentRunSummary": {
+          "description": "One bar in a check's recent-runs strip.",
+          "properties": {
+            "durationMs": {
+              "format": "int32",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "id": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "startedAt": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "status",
+            "startedAt"
+          ],
+          "type": "object"
+        },
         "RecordType": {
           "enum": [
             "A",
@@ -4486,6 +4515,13 @@
               "description": "The names its definition reads: exactly what its runs are sent.",
               "items": {
                 "type": "string"
+              },
+              "type": "array"
+            },
+            "recentRuns": {
+              "description": "Up to the last 20 settled runs over the past 30 days, oldest first.",
+              "items": {
+                "$ref": "#/$defs/RecentRunSummary"
               },
               "type": "array"
             },
@@ -11204,6 +11240,13 @@
                   },
                   "type": "array"
                 },
+                "recentRuns": {
+                  "description": "Up to the last 20 settled runs over the past 30 days, oldest first.",
+                  "items": {
+                    "$ref": "#/$defs/RecentRunSummary"
+                  },
+                  "type": "array"
+                },
                 "recoveryThreshold": {
                   "format": "int32",
                   "type": "integer"
@@ -11983,6 +12026,35 @@
           },
           "required": [
             "server"
+          ],
+          "type": "object"
+        },
+        "RecentRunSummary": {
+          "description": "One bar in a check's recent-runs strip.",
+          "properties": {
+            "durationMs": {
+              "format": "int32",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "id": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "startedAt": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "status",
+            "startedAt"
           ],
           "type": "object"
         },
@@ -23725,11 +23797,25 @@
                 "null"
               ]
             },
+            "startedAt": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "status": {
               "type": "string"
             },
             "unit": {
               "description": "The suite unit's ordinal; absent for a browser check's attempt.",
+              "format": "int32",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "workerIndex": {
               "format": "int32",
               "type": [
                 "integer",
@@ -24311,6 +24397,13 @@
               "description": "The status needs someone: offline while checks run here or its\noffline alert is on, or never connected once that alert went out.",
               "type": "boolean"
             },
+            "browsers": {
+              "description": "Distinct browser engines reported by online runners here (e.g.\n`chromium`, `firefox`, `webkit`, `lightpanda`), sorted.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "checks": {
               "description": "This organization's checks that run here.",
               "format": "int64",
@@ -24337,6 +24430,13 @@
               "description": "Of those, the ones with no other location; deleting the location is\nrefused while there are any.",
               "format": "int64",
               "type": "integer"
+            },
+            "ferridriverVersions": {
+              "description": "Distinct `ferridriver` versions reported by online runners here, sorted.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
             "grant": {
               "$ref": "#/$defs/LocationGrant",
@@ -27335,6 +27435,13 @@
                 "integer",
                 "null"
               ]
+            },
+            "recentOutcomes": {
+              "description": "The last 12 settled attempt statuses for this test, oldest first.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
             "runs": {
               "description": "Runs with a verdict for the test.",
@@ -36964,6 +37071,35 @@
           ],
           "type": "object"
         },
+        "RecentRunSummary": {
+          "description": "One bar in a check's recent-runs strip.",
+          "properties": {
+            "durationMs": {
+              "format": "int32",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "id": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "startedAt": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "status",
+            "startedAt"
+          ],
+          "type": "object"
+        },
         "RecordType": {
           "enum": [
             "A",
@@ -37344,6 +37480,13 @@
               "description": "The names its definition reads: exactly what its runs are sent.",
               "items": {
                 "type": "string"
+              },
+              "type": "array"
+            },
+            "recentRuns": {
+              "description": "Up to the last 20 settled runs over the past 30 days, oldest first.",
+              "items": {
+                "$ref": "#/$defs/RecentRunSummary"
               },
               "type": "array"
             },

@@ -47,6 +47,16 @@ pub struct CheckState {
   pub last_duration_ms: i32,
 }
 
+/// One bar in a check's recent-runs strip.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentRunSummary {
+  pub id: Uuid,
+  pub status: String,
+  pub duration_ms: Option<i32>,
+  pub started_at: DateTime<Utc>,
+}
+
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Check {
@@ -92,6 +102,9 @@ pub struct Check {
   /// `pending` (never ran) or `paused`.
   pub status: String,
   pub states: Vec<CheckState>,
+  /// Up to the last 20 settled runs over the past 30 days, oldest first.
+  #[serde(default)]
+  pub recent_runs: Vec<RecentRunSummary>,
   pub open_incident: Option<Uuid>,
   pub uptime_24h: Option<f64>,
   /// Percent of the last 7 days' runs that passed only on a retry.
@@ -509,6 +522,7 @@ fn to_check(state: &AppState, row: CheckRow) -> ApiResult<Check> {
     ping_url: row.ping_token.map(|token| state.config.link(&format!("/ping/{token}"))),
     status: row.status,
     states: per_location,
+    recent_runs: Vec::new(),
     open_incident: row.open_incident,
     uptime_24h: row.uptime_24h,
     flake_rate_7d: row.flake_rate_7d,
@@ -519,19 +533,72 @@ fn to_check(state: &AppState, row: CheckRow) -> ApiResult<Check> {
   })
 }
 
+#[derive(sqlx::FromRow)]
+struct RecentRunRow {
+  check_id: Uuid,
+  id: Uuid,
+  status: String,
+  duration_ms: Option<i32>,
+  started_at: DateTime<Utc>,
+}
+
+/// Populates up to the last 20 settled runs (over the past 30 days, oldest first)
+/// for each check in one batched query.
+async fn populate_recent_runs(db: &sqlx::PgPool, checks: &mut [Check]) -> ApiResult<()> {
+  if checks.is_empty() {
+    return Ok(());
+  }
+  let ids: Vec<Uuid> = checks.iter().map(|check| check.id).collect();
+  let floor = crate::engine::history::uuid_floor(Utc::now() - chrono::Duration::days(30));
+  // Static SQL with bound parameters; kept as runtime query so SQLX_OFFLINE builds stay green until `just prepare`.
+  let rows = sqlx::query_as::<_, RecentRunRow>(
+    "SELECT check_id, id, status, duration_ms, started_at
+     FROM (
+       SELECT check_id, id, status, duration_ms, started_at,
+              ROW_NUMBER() OVER (PARTITION BY check_id ORDER BY id DESC) AS rn
+       FROM runs
+       WHERE check_id = ANY($1) AND id >= $2
+     ) t
+     WHERE rn <= 20
+     ORDER BY check_id, id ASC",
+  )
+  .bind(&ids)
+  .bind(floor)
+  .fetch_all(db)
+  .await?;
+  let mut by_check: rustc_hash::FxHashMap<Uuid, Vec<RecentRunSummary>> = rustc_hash::FxHashMap::default();
+  for row in rows {
+    by_check.entry(row.check_id).or_default().push(RecentRunSummary {
+      id: row.id,
+      status: row.status,
+      duration_ms: row.duration_ms,
+      started_at: row.started_at,
+    });
+  }
+  for check in checks {
+    if let Some(runs) = by_check.remove(&check.id) {
+      check.recent_runs = runs;
+    }
+  }
+  Ok(())
+}
+
 /// A check of `project`.
 pub async fn load(state: &AppState, project: Uuid, id: Uuid) -> ApiResult<Check> {
-  fetch(state, &Within::one(project), Some(id), &CheckFilter::default(), None)
+  let mut check = fetch(state, &Within::one(project), Some(id), &CheckFilter::default(), None)
     .await?
     .0
     .into_iter()
     .next()
-    .ok_or(ApiError::NotFound("check"))
+    .ok_or(ApiError::NotFound("check"))?;
+  populate_recent_runs(&state.db, std::slice::from_mut(&mut check)).await?;
+  Ok(check)
 }
 
 async fn page(state: &AppState, within: &Within, filter: &CheckFilter) -> ApiResult<CheckPage> {
   let paging = Paging::of(filter)?;
-  let (items, next_cursor, matched) = fetch(state, within, None, filter, Some(&paging)).await?;
+  let (mut items, next_cursor, matched) = fetch(state, within, None, filter, Some(&paging)).await?;
+  populate_recent_runs(&state.db, &mut items).await?;
   Ok(CheckPage {
     items,
     next_cursor,

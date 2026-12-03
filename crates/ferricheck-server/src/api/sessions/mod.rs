@@ -19,6 +19,7 @@
 //! replay of it unless told not to (`evidence`). A recording is a session
 //! with the recorder on; the built-in agent drives a session of its own.
 
+mod codegen;
 mod evidence;
 mod live;
 mod runner;
@@ -90,6 +91,7 @@ pub fn router() -> OpenApiRouter<AppState> {
     .routes(routes!(ask_for_a_person))
     .routes(routes!(person_asked))
     .routes(routes!(answer_person))
+    .merge(codegen::router())
     .merge(evidence::router())
     .merge(secrets::router())
 }
