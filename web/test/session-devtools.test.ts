@@ -298,10 +298,14 @@ describe("buildCurlCommand", () => {
 });
 
 describe("normalizeNavigationUrl", () => {
-  test("auto-prefixes https:// when no scheme is provided", () => {
+  test("auto-prefixes https:// for public domains and http:// for bare local host:port", () => {
     expect(normalizeNavigationUrl("example.com")).toBe("https://example.com/");
     expect(normalizeNavigationUrl("  shop.example.com/cart?item=1  ")).toBe("https://shop.example.com/cart?item=1");
     expect(normalizeNavigationUrl("//docs.example.com/guide")).toBe("https://docs.example.com/guide");
+    expect(normalizeNavigationUrl("localhost:3000")).toBe("http://localhost:3000/");
+    expect(normalizeNavigationUrl("localhost:3000/login")).toBe("http://localhost:3000/login");
+    expect(normalizeNavigationUrl("127.0.0.1:8080/api")).toBe("http://127.0.0.1:8080/api");
+    expect(normalizeNavigationUrl("app.local:5173")).toBe("http://app.local:5173/");
   });
 
   test("preserves valid http:// and https:// URLs", () => {

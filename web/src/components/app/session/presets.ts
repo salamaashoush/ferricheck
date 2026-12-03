@@ -275,7 +275,11 @@ export function buildCurlCommand(entry: NetworkEntry): string {
   return parts.join(" ");
 }
 
-const HAS_SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
+// Matches an explicit URI scheme (e.g. `https://`, `javascript:`, `file:`) without
+// mistaking a bare `host:port` like `localhost:3000/login` for a scheme.
+const HAS_SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:(?![0-9]+(?:[/?#]|$))/;
+const LOCAL_BARE_HOST =
+  /^(?:localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|\[::1\]|[^/?#:]*\.(?:local|localhost|test|internal)|10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2})(?::\d+)?(?:[/?#]|$)/i;
 
 function hasControlChar(value: string): boolean {
   for (let i = 0; i < value.length; i++) {
@@ -299,6 +303,8 @@ export function normalizeNavigationUrl(raw: string): string | null {
     candidate = trimmed;
   } else if (trimmed.startsWith("//")) {
     candidate = `https:${trimmed}`;
+  } else if (LOCAL_BARE_HOST.test(trimmed)) {
+    candidate = `http://${trimmed}`;
   } else {
     candidate = `https://${trimmed}`;
   }

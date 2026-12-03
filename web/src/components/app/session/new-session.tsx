@@ -32,7 +32,7 @@ import {
   normalizeNavigationUrl,
 } from "#/components/app/session/presets";
 import type { DeviceKind } from "#/components/app/session/presets";
-import { SessionTunnelField, isLocalTargetUrl } from "#/components/app/session/tunnel-connect";
+import { SessionTunnelField } from "#/components/app/session/tunnel-connect";
 import { statusLabel } from "#/components/app/status";
 import { useRowKeys } from "#/hooks/use-row-keys";
 import { defaultTitle } from "#/lib/browser-sessions";
@@ -106,12 +106,7 @@ function parseCoordinate(raw: string, min: number, max: number): number | null {
 function normalizeStartUrl(raw: string): string | null {
   const trimmed = raw.trim();
   if (!trimmed || /^https?:\/\/$/i.test(trimmed)) return null;
-  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
-    return normalizeNavigationUrl(trimmed);
-  }
-  const asHttp = `http://${trimmed}`;
-  if (isLocalTargetUrl(asHttp)) return normalizeNavigationUrl(asHttp);
-  return normalizeNavigationUrl(`https://${trimmed}`);
+  return normalizeNavigationUrl(trimmed);
 }
 
 type ExtraHeaderRow = { name: string; value: string };
