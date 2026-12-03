@@ -44,7 +44,7 @@ export const Route = createFileRoute("/")({
             image: `${loaderData?.origin ?? ""}/site/og.png`,
             featureList: [
               "HTTP, multistep API, heartbeat, browser, performance, accessibility, TCP, DNS and SSL certificate checks",
-              "Browser checks in Chromium, Firefox and WebKit",
+              "Browser checks in Chromium, Firefox, WebKit and Lightpanda",
               "Private locations and tunnels into private networks",
               "Alert routes, escalation policies and on-call schedules",
               "Incidents, postmortems and public status pages",

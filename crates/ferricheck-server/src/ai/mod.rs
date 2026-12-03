@@ -39,6 +39,8 @@ pub struct Ai {
   pub triage_model: String,
   diagnosis_effort: Effort,
   pub agent_effort: Effort,
+  plans_enabled: bool,
+  retention_days: u32,
 }
 
 impl std::fmt::Debug for Ai {
@@ -273,6 +275,16 @@ impl Ai {
       triage_model: config.ai_triage_model.clone(),
       diagnosis_effort: config.ai_diagnosis_effort,
       agent_effort: config.ai_agent_effort,
+      plans_enabled: config.plans_active(),
+      retention_days: config.retention_days,
+    }
+  }
+
+  fn effective_limits(&self, plan: &str) -> crate::plans::Limits {
+    if self.plans_enabled {
+      crate::plans::limits(plan)
+    } else {
+      crate::plans::unrestricted(self.retention_days)
     }
   }
 
@@ -351,7 +363,7 @@ impl Ai {
     )
     .fetch_one(&self.db)
     .await?;
-    let limits = crate::plans::limits(&row.plan);
+    let limits = self.effective_limits(&row.plan);
     if limits.ai_monthly_calls == 0 {
       return Err(Error::NotInPlan);
     }
@@ -429,7 +441,7 @@ impl Ai {
       .await?;
     let quota = Quota {
       name: "ai",
-      limit: crate::plans::limits(&plan).ai_calls_per_hour,
+      limit: self.effective_limits(&plan).ai_calls_per_hour,
       window: Duration::from_hours(1),
     };
     let decision = limiter::take(&self.db, &[(format!("ai:{org}"), quota)]).await?;

@@ -726,7 +726,7 @@ pub(crate) async fn validate_with(
     tunnel_for_config(state, project, tunnel, &config).await?;
   }
   let (plan, controls) = crate::api::data::load(&state.db, org).await?;
-  let limits = plans::limits(&plan);
+  let limits = state.effective_limits(&plan);
 
   if kind == CheckKind::Heartbeat {
     // A heartbeat's schedule is its period; the interval only bounds the sweep.

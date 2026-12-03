@@ -13,7 +13,7 @@ use crate::api::types::{Cursor, Page};
 use crate::auth::{OrgAccess, ProjectAccess, reached_project};
 use crate::error::{ApiError, ApiResult};
 use crate::extract::{Json, Path, Query};
-use crate::plans::{self, Limits};
+use crate::plans::Limits;
 use crate::state::AppState;
 
 pub fn router() -> OpenApiRouter<AppState> {
@@ -844,7 +844,7 @@ async fn usage(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Js
   .fetch_all(&state.db)
   .await?;
   Ok(Json(Usage {
-    limits: plans::limits(&row.plan).detail_on(state.config.detail_days()),
+    limits: state.effective_limits(&row.plan).detail_on(state.config.detail_days()),
     plan: row.plan,
     checks: row.checks,
     browser_checks: row.browser,

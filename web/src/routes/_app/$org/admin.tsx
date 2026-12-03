@@ -12,6 +12,7 @@ import { Timestamp } from "#/components/app/time";
 import { useAction } from "#/hooks/use-action";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { count } from "#/lib/format";
+import { useServerMeta } from "#/lib/meta";
 
 export const Route = createFileRoute("/_app/$org/admin")({
   beforeLoad: ({ context }) => {
@@ -26,6 +27,7 @@ const KEY = ["admin", "organizations"];
 const PLANS: Schemas["Plan"][] = ["free", "pro", "team", "enterprise"];
 
 function Admin() {
+  const meta = useServerMeta();
   const orgs = useQuery({
     queryKey: KEY,
     queryFn: () =>
@@ -43,7 +45,11 @@ function Admin() {
     <Page>
       <PageHeader
         title="Admin"
-        description="Every organization on this install. Staff only. Choosing a plan assigns it whatever the organization's subscription says; Free removes the assignment, and the plan follows the subscription again."
+        description={
+          meta.plans
+            ? "Every organization on this install. Staff only. Choosing a plan assigns it whatever the organization's subscription says; Free removes the assignment, and the plan follows the subscription again."
+            : "Every organization on this install. Staff only."
+        }
       />
       <DataTable
         label="Organizations"
@@ -52,6 +58,7 @@ function Admin() {
         error={orgs.error}
         onRetry={() => void orgs.refetch()}
         rowKey={(org) => org.id}
+        hidden={meta.plans ? undefined : ["billing", "plan"]}
         empty={<EmptyState icon={Building2} title="No organizations" description="Nobody has signed up yet." />}
         columns={[
           {

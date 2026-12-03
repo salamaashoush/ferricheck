@@ -79,7 +79,16 @@ impl Mailer {
 
   async fn deliver(&self, mail: Mail, unsubscribe: Option<&str>) -> anyhow::Result<()> {
     let Some(transport) = &self.transport else {
-      tracing::info!(to = %mail.to, subject = %mail.subject, "email not sent: no SMTP server");
+      if let Some(url) = first_url(&mail.text) {
+        tracing::info!(
+          to = %mail.to,
+          subject = %mail.subject,
+          url,
+          "email not sent: no SMTP server; action link logged"
+        );
+      } else {
+        tracing::info!(to = %mail.to, subject = %mail.subject, "email not sent: no SMTP server");
+      }
       anyhow::bail!("not sent: no SMTP server is configured");
     };
     let mut builder = Message::builder()
@@ -104,6 +113,12 @@ impl Mailer {
     transport.send(message).await?;
     Ok(())
   }
+}
+
+fn first_url(text: &str) -> Option<&str> {
+  text
+    .split_whitespace()
+    .find(|word| word.starts_with("http://") || word.starts_with("https://"))
 }
 
 /// What a queued message is, which says how long it is worth sending.
@@ -283,4 +298,24 @@ async fn settle(state: &AppState, row: &Claimed, outcome: anyhow::Result<()>) ->
     },
   }
   Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+  use super::first_url;
+
+  #[test]
+  fn first_url_extracts_action_links() {
+    assert_eq!(
+      first_url(
+        "Confirm your email address by opening this link:\n\nhttp://localhost:3000/verify-email?token=fce_abc\n\nIt expires in 48 hours."
+      ),
+      Some("http://localhost:3000/verify-email?token=fce_abc")
+    );
+    assert_eq!(
+      first_url("Reset here: https://app.example.com/reset-password?token=fce_xyz"),
+      Some("https://app.example.com/reset-password?token=fce_xyz")
+    );
+    assert_eq!(first_url("No links in this message."), None);
+  }
 }

@@ -6,6 +6,7 @@ import { InlineAlert } from "#/components/app/inline-alert";
 import { NetworkAllowlist } from "#/components/app/network-allowlist";
 import { PageHeader } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
+import { useServerMeta } from "#/lib/meta";
 
 export const Route = createFileRoute("/_app/$org/settings/network")({
   loader: ({ context, params }) => context.queryClient.ensureQueryData(networkQuery(params.org)),
@@ -18,6 +19,7 @@ function Network() {
   const { org } = Route.useParams();
   const { data: settings } = useSuspenseQuery(networkQuery(org));
   const { data: organization } = useSuspenseQuery(orgQuery(org));
+  const meta = useServerMeta();
   return (
     <>
       <PageHeader
@@ -29,7 +31,7 @@ function Network() {
           </>
         }
       />
-      {settings.maxEntries === 0 ? (
+      {meta.plans && settings.maxEntries === 0 ? (
         <InlineAlert title="The network allowlist comes with the Enterprise plan.">
           Your organization admits members, keys and agents from every address.
         </InlineAlert>

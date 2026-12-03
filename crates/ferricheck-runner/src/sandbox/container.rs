@@ -342,7 +342,7 @@ impl Drop for Container {
     let mut remove = remove(&self.backend, &self.name);
     if let Ok(runtime) = tokio::runtime::Handle::try_current() {
       runtime.spawn(async move {
-        let _ = remove.status().await;
+        let _ = tokio::time::timeout(Duration::from_secs(30), remove.status()).await;
       });
     }
   }
@@ -363,7 +363,11 @@ fn remove(backend: &Backend, name: &str) -> Command {
       "--grace-period=1",
     ]),
   };
-  command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+  command
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::null())
+    .kill_on_drop(true);
   command
 }
 

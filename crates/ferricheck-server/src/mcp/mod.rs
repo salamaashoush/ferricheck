@@ -25,8 +25,15 @@ mod tools;
 use std::sync::{Arc, LazyLock};
 
 use axum::Router;
+use base64::Engine as _;
+use http::Method;
 use rmcp::handler::server::router::tool::ToolRouter;
-use rmcp::model::{CallToolResponse, ContentBlock, Implementation, JsonObject, ServerCapabilities, ServerConfig, Tool};
+use rmcp::model::{
+  CallToolResponse, ContentBlock, GetPromptRequestParams, GetPromptResponse, GetPromptResult, Implementation,
+  JsonObject, ListPromptsResult, ListResourceTemplatesResult, Prompt, PromptArgument, PromptMessage,
+  ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, ResourceContents, ResourceTemplate, Role,
+  ServerCapabilities, ServerConfig, Tool,
+};
 use rmcp::transport::streamable_http_server::session::never::NeverSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
 use rmcp::{ErrorData, ServerHandler};
@@ -35,6 +42,8 @@ use serde_json::{Value, json};
 use self::client::{Failure, WARNINGS, for_version, plain, tool_allowed};
 pub use self::client::{offered_scopes, tool_route};
 pub use self::params::*;
+use self::schema::{compact_description, compact_input_schema, compact_output_schema, strip_metadata};
+use self::tools::{parse_toolsets, toolset_of};
 use crate::auth::McpEndpoint;
 use crate::resource::McpScope;
 use crate::scopes::{Need, Scope};
@@ -91,6 +100,94 @@ static TOOLS_PROJECT: LazyLock<Vec<Tool>> = LazyLock::new(|| {
     .map(|tool| scoped(tool, &scope))
     .collect()
 });
+
+/// Slimmed wire views of the tool lists (default `tools/list` without
+/// `?verbose=true` / `?compact=false`): removes giant `$defs` trees from
+/// `outputSchema` while keeping valid `"type": "object"` schemas and full
+/// `inputSchema`.
+static TOOLS_ROOT_SLIM: LazyLock<Vec<Tool>> = LazyLock::new(|| TOOLS_ROOT.iter().cloned().map(slim_tool).collect());
+static TOOLS_ORG_SLIM: LazyLock<Vec<Tool>> = LazyLock::new(|| TOOLS_ORG.iter().cloned().map(slim_tool).collect());
+static TOOLS_PROJECT_SLIM: LazyLock<Vec<Tool>> =
+  LazyLock::new(|| TOOLS_PROJECT.iter().cloned().map(slim_tool).collect());
+
+/// Ultra-compact wire views for `?compact=true`: slims `outputSchema`,
+/// strips nested prose descriptions inside `inputSchema.$defs`, and trims
+/// verbose tool descriptions to their first concise sentence.
+static TOOLS_ROOT_COMPACT: LazyLock<Vec<Tool>> =
+  LazyLock::new(|| TOOLS_ROOT.iter().cloned().map(compact_tool).collect());
+static TOOLS_ORG_COMPACT: LazyLock<Vec<Tool>> = LazyLock::new(|| TOOLS_ORG.iter().cloned().map(compact_tool).collect());
+static TOOLS_PROJECT_COMPACT: LazyLock<Vec<Tool>> =
+  LazyLock::new(|| TOOLS_PROJECT.iter().cloned().map(compact_tool).collect());
+
+fn slim_tool(mut tool: Tool) -> Tool {
+  if let Some(output) = tool.output_schema.as_ref() {
+    tool.output_schema = Some(compact_output_schema(output));
+  }
+  tool
+}
+
+fn compact_tool(mut tool: Tool) -> Tool {
+  tool = slim_tool(tool);
+  tool.input_schema = compact_input_schema(&tool.input_schema);
+  if let Some(desc) = tool.description.as_deref() {
+    tool.description = Some(compact_description(desc).into());
+  }
+  tool
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SchemaMode {
+  /// Default wire mode: slim `outputSchema` (no `$defs`), full `inputSchema`.
+  Slim,
+  /// `?compact=true`: slim `outputSchema`, stripped `$defs` prose in `inputSchema`, concise descriptions.
+  Compact,
+  /// `?verbose=true` or `?compact=false`: full OpenAPI-derived `outputSchema` with `$defs`.
+  Verbose,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ListQuery {
+  toolsets: Option<Vec<&'static str>>,
+  mode: SchemaMode,
+}
+
+fn parse_list_query(query: Option<&str>) -> ListQuery {
+  let mut toolsets = None;
+  let mut compact: Option<bool> = None;
+  let mut verbose = false;
+  if let Some(raw) = query {
+    for (key, value) in url::form_urlencoded::parse(raw.as_bytes()) {
+      match key.as_ref() {
+        "toolsets" | "toolset" => {
+          toolsets = parse_toolsets(&value);
+        },
+        "compact" => {
+          compact = parse_bool_param(&value);
+        },
+        "verbose" => {
+          verbose = parse_bool_param(&value).unwrap_or(false);
+        },
+        _ => {},
+      }
+    }
+  }
+  let mode = if verbose || compact == Some(false) {
+    SchemaMode::Verbose
+  } else if compact == Some(true) {
+    SchemaMode::Compact
+  } else {
+    SchemaMode::Slim
+  };
+  ListQuery { toolsets, mode }
+}
+
+fn parse_bool_param(value: &str) -> Option<bool> {
+  match value.trim().to_ascii_lowercase().as_str() {
+    "1" | "true" | "yes" => Some(true),
+    "0" | "false" | "no" => Some(false),
+    _ => None,
+  }
+}
 
 /// The tools that take a `project`, which a project's endpoint fills in.
 static TAKE_PROJECT: LazyLock<Vec<String>> = LazyLock::new(|| {
@@ -159,6 +256,9 @@ fn narrow(name: &str, arguments: &mut Option<JsonObject>, scope: &McpScope) -> R
 /// the project.
 fn scoped(mut tool: Tool, scope: &McpScope) -> Tool {
   let mut schema = (*tool.input_schema).clone();
+  let mut value = Value::Object(schema);
+  strip_metadata(&mut value);
+  schema = value.as_object().cloned().unwrap_or_default();
   if let Some(Value::Object(properties)) = schema.get_mut("properties") {
     if scope.org.is_none() {
       properties.insert(
@@ -220,33 +320,366 @@ impl ServerHandler for Mcp {
     })
   }
 
-  /// Only the tools the key's scopes let it call; without a key, none.
+  /// Only the tools the key's scopes let it call (optionally filtered by
+  /// `?toolsets=` and compacted via `?compact=true|false` / `?verbose=true`);
+  /// without a key, none.
   async fn list_tools(
     &self,
     _request: Option<rmcp::model::PaginatedRequestParams>,
     context: rmcp::service::RequestContext<rmcp::RoleServer>,
   ) -> Result<rmcp::model::ListToolsResult, ErrorData> {
-    let (scopes, scope) = match context.extensions.get::<http::request::Parts>() {
-      Some(parts) => (self.scopes(parts).await, endpoint(parts).0),
-      None => (None, McpScope::default()),
+    let (scopes, scope, query) = match context.extensions.get::<http::request::Parts>() {
+      Some(parts) => (
+        self.scopes(parts).await,
+        endpoint(parts).0,
+        parse_list_query(parts.uri.query()),
+      ),
+      None => (
+        None,
+        McpScope::default(),
+        ListQuery {
+          toolsets: None,
+          mode: SchemaMode::Slim,
+        },
+      ),
     };
-    let base: &[Tool] = match (&scope.org, &scope.project) {
-      (_, Some(_)) => &TOOLS_PROJECT,
-      (Some(_), None) => &TOOLS_ORG,
-      (None, None) => &TOOLS_ROOT,
+    let base: &[Tool] = match (query.mode, &scope.org, &scope.project) {
+      (SchemaMode::Verbose, _, Some(_)) => &TOOLS_PROJECT,
+      (SchemaMode::Verbose, Some(_), None) => &TOOLS_ORG,
+      (SchemaMode::Verbose, None, None) => &TOOLS_ROOT,
+      (SchemaMode::Compact, _, Some(_)) => &TOOLS_PROJECT_COMPACT,
+      (SchemaMode::Compact, Some(_), None) => &TOOLS_ORG_COMPACT,
+      (SchemaMode::Compact, None, None) => &TOOLS_ROOT_COMPACT,
+      (SchemaMode::Slim, _, Some(_)) => &TOOLS_PROJECT_SLIM,
+      (SchemaMode::Slim, Some(_), None) => &TOOLS_ORG_SLIM,
+      (SchemaMode::Slim, None, None) => &TOOLS_ROOT_SLIM,
     };
     let tools = base
       .iter()
       .filter(|tool| scopes.is_some_and(|scopes| tool_allowed(&tool.name, scopes)))
+      .filter(|tool| match &query.toolsets {
+        None => true,
+        Some(allowed) => toolset_of(&tool.name).is_some_and(|set| allowed.contains(&set)),
+      })
       .cloned()
       .collect();
     Ok(rmcp::model::ListToolsResult::with_all_items(tools))
   }
 
+  fn list_resource_templates(
+    &self,
+    _request: Option<rmcp::model::PaginatedRequestParams>,
+    _context: rmcp::service::RequestContext<rmcp::RoleServer>,
+  ) -> impl Future<Output = Result<ListResourceTemplatesResult, ErrorData>> {
+    std::future::ready(Ok(ListResourceTemplatesResult::with_all_items(resource_templates())))
+  }
+
+  async fn read_resource(
+    &self,
+    request: ReadResourceRequestParams,
+    context: rmcp::service::RequestContext<rmcp::RoleServer>,
+  ) -> Result<ReadResourceResponse, ErrorData> {
+    let parts = context
+      .extensions
+      .get::<http::request::Parts>()
+      .ok_or_else(|| ErrorData::invalid_params("missing HTTP request context", None))?;
+    let target = parse_resource_uri(&request.uri)?;
+    let base = self
+      .resolve_run_base(parts, target.run_id())
+      .await
+      .map_err(|err| failure_to_mcp_error(&err))?;
+    let contents = match target {
+      RunResource::Context { run_id } => {
+        let value = self
+          .call(parts, Method::GET, &format!("{base}/runs/{run_id}/context"), None)
+          .await
+          .map_err(|err| failure_to_mcp_error(&err))?;
+        let text = serde_json::to_string_pretty(&value).map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+        ResourceContents::text(text, request.uri).with_mime_type("application/json")
+      },
+      RunResource::Network { run_id } => {
+        let value = self
+          .call(parts, Method::GET, &format!("{base}/runs/{run_id}/network"), None)
+          .await
+          .map_err(|err| failure_to_mcp_error(&err))?;
+        let text = serde_json::to_string_pretty(&value).map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+        ResourceContents::text(text, request.uri).with_mime_type("application/json")
+      },
+      RunResource::Artifact { run_id, name } => {
+        let encoded: String = url::form_urlencoded::byte_serialize(name.as_bytes()).collect();
+        let (bytes, mime) = self
+          .fetch_bytes(parts, &format!("{base}/runs/{run_id}/artifacts/{encoded}"))
+          .await
+          .map_err(|err| failure_to_mcp_error(&err))?;
+        if is_text_mime(&mime)
+          && let Ok(text) = String::from_utf8(bytes.clone())
+        {
+          ResourceContents::text(text, request.uri).with_mime_type(mime)
+        } else {
+          let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+          ResourceContents::blob(b64, request.uri).with_mime_type(mime)
+        }
+      },
+    };
+    Ok(ReadResourceResponse::Complete(ReadResourceResult::new(vec![contents])))
+  }
+
+  fn list_prompts(
+    &self,
+    _request: Option<rmcp::model::PaginatedRequestParams>,
+    _context: rmcp::service::RequestContext<rmcp::RoleServer>,
+  ) -> impl Future<Output = Result<ListPromptsResult, ErrorData>> {
+    std::future::ready(Ok(ListPromptsResult::with_all_items(prompts())))
+  }
+
+  fn get_prompt(
+    &self,
+    request: GetPromptRequestParams,
+    _context: rmcp::service::RequestContext<rmcp::RoleServer>,
+  ) -> impl Future<Output = Result<GetPromptResponse, ErrorData>> {
+    std::future::ready(render_prompt(&request.name, request.arguments.as_ref()).map(GetPromptResponse::Complete))
+  }
+
   fn get_info(&self) -> ServerConfig {
-    ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-      .with_server_info(Implementation::new("ferricheck", env!("CARGO_PKG_VERSION")))
-      .with_instructions(INSTRUCTIONS)
+    ServerConfig::new(
+      ServerCapabilities::builder()
+        .enable_tools()
+        .enable_resources()
+        .enable_prompts()
+        .build(),
+    )
+    .with_server_info(Implementation::new("ferricheck", env!("CARGO_PKG_VERSION")))
+    .with_instructions(INSTRUCTIONS)
+  }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum RunResource {
+  Context { run_id: String },
+  Network { run_id: String },
+  Artifact { run_id: String, name: String },
+}
+
+impl RunResource {
+  fn run_id(&self) -> &str {
+    match self {
+      Self::Context { run_id } | Self::Network { run_id } | Self::Artifact { run_id, .. } => run_id,
+    }
+  }
+}
+
+fn resource_templates() -> Vec<ResourceTemplate> {
+  vec![
+    ResourceTemplate::new("ferricheck://runs/{run_id}/context", "run-context")
+      .with_title("Run Root-Cause Context")
+      .with_description(
+        "One-call root-cause bundle for a run: consecutive failures, failingSince, lastPass, structural diff, value changes, sibling runs, and attempts.",
+      )
+      .with_mime_type("application/json"),
+    ResourceTemplate::new("ferricheck://runs/{run_id}/network", "run-network")
+      .with_title("Run Network & Console Log")
+      .with_description("Captured HTTP requests, console messages, and trace frames for a run.")
+      .with_mime_type("application/json"),
+    ResourceTemplate::new("ferricheck://runs/{run_id}/artifacts/{name}", "run-artifact")
+      .with_title("Run Artifact")
+      .with_description(
+        "Fetch a run artifact (screenshot PNG/JPEG, trace.zip, video.webm, error context, HAR) in-process; returns base64 blob for binary files and UTF-8 text for JSON/text.",
+      )
+      .with_mime_type("application/octet-stream"),
+  ]
+}
+
+fn parse_resource_uri(uri: &str) -> Result<RunResource, ErrorData> {
+  let Some(rest) = uri.strip_prefix("ferricheck://runs/") else {
+    return Err(ErrorData::invalid_params(
+      format!(
+        "unsupported resource URI: {uri}; expected ferricheck://runs/{{run_id}}/(context|network|artifacts/{{name}})"
+      ),
+      None,
+    ));
+  };
+  let mut segments = rest.splitn(3, '/');
+  let run_id = segments.next().unwrap_or_default();
+  let kind = segments.next().unwrap_or_default();
+  let tail = segments.next();
+  if run_id.parse::<uuid::Uuid>().is_err() {
+    return Err(ErrorData::invalid_params(
+      format!("invalid run_id in resource URI: {uri}"),
+      None,
+    ));
+  }
+  match (kind, tail) {
+    ("context", None) => Ok(RunResource::Context {
+      run_id: run_id.to_owned(),
+    }),
+    ("network", None) => Ok(RunResource::Network {
+      run_id: run_id.to_owned(),
+    }),
+    ("artifacts", Some(name)) => {
+      if name.is_empty() || name.contains('/') || name.contains('\\') || name.contains("..") {
+        return Err(ErrorData::invalid_params(
+          format!("invalid artifact name in resource URI: {uri}"),
+          None,
+        ));
+      }
+      Ok(RunResource::Artifact {
+        run_id: run_id.to_owned(),
+        name: name.to_owned(),
+      })
+    },
+    _ => Err(ErrorData::invalid_params(
+      format!("unsupported run resource path in URI: {uri}"),
+      None,
+    )),
+  }
+}
+
+fn is_text_mime(mime: &str) -> bool {
+  let lower = mime.to_ascii_lowercase();
+  lower.starts_with("text/")
+    || lower == "application/json"
+    || lower.ends_with("+json")
+    || lower.ends_with("+xml")
+    || lower == "application/xml"
+}
+
+fn failure_to_mcp_error(failure: &Failure) -> ErrorData {
+  match failure.code.as_str() {
+    "not_found" => ErrorData::resource_not_found(failure.advice(), None),
+    "invalid" | "unauthenticated" | "forbidden" | "insufficient_scope" | "denied" => {
+      ErrorData::invalid_params(failure.advice(), None)
+    },
+    _ => ErrorData::internal_error(failure.advice(), None),
+  }
+}
+
+fn prompts() -> Vec<Prompt> {
+  vec![
+    Prompt::new(
+      "triage-incident",
+      Some(
+        "Investigate a failing check or open incident end to end: inspect run context, failed network requests, failure screenshot, AI diagnosis, and post root-cause findings.",
+      ),
+      Some(vec![
+        PromptArgument::new("incident_id")
+          .with_description("The incident UUID or INC number to triage (optional if run_id is provided).")
+          .with_required(false),
+        PromptArgument::new("run_id")
+          .with_description("A specific failing run UUID to inspect directly (optional if incident_id is provided).")
+          .with_required(false),
+        PromptArgument::new("project")
+          .with_description("Project slug (optional when connected to a project-scoped /mcp/{org}/{project} endpoint).")
+          .with_required(false),
+      ]),
+    )
+    .with_title("Triage Incident"),
+    Prompt::new(
+      "author-browser-check",
+      Some("Create, dry-run with test_check, verify, and save or deploy a resilient Playwright/ferridriver browser check."),
+      Some(vec![
+        PromptArgument::new("url")
+          .with_description("The starting http(s) URL of the user journey to monitor.")
+          .with_required(true),
+        PromptArgument::new("goal")
+          .with_description("Plain-language description of what the browser check should verify.")
+          .with_required(true),
+        PromptArgument::new("project")
+          .with_description("Project slug (optional when connected to a project-scoped endpoint).")
+          .with_required(false),
+      ]),
+    )
+    .with_title("Author Browser Check"),
+    Prompt::new(
+      "draft-postmortem",
+      Some("Gather an incident's timeline, failing/recovering runs, and follow-ups, then draft a structured blameless postmortem."),
+      Some(vec![
+        PromptArgument::new("incident_id")
+          .with_description("The incident UUID to draft a postmortem for.")
+          .with_required(true),
+        PromptArgument::new("project")
+          .with_description("Project slug (optional when connected to a project-scoped endpoint).")
+          .with_required(false),
+      ]),
+    )
+    .with_title("Draft Postmortem"),
+  ]
+}
+
+fn prompt_arg(args: Option<&JsonObject>, name: &str) -> Option<String> {
+  args
+    .and_then(|map| map.get(name))
+    .and_then(Value::as_str)
+    .map(str::trim)
+    .filter(|value| !value.is_empty())
+    .map(str::to_owned)
+}
+
+fn render_prompt(name: &str, args: Option<&JsonObject>) -> Result<GetPromptResult, ErrorData> {
+  let project = prompt_arg(args, "project");
+  let project_hint = project
+    .as_deref()
+    .map_or_default(|slug| format!(" in project `{slug}`"));
+  match name {
+    "triage-incident" => {
+      let incident_id = prompt_arg(args, "incident_id");
+      let run_id = prompt_arg(args, "run_id");
+      let target = match (incident_id.as_deref(), run_id.as_deref()) {
+        (Some(inc), Some(run)) => format!("incident `{inc}` and failing run `{run}`{project_hint}"),
+        (Some(inc), None) => format!("incident `{inc}`{project_hint}"),
+        (None, Some(run)) => format!("failing run `{run}`{project_hint}"),
+        (None, None) => format!("the highest-priority open incident{project_hint}"),
+      };
+      let text = format!(
+        "Triage {target} systematically using Ferricheck's root-cause tools:\n\
+         1. If investigating an incident, call `get_incident` (or `list_incidents` with `status: \"open\"`) to get its check id, opening/latest failing run id, severity, and timeline.\n\
+         2. Call `get_run_context` on the failing run for the 1-call root-cause bundle (`consecutiveFailures`, `failingSince`, `lastPass`, `diff`, `valueChanges`, `siblings`, `attempts`). Check whether all locations fail or only one, and whether any secret/variable changed since the last pass.\n\
+         3. Call `get_run_network` with `failed_only: true` to inspect failing HTTP requests (4xx/5xx/network errors) and console errors without blowing context.\n\
+         4. If it is a browser check, call `get_run_screenshot` to visually inspect the failure state inline (or read `ferricheck://runs/{{run_id}}/artifacts/{{name}}`).\n\
+         5. Call `diagnose_run` if no AI diagnosis exists yet, and compare against `get_run` details.\n\
+         6. Classify the root cause (`app_regression`, `check_drift`, `network`, or `flaky`) with concrete evidence, then post a clear internal summary using `comment_on_incident`. Never modify a check for an `app_regression`; only propose/test a repair via `test_check` + `update_check` when confirmed `check_drift` or flaky timing."
+      );
+      Ok(
+        GetPromptResult::new(vec![PromptMessage::new_text(Role::User, text)])
+          .with_description("Guided incident triage workflow using Ferricheck root-cause tools"),
+      )
+    },
+    "author-browser-check" => {
+      let url = prompt_arg(args, "url")
+        .ok_or_else(|| ErrorData::invalid_params("missing required prompt argument: url", None))?;
+      let goal = prompt_arg(args, "goal")
+        .ok_or_else(|| ErrorData::invalid_params("missing required prompt argument: goal", None))?;
+      let text = format!(
+        "Author and verify a resilient browser check{project_hint} for `{url}`.\n\
+         Goal: {goal}\n\n\
+         Workflow:\n\
+         1. Inspect existing conventions with `list_checks`, `list_locations`, and `list_variables`. Reuse existing secret/variable names (`{{{{NAME}}}}` / `process.env.NAME`); never hardcode credentials.\n\
+         2. If you need to explore the live DOM and confirm resilient accessible locators (`getByRole`, `getByLabel`, `getByText`, avoiding brittle CSS/XPath), open a short browser session with `create_session` (`kind: \"mcp\"`), explore, and release it with `end_session`.\n\
+         3. Draft a Playwright/ferridriver browser check definition with clear assertions (`expect(...).toBeVisible()`, response status checks) and test it via `test_check` + `wait_for_job`.\n\
+         4. If the dry run fails, inspect `get_job`, console/network logs, or failure screenshot, refine the script, and re-run `test_check` until it passes cleanly.\n\
+         5. Once passing, save it with `create_check` (or `deploy` with `dry_run: true` first if managing checks declaratively)."
+      );
+      Ok(
+        GetPromptResult::new(vec![PromptMessage::new_text(Role::User, text)])
+          .with_description("Guided workflow to author, dry-run, and deploy a browser check"),
+      )
+    },
+    "draft-postmortem" => {
+      let incident_id = prompt_arg(args, "incident_id")
+        .ok_or_else(|| ErrorData::invalid_params("missing required prompt argument: incident_id", None))?;
+      let text = format!(
+        "Draft a structured blameless postmortem for incident `{incident_id}`{project_hint}:\n\
+         1. Call `get_incident` to gather the full timeline, severity, duration, check id, and linked runs.\n\
+         2. Call `get_postmortem` to inspect any existing template, draft, key timeline events, and follow-ups.\n\
+         3. Call `get_run_context` on the opening failing run (and `get_run_network` with `failed_only: true` if helpful) to confirm root cause, diff since last pass, value changes, and blast radius across locations (`siblings`).\n\
+         4. Write a concise, blameless Markdown postmortem covering: Summary, Customer Impact, Timeline (UTC timestamps), Root Cause, Resolution, What Went Well, and Action Items.\n\
+         5. Save it as a draft with `write_postmortem` (`state: \"draft\"`), and record concrete preventative follow-ups with `add_follow_up`."
+      );
+      Ok(
+        GetPromptResult::new(vec![PromptMessage::new_text(Role::User, text)])
+          .with_description("Guided workflow to gather incident evidence and draft a blameless postmortem"),
+      )
+    },
+    _ => Err(ErrorData::invalid_params(format!("unknown prompt: {name}"), None)),
   }
 }
 
@@ -256,8 +689,11 @@ pub const INSTRUCTIONS: &str = "ferricheck runs synthetic checks against website
   wait_for_suite_run; read what failed with list_failing_tests, or get_run and diagnose_run for a check; fix and \
   run again; ship with deploy, dry_run first. With a shell, `ferricheck login` then `ferricheck run` runs a \
   suite from its directory, node_modules included. list_checks shows what \
-  is failing; get_check and get_run give detail, list_runs pages through a project's or a check's runs, \
-  get_check_history through a check's hours, and diagnose_run explains a failed run. Everything a project \
+  is failing; get_check, get_run, get_run_context (1-call root-cause bundle), get_run_network (failing/slow HTTP calls), \
+  and get_run_screenshot (inline failure screenshot) give detail; list_runs pages through a project's or a check's runs, \
+  get_check_history through a check's hours, and diagnose_run explains a failed run. MCP resources \
+  (ferricheck://runs/{run_id}/context, /network, /artifacts/{name}) read run evidence and binary artifacts in-process. \
+  get_session_evidence reads a session's console, network, or timeline. Everything a project \
   holds is reached through it: every such tool takes `project`, a slug from list_projects. Every tool takes `org`, \
   a slug from list_organizations, which it needs when the credentials reach more than one organization. Work an incident with \
   acknowledge_incident, comment_on_incident, update_incident and resolve_incident (not_an_incident for a false \
@@ -286,7 +722,7 @@ pub const INSTRUCTIONS: &str = "ferricheck runs synthetic checks against website
   fetch with the same credentials. Authenticate with an organization API key as a bearer token, or sign in over \
   OAuth and pick the organizations and scopes; only the tools those scopes allow are listed, and a tool refused for \
   a scope names it. /mcp/{org} and /mcp/{org}/{project} serve the same tools narrowed to one organization or one \
-  project.";
+  project. Pass ?toolsets=triage|authoring|ci|checks,runs,... and ?compact=true to narrow and slim tool schemas.";
 
 /// Every tool as an agent connected to `/mcp` lists it.
 #[must_use]
@@ -605,5 +1041,190 @@ mod tests {
     assert!(tool_allowed("get_tunnel", reader));
     assert!(tool_allowed("list_tunnels", reader));
     assert!(!tool_allowed("get_tunnel", Scopes::of(&[Scope::IncidentsWrite])));
+  }
+
+  #[test]
+  fn every_tool_belongs_to_a_toolset() {
+    for tool in Mcp::tool_router().list_all() {
+      assert!(
+        super::toolset_of(&tool.name).is_some(),
+        "{} is missing from toolset_of",
+        tool.name
+      );
+    }
+  }
+
+  #[test]
+  fn toolset_query_filtering_and_presets() {
+    let triage = super::parse_list_query(Some("toolsets=triage&compact=true"));
+    assert_eq!(triage.mode, super::SchemaMode::Compact);
+    let sets = triage.toolsets.unwrap();
+    for expected in ["checks", "runs", "incidents", "sessions"] {
+      assert!(sets.contains(&expected), "missing {expected} from triage: {sets:?}");
+    }
+    assert!(!sets.contains(&"alerting"));
+
+    let authoring = super::parse_list_query(Some("toolsets=authoring"));
+    assert_eq!(authoring.mode, super::SchemaMode::Slim);
+    let sets = authoring.toolsets.unwrap();
+    assert_eq!(sets, vec!["checks", "runs", "secrets", "sessions"]);
+
+    let ci = super::parse_list_query(Some("toolsets=ci&verbose=true"));
+    assert_eq!(ci.mode, super::SchemaMode::Verbose);
+    assert_eq!(ci.toolsets.unwrap(), vec!["runs", "suites", "visual"]);
+
+    let all = super::parse_list_query(Some("toolsets=triage,all&compact=false"));
+    assert_eq!(all.mode, super::SchemaMode::Verbose);
+    assert!(all.toolsets.is_none());
+  }
+
+  #[test]
+  fn slim_and_compact_schemas_are_valid_and_much_smaller() {
+    let verbose_bytes = serde_json::to_vec(&*super::TOOLS_ROOT).unwrap().len();
+    let slim_bytes = serde_json::to_vec(&*super::TOOLS_ROOT_SLIM).unwrap().len();
+    let compact_bytes = serde_json::to_vec(&*super::TOOLS_ROOT_COMPACT).unwrap().len();
+    let triage_compact: Vec<_> = super::TOOLS_PROJECT_COMPACT
+      .iter()
+      .filter(|tool| {
+        let allowed = super::parse_toolsets("triage").unwrap();
+        super::toolset_of(&tool.name).is_some_and(|set| allowed.contains(&set))
+      })
+      .collect();
+    let triage_compact_bytes = serde_json::to_vec(&triage_compact).unwrap().len();
+    let ci_compact: Vec<_> = super::TOOLS_PROJECT_COMPACT
+      .iter()
+      .filter(|tool| {
+        let allowed = super::parse_toolsets("ci").unwrap();
+        super::toolset_of(&tool.name).is_some_and(|set| allowed.contains(&set))
+      })
+      .collect();
+    let ci_compact_bytes = serde_json::to_vec(&ci_compact).unwrap().len();
+    eprintln!(
+      "MCP tools/list sizes (bytes): verbose_all={verbose_bytes} (~{}k tok), slim_all={slim_bytes} (~{}k tok), compact_all={compact_bytes} (~{}k tok), triage_compact={triage_compact_bytes} (~{}k tok), ci_compact={ci_compact_bytes} (~{}k tok)",
+      verbose_bytes / 4000,
+      slim_bytes / 4000,
+      compact_bytes / 4000,
+      triage_compact_bytes / 4000,
+      ci_compact_bytes / 4000,
+    );
+
+    assert!(
+      slim_bytes < verbose_bytes / 2,
+      "expected >50% reduction from verbose ({verbose_bytes} B) to slim ({slim_bytes} B)"
+    );
+    assert!(
+      compact_bytes < slim_bytes,
+      "expected compact ({compact_bytes} B) < slim ({slim_bytes} B)"
+    );
+    assert!(
+      triage_compact_bytes < compact_bytes,
+      "expected triage compact ({triage_compact_bytes} B) < all compact ({compact_bytes} B)"
+    );
+
+    // Every slim and compact outputSchema remains a valid JSON Schema object
+    // with zero dangling `$defs` or `#/components/` references.
+    for list in [&*super::TOOLS_ROOT_SLIM, &*super::TOOLS_ROOT_COMPACT] {
+      for tool in list {
+        let output = serde_json::to_value(tool.output_schema.as_ref().unwrap()).unwrap();
+        assert_eq!(output["type"], "object", "{}", tool.name);
+        assert!(output.get("$defs").is_none(), "{} still has $defs", tool.name);
+        let serialized = output.to_string();
+        assert!(!serialized.contains("#/components/"), "{}", tool.name);
+        assert!(!serialized.contains("#/$defs/"), "{}", tool.name);
+        jsonschema::meta::validate(&output).unwrap_or_else(|e| panic!("{}: {e}", tool.name));
+      }
+    }
+
+    // Pause/resume no longer embed the giant Check output schema even in verbose mode.
+    for name in ["pause_check", "resume_check"] {
+      let tool = super::TOOLS_ROOT.iter().find(|t| t.name == name).unwrap();
+      let bytes = serde_json::to_vec(tool.output_schema.as_ref().unwrap()).unwrap().len();
+      assert!(bytes < 512, "{name} output schema is still {bytes} bytes");
+    }
+  }
+
+  #[test]
+  fn resource_uri_parsing_and_traversal_guard() {
+    let id = "01950000-0000-7000-8000-000000000001";
+    assert_eq!(
+      super::parse_resource_uri(&format!("ferricheck://runs/{id}/context")).unwrap(),
+      super::RunResource::Context { run_id: id.to_owned() }
+    );
+    assert_eq!(
+      super::parse_resource_uri(&format!("ferricheck://runs/{id}/network")).unwrap(),
+      super::RunResource::Network { run_id: id.to_owned() }
+    );
+    assert_eq!(
+      super::parse_resource_uri(&format!("ferricheck://runs/{id}/artifacts/failure.png")).unwrap(),
+      super::RunResource::Artifact {
+        run_id: id.to_owned(),
+        name: "failure.png".to_owned(),
+      }
+    );
+    assert!(super::parse_resource_uri(&format!("ferricheck://runs/{id}/artifacts/../secret")).is_err());
+    assert!(super::parse_resource_uri(&format!("ferricheck://runs/{id}/artifacts/a/b.png")).is_err());
+    assert!(super::parse_resource_uri("ferricheck://runs/not-a-uuid/context").is_err());
+    assert!(super::parse_resource_uri("https://example.com/foo").is_err());
+  }
+
+  #[test]
+  fn prompts_list_and_render() {
+    let listed = super::prompts();
+    let names: Vec<&str> = listed.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(
+      names,
+      vec!["triage-incident", "author-browser-check", "draft-postmortem"]
+    );
+
+    let triage = super::render_prompt(
+      "triage-incident",
+      Some(
+        serde_json::json!({ "incident_id": "INC-42", "project": "web" })
+          .as_object()
+          .unwrap(),
+      ),
+    )
+    .unwrap();
+    assert_eq!(triage.messages.len(), 1);
+    let rendered = serde_json::to_string(&triage).unwrap();
+    assert!(rendered.contains("INC-42"));
+    assert!(rendered.contains("get_run_context"));
+    assert!(rendered.contains("get_run_network"));
+    assert!(rendered.contains("get_run_screenshot"));
+
+    assert!(super::render_prompt("author-browser-check", None).is_err());
+    let author = super::render_prompt(
+      "author-browser-check",
+      Some(
+        serde_json::json!({ "url": "https://example.com", "goal": "verify checkout" })
+          .as_object()
+          .unwrap(),
+      ),
+    )
+    .unwrap();
+    assert!(serde_json::to_string(&author).unwrap().contains("test_check"));
+
+    let pm = super::render_prompt(
+      "draft-postmortem",
+      Some(serde_json::json!({ "incident_id": "inc-1" }).as_object().unwrap()),
+    )
+    .unwrap();
+    assert!(serde_json::to_string(&pm).unwrap().contains("write_postmortem"));
+    assert!(super::render_prompt("does-not-exist", None).is_err());
+  }
+
+  #[test]
+  fn new_root_cause_and_session_evidence_tools_have_expected_scopes() {
+    let reader = Scopes::of(&[Scope::ChecksRead]);
+    for name in [
+      "get_run_context",
+      "get_run_network",
+      "get_run_screenshot",
+      "get_session_evidence",
+    ] {
+      assert!(tool_allowed(name, reader), "{name} should be allowed for checks:read");
+    }
+    assert!(tool_allowed("get_session_evidence", Scopes::of(&[Scope::SessionsRun])));
+    assert!(!tool_allowed("get_run_context", Scopes::of(&[Scope::IncidentsWrite])));
   }
 }

@@ -15,6 +15,8 @@ import { Route as AuthRouteImport } from './routes/_auth'
 import { Route as DesignRouteImport } from './routes/[_]design'
 import { Route as SiteRouteImport } from './routes/_site'
 import { Route as DocsRouteImport } from './routes/docs'
+import { Route as LlmsFullDottxtRouteImport } from './routes/llms-full[.]txt'
+import { Route as LlmsDottxtRouteImport } from './routes/llms[.]txt'
 import { Route as RobotsDottxtRouteImport } from './routes/robots[.]txt'
 import { Route as SitemapDotxmlRouteImport } from './routes/sitemap[.]xml'
 import { Route as AppOrgRouteImport } from './routes/_app/$org'
@@ -106,6 +108,7 @@ import { Route as AppOrgRunsIndexRouteImport } from './routes/_app/$org/runs/ind
 import { Route as AppOrgSessionsSectionRouteRouteImport } from './routes/_app/$org/sessions/_section/route'
 import { Route as AppOrgSettingsIndexRouteImport } from './routes/_app/$org/settings/index'
 import { Route as AppOrgSettingsAgentsRouteImport } from './routes/_app/$org/settings/agents'
+import { Route as AppOrgSettingsAiRouteImport } from './routes/_app/$org/settings/ai'
 import { Route as AppOrgSettingsApiKeysRouteImport } from './routes/_app/$org/settings/api-keys'
 import { Route as AppOrgSettingsAuditRouteImport } from './routes/_app/$org/settings/audit'
 import { Route as AppOrgSettingsAuditDestinationsRouteImport } from './routes/_app/$org/settings/audit-destinations'
@@ -309,6 +312,16 @@ const SiteRoute = SiteRouteImport.update({
 const DocsRoute = DocsRouteImport.update({
   id: '/docs',
   path: '/docs',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LlmsFullDottxtRoute = LlmsFullDottxtRouteImport.update({
+  id: '/llms-full.txt',
+  path: '/llms-full.txt',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LlmsDottxtRoute = LlmsDottxtRouteImport.update({
+  id: '/llms.txt',
+  path: '/llms.txt',
   getParentRoute: () => rootRouteImport,
 } as any)
 const RobotsDottxtRoute = RobotsDottxtRouteImport.update({
@@ -777,6 +790,11 @@ const AppOrgSettingsIndexRoute = AppOrgSettingsIndexRouteImport.update({
 const AppOrgSettingsAgentsRoute = AppOrgSettingsAgentsRouteImport.update({
   id: '/agents',
   path: '/agents',
+  getParentRoute: () => AppOrgSettingsRouteRoute,
+} as any)
+const AppOrgSettingsAiRoute = AppOrgSettingsAiRouteImport.update({
+  id: '/ai',
+  path: '/ai',
   getParentRoute: () => AppOrgSettingsRouteRoute,
 } as any)
 const AppOrgSettingsApiKeysRoute = AppOrgSettingsApiKeysRouteImport.update({
@@ -1810,6 +1828,8 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/_design': typeof DesignRouteWithChildren
   '/docs': typeof DocsRouteWithChildren
+  '/llms-full.txt': typeof LlmsFullDottxtRoute
+  '/llms.txt': typeof LlmsDottxtRoute
   '/robots.txt': typeof RobotsDottxtRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/account': typeof AppAccountRouteRouteWithChildren
@@ -1893,6 +1913,7 @@ export interface FileRoutesByFullPath {
   '/$org/maintenance/$windowId': typeof AppOrgMaintenanceWindowIdRoute
   '/$org/maintenance/new': typeof AppOrgMaintenanceNewRoute
   '/$org/settings/agents': typeof AppOrgSettingsAgentsRoute
+  '/$org/settings/ai': typeof AppOrgSettingsAiRoute
   '/$org/settings/api-keys': typeof AppOrgSettingsApiKeysRoute
   '/$org/settings/audit': typeof AppOrgSettingsAuditRoute
   '/$org/settings/audit-destinations': typeof AppOrgSettingsAuditDestinationsRoute
@@ -2064,6 +2085,8 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/llms-full.txt': typeof LlmsFullDottxtRoute
+  '/llms.txt': typeof LlmsDottxtRoute
   '/robots.txt': typeof RobotsDottxtRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/authorize': typeof AppAuthorizeRoute
@@ -2127,6 +2150,7 @@ export interface FileRoutesByTo {
   '/$org/maintenance/$windowId': typeof AppOrgMaintenanceWindowIdRoute
   '/$org/maintenance/new': typeof AppOrgMaintenanceNewRoute
   '/$org/settings/agents': typeof AppOrgSettingsAgentsRoute
+  '/$org/settings/ai': typeof AppOrgSettingsAiRoute
   '/$org/settings/api-keys': typeof AppOrgSettingsApiKeysRoute
   '/$org/settings/audit': typeof AppOrgSettingsAuditRoute
   '/$org/settings/audit-destinations': typeof AppOrgSettingsAuditDestinationsRoute
@@ -2283,6 +2307,8 @@ export interface FileRoutesById {
   '/_design': typeof DesignRouteWithChildren
   '/_site': typeof SiteRouteWithChildren
   '/docs': typeof DocsRouteWithChildren
+  '/llms-full.txt': typeof LlmsFullDottxtRoute
+  '/llms.txt': typeof LlmsDottxtRoute
   '/robots.txt': typeof RobotsDottxtRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/_app/account': typeof AppAccountRouteRouteWithChildren
@@ -2370,6 +2396,7 @@ export interface FileRoutesById {
   '/_app/$org/maintenance/$windowId': typeof AppOrgMaintenanceWindowIdRoute
   '/_app/$org/maintenance/new': typeof AppOrgMaintenanceNewRoute
   '/_app/$org/settings/agents': typeof AppOrgSettingsAgentsRoute
+  '/_app/$org/settings/ai': typeof AppOrgSettingsAiRoute
   '/_app/$org/settings/api-keys': typeof AppOrgSettingsApiKeysRoute
   '/_app/$org/settings/audit': typeof AppOrgSettingsAuditRoute
   '/_app/$org/settings/audit-destinations': typeof AppOrgSettingsAuditDestinationsRoute
@@ -2558,6 +2585,8 @@ export interface FileRouteTypes {
     | '/'
     | '/_design'
     | '/docs'
+    | '/llms-full.txt'
+    | '/llms.txt'
     | '/robots.txt'
     | '/sitemap.xml'
     | '/account'
@@ -2641,6 +2670,7 @@ export interface FileRouteTypes {
     | '/$org/maintenance/$windowId'
     | '/$org/maintenance/new'
     | '/$org/settings/agents'
+    | '/$org/settings/ai'
     | '/$org/settings/api-keys'
     | '/$org/settings/audit'
     | '/$org/settings/audit-destinations'
@@ -2812,6 +2842,8 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/llms-full.txt'
+    | '/llms.txt'
     | '/robots.txt'
     | '/sitemap.xml'
     | '/authorize'
@@ -2875,6 +2907,7 @@ export interface FileRouteTypes {
     | '/$org/maintenance/$windowId'
     | '/$org/maintenance/new'
     | '/$org/settings/agents'
+    | '/$org/settings/ai'
     | '/$org/settings/api-keys'
     | '/$org/settings/audit'
     | '/$org/settings/audit-destinations'
@@ -3030,6 +3063,8 @@ export interface FileRouteTypes {
     | '/_design'
     | '/_site'
     | '/docs'
+    | '/llms-full.txt'
+    | '/llms.txt'
     | '/robots.txt'
     | '/sitemap.xml'
     | '/_app/account'
@@ -3117,6 +3152,7 @@ export interface FileRouteTypes {
     | '/_app/$org/maintenance/$windowId'
     | '/_app/$org/maintenance/new'
     | '/_app/$org/settings/agents'
+    | '/_app/$org/settings/ai'
     | '/_app/$org/settings/api-keys'
     | '/_app/$org/settings/audit'
     | '/_app/$org/settings/audit-destinations'
@@ -3307,6 +3343,8 @@ export interface RootRouteChildren {
   DesignRoute: typeof DesignRouteWithChildren
   SiteRoute: typeof SiteRouteWithChildren
   DocsRoute: typeof DocsRouteWithChildren
+  LlmsFullDottxtRoute: typeof LlmsFullDottxtRoute
+  LlmsDottxtRoute: typeof LlmsDottxtRoute
   RobotsDottxtRoute: typeof RobotsDottxtRoute
   SitemapDotxmlRoute: typeof SitemapDotxmlRoute
   SharedTokenRoute: typeof SharedTokenRoute
@@ -3358,6 +3396,20 @@ declare module '@tanstack/react-router' {
       path: '/docs'
       fullPath: '/docs'
       preLoaderRoute: typeof DocsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/llms-full.txt': {
+      id: '/llms-full.txt'
+      path: '/llms-full.txt'
+      fullPath: '/llms-full.txt'
+      preLoaderRoute: typeof LlmsFullDottxtRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/llms.txt': {
+      id: '/llms.txt'
+      path: '/llms.txt'
+      fullPath: '/llms.txt'
+      preLoaderRoute: typeof LlmsDottxtRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/robots.txt': {
@@ -3995,6 +4047,13 @@ declare module '@tanstack/react-router' {
       path: '/agents'
       fullPath: '/$org/settings/agents'
       preLoaderRoute: typeof AppOrgSettingsAgentsRouteImport
+      parentRoute: typeof AppOrgSettingsRouteRoute
+    }
+    '/_app/$org/settings/ai': {
+      id: '/_app/$org/settings/ai'
+      path: '/ai'
+      fullPath: '/$org/settings/ai'
+      preLoaderRoute: typeof AppOrgSettingsAiRouteImport
       parentRoute: typeof AppOrgSettingsRouteRoute
     }
     '/_app/$org/settings/api-keys': {
@@ -6238,6 +6297,7 @@ const AppOrgSettingsSsoRouteRouteWithChildren =
 interface AppOrgSettingsRouteRouteChildren {
   AppOrgSettingsSsoRouteRoute: typeof AppOrgSettingsSsoRouteRouteWithChildren
   AppOrgSettingsAgentsRoute: typeof AppOrgSettingsAgentsRoute
+  AppOrgSettingsAiRoute: typeof AppOrgSettingsAiRoute
   AppOrgSettingsApiKeysRoute: typeof AppOrgSettingsApiKeysRoute
   AppOrgSettingsAuditRoute: typeof AppOrgSettingsAuditRoute
   AppOrgSettingsAuditDestinationsRoute: typeof AppOrgSettingsAuditDestinationsRoute
@@ -6253,6 +6313,7 @@ interface AppOrgSettingsRouteRouteChildren {
 const AppOrgSettingsRouteRouteChildren: AppOrgSettingsRouteRouteChildren = {
   AppOrgSettingsSsoRouteRoute: AppOrgSettingsSsoRouteRouteWithChildren,
   AppOrgSettingsAgentsRoute: AppOrgSettingsAgentsRoute,
+  AppOrgSettingsAiRoute: AppOrgSettingsAiRoute,
   AppOrgSettingsApiKeysRoute: AppOrgSettingsApiKeysRoute,
   AppOrgSettingsAuditRoute: AppOrgSettingsAuditRoute,
   AppOrgSettingsAuditDestinationsRoute: AppOrgSettingsAuditDestinationsRoute,
@@ -6562,6 +6623,8 @@ const rootRouteChildren: RootRouteChildren = {
   DesignRoute: DesignRouteWithChildren,
   SiteRoute: SiteRouteWithChildren,
   DocsRoute: DocsRouteWithChildren,
+  LlmsFullDottxtRoute: LlmsFullDottxtRoute,
+  LlmsDottxtRoute: LlmsDottxtRoute,
   RobotsDottxtRoute: RobotsDottxtRoute,
   SitemapDotxmlRoute: SitemapDotxmlRoute,
   SharedTokenRoute: SharedTokenRoute,

@@ -19,6 +19,7 @@ import { Page, PageHeader, Panel, Section } from "#/components/app/page";
 import { StatStrip } from "#/components/app/stat";
 import { statusLabel } from "#/components/app/status";
 import { calendarDay, count, dollars } from "#/lib/format";
+import { useServerMeta } from "#/lib/meta";
 
 /** Time to the minute, as worker time and run time are counted. */
 export function workerTime(seconds: number) {
@@ -98,6 +99,7 @@ const month = (from: string, to: string) => `${calendarDay(from)} to ${calendarD
  * last 30 days, each project's share, and the work by kind and location.
  */
 export function OrganizationUsage({ org }: { org: string }) {
+  const meta = useServerMeta();
   const { data: organization } = useSuspenseQuery(orgQuery(org));
   const { data: usage } = useSuspenseQuery(usageQuery(org));
   const { data: metered } = useSuspenseQuery(meteredUsageQuery(org));
@@ -113,22 +115,30 @@ export function OrganizationUsage({ org }: { org: string }) {
     <Page>
       <PageHeader
         title="Usage"
-        meta={[`${statusLabel(usage.plan)} plan`, month(metered.from, metered.to)]}
+        meta={
+          meta.plans
+            ? [`${statusLabel(usage.plan)} plan`, month(metered.from, metered.to)]
+            : [month(metered.from, metered.to)]
+        }
         description={
-          <>
-            What {organization.name} used this month. Browser time on ferricheck's locations is metered against the
-            plan; work the platform lost and ran again is never counted. The plan and its limits are in{" "}
-            <Link to="/$org/settings/billing" params={{ org }} className="text-link hover:underline">
-              Billing
-            </Link>
-            .
-          </>
+          meta.plans ? (
+            <>
+              What {organization.name} used this month. Browser time on ferricheck's locations is metered against the
+              plan; work the platform lost and ran again is never counted. The plan and its limits are in{" "}
+              <Link to="/$org/settings/billing" params={{ org }} className="text-link hover:underline">
+                Billing
+              </Link>
+              .
+            </>
+          ) : (
+            `What ${organization.name} used this month across its projects and runners. Work the platform lost and ran again is never counted.`
+          )
         }
       />
       <StatStrip
         items={[
           {
-            label: "Worker time on ferricheck",
+            label: meta.plans ? "Worker time on ferricheck" : "Worker time",
             value: workerTime(metered.publicWorkerSeconds),
             sub: "Every kind of work, counted each hour",
           },
@@ -137,7 +147,7 @@ export function OrganizationUsage({ org }: { org: string }) {
           { label: "Test results", value: count(metered.testResults), sub: "Counted each hour" },
         ]}
       />
-      {billing.usage.includedSeconds != null && (
+      {meta.plans && billing.usage.includedSeconds != null && (
         <Section
           id="browser-minutes"
           title="Browser minutes this billing period"
@@ -225,23 +235,38 @@ export function OrganizationUsage({ org }: { org: string }) {
       </Section>
       <Section
         id="metered"
-        title="Metered this month"
-        description="Browser sessions count against the plan's limit at once; work the platform lost or could not run is never counted."
+        title={meta.plans ? "Metered this month" : "Concurrent sessions"}
+        description={
+          meta.plans
+            ? "Browser sessions count against the plan's limit at once; work the platform lost or could not run is never counted."
+            : "Peak concurrent browser sessions this month; work the platform lost or could not run is never counted."
+        }
       >
         <Panel className="flex flex-col gap-3 p-4">
-          <Meter label="Browser sessions at once (peak)" used={metered.peakSessions} limit={metered.maxSessions} />
+          {meta.plans ? (
+            <Meter label="Browser sessions at once (peak)" used={metered.peakSessions} limit={metered.maxSessions} />
+          ) : (
+            <div className="flex justify-between gap-4">
+              <span>Browser sessions at once (peak)</span>
+              <span className="tabular-nums text-muted-foreground">{count(metered.peakSessions)}</span>
+            </div>
+          )}
           <p className="text-muted-foreground">
             {count(metered.openSessions)} open now. {count(metered.platformJobs)}{" "}
             {metered.platformJobs === 1 ? "job" : "jobs"} the platform lost or could not run, not counted.
           </p>
         </Panel>
       </Section>
-      <AiSection ai={metered.ai} />
+      <AiSection ai={metered.ai} hasPlans={meta.plans} />
       {publicKinds.length > 0 && (
         <Section
           id="kinds"
           title="Worker time by kind"
-          description="On ferricheck's locations. Rows with a browser are what the plan meters."
+          description={
+            meta.plans
+              ? "On ferricheck's locations. Rows with a browser are what the plan meters."
+              : "Worker time grouped by job kind and browser engine."
+          }
         >
           <DataTable
             label="Worker time by kind"
@@ -269,7 +294,11 @@ export function OrganizationUsage({ org }: { org: string }) {
         <Section
           id="locations"
           title="Your locations"
-          description="Work on the organization's own locations, never metered."
+          description={
+            meta.plans
+              ? "Work on the organization's own locations, never metered."
+              : "Work on the organization's private locations."
+          }
         >
           <DataTable
             label="Your locations"
@@ -303,19 +332,21 @@ const FEATURES: Record<string, string> = {
   triage: "Agent triage",
 };
 
-function AiSection({ ai }: { ai: Schemas["AiUsage"] }) {
+function AiSection({ ai, hasPlans }: { ai: Schemas["AiUsage"]; hasPlans: boolean }) {
   return (
     <Section
       id="ai"
       title="AI"
       description={
-        ai.ownKey
-          ? "The organization calls the model with its own Anthropic key, so none of this counts against the plan. Costs are at the model's list prices."
-          : "Failure explanations count against the plan's monthly number; the agent's model cost against its monthly credit. Costs are at the model's list prices."
+        !hasPlans
+          ? "Model calls, tokens and estimated cost at list prices."
+          : ai.ownKey
+            ? "The organization calls the model with its own Anthropic key, so none of this counts against the plan. Costs are at the model's list prices."
+            : "Failure explanations count against the plan's monthly number; the agent's model cost against its monthly credit. Costs are at the model's list prices."
       }
     >
       <div className="flex flex-col gap-3">
-        {!ai.ownKey && (
+        {hasPlans && !ai.ownKey && (
           <Panel className="flex flex-col gap-3 p-4">
             {ai.explanationsAllowed > 0 ? (
               <Meter label="Failures explained this month" used={ai.explanations} limit={ai.explanationsAllowed} />
@@ -392,6 +423,7 @@ function AiSection({ ai }: { ai: Schemas["AiUsage"] }) {
 
 /** One project's usage this month, with its share of the organization's. */
 export function ProjectUsage({ org, project }: { org: string; project: string }) {
+  const meta = useServerMeta();
   const { data: organization } = useSuspenseQuery(orgQuery(org));
   const { data: report } = useSuspenseQuery(projectUsageQuery(org, project));
   const own: Schemas["ProjectUsage"] = report.project;
@@ -405,8 +437,10 @@ export function ProjectUsage({ org, project }: { org: string; project: string })
         meta={[month(report.from, report.to)]}
         description={
           <>
-            What {own.projectName} used this month, and its share of {organization.name}'s. What is billed, and the
-            plan's limits, are {organization.name}'s:{" "}
+            What {own.projectName} used this month, and its share of {organization.name}'s.{" "}
+            {meta.plans
+              ? `What is billed, and the plan's limits, are ${organization.name}'s: `
+              : "Organization-wide totals are in "}
             <Link to="/$org/usage" params={{ org }} className="text-link hover:underline">
               {organization.name}'s usage
             </Link>

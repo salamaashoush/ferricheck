@@ -39,12 +39,18 @@ ENV SQLX_OFFLINE=true
 # `release-fast` (thin LTO) for a build machine without the memory fat LTO
 # takes, such as a laptop's VM.
 ARG PROFILE=release
+# Server Cargo features: `otel,cloud` keeps live SaaS and OTLP traces working
+# out of the box (with self-hosting auto-detected at runtime when Stripe is
+# unset). Override to `otel` for a stripped self-hosted-only binary.
+ARG CARGO_FEATURES=otel,cloud
 COPY --from=recipe /src/recipe.json recipe.json
-RUN cargo chef cook --locked --profile "$PROFILE" -p ferricheck -p ferricheck-server --recipe-path recipe.json
+RUN cargo chef cook --locked --profile "$PROFILE" -p ferricheck --recipe-path recipe.json \
+ && cargo chef cook --locked --profile "$PROFILE" -p ferricheck-server --no-default-features --features "$CARGO_FEATURES" --recipe-path recipe.json
 COPY . .
 # The workspace's own build goes with the layer: kept, it would be a layer
 # cache entry the size of target/ for every commit.
-RUN cargo build --locked --profile "$PROFILE" -p ferricheck -p ferricheck-server --bins \
+RUN cargo build --locked --profile "$PROFILE" -p ferricheck --bins \
+ && cargo build --locked --profile "$PROFILE" -p ferricheck-server --no-default-features --features "$CARGO_FEATURES" --bins \
  && cp "target/$PROFILE/ferricheck" "target/$PROFILE/ferricheck-server" / \
  && rm -rf target
 

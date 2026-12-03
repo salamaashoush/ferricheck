@@ -117,9 +117,28 @@ fn find_header_end(head: &[u8], next: &[u8]) -> Option<usize> {
   None
 }
 
+/// Whether `host` is a valid IP literal or ASCII hostname with no CRLF,
+/// control characters, whitespace, or URI/authority delimiters.
+fn valid_host(host: &str) -> bool {
+  if host.is_empty() || host.len() > 255 {
+    return false;
+  }
+  if host.parse::<IpAddr>().is_ok() {
+    return true;
+  }
+  !host.starts_with('.')
+    && !host.contains("..")
+    && host
+      .bytes()
+      .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_'))
+}
+
 /// `CONNECT host:port` to an HTTP proxy, read up to the end of its answer's
 /// head and no further, so the target's first bytes stay on the stream.
 async fn http_connect(stream: &mut TcpStream, host: &str, port: u16, credentials: Option<&str>) -> Result<(), Refusal> {
+  if !valid_host(host) {
+    return Err(proxy_refused(Opened::Refused, "refused an invalid host"));
+  }
   let authority = if host.contains(':') {
     format!("[{host}]:{port}")
   } else {
@@ -272,12 +291,17 @@ impl Connection {
   }
 
   /// The connection as something an HTTP client can talk over.
-  fn into_io(self) -> Box<dyn Io> {
+  fn into_io(self, stop: CancellationToken) -> Box<dyn Io> {
     match self {
       Self::Tcp(stream) => Box::new(stream),
       Self::Stream((sender, receiver)) => {
         let (near, far) = tokio::io::duplex(64 * 1024);
-        tokio::spawn(pump(far, sender, receiver));
+        tokio::spawn(async move {
+          tokio::select! {
+            _ = pump(far, sender, receiver) => {},
+            () = stop.cancelled() => {},
+          }
+        });
         Box::new(near)
       },
     }
@@ -572,14 +596,14 @@ async fn accept(listener: TcpListener, shared: Arc<Shared>, stop: CancellationTo
     let (shared, stop) = (shared.clone(), stop.clone());
     tokio::spawn(async move {
       tokio::select! {
-        () = serve(stream, shared) => {},
+        () = serve(stream, shared, stop.clone()) => {},
         () = stop.cancelled() => {},
       }
     });
   }
 }
 
-async fn serve(stream: TcpStream, shared: Arc<Shared>) {
+async fn serve(stream: TcpStream, shared: Arc<Shared>, stop: CancellationToken) {
   let mut first = [0u8; 1];
   let peeked = tokio::time::timeout(HANDSHAKE, stream.peek(&mut first)).await;
   if !matches!(peeked, Ok(Ok(1))) {
@@ -588,7 +612,7 @@ async fn serve(stream: TcpStream, shared: Arc<Shared>) {
   if first[0] == SOCKS_VERSION {
     let _ = socks(stream, &shared).await;
   } else {
-    http(stream, shared).await;
+    http(stream, shared, stop).await;
   }
 }
 
@@ -622,9 +646,9 @@ fn refused(refusal: &Refusal) -> Response<Body> {
   text(status, &refusal.reason)
 }
 
-async fn http(stream: TcpStream, shared: Arc<Shared>) {
+async fn http(stream: TcpStream, shared: Arc<Shared>, stop: CancellationToken) {
   let pool: Pool = Arc::default();
-  let service = hyper::service::service_fn(move |request| handle(request, shared.clone(), pool.clone()));
+  let service = hyper::service::service_fn(move |request| handle(request, shared.clone(), pool.clone(), stop.clone()));
   let _ = hyper::server::conn::http1::Builder::new()
     .timer(hyper_util::rt::TokioTimer::new())
     .header_read_timeout(HANDSHAKE)
@@ -633,7 +657,12 @@ async fn http(stream: TcpStream, shared: Arc<Shared>) {
     .await;
 }
 
-async fn handle(request: Request<Incoming>, shared: Arc<Shared>, pool: Pool) -> Result<Response<Body>, Infallible> {
+async fn handle(
+  request: Request<Incoming>,
+  shared: Arc<Shared>,
+  pool: Pool,
+  stop: CancellationToken,
+) -> Result<Response<Body>, Infallible> {
   if !shared.authorized(request.headers()) {
     let mut response = text(
       StatusCode::PROXY_AUTHENTICATION_REQUIRED,
@@ -646,9 +675,9 @@ async fn handle(request: Request<Incoming>, shared: Arc<Shared>, pool: Pool) -> 
     return Ok(response);
   }
   if request.method() == Method::CONNECT {
-    return Ok(tunnel(request, shared).await);
+    return Ok(tunnel(request, shared, stop).await);
   }
-  Ok(forward(request, &shared, &pool).await)
+  Ok(forward(request, &shared, &pool, &stop).await)
 }
 
 fn target(uri: &Uri, default_port: Option<u16>) -> Option<(String, u16)> {
@@ -659,7 +688,7 @@ fn target(uri: &Uri, default_port: Option<u16>) -> Option<(String, u16)> {
 
 /// `CONNECT host:port`: once the upstream has the connection, the client's
 /// becomes a plain pipe to it.
-async fn tunnel(mut request: Request<Incoming>, shared: Arc<Shared>) -> Response<Body> {
+async fn tunnel(mut request: Request<Incoming>, shared: Arc<Shared>, stop: CancellationToken) -> Response<Body> {
   let Some((host, port)) = target(request.uri(), None) else {
     return text(StatusCode::BAD_REQUEST, "CONNECT names host:port");
   };
@@ -669,8 +698,16 @@ async fn tunnel(mut request: Request<Incoming>, shared: Arc<Shared>) -> Response
   };
   let upgrade = hyper::upgrade::on(&mut request);
   tokio::spawn(async move {
-    if let Ok(upgraded) = upgrade.await {
-      connection.join(TokioIo::new(upgraded)).await;
+    tokio::select! {
+      upgraded = upgrade => {
+        if let Ok(upgraded) = upgraded {
+          tokio::select! {
+            () = connection.join(TokioIo::new(upgraded)) => {},
+            () = stop.cancelled() => {},
+          }
+        }
+      },
+      () = stop.cancelled() => {},
     }
   });
   Response::new(Empty::new().map_err(|never| match never {}).boxed())
@@ -692,7 +729,12 @@ const HOP_BY_HOP: &[&str] = &[
 /// A plain HTTP request in the absolute form: sent on to its host over a
 /// connection the upstream opened, kept for the client's next request to
 /// the same host.
-async fn forward(mut request: Request<Incoming>, shared: &Shared, pool: &Pool) -> Response<Body> {
+async fn forward(
+  mut request: Request<Incoming>,
+  shared: &Shared,
+  pool: &Pool,
+  stop: &CancellationToken,
+) -> Response<Body> {
   if request.uri().scheme_str() != Some("http") {
     return text(
       StatusCode::BAD_REQUEST,
@@ -742,9 +784,15 @@ async fn forward(mut request: Request<Incoming>, shared: &Shared, pool: &Pool) -
       Ok(connection) => connection,
       Err(refusal) => return refused(&refusal),
     };
-    match hyper::client::conn::http1::handshake(TokioIo::new(connection.into_io())).await {
+    match hyper::client::conn::http1::handshake(TokioIo::new(connection.into_io(stop.clone()))).await {
       Ok((sender, driver)) => {
-        tokio::spawn(driver);
+        let stop = stop.clone();
+        tokio::spawn(async move {
+          tokio::select! {
+            _ = driver => {},
+            () = stop.cancelled() => {},
+          }
+        });
         pool.insert(key.clone(), sender);
       },
       Err(error) => {
@@ -820,20 +868,24 @@ async fn socks_handshake(stream: &mut TcpStream, shared: &Shared) -> std::io::Re
   stream.write_all(&[1, 0]).await?;
   let mut request = [0u8; 4];
   stream.read_exact(&mut request).await?;
-  let host = match request[3] {
+  let (host, valid) = match request[3] {
     1 => {
       let mut octets = [0u8; 4];
       stream.read_exact(&mut octets).await?;
-      IpAddr::V4(Ipv4Addr::from(octets)).to_string()
+      (IpAddr::V4(Ipv4Addr::from(octets)).to_string(), true)
     },
     3 => {
       let length = stream.read_u8().await?;
-      String::from_utf8_lossy(&read_vec(stream, usize::from(length)).await?).into_owned()
+      let raw = read_vec(stream, usize::from(length)).await?;
+      match String::from_utf8(raw) {
+        Ok(name) if valid_host(&name) => (name, true),
+        _ => (String::new(), false),
+      }
     },
     4 => {
       let mut octets = [0u8; 16];
       stream.read_exact(&mut octets).await?;
-      IpAddr::V6(Ipv6Addr::from(octets)).to_string()
+      (IpAddr::V6(Ipv6Addr::from(octets)).to_string(), true)
     },
     _ => {
       socks_reply(stream, 8).await?;
@@ -843,6 +895,10 @@ async fn socks_handshake(stream: &mut TcpStream, shared: &Shared) -> std::io::Re
   let port = stream.read_u16().await?;
   if request[0] != SOCKS_VERSION || request[1] != 1 {
     socks_reply(stream, 7).await?;
+    return Ok(None);
+  }
+  if !valid {
+    socks_reply(stream, 2).await?;
     return Ok(None);
   }
   Ok(Some((host, port)))
@@ -1060,6 +1116,67 @@ mod tests {
     let mut back = [0u8; 10];
     stream.read_exact(&mut back).await.unwrap();
     assert_eq!(&back, b"over socks");
+  }
+
+  #[tokio::test]
+  async fn socks5_rejects_crlf_and_invalid_hostnames() {
+    let (proxy, asked) = http_proxy().await;
+    let egress = chained(ferricheck_core::session::ProxyScheme::Http, proxy, "user:secret").await;
+    let settings = egress.settings().clone();
+    let invalid: &[&[u8]] = &[
+      b"evil.com\r\nX-Injected: 1",
+      b"",
+      b"evil.com foo",
+      b"evil.com/path",
+      b"user@evil.com",
+      b"evil.com:443",
+      b"evil.com\x00.example.com",
+      &[0xff, 0xfe],
+    ];
+    for name in invalid {
+      let mut stream = TcpStream::connect(settings.address).await.unwrap();
+      assert_eq!(
+        greet(&mut stream, &settings.username, &settings.password).await,
+        [SOCKS_VERSION, 2, 1, 0]
+      );
+      let mut request = vec![SOCKS_VERSION, 1, 0, 3, u8::try_from(name.len()).unwrap()];
+      request.extend_from_slice(name);
+      request.extend(443u16.to_be_bytes());
+      stream.write_all(&request).await.unwrap();
+      let mut reply = [0u8; 10];
+      stream.read_exact(&mut reply).await.unwrap();
+      assert_eq!(
+        reply[1],
+        2,
+        "invalid SOCKS5 host {:?} must be refused",
+        String::from_utf8_lossy(name)
+      );
+    }
+    assert!(
+      asked.lock().is_empty(),
+      "upstream HTTP proxy must never receive smuggled hosts: {:?}",
+      *asked.lock()
+    );
+  }
+
+  #[tokio::test]
+  async fn dropping_egress_terminates_open_connect_tunnels() {
+    let target = echo().await;
+    let egress = proxy(true).await;
+    let (answer, mut stream) = through_egress(egress.settings(), &target.to_string()).await;
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    stream.write_all(b"ping").await.unwrap();
+    let mut back = [0u8; 4];
+    stream.read_exact(&mut back).await.unwrap();
+    assert_eq!(&back, b"ping");
+
+    drop(egress);
+
+    let mut eof = [0u8; 1];
+    let read = tokio::time::timeout(Duration::from_secs(2), stream.read(&mut eof))
+      .await
+      .expect("tunnel must close promptly when egress drops");
+    assert!(matches!(read, Ok(0) | Err(_)), "expected closed tunnel, got {read:?}");
   }
 
   /// The direct upstream keeps the runner's policy: private addresses are

@@ -4,7 +4,7 @@ import { useState } from "react";
 import { z } from "zod";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { anthropicKeyQuery, billingQuery, keys, orgQuery, plansQuery, usageQuery } from "#/api/queries";
+import { billingQuery, keys, orgQuery, plansQuery, usageQuery } from "#/api/queries";
 import { BillingNotice, BrowserMinutes, PlanComparison, endsOn, usageLine } from "#/components/app/billing";
 import type { BillingSummary } from "#/components/app/billing";
 import { ConfirmDialog } from "#/components/app/dialog";
@@ -194,70 +194,6 @@ function AgentCredit({ billing, plan }: { billing: BillingSummary; plan: PlanEnt
   );
 }
 
-/** The organization's own Anthropic key: write-only, shown by its last four characters. */
-function AnthropicKey({ org }: { org: string }) {
-  const stored = useSuspenseQuery(anthropicKeyQuery(org)).data;
-  const [key, setKey] = useState("");
-  const invalidates = [keys.org(org)];
-  const save = useAction(
-    () => unwrap(api.PUT("/api/v1/orgs/{org}/anthropic-key", { params: { path: { org } }, body: { key: key.trim() } })),
-    { invalidates, success: "Anthropic key saved", onSuccess: () => setKey(""), inline: true },
-  );
-  const remove = useAction(
-    () => unwrap(api.DELETE("/api/v1/orgs/{org}/anthropic-key", { params: { path: { org } } })),
-    {
-      invalidates,
-      success: "Anthropic key removed",
-    },
-  );
-  return (
-    <SettingsCard
-      title="Anthropic API key"
-      description="With the organization's own key, failure explanations and the agent call Anthropic with it: Anthropic bills the organization directly, and nothing counts against the plan."
-      hint="The key is stored encrypted and never shown again."
-      save={{
-        dirty: key.trim() !== "",
-        pending: save.isPending,
-        onSave: () => save.mutate(undefined),
-        label: stored.set ? "Replace key" : "Save key",
-      }}
-      error={save.error}
-      errorTitle="Key not saved"
-      actions={
-        stored.set && (
-          <ConfirmDialog
-            title="Remove the Anthropic key?"
-            description="Explanations and the agent go back to ferricheck's key, within the plan's explanations and agent credit."
-            action="Remove key"
-            onConfirm={() => remove.mutateAsync(undefined)}
-          >
-            <Button variant="outline">Remove key</Button>
-          </ConfirmDialog>
-        )
-      }
-    >
-      <Field>
-        <FieldLabel htmlFor="anthropic-key">{stored.set ? "Replace the key" : "Key"}</FieldLabel>
-        <Input
-          id="anthropic-key"
-          type="password"
-          autoComplete="off"
-          spellCheck={false}
-          placeholder={stored.set ? `sk-ant-…${stored.hint ?? ""}` : "sk-ant-…"}
-          className="max-w-md font-mono"
-          value={key}
-          onChange={(event) => setKey(event.target.value)}
-        />
-        {stored.set && stored.setAt && (
-          <FieldDescription>
-            A key ending in {stored.hint} has been in use since {endsOn(stored.setAt)}.
-          </FieldDescription>
-        )}
-      </Field>
-    </SettingsCard>
-  );
-}
-
 function SpendLimit({ org, billing, owner }: { org: string; billing: BillingSummary; owner: boolean }) {
   const currency = billing.projected?.currency ?? "usd";
   const saved = billing.spendLimitMinor == null ? "" : String(billing.spendLimitMinor / 100);
@@ -434,7 +370,6 @@ function Billing() {
       )}
       <AgentCredit billing={billing} plan={plan} />
       {billing.source === "subscription" && <SpendLimit org={org} billing={billing} owner={owner} />}
-      {owner && <AnthropicKey org={org} />}
       <SettingsCard
         title="Limits"
         description={`Checks run at most ${interval(limits.minIntervalSeconds)} (browser checks ${interval(

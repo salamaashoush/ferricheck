@@ -655,7 +655,7 @@ async fn take(state: &AppState, runner: RunnerAuth, capabilities: &Capabilities,
   let (tokens, hashes) = job_tokens(room.cpu);
   let (kinds, browsers) = offered_to(capabilities);
   let window = i64::from(room.cpu) * 4 + 64;
-  let caps = SharedCaps::of_every_plan();
+  let caps = SharedCaps::for_state(state);
   let rows = sqlx::query_scalar!(
     r#"WITH held AS (SELECT * FROM held_at($1)),
        candidates AS (
@@ -790,14 +790,23 @@ struct SharedCaps {
 }
 
 impl SharedCaps {
-  fn of_every_plan() -> Self {
-    Self {
-      plans: Plan::ALL.iter().map(|plan| plan.as_str()).collect(),
-      cpu: Plan::ALL.iter().map(|plan| plan.limits().max_concurrent_jobs).collect(),
-      browser: Plan::ALL
-        .iter()
-        .map(|plan| plan.limits().max_concurrent_browser_jobs)
-        .collect(),
+  fn for_state(state: &AppState) -> Self {
+    if state.config.plans_active() {
+      Self {
+        plans: Plan::ALL.iter().map(|plan| plan.as_str()).collect(),
+        cpu: Plan::ALL.iter().map(|plan| plan.limits().max_concurrent_jobs).collect(),
+        browser: Plan::ALL
+          .iter()
+          .map(|plan| plan.limits().max_concurrent_browser_jobs)
+          .collect(),
+      }
+    } else {
+      let limits = crate::plans::unrestricted(state.config.retention_days);
+      Self {
+        plans: Plan::ALL.iter().map(|plan| plan.as_str()).collect(),
+        cpu: vec![limits.max_concurrent_jobs; Plan::ALL.len()],
+        browser: vec![limits.max_concurrent_browser_jobs; Plan::ALL.len()],
+      }
     }
   }
 }
@@ -1718,7 +1727,7 @@ async fn artifact_limit(
   if !content_type.starts_with("video/") && content_type != ferricheck_core::session::REPLAY_CONTENT_TYPE {
     return Ok((MAX_ARTIFACT, |name, _| too_large(name)));
   }
-  let limit = crate::api::data::effective(&state.db, org)
+  let limit = crate::api::data::effective_for(state, &state.db, org)
     .await?
     .max_video_bytes()
     .min(MAX_ARTIFACT);

@@ -102,6 +102,18 @@ impl AppState {
     ]
   }
 
+  /// The limits in force for an organization on `plan`: unrestricted
+  /// self-hosted limits when commercial plans are disabled, otherwise the
+  /// plan catalogue's limits.
+  #[must_use]
+  pub fn effective_limits(&self, plan: &str) -> crate::plans::Limits {
+    if self.config.plans_active() {
+      crate::plans::limits(plan)
+    } else {
+      crate::plans::unrestricted(self.config.retention_days)
+    }
+  }
+
   pub fn with_pools(db: PgPool, background: PgPool, claims: PgPool, config: ServerConfig) -> anyhow::Result<Self> {
     let crypto = Crypto::new(&config.secret_key, &config.secret_keys_previous)?;
     let keys = OrgKeys::new(db.clone(), crypto.clone());
@@ -143,5 +155,71 @@ impl AppState {
         shutdown: tokio_util::sync::CancellationToken::new(),
       }),
     })
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use clap::Parser;
+
+  use super::AppState;
+  use crate::api::meta::MetaResponse;
+  use crate::config::ServerConfig;
+  use crate::plans::{Allowance, Plan};
+
+  #[derive(Parser)]
+  struct Wrapper {
+    #[command(flatten)]
+    server: ServerConfig,
+  }
+
+  fn test_state(extra: &[&str]) -> AppState {
+    let mut args = vec![
+      "ferricheck-server",
+      "--database-url",
+      "postgres://unused/unused",
+      "--secret-key",
+      "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+      "--storage",
+      "file:///tmp/ferricheck-state-test",
+    ];
+    args.extend_from_slice(extra);
+    let config = Wrapper::try_parse_from(args).unwrap().server;
+    let pool = sqlx::PgPool::connect_lazy("postgres://unused/unused").unwrap();
+    AppState::new(pool, config).unwrap()
+  }
+
+  #[tokio::test]
+  async fn effective_limits_switch_between_self_hosted_and_cloud() {
+    let self_hosted = test_state(&["--retention-days", "180"]);
+    let limits = self_hosted.effective_limits("free");
+    assert_eq!(limits.retention_days, 180);
+    assert_eq!(limits.trace, Allowance::Always);
+    assert_eq!(limits.video, Allowance::Always);
+    assert!(limits.max_custom_roles > 0);
+    assert!(limits.max_checks > Plan::Free.limits().max_checks);
+
+    let meta = MetaResponse::from_state(&self_hosted, true);
+    assert_eq!(meta.edition, "self_hosted");
+    assert!(!meta.plans);
+    assert!(!meta.billing);
+    assert!(meta.needs_setup);
+    assert!(!meta.email);
+    assert!(!meta.ai);
+    assert!(!meta.phone_paging);
+
+    let cloud = test_state(&["--stripe-secret-key", "sk_live_test"]);
+    let cloud_limits = cloud.effective_limits("free");
+    let cloud_meta = MetaResponse::from_state(&cloud, false);
+    if cfg!(feature = "cloud") {
+      assert_eq!(cloud_limits.max_checks, Plan::Free.limits().max_checks);
+      assert_eq!(cloud_limits.max_custom_roles, 0);
+      assert_eq!(cloud_meta.edition, "cloud");
+      assert!(cloud_meta.plans);
+    } else {
+      assert!(cloud_limits.max_checks > Plan::Free.limits().max_checks);
+      assert_eq!(cloud_meta.edition, "self_hosted");
+      assert!(!cloud_meta.plans);
+    }
   }
 }

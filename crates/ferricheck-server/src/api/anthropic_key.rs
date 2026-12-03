@@ -62,7 +62,7 @@ async fn load(state: &AppState, org: uuid::Uuid) -> ApiResult<AnthropicKey> {
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/anthropic-key", tag = "organizations",
   params(("org" = String, Path)), responses((status = 200, body = AnthropicKey)))]
 async fn get_key(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<AnthropicKey>> {
-  access.require(OrgAction::BillingManage)?;
+  access.require(OrgAction::OrganizationEdit)?;
   Ok(Json(load(&state, access.org_id).await?))
 }
 
@@ -78,7 +78,7 @@ async fn put_key(
   access: OrgAccess,
   Json(input): Json<AnthropicKeyInput>,
 ) -> ApiResult<Json<AnthropicKey>> {
-  access.require(OrgAction::BillingManage)?;
+  access.require(OrgAction::OrganizationEdit)?;
   let key = input.key.trim();
   if !key.starts_with("sk-ant-") || key.len() < 24 || key.len() > 512 || key.chars().any(char::is_whitespace) {
     return Err(ApiError::invalid("key", "an Anthropic API key starts with sk-ant-"));
@@ -123,7 +123,7 @@ async fn put_key(
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/anthropic-key", tag = "organizations",
   params(("org" = String, Path)), responses((status = 204), (status = 404, description = "No key is stored")))]
 async fn delete_key(State(state): State<AppState>, access: OrgAccess) -> ApiResult<StatusCode> {
-  access.require(OrgAction::BillingManage)?;
+  access.require(OrgAction::OrganizationEdit)?;
   let mut tx = state.db.begin().await?;
   let hint = sqlx::query_scalar!(
     "UPDATE organizations o SET anthropic_key = NULL, anthropic_key_hint = NULL, anthropic_key_set_at = NULL

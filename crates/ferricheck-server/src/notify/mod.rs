@@ -736,7 +736,9 @@ async fn ping_operator(state: &AppState) -> Result<Receipt, Failure> {
   let started = std::time::Instant::now();
   let response = state.egress.get(url.clone()).send().await.map_err(|e| failed(&e))?;
   let status = response.status();
-  let body = response.text().await.unwrap_or_default();
+  let body = crate::egress::Egress::read_limited_lossy_utf8(response, 16 * 1024)
+    .await
+    .map_or_default(|(text, _)| text);
   let receipt = Receipt {
     status: Some(status.as_u16()),
     latency_ms: u32::try_from(started.elapsed().as_millis()).ok(),

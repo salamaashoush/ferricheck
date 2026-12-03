@@ -208,7 +208,9 @@ async fn room_for_one(tx: &mut sqlx::PgConnection, state: &AppState, org: Uuid) 
   sqlx::query!("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", org)
     .fetch_one(&mut *tx)
     .await?;
-  let max = crate::api::data::effective(&state.db, org).await?.max_browser_profiles;
+  let max = crate::api::data::effective_for(state, &state.db, org)
+    .await?
+    .max_browser_profiles;
   let held = sqlx::query_scalar!(
     r#"SELECT count(*) AS "n!" FROM browser_profiles WHERE org_id = $1"#,
     org

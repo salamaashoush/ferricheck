@@ -36,7 +36,6 @@ use crate::error::{ApiError, ApiResult, ErrorBody};
 use crate::events::EventKind;
 use crate::events::publish;
 use crate::extract::Json;
-use crate::plans;
 use crate::state::AppState;
 
 pub fn router() -> OpenApiRouter<AppState> {
@@ -506,7 +505,7 @@ async fn prepare(
 }
 
 /// Every check counted together, once the whole declaration is applied.
-async fn within_plan(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, org: Uuid) -> ApiResult<()> {
+async fn within_plan(state: &AppState, tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, org: Uuid) -> ApiResult<()> {
   let plan = sqlx::query!(
     r#"SELECT o.plan, count(c.id) AS "all!", count(c.id) FILTER (WHERE c.kind IN ('browser', 'performance')) AS "browser!"
        FROM organizations o LEFT JOIN checks c ON c.org_id = o.id WHERE o.id = $1 GROUP BY o.plan"#,
@@ -514,7 +513,7 @@ async fn within_plan(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, org: Uuid) 
   )
   .fetch_one(&mut **tx)
   .await?;
-  let limits = plans::limits(&plan.plan);
+  let limits = state.effective_limits(&plan.plan);
   if plan.all > limits.max_checks || plan.browser > limits.max_browser_checks {
     return Err(ApiError::Unprocessable(format!(
       "this deploy would leave {} checks ({} browser); your plan allows {} ({} browser)",
@@ -577,7 +576,7 @@ async fn deploy(
   };
   (result.routes, result.maintenance) = deploy_alerts::apply(&mut tx, &access, &alerting, request.prune).await?;
 
-  within_plan(&mut tx, access.org_id).await?;
+  within_plan(&state, &mut tx, access.org_id).await?;
 
   if !request.dry_run && !result.deleted.is_empty() {
     let count = result.deleted.len();

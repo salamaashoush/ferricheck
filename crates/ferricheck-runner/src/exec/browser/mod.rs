@@ -411,33 +411,38 @@ async fn follow(
     // it exits takes everything it wrote.
     let finished = *done.borrow();
     let mut changed = false;
-    for line in tail.lines(finished).await {
-      let Some(event) = events.take(&line) else { continue };
-      match stream::kind(&event.event) {
-        "run-started" if streamed.listing.tests.is_empty() => {
-          let listing = listing_from_preamble(&event.event);
-          if !listing.tests.is_empty() {
-            let unit_tests: Vec<UnitTest> = listing.tests.iter().map(UnitTest::from).collect();
-            events.load_tests(&unit_tests);
-            streamed.listing = listing;
-          }
-        },
-        "test-finished" => {
-          let mut event = event;
-          let key = streamed.finished.len().to_string();
-          files
-            .take_attachments(&key, &mut event.event["outcome"], &[RECORDED_HAR])
-            .await;
-          streamed.finished.push(event);
-        },
-        "run-error" => streamed.errors.push(
-          event.event["error"]["message"]
-            .as_str()
-            .unwrap_or("ferridriver reported an error")
-            .to_owned(),
-        ),
-        "step-started" | "step-finished" if live.is_some() => changed |= steps.apply(&event.event, &secrets),
-        _ => {},
+    loop {
+      for line in tail.lines(finished).await {
+        let Some(event) = events.take(&line) else { continue };
+        match stream::kind(&event.event) {
+          "run-started" if streamed.listing.tests.is_empty() => {
+            let listing = listing_from_preamble(&event.event);
+            if !listing.tests.is_empty() {
+              let unit_tests: Vec<UnitTest> = listing.tests.iter().map(UnitTest::from).collect();
+              events.load_tests(&unit_tests);
+              streamed.listing = listing;
+            }
+          },
+          "test-finished" => {
+            let mut event = event;
+            let key = streamed.finished.len().to_string();
+            files
+              .take_attachments(&key, &mut event.event["outcome"], &[RECORDED_HAR])
+              .await;
+            streamed.finished.push(event);
+          },
+          "run-error" => streamed.errors.push(
+            event.event["error"]["message"]
+              .as_str()
+              .unwrap_or("ferridriver reported an error")
+              .to_owned(),
+          ),
+          "step-started" | "step-finished" if live.is_some() => changed |= steps.apply(&event.event, &secrets),
+          _ => {},
+        }
+      }
+      if !finished || !tail.has_more() {
+        break;
       }
     }
     if changed && let Some(sender) = &live {

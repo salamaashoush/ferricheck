@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use base64::Engine as _;
 use http::Method;
 use rmcp::handler::server::tool::Extension;
 use rmcp::handler::server::wrapper::Parameters;
@@ -18,17 +19,17 @@ use super::client::{
 use super::params::{
   AddFollowUp, ApproveAgentAction, CheckHistory, CommentOnIncident, ConnectSession, CreateCheck, CreateEnvironment,
   CreateOverride, CreateProject, CreateSession, CreateShareLink, DEFAULT_HUMAN_WAIT_SECONDS, DeleteVariable, Deploy,
-  ExtendSession, FailingTests, GetAgentRun, Id, InProject, ListChecks, ListDeliveries, ListFollowUps, ListIncidents,
-  ListLocations, ListOrgIncidents, ListRuns, ListSessions, ListSuiteRuns, ListSuiteTests, ListSuites, ListVariables,
-  MAX_HUMAN_WAIT_SECONDS, MAX_TOOL_WAIT_SECONDS, MergeVisualBaselines, MoveChecks, MuteCheck, MuteTest, OpenIncident,
-  PostStatusUpdate, ProfileByName, PublishIncident, RenameEnvironment, RequestHuman, ResolveIncident,
-  ReviewVisualChanges, RouteFields, RunCheck, RunSuiteFiles, SetVariable, StartAgentRun, StartSuiteRun, StatusPageRef,
-  TestCheck, TriggerChecks, UnmuteTest, UpdateCheck, UpdateIncident, UpdateRoute, UpdateWindow, VisualChanges, WaitFor,
-  WindowFields, WritePostmortem,
+  ExtendSession, FailingTests, GetAgentRun, GetRunNetwork, GetRunScreenshot, GetSessionEvidence, Id, InProject,
+  ListChecks, ListDeliveries, ListFollowUps, ListIncidents, ListLocations, ListOrgIncidents, ListRuns, ListSessions,
+  ListSuiteRuns, ListSuiteTests, ListSuites, ListVariables, MAX_HUMAN_WAIT_SECONDS, MAX_TOOL_WAIT_SECONDS,
+  MergeVisualBaselines, MoveChecks, MuteCheck, MuteTest, OpenIncident, PostStatusUpdate, ProfileByName,
+  PublishIncident, RenameEnvironment, RequestHuman, ResolveIncident, ReviewVisualChanges, RouteFields, RunCheck,
+  RunSuiteFiles, SetVariable, StartAgentRun, StartSuiteRun, StatusPageRef, TestCheck, TriggerChecks, UnmuteTest,
+  UpdateCheck, UpdateIncident, UpdateRoute, UpdateWindow, VisualChanges, WaitFor, WindowFields, WritePostmortem,
 };
 use super::schema::{
-  check_overview, check_summaries, deleted, muted, output, output_items, output_shape, queued_test, status_page_detail,
-  tunnel_detail,
+  check_overview, check_summaries, check_toggle, deleted, muted, output, output_items, output_shape, queued_test,
+  run_network_summary, run_screenshot_meta, session_evidence, status_page_detail, tunnel_detail,
 };
 use super::{Mcp, NamedOrg, endpoint};
 
@@ -215,6 +216,131 @@ impl Mcp {
         brief_job(&mut run);
         let links = self.links(&mut run, &owner);
         Ok((run, links))
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "One-call root-cause bundle for a run: consecutive failures, failingSince, last passing run, structural diff since last pass, variable/secret value changes, simultaneous sibling runs at other locations, and retry attempts.",
+    output_schema = output("RunContext"),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn get_run_context(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<Id>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        self
+          .call(&parts, Method::GET, &format!("{base}/runs/{}/context", p.id), None)
+          .await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "A run's captured HTTP network requests and page console lines. Pass failed_only: true to focus on failing requests (status >= 400 or network error) and limit (default 30, max 200) to keep context lean.",
+    output_schema = run_network_summary(),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn get_run_network(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<GetRunNetwork>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        let log = self
+          .call(&parts, Method::GET, &format!("{base}/runs/{}/network", p.id), None)
+          .await?;
+        let limit = usize::try_from(p.limit.unwrap_or(30).clamp(1, 200)).unwrap_or(30);
+        let all_entries = log["entries"].as_array().cloned().unwrap_or_default();
+        let total_entries = all_entries.len();
+        let failed_entries = all_entries.iter().filter(|e| is_failed_network_entry(e)).count();
+        let filtered: Vec<Value> = if p.failed_only {
+          all_entries.into_iter().filter(is_failed_network_entry).collect()
+        } else {
+          all_entries
+        };
+        let truncated = filtered.len() > limit;
+        let entries: Vec<Value> = filtered.into_iter().take(limit).collect();
+        let all_console = log["console"].as_array().cloned().unwrap_or_default();
+        let console: Vec<Value> = if p.failed_only {
+          all_console
+            .into_iter()
+            .filter(|line| matches!(line["level"].as_str(), Some("error" | "warning")))
+            .take(limit)
+            .collect()
+        } else {
+          all_console.into_iter().take(limit).collect()
+        };
+        let frames_count = log["frames"].as_array().map_or(0, Vec::len);
+        Ok(json!({
+          "entries": entries,
+          "totalEntries": total_entries,
+          "failedEntries": failed_entries,
+          "truncated": truncated,
+          "console": console,
+          "framesCount": frames_count,
+        }))
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Fetch a run's failure screenshot (or a named image artifact from get_run) in-process and return it inline as an image content block. Works seamlessly over OAuth without needing a separate authenticated HTTP fetch.",
+    output_schema = run_screenshot_meta(),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn get_run_screenshot(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<GetRunScreenshot>,
+  ) -> CallToolResult {
+    answer(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        let artifact_name = if let Some(name) = p.name {
+          if name.is_empty() || name.contains('/') || name.contains('\\') || name.contains("..") {
+            return Err(Failure {
+              field: Some("name".to_owned()),
+              ..Failure::new("invalid", "artifact name must be a plain filename")
+            });
+          }
+          name
+        } else {
+          let run = self
+            .call(&parts, Method::GET, &format!("{base}/runs/{}", p.id), None)
+            .await?;
+          pick_screenshot_artifact(&run).ok_or_else(|| {
+            Failure::new(
+              "not_found",
+              "this run has no screenshot artifact; check get_run's artifacts list",
+            )
+          })?
+        };
+        let encoded: String = url::form_urlencoded::byte_serialize(artifact_name.as_bytes()).collect();
+        let path = format!("{base}/runs/{}/artifacts/{encoded}", p.id);
+        let (bytes, mime_type) = self.fetch_bytes(&parts, &path).await?;
+        let encoded_image = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        let mime = if mime_type.starts_with("image/") {
+          mime_type
+        } else {
+          "image/png".to_owned()
+        };
+        let meta = json!({
+          "runId": p.id,
+          "name": artifact_name,
+          "mimeType": mime,
+          "sizeBytes": bytes.len(),
+        });
+        Ok((meta, vec![ContentBlock::image(encoded_image, mime)]))
       }
       .await,
     )
@@ -760,7 +886,7 @@ impl Mcp {
 
   #[tool(
     description = "Pause a check: it stops running until resumed.",
-    output_schema = output("Check"),
+    output_schema = check_toggle(),
     annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = false)
   )]
   async fn pause_check(
@@ -777,7 +903,7 @@ impl Mcp {
 
   #[tool(
     description = "Resume a paused check; it runs again at once.",
-    output_schema = output("Check"),
+    output_schema = check_toggle(),
     annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
   )]
   async fn resume_check(
@@ -2204,6 +2330,59 @@ impl Mcp {
   }
 
   #[tool(
+    description = "Read a browser session's recorded evidence: `console` (page console logs and uncaught errors), `network` (HTTP requests with redacted credentials), or `timeline` (session lifecycle events and page navigations).",
+    output_schema = session_evidence(),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn get_session_evidence(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<GetSessionEvidence>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let kind = p.kind.trim().to_ascii_lowercase();
+        if !matches!(kind.as_str(), "console" | "network" | "timeline") {
+          return Err(Failure {
+            field: Some("kind".to_owned()),
+            ..Failure::new("invalid", "kind must be console, network, or timeline")
+          });
+        }
+        let base = self.in_project(&parts, &p.project).await?;
+        let raw = self
+          .call(&parts, Method::GET, &format!("{base}/sessions/{}/{kind}", p.id), None)
+          .await?;
+        let limit = usize::try_from(p.limit.unwrap_or(50).clamp(1, 200)).unwrap_or(50);
+        if kind == "timeline" {
+          let all = raw["items"].as_array().cloned().unwrap_or_default();
+          let total = all.len();
+          let truncated = total > limit;
+          let capped: Vec<Value> = all.into_iter().take(limit).collect();
+          Ok(json!({
+            "kind": kind,
+            "total": total,
+            "truncated": truncated,
+            "items": capped,
+          }))
+        } else {
+          let all = raw["entries"].as_array().cloned().unwrap_or_default();
+          let total = all.len();
+          let truncated = total > limit;
+          let capped: Vec<Value> = all.into_iter().take(limit).collect();
+          Ok(json!({
+            "kind": kind,
+            "startedAt": raw.get("startedAt").cloned().unwrap_or(Value::Null),
+            "total": total,
+            "truncated": truncated,
+            "entries": capped,
+          }))
+        }
+      }
+      .await,
+    )
+  }
+
+  #[tool(
     description = "A fresh connect URL for a `cdp` or `mcp` session, when the one create_session returned has expired: its endpoint with a token good for this session alone until `expiresAt`, never past the session's end.",
     output_schema = output("ConnectUrl"),
     annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false)
@@ -2666,5 +2845,141 @@ impl Mcp {
       }
       .await,
     )
+  }
+}
+
+fn is_failed_network_entry(entry: &Value) -> bool {
+  let status = entry["status"].as_u64().unwrap_or(0);
+  if status == 0 {
+    return true;
+  }
+  if status >= 400 {
+    let unprompted_favicon = status == 404
+      && entry["url"]
+        .as_str()
+        .and_then(|raw| url::Url::parse(raw).ok())
+        .is_some_and(|parsed| parsed.path() == "/favicon.ico");
+    return !unprompted_favicon;
+  }
+  false
+}
+
+fn pick_screenshot_artifact(run: &Value) -> Option<String> {
+  let screenshots: Vec<&Value> = run["artifacts"]
+    .as_array()
+    .into_iter()
+    .flatten()
+    .filter(|artifact| {
+      artifact["kind"].as_str() == Some("screenshot")
+        || artifact["contentType"]
+          .as_str()
+          .is_some_and(|ct| ct.starts_with("image/"))
+    })
+    .collect();
+  screenshots
+    .iter()
+    .find(|artifact| {
+      artifact["name"].as_str().is_some_and(|name| {
+        let lower = name.to_ascii_lowercase();
+        lower.contains("fail") || lower.contains("error") || lower.contains("screenshot")
+      })
+    })
+    .or_else(|| screenshots.first())
+    .and_then(|artifact| artifact["name"].as_str().map(str::to_owned))
+}
+
+/// The logical toolset a tool belongs to, used by `?toolsets=` filtering.
+pub(super) fn toolset_of(name: &str) -> Option<&'static str> {
+  match name {
+    "list_checks" | "get_check" | "get_check_history" | "get_check_values" | "create_check" | "update_check"
+    | "pause_check" | "resume_check" | "mute_check" | "test_check" | "run_check" | "trigger_checks" | "move_checks"
+    | "deploy" => Some("checks"),
+    "list_runs" | "get_run" | "get_run_context" | "get_run_network" | "get_run_screenshot" | "diagnose_run"
+    | "get_job" | "wait_for_job" | "get_batch" | "wait_for_batch" | "create_share_link" | "list_share_links"
+    | "revoke_share_link" => Some("runs"),
+    "list_incidents"
+    | "list_org_incidents"
+    | "get_incident"
+    | "open_incident"
+    | "update_incident"
+    | "acknowledge_incident"
+    | "resolve_incident"
+    | "comment_on_incident"
+    | "get_incident_paging"
+    | "get_postmortem"
+    | "write_postmortem"
+    | "list_follow_ups"
+    | "add_follow_up" => Some("incidents"),
+    "create_session"
+    | "list_sessions"
+    | "get_session"
+    | "get_session_evidence"
+    | "connect_session"
+    | "extend_session"
+    | "end_session"
+    | "request_human"
+    | "list_browser_files"
+    | "list_browser_profiles"
+    | "clear_browser_profile"
+    | "start_agent_run"
+    | "get_agent_run"
+    | "approve_agent_action" => Some("sessions"),
+    "start_suite_run" | "run_suite_files" | "list_suite_runs" | "get_suite_run" | "wait_for_suite_run"
+    | "list_failing_tests" | "list_suites" | "list_suite_tests" | "mute_test" | "unmute_test" => Some("suites"),
+    "list_channels"
+    | "list_escalation_policies"
+    | "who_is_on_call"
+    | "create_override"
+    | "list_deliveries"
+    | "list_alert_routes"
+    | "create_alert_route"
+    | "update_alert_route"
+    | "delete_alert_route"
+    | "list_maintenance_windows"
+    | "create_maintenance_window"
+    | "update_maintenance_window"
+    | "delete_maintenance_window" => Some("alerting"),
+    "list_status_pages" | "get_status_page" | "publish_incident" | "post_status_update" => Some("status"),
+    "list_variables" | "set_variable" | "delete_variable" | "list_environments" | "create_environment"
+    | "rename_environment" | "delete_environment" => Some("secrets"),
+    "list_organizations" | "list_projects" | "get_project" | "get_project_setup" | "create_project"
+    | "list_locations" | "list_tunnels" | "get_tunnel" => Some("projects"),
+    "list_visual_changes" | "review_visual_changes" | "merge_visual_baselines" => Some("visual"),
+    _ => None,
+  }
+}
+
+/// Expands a comma-separated `?toolsets=` query parameter into the set of
+/// allowed logical toolsets. Returns `None` when all toolsets are allowed.
+pub(super) fn parse_toolsets(raw: &str) -> Option<Vec<&'static str>> {
+  let mut selected: Vec<&'static str> = Vec::new();
+  for token in raw.split(',').map(|item| item.trim().to_ascii_lowercase()) {
+    if token.is_empty() {
+      continue;
+    }
+    match token.as_str() {
+      "all" => return None,
+      "triage" => selected.extend(["checks", "runs", "incidents", "sessions"]),
+      "authoring" => selected.extend(["checks", "runs", "sessions", "secrets"]),
+      "ci" => selected.extend(["runs", "suites", "visual"]),
+      "checks" => selected.push("checks"),
+      "runs" => selected.push("runs"),
+      "incidents" => selected.push("incidents"),
+      "sessions" => selected.push("sessions"),
+      "suites" => selected.push("suites"),
+      "alerting" => selected.push("alerting"),
+      "status" => selected.push("status"),
+      "secrets" => selected.push("secrets"),
+      "projects" => selected.push("projects"),
+      "visual" => selected.push("visual"),
+      _ => {},
+    }
+  }
+  if selected.is_empty() {
+    None
+  } else {
+    selected.sort_unstable();
+    selected.dedup();
+    Some(selected)
   }
 }

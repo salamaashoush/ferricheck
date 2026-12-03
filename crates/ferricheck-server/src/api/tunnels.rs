@@ -639,7 +639,7 @@ async fn create_ephemeral(
       "an ephemeral tunnel reaches at least one host",
     ));
   }
-  let limits = crate::plans::limits(&org_plan(&state, access.org_id).await?);
+  let limits = state.effective_limits(&org_plan(&state, access.org_id).await?);
   if connected_tunnels(&state.db, access.org_id, None).await? >= limits.max_tunnels {
     return Err(over_quota(limits.max_tunnels));
   }
@@ -1813,7 +1813,7 @@ async fn agent_socket(
     )));
   }
   let own = own_allowlist(&params)?;
-  let max = crate::plans::limits(&tunnel.plan).max_tunnels;
+  let max = state.effective_limits(&tunnel.plan).max_tunnels;
   if connected_tunnels(&state.db, tunnel.org_id, Some(tunnel.id)).await? >= max {
     return Err(over_quota(max));
   }
@@ -1878,7 +1878,7 @@ async fn hold(state: &AppState, tunnel: &AgentTunnel, hello: &Hello<'_>) -> anyh
   sqlx::query!("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", tunnel.org_id)
     .fetch_one(&mut *tx)
     .await?;
-  let max = crate::plans::limits(&tunnel.plan).max_tunnels;
+  let max = state.effective_limits(&tunnel.plan).max_tunnels;
   if connected_tunnels(&mut *tx, tunnel.org_id, Some(tunnel.id)).await? >= max {
     return Ok(None);
   }

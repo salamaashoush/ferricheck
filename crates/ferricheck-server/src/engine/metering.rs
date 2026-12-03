@@ -162,7 +162,9 @@ pub async fn close_hour(state: &AppState) -> sqlx::Result<Option<DateTime<Utc>>>
     return Ok(None);
   };
   write_hour(&mut tx, hour).await?;
-  crate::billing::report::enqueue(&mut tx, hour, None).await?;
+  if state.billing.configured() {
+    crate::billing::report::enqueue(&mut tx, hour, None).await?;
+  }
   sqlx::query!("UPDATE usage_hours SET closed_at = now() WHERE hour = $1", hour)
     .execute(&mut *tx)
     .await?;

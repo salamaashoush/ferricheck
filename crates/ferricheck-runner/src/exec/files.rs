@@ -77,34 +77,67 @@ impl JobFiles {
   /// copies; a file that cannot be taken is dropped from it. `siblings` are
   /// files the runner expects beside the attachments, taken with them.
   pub async fn take_attachments(&self, key: &str, outcome: &mut serde_json::Value, siblings: &[&str]) {
-    let Some(attachments) = outcome.get_mut("attachments").and_then(serde_json::Value::as_array_mut) else {
-      return;
-    };
-    let mut beside: Option<PathBuf> = None;
-    for (index, attachment) in attachments.iter_mut().enumerate() {
-      let Some(path) = attachment["path"].as_str().map(PathBuf::from) else {
-        continue;
-      };
-      let name = format!(
-        "{index}-{}",
-        path.file_name().map_or_default(|name| name.to_string_lossy())
-      );
-      match self.take(&path, Some(key), &name).await {
-        Ok(copy) => {
-          beside.get_or_insert_with(|| path.parent().map_or_default(Path::to_path_buf));
-          attachment["path"] = serde_json::Value::String(copy.to_string_lossy().into_owned());
-        },
-        Err(error) => {
-          tracing::warn!(path = %path.display(), %error, "a job's attachment was not taken");
-          if let Some(fields) = attachment.as_object_mut() {
-            fields.remove("path");
-          }
-        },
+    if let Some(attachments) = outcome.get_mut("attachments").and_then(serde_json::Value::as_array_mut) {
+      let mut beside: Option<PathBuf> = None;
+      for (index, attachment) in attachments.iter_mut().enumerate() {
+        let Some(path) = attachment["path"].as_str().map(PathBuf::from) else {
+          continue;
+        };
+        let name = format!(
+          "{index}-{}",
+          path.file_name().map_or_default(|name| name.to_string_lossy())
+        );
+        match self.take(&path, Some(key), &name).await {
+          Ok(copy) => {
+            beside.get_or_insert_with(|| path.parent().map_or_default(Path::to_path_buf));
+            attachment["path"] = serde_json::Value::String(copy.to_string_lossy().into_owned());
+          },
+          Err(error) => {
+            tracing::warn!(path = %path.display(), %error, "a job's attachment was not taken");
+            if let Some(fields) = attachment.as_object_mut() {
+              fields.remove("path");
+            }
+          },
+        }
+      }
+      if let Some(dir) = beside {
+        for sibling in siblings {
+          let _ = self.take(&dir.join(sibling), Some(key), sibling).await;
+        }
       }
     }
-    if let Some(dir) = beside {
-      for sibling in siblings {
-        let _ = self.take(&dir.join(sibling), Some(key), sibling).await;
+    if let Some(snapshots) = outcome.get_mut("snapshots").and_then(serde_json::Value::as_array_mut) {
+      for (index, snapshot) in snapshots.iter_mut().enumerate() {
+        if let Some(fields) = snapshot.as_object_mut() {
+          // Never trust a container-supplied staged path.
+          fields.remove("snapshot_file");
+        }
+        let Some(path) = snapshot["snapshot_path"]
+          .as_str()
+          .filter(|path| !path.is_empty())
+          .map(PathBuf::from)
+        else {
+          continue;
+        };
+        let name = format!(
+          "snapshot-{index}-{}",
+          path.file_name().map_or_default(|name| name.to_string_lossy())
+        );
+        match self.take(&path, Some(key), &name).await {
+          Ok(copy) => {
+            snapshot["snapshot_file"] = serde_json::Value::String(copy.to_string_lossy().into_owned());
+          },
+          Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            // A missing baseline does not exist on disk yet; visual::records
+            // never reads `snapshot_path` directly, only `snapshot_file`.
+          },
+          Err(error) => {
+            tracing::warn!(path = %path.display(), %error, "a job's snapshot was not taken");
+            if let Some(fields) = snapshot.as_object_mut() {
+              fields.remove("snapshot_path");
+            }
+          },
+        }
       }
     }
   }
@@ -288,6 +321,51 @@ mod tests {
     assert!(taken.parent().unwrap().join("network.har").is_file());
     assert!(outcome["attachments"][1].get("path").is_none());
     assert_eq!(outcome["attachments"][2]["body"], "inline");
+  }
+
+  #[tokio::test]
+  async fn snapshots_are_copied_out_and_unsafe_snapshot_paths_are_dropped() {
+    let (work, files, root) = files().await;
+    let secret = work.path().join("host-secret");
+    std::fs::write(&secret, b"secret-host-data").unwrap();
+    std::fs::create_dir_all(root.join("baselines/a.spec.ts")).unwrap();
+    std::fs::write(root.join("baselines/a.spec.ts/hero.png"), b"\x89PNG\r\n\x1a\nok").unwrap();
+    let link = root.join("baselines/a.spec.ts/escape.png");
+    std::os::unix::fs::symlink(&secret, &link).unwrap();
+    let mut outcome = serde_json::json!({
+      "snapshots": [
+        {
+          "kind": "screenshot",
+          "status": "passed",
+          "snapshot_path": root.join("baselines/a.spec.ts/hero.png"),
+          "snapshot_file": secret,
+        },
+        {
+          "kind": "screenshot",
+          "status": "passed",
+          "snapshot_path": secret,
+          "snapshot_file": secret,
+        },
+        {
+          "kind": "screenshot",
+          "status": "passed",
+          "snapshot_path": link,
+        },
+        {
+          "kind": "screenshot",
+          "status": "passed",
+          "snapshot_path": "/etc/hosts",
+        },
+      ]
+    });
+    files.take_attachments("9", &mut outcome, &[]).await;
+    let staged = PathBuf::from(outcome["snapshots"][0]["snapshot_file"].as_str().unwrap());
+    assert!(staged.starts_with(files.private().join("9")), "{}", staged.display());
+    assert_eq!(std::fs::read(&staged).unwrap(), b"\x89PNG\r\n\x1a\nok");
+    for idx in [1, 2, 3] {
+      assert!(outcome["snapshots"][idx].get("snapshot_file").is_none(), "index {idx}");
+      assert!(outcome["snapshots"][idx].get("snapshot_path").is_none(), "index {idx}");
+    }
   }
 
   #[test]

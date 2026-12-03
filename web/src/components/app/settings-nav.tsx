@@ -18,6 +18,7 @@ import {
 import type { LucideIcon } from "lucide-react";
 import { cn } from "cn";
 import { useGateRights } from "#/hooks/use-rights";
+import { useServerMeta } from "#/lib/meta";
 import { ACCOUNT_SETTINGS, accountPath, allowed, settingsGroups, settingsPath } from "#/lib/navigation";
 import type { SettingsGroup, SettingsItem, SettingsKind } from "#/lib/navigation";
 
@@ -25,6 +26,7 @@ const ICONS: Record<SettingsKind, Record<string, LucideIcon>> = {
   organization: {
     general: Settings,
     members: Users,
+    ai: Sparkles,
     billing: CreditCard,
     audit: ScrollText,
     observability: Activity,
@@ -55,8 +57,13 @@ export function settingsIcon(kind: SettingsKind, key: string): LucideIcon {
 /** The settings pages of `kind` the caller may read, in their groups. */
 export function useSettingsGroups(kind: SettingsKind, org: string, project?: string) {
   const rights = useGateRights(org, project);
+  const meta = useServerMeta();
+  const showBilling = meta.billing || meta.plans;
   return settingsGroups(kind)
-    .map((group) => ({ ...group, items: group.items.filter((item) => allowed(item.gate, rights)) }))
+    .map((group) => ({
+      ...group,
+      items: group.items.filter((item) => allowed(item.gate, rights) && (!item.billing || showBilling)),
+    }))
     .filter((group) => group.items.length > 0);
 }
 

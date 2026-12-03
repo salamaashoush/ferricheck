@@ -168,13 +168,15 @@ struct RunWrite<'a> {
 impl CheckFacts {
   /// How long heavy artifacts and videos live: the plan's limits, or the
   /// organization's shorter ones.
-  fn retention(&self) -> Retention {
+  fn retention(&self, state: &AppState) -> Retention {
     let days = |value: Option<i32>| value.and_then(|days| u32::try_from(days).ok());
-    let limits = crate::plans::limits(&self.plan).narrowed(&crate::plans::DataControls {
-      artifact_retention_days: days(self.artifact_retention_days),
-      video_retention_days: days(self.video_retention_days),
-      ..crate::plans::DataControls::default()
-    });
+    let limits = state
+      .effective_limits(&self.plan)
+      .narrowed(&crate::plans::DataControls {
+        artifact_retention_days: days(self.artifact_retention_days),
+        video_retention_days: days(self.video_retention_days),
+        ..crate::plans::DataControls::default()
+      });
     Retention {
       artifact_days: limits.artifact_days,
       video_days: limits.video_days,
@@ -321,7 +323,7 @@ pub async fn record_in(
   let duration = i32::try_from(input.report.duration_ms).unwrap_or(i32::MAX);
   let manual = matches!(input.trigger, Trigger::Manual | Trigger::Api);
   let retry_left = !platform && status.is_failure() && i32::from(input.attempt) < i32::from(check.retries) && !manual;
-  expire_artifacts(tx, &mut input.report.artifacts, check.retention()).await?;
+  expire_artifacts(tx, &mut input.report.artifacts, check.retention(state)).await?;
   let flaky_tests = record_tests(tx, &input, &check, run_id, !retry_left).await?;
   let flaky = !status.is_failure() && (flaky_tests > 0 || ctx.previous_failed);
   let outbox_payload = event_payload(

@@ -175,12 +175,17 @@ async fn ai_usage(state: &AppState, org: Uuid, plan: &str, from: NaiveDate, to: 
   )
   .fetch_one(&state.db)
   .await?;
-  let limits = crate::plans::limits(plan);
+  let limits = state.effective_limits(plan);
+  let agent_credit_cents = if state.config.plans_active() {
+    standing.agent.credit_cents
+  } else {
+    limits.agent_monthly_cents
+  };
   Ok(AiUsage {
     explanations,
     explanations_allowed: limits.ai_monthly_calls,
     agent_micros: standing.agent.spent_micros,
-    agent_credit_cents: standing.agent.credit_cents,
+    agent_credit_cents,
     agent_billed_micros: standing.agent.overage_micros,
     agent_renews: standing.period_end,
     own_key,
@@ -251,7 +256,7 @@ async fn metered(
     test_results: days.iter().map(|day| day.test_results).sum(),
     peak_sessions: days.iter().map(|day| day.peak_sessions).max().unwrap_or(0),
     open_sessions: sessions.open,
-    max_sessions: crate::plans::limits(&sessions.plan).max_sessions,
+    max_sessions: state.effective_limits(&sessions.plan).max_sessions,
     by_kind,
     pools,
     days,

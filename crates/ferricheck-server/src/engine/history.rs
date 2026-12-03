@@ -447,6 +447,17 @@ pub fn retentions() -> (Vec<String>, Vec<i32>) {
     .unzip()
 }
 
+/// Like [`retentions`], honoring self-hosted unrestricted limits when
+/// commercial plans are disabled.
+#[must_use]
+pub fn retentions_for(state: &AppState) -> (Vec<String>, Vec<i32>) {
+  if state.config.plans_active() {
+    return retentions();
+  }
+  let server = i32::try_from(state.config.retention_days).unwrap_or(i32::MAX);
+  Plan::ALL.iter().map(|plan| (plan.as_str().to_owned(), server)).unzip()
+}
+
 /// A compaction as it stands.
 #[derive(Debug, Clone)]
 struct Compaction {
@@ -861,7 +872,7 @@ async fn copy(state: &AppState, compaction: &Compaction) -> anyhow::Result<Batch
     return Ok(Batch::Done);
   }
   let to = uuid_floor(uuid_time(from) + STEP).min(end);
-  let (plans, days) = retentions();
+  let (plans, days) = retentions_for(state);
   for source in &compaction.sources {
     let statement = if compaction.everything {
       format!(
@@ -966,7 +977,7 @@ async fn swap(state: &AppState, compaction: &Compaction) -> anyhow::Result<bool>
 
 async fn swap_in(state: &AppState, tx: &mut Transaction<'_, Postgres>, compaction: &Compaction) -> sqlx::Result<()> {
   let target = &compaction.target;
-  let (plans, days) = retentions();
+  let (plans, days) = retentions_for(state);
   // Every writer to runs locks the table before its partitions, so the swap
   // takes the one lock it needs, on the table, before anything else: held
   // from here, no run of a source changes or goes until they are detached.

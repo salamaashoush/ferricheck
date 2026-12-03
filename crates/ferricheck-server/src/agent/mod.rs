@@ -213,7 +213,12 @@ pub async fn settings(db: &sqlx::PgPool, project: Uuid) -> sqlx::Result<Settings
   )
   .fetch_one(db)
   .await?;
-  let ceiling = Budget::ceiling(&crate::plans::limits(&row.plan));
+  let limits = if cfg!(feature = "cloud") {
+    crate::plans::limits(&row.plan)
+  } else {
+    crate::plans::unrestricted(90)
+  };
+  let ceiling = Budget::ceiling(&limits);
   let budget = |kind: Kind| {
     <Budget as serde::Deserialize>::deserialize(&row.agent_budgets[kind.as_str()])
       .unwrap_or_else(|_| Budget::default_for(kind))

@@ -408,7 +408,18 @@ where
 pub struct EventHub {
   events: broadcast::Sender<Arc<Event>>,
   withdrawn: broadcast::Sender<Withdrawn>,
-  lanes: Arc<parking_lot::Mutex<FxHashMap<Uuid, Lane>>>,
+  lanes: Arc<parking_lot::Mutex<Lanes>>,
+}
+
+#[derive(Default)]
+struct Lanes {
+  /// Counts the wakeups this replica heard. Kept outside individual lanes so
+  /// dropping an idle lane never resets `seq` below an in-flight `pass`.
+  seq: u64,
+  /// Monotonic waiter id so dropping a previously woken `Parked` can never
+  /// collide with a waiter parked in a recreated lane.
+  next: u64,
+  by_location: FxHashMap<Uuid, Lane>,
 }
 
 /// The runners long-polling one location for work, in the order they
@@ -417,11 +428,6 @@ pub struct EventHub {
 /// than every runner waiting there.
 #[derive(Default)]
 struct Lane {
-  /// Counts the wakeups this replica heard for the location. A runner
-  /// parks with the count it saw, so a wakeup passed on skips runners
-  /// that looked at the queue after it arrived.
-  seq: u64,
-  next: u64,
   waiting: VecDeque<Waiter>,
 }
 
@@ -470,14 +476,22 @@ impl Parked {
 
 impl Drop for Parked {
   fn drop(&mut self) {
-    // Woken after it stopped waiting (it took work, or its wait ran out):
-    // the wakeup goes to the next runner rather than nowhere.
-    if let Ok(seq) = self.woken.try_recv() {
-      self.hub.pass(self.location, seq);
-      return;
-    }
-    if let Some(lane) = self.hub.lanes.lock().get_mut(&self.location) {
-      lane.waiting.retain(|waiter| waiter.id != self.id);
+    match self.woken.try_recv() {
+      // Woken after it stopped waiting (it took work, or its wait ran out):
+      // the wakeup goes to the next runner rather than nowhere.
+      Ok(seq) => self.hub.pass(self.location, seq),
+      // Still parked: remove our waiter and drop the lane once idle.
+      Err(oneshot::error::TryRecvError::Empty) => {
+        let mut lanes = self.hub.lanes.lock();
+        if let Some(lane) = lanes.by_location.get_mut(&self.location) {
+          lane.waiting.retain(|waiter| waiter.id != self.id);
+          if lane.waiting.is_empty() {
+            lanes.by_location.remove(&self.location);
+          }
+        }
+      },
+      // Already woken and consumed (or sender dropped): no longer in any lane.
+      Err(oneshot::error::TryRecvError::Closed) => {},
     }
   }
 }
@@ -514,14 +528,11 @@ impl EventHub {
   pub fn park(&self, location: Uuid) -> Parked {
     let (wake, woken) = oneshot::channel();
     let mut lanes = self.lanes.lock();
-    let lane = lanes.entry(location).or_default();
-    lane.next += 1;
-    let id = lane.next;
-    lane.waiting.push_back(Waiter {
-      id,
-      looked: lane.seq,
-      wake,
-    });
+    lanes.next += 1;
+    let id = lanes.next;
+    let looked = lanes.seq;
+    let lane = lanes.by_location.entry(location).or_default();
+    lane.waiting.push_back(Waiter { id, looked, wake });
     Parked {
       hub: self.clone(),
       location,
@@ -533,24 +544,40 @@ impl EventHub {
   /// Passes wakeup `seq` on to the next runner at `location` that has not
   /// looked since, when the one it woke leaves due work behind.
   pub fn pass(&self, location: Uuid, seq: u64) {
-    if let Some(lane) = self.lanes.lock().get_mut(&location) {
+    let mut lanes = self.lanes.lock();
+    if let Some(lane) = lanes.by_location.get_mut(&location) {
       lane.pass(seq);
+      if lane.waiting.is_empty() {
+        lanes.by_location.remove(&location);
+      }
     }
   }
 
   fn wake(&self, location: Uuid) {
-    if let Some(lane) = self.lanes.lock().get_mut(&location) {
-      lane.seq += 1;
-      let seq = lane.seq;
-      lane.pass(seq);
+    let mut lanes = self.lanes.lock();
+    if lanes.by_location.contains_key(&location) {
+      lanes.seq += 1;
+      let seq = lanes.seq;
+      if let Some(lane) = lanes.by_location.get_mut(&location) {
+        lane.pass(seq);
+        if lane.waiting.is_empty() {
+          lanes.by_location.remove(&location);
+        }
+      }
     }
   }
 
   fn wake_all(&self) {
-    for lane in self.lanes.lock().values_mut() {
-      lane.seq += 1;
-      for waiter in lane.waiting.drain(..) {
-        let _ = waiter.wake.send(lane.seq);
+    {
+      let mut lanes = self.lanes.lock();
+      if !lanes.by_location.is_empty() {
+        lanes.seq += 1;
+        let seq = lanes.seq;
+        for (_, mut lane) in lanes.by_location.drain() {
+          for waiter in lane.waiting.drain(..) {
+            let _ = waiter.wake.send(seq);
+          }
+        }
       }
     }
     let _ = self.withdrawn.send(Withdrawn {
@@ -666,7 +693,41 @@ mod tests {
       woken(&mut behind).is_some(),
       "a wakeup that arrived as its runner stopped waiting is passed on"
     );
-    assert!(hub.lanes.lock()[&here].waiting.is_empty());
+    assert!(!hub.lanes.lock().by_location.contains_key(&here));
+  }
+
+  #[test]
+  fn idle_lanes_are_removed_and_preserve_wakeup_ordering() {
+    let hub = EventHub::new();
+    let loc = Uuid::now_v7();
+
+    // Dropping the last waiter removes the lane entry.
+    let solo = hub.park(loc);
+    assert_eq!(hub.lanes.lock().by_location.len(), 1);
+    drop(solo);
+    assert!(hub.lanes.lock().by_location.is_empty());
+
+    // Waking the only waiter empties and removes the lane, while keeping `seq`
+    // monotonic so a re-parked runner is not re-woken by an in-flight `pass`.
+    let mut first = hub.park(loc);
+    hub.wake(loc);
+    let seq = woken(&mut first).expect("waiter woken");
+    assert!(hub.lanes.lock().by_location.is_empty());
+
+    let mut second = hub.park(loc);
+    drop(first);
+    hub.pass(loc, seq);
+    assert_eq!(
+      woken(&mut second),
+      None,
+      "re-parked runner must not be woken by an earlier wakeup seq"
+    );
+    assert_eq!(hub.lanes.lock().by_location.len(), 1);
+
+    // `wake_all` wakes every waiter and clears all lanes.
+    hub.wake_all();
+    assert!(woken(&mut second).is_some());
+    assert!(hub.lanes.lock().by_location.is_empty());
   }
 
   #[test]

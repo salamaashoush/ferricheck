@@ -100,7 +100,7 @@ async fn settings(state: &AppState, access: &OrgAccess, code: Option<String>) ->
   Ok(NetworkSettings {
     your_address: ip.map(|ip| ip.to_string()),
     you_are_inside: inside,
-    max_entries: crate::api::data::effective(&state.db, access.org_id)
+    max_entries: crate::api::data::effective_for(state, &state.db, access.org_id)
       .await?
       .max_allowed_networks,
     recovery_code_issued: issued,
@@ -159,7 +159,7 @@ async fn put_network(
     }
     entries.push(AllowedNetwork { cidr, note });
   }
-  let max = crate::api::data::effective(&state.db, access.org_id)
+  let max = crate::api::data::effective_for(&state, &state.db, access.org_id)
     .await?
     .max_allowed_networks;
   if i64::try_from(entries.len()).unwrap_or(i64::MAX) > max {

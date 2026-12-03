@@ -215,7 +215,11 @@ pub async fn measure(state: &AppState) -> anyhow::Result<Measurements> {
     runs_jobs: row.runs_jobs,
   })
   .collect();
-  let usage_reports = crate::billing::report::backlog(db).await?;
+  let usage_reports = if state.billing.configured() {
+    crate::billing::report::backlog(db).await?
+  } else {
+    crate::billing::report::Backlog::default()
+  };
   Ok(Measurements {
     scheduler_lag_seconds: lag.max(0.0),
     queue_oldest_seconds,
@@ -561,6 +565,9 @@ pub async fn check(state: &AppState) -> anyhow::Result<()> {
     let Some(condition) = Condition::named(&row.condition) else {
       continue;
     };
+    if condition == Condition::UsageReportsStuck && !state.billing.configured() {
+      continue;
+    }
     let now = row.now;
     let (bad, memory) = judge(condition, &measured, &row.memory, now);
     let bad_since = bad.as_ref().map(|_| row.bad_since.unwrap_or(now));
@@ -710,6 +717,7 @@ pub async fn render(state: &AppState) -> anyhow::Result<String> {
   );
   let conditions: Vec<(String, f64)> = firing
     .into_iter()
+    .filter(|row| state.billing.configured() || row.condition != Condition::UsageReportsStuck.name())
     .map(|row| {
       (
         format!("{{condition=\"{}\"}}", row.condition),
@@ -722,7 +730,9 @@ pub async fn render(state: &AppState) -> anyhow::Result<String> {
     "1 while a platform condition has alerted and not cleared.",
     &conditions,
   );
-  render_usage_reports(&mut text, &m.usage_reports);
+  if state.billing.configured() {
+    render_usage_reports(&mut text, &m.usage_reports);
+  }
   Ok(text)
 }
 

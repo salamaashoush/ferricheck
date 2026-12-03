@@ -1388,7 +1388,7 @@ pub(super) async fn open_session(
   let longest = sqlx::query_scalar!("SELECT plan FROM organizations WHERE slug = $1", org)
     .fetch_one(&state.db)
     .await
-    .map_or(3600, |plan| crate::plans::limits(&plan).max_session_seconds);
+    .map_or(3600, |plan| state.effective_limits(&plan).max_session_seconds);
   let max_seconds = u32::try_from(seconds).unwrap_or(1800).saturating_add(300).min(longest);
   let idle = 600.min(max_seconds.saturating_sub(1)).max(1);
   let host = url

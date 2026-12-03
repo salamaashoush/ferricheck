@@ -1009,6 +1009,14 @@ async fn send_invitation(
   .fetch_one(&mut *tx)
   .await?;
   let link = state.config.link(&format!("/invite?token={token}"));
+  if !state.mailer.configured() {
+    tracing::info!(
+      to = %invitation.email,
+      org = %names.organization,
+      url = %link,
+      "SMTP disabled; invitation link logged"
+    );
+  }
   crate::mail::queue(
     &mut *tx,
     &state.crypto,

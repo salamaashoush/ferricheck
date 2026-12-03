@@ -178,7 +178,9 @@ pub async fn send(
   if status.is_success() {
     return Ok(());
   }
-  let text = response.text().await.unwrap_or_default();
+  let text = crate::egress::Egress::read_limited_lossy_utf8(response, 16 * 1024)
+    .await
+    .map_or_default(|(text, _)| text);
   let message = format!(
     "the collector answered {status}: {}",
     text.chars().take(300).collect::<String>()

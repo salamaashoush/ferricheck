@@ -162,29 +162,53 @@ pub async fn prepare(
   Ok(Some(prepared))
 }
 
-/// An image of a comparison, read from where ferridriver wrote it.
+/// Whether `bytes` begins with a PNG, JPEG, or WebP magic header.
+fn is_image(bytes: &[u8]) -> bool {
+  bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+    || bytes.starts_with(b"\xff\xd8\xff")
+    || (bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP")
+}
+
+/// Resolves `path` only if it lies inside the runner's `private` staging
+/// directory, never reading arbitrary host files.
+async fn in_private(path: &Path, private: &Path) -> Option<PathBuf> {
+  let private = tokio::fs::canonicalize(private).await.ok()?;
+  let resolved = tokio::fs::canonicalize(path).await.ok()?;
+  resolved.starts_with(&private).then_some(resolved)
+}
+
+/// An image of a comparison, read from the runner's private staging copy.
 struct Image {
   digest: String,
   path: PathBuf,
   size: u64,
 }
 
-async fn image(path: &Path) -> Option<Image> {
-  let size = tokio::fs::metadata(path).await.ok()?.len();
+async fn image(path: &Path, private: &Path) -> Option<Image> {
+  let resolved = in_private(path, private).await?;
+  let meta = tokio::fs::metadata(&resolved).await.ok()?;
+  if !meta.is_file() {
+    return None;
+  }
+  let size = meta.len();
   if size == 0 || size > MAX_BLOB {
     return None;
   }
-  let bytes = tokio::fs::read(path).await.ok()?;
+  let bytes = tokio::fs::read(&resolved).await.ok()?;
+  if !is_image(&bytes) {
+    tracing::warn!(path = %resolved.display(), "rejecting non-image visual blob");
+    return None;
+  }
   Some(Image {
     digest: sha256_hex(&bytes),
-    path: path.to_path_buf(),
+    path: resolved,
     size,
   })
 }
 
-async fn image_at(path: Option<PathBuf>) -> Option<Image> {
+async fn image_at(path: Option<PathBuf>, private: &Path) -> Option<Image> {
   match path {
-    Some(path) => image(&path).await,
+    Some(path) => image(&path, private).await,
     None => None,
   }
 }
@@ -194,6 +218,7 @@ async fn image_at(path: Option<PathBuf>) -> Option<Image> {
 /// those are not also kept as artifacts.
 pub async fn records(
   prepared: &Prepared,
+  private: &Path,
   outcome: &Value,
 ) -> (Vec<VisualRecord>, Vec<(String, PathBuf, u64)>, HashSet<usize>) {
   let attachments: Vec<(usize, &str, &str)> = outcome["attachments"]
@@ -221,16 +246,22 @@ pub async fn records(
     let diff = attached("diff");
     let _ = attached("previous");
     let snapshot_path = snapshot["snapshot_path"].as_str().unwrap_or_default();
+    let snapshot_file = snapshot["snapshot_file"].as_str().filter(|path| !path.is_empty());
     let status = snapshot["status"].as_str().unwrap_or_default();
     // A baseline written by this very run is the screenshot itself, not
-    // something it was compared with.
+    // something it was compared with. Read only from the runner's staged
+    // `snapshot_file` copy, never directly from untrusted `snapshot_path`.
     let expected = match (status, expected) {
       ("written" | "missing", _) => None,
       (_, Some(path)) => Some(path),
-      ("passed", None) if !snapshot_path.is_empty() => Some(PathBuf::from(snapshot_path)),
+      ("passed", None) => snapshot_file.map(PathBuf::from),
       _ => None,
     };
-    let (actual, expected, diff) = (image_at(actual).await, image_at(expected).await, image_at(diff).await);
+    let (actual, expected, diff) = (
+      image_at(actual, private).await,
+      image_at(expected, private).await,
+      image_at(diff, private).await,
+    );
     let Some(status) = VisualStatus::of_ferridriver(status, actual.is_some()) else {
       continue;
     };
@@ -271,7 +302,12 @@ pub async fn records(
 
 /// Uploads the images the organization lacks, a pack at a time. Returns
 /// the digests that could not be kept, which their records then leave out.
-pub async fn upload(plane: &ControlPlane, job: Uuid, images: &[(String, PathBuf, u64)]) -> HashSet<String> {
+pub async fn upload(
+  plane: &ControlPlane,
+  job: Uuid,
+  private: &Path,
+  images: &[(String, PathBuf, u64)],
+) -> HashSet<String> {
   let mut failed = HashSet::new();
   if images.is_empty() {
     return failed;
@@ -297,8 +333,12 @@ pub async fn upload(plane: &ControlPlane, job: Uuid, images: &[(String, PathBuf,
       )
       .await;
     }
-    match tokio::fs::read(path).await {
-      Ok(bytes) if sha256_hex(&bytes) == *digest => {
+    let Some(resolved) = in_private(path, private).await else {
+      failed.insert(digest.clone());
+      continue;
+    };
+    match tokio::fs::read(&resolved).await {
+      Ok(bytes) if is_image(&bytes) && sha256_hex(&bytes) == *digest => {
         pack.extend_from_slice(pack_header(digest, bytes.len() as u64).as_bytes());
         pack.extend_from_slice(&bytes);
         packed.push(digest.clone());
@@ -327,10 +367,11 @@ pub async fn forward(
   plane: &ControlPlane,
   job: Uuid,
   prepared: &Prepared,
+  private: &Path,
   outcome: &Value,
 ) -> (Vec<VisualRecord>, HashSet<usize>) {
-  let (mut records, images, consumed) = records(prepared, outcome).await;
-  let failed = upload(plane, job, &images).await;
+  let (mut records, images, consumed) = records(prepared, private, outcome).await;
+  let failed = upload(plane, job, private, &images).await;
   if !failed.is_empty() {
     let keep = |digest: &mut Option<String>| {
       if digest.as_ref().is_some_and(|d| failed.contains(d)) {
@@ -349,6 +390,11 @@ pub async fn forward(
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::exec::files::JobFiles;
+
+  const PNG_EXPECTED: &[u8] = b"\x89PNG\r\n\x1a\nexpected";
+  const PNG_ACTUAL: &[u8] = b"\x89PNG\r\n\x1a\nactual";
+  const PNG_DIFF: &[u8] = b"\x89PNG\r\n\x1a\ndiff";
 
   fn prepared(base: &Path, managed: bool) -> Prepared {
     Prepared {
@@ -378,15 +424,18 @@ mod tests {
 
   #[tokio::test]
   async fn snapshot_records_name_their_images_by_digest() {
-    let dir = std::env::temp_dir().join(format!("ferricheck-visual-{}", Uuid::now_v7()));
+    let work = std::env::temp_dir().join(format!("ferricheck-visual-{}", Uuid::now_v7()));
+    let dir = work.join("job");
+    let files = JobFiles::new(&work, Uuid::nil(), &dir).await.unwrap();
     let base = dir.join("baselines");
     std::fs::create_dir_all(base.join("a.spec.ts")).unwrap();
     std::fs::create_dir_all(dir.join("out")).unwrap();
-    std::fs::write(base.join("a.spec.ts/hero.png"), b"expected").unwrap();
-    std::fs::write(dir.join("out/hero-actual.png"), b"actual").unwrap();
-    std::fs::write(dir.join("out/hero-diff.png"), b"diff").unwrap();
-    std::fs::write(dir.join("out/hero-expected.png"), b"expected").unwrap();
-    let outcome = serde_json::json!({
+    std::fs::write(base.join("a.spec.ts/hero.png"), PNG_EXPECTED).unwrap();
+    std::fs::write(dir.join("out/hero-actual.png"), PNG_ACTUAL).unwrap();
+    std::fs::write(dir.join("out/hero-diff.png"), PNG_DIFF).unwrap();
+    std::fs::write(dir.join("out/hero-expected.png"), PNG_EXPECTED).unwrap();
+    std::fs::write(dir.join("out/t.zip"), b"PK\x03\x04").unwrap();
+    let mut outcome = serde_json::json!({
       "attachments": [
         { "name": "trace", "content_type": "application/zip", "path": dir.join("out/t.zip") },
         { "name": "hero-expected.png", "content_type": "image/png", "path": dir.join("out/hero-expected.png") },
@@ -401,26 +450,80 @@ mod tests {
         { "name": "value.txt", "kind": "snapshot", "status": "passed", "snapshot_path": "/x/value.txt" },
       ],
     });
-    let (found, images, consumed) = super::records(&prepared(&base, true), &outcome).await;
+    files.take_attachments("0", &mut outcome, &[]).await;
+    let (found, images, consumed) = super::records(&prepared(&base, true), files.private(), &outcome).await;
     assert_eq!(found.len(), 1, "text snapshots are not visual comparisons");
     let record = &found[0];
     assert_eq!(record.status, VisualStatus::Changed);
     assert_eq!(record.path.as_deref(), Some("a.spec.ts/hero.png"));
-    assert_eq!(record.actual.as_deref(), Some(sha256_hex(b"actual").as_str()));
-    assert_eq!(record.expected.as_deref(), Some(sha256_hex(b"expected").as_str()));
+    assert_eq!(record.actual.as_deref(), Some(sha256_hex(PNG_ACTUAL).as_str()));
+    assert_eq!(record.expected.as_deref(), Some(sha256_hex(PNG_EXPECTED).as_str()));
     assert_eq!(record.diff_pixels, Some(12));
     assert_eq!(images.len(), 3);
     assert_eq!(consumed, HashSet::from([1, 2, 3]), "the trace stays an artifact");
-    let passed = serde_json::json!({ "attachments": [], "snapshots": [
+    let mut passed = serde_json::json!({ "attachments": [], "snapshots": [
       { "name": "hero.png", "kind": "screenshot", "status": "passed", "snapshot_path": base.join("a.spec.ts/hero.png") },
     ] });
-    let (passing, _, _) = super::records(&prepared(&base, true), &passed).await;
+    files.take_attachments("1", &mut passed, &[]).await;
+    let (passing, _, _) = super::records(&prepared(&base, true), files.private(), &passed).await;
     assert_eq!(passing[0].status, VisualStatus::Passed);
     assert_eq!(
       passing[0].expected.as_deref(),
-      Some(sha256_hex(b"expected").as_str()),
+      Some(sha256_hex(PNG_EXPECTED).as_str()),
       "a pass names its baseline"
     );
-    std::fs::remove_dir_all(dir).unwrap();
+    std::fs::remove_dir_all(work).unwrap();
+  }
+
+  #[tokio::test]
+  async fn malicious_snapshot_paths_outside_job_root_symlinks_and_non_images_are_rejected() {
+    let work = std::env::temp_dir().join(format!("ferricheck-visual-escape-{}", Uuid::now_v7()));
+    let dir = work.join("job");
+    let files = JobFiles::new(&work, Uuid::nil(), &dir).await.unwrap();
+    let base = dir.join("baselines");
+    std::fs::create_dir_all(base.join("a.spec.ts")).unwrap();
+
+    // A host file outside JobFiles::root, even one wearing a PNG magic header.
+    let outside_png = work.join("secret.png");
+    std::fs::write(&outside_png, PNG_EXPECTED).unwrap();
+    // A symlink inside JobFiles::root pointing outside.
+    let symlink_png = base.join("a.spec.ts/link.png");
+    std::os::unix::fs::symlink(&outside_png, &symlink_png).unwrap();
+    // A regular non-image file inside JobFiles::root.
+    let fake_image = base.join("a.spec.ts/passwd.png");
+    std::fs::write(&fake_image, b"root:x:0:0:root:/root:/bin/sh\n").unwrap();
+
+    let mut outcome = serde_json::json!({
+      "attachments": [],
+      "snapshots": [
+        { "name": "etc.png", "kind": "screenshot", "status": "passed", "snapshot_path": "/etc/passwd" },
+        { "name": "out.png", "kind": "screenshot", "status": "passed", "snapshot_path": outside_png },
+        { "name": "sym.png", "kind": "screenshot", "status": "passed", "snapshot_path": symlink_png },
+        { "name": "forged.png", "kind": "screenshot", "status": "passed", "snapshot_file": outside_png },
+        { "name": "text.png", "kind": "screenshot", "status": "passed", "snapshot_path": fake_image },
+      ],
+    });
+    files.take_attachments("0", &mut outcome, &[]).await;
+    let (found, images, _) = super::records(&prepared(&base, true), files.private(), &outcome).await;
+    assert!(images.is_empty(), "no host or non-image file may be read: {images:?}");
+    for record in &found {
+      assert!(record.expected.is_none(), "record {} leaked expected", record.name);
+      assert!(record.actual.is_none(), "record {} leaked actual", record.name);
+      assert!(record.diff.is_none(), "record {} leaked diff", record.name);
+    }
+
+    // Even if visual::records is invoked directly without take_attachments,
+    // files outside `private` are still refused.
+    let direct = serde_json::json!({
+      "attachments": [],
+      "snapshots": [
+        { "name": "direct.png", "kind": "screenshot", "status": "passed", "snapshot_file": outside_png },
+      ],
+    });
+    let (direct_found, direct_images, _) = super::records(&prepared(&base, true), files.private(), &direct).await;
+    assert_eq!(direct_images.len(), 0);
+    assert!(direct_found[0].expected.is_none());
+
+    std::fs::remove_dir_all(work).unwrap();
   }
 }

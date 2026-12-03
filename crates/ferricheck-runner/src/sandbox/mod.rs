@@ -253,7 +253,7 @@ impl Cli {
 
   async fn output(&self, args: &[&str]) -> anyhow::Result<std::process::Output> {
     let mut command = self.command();
-    command.args(args).stdin(Stdio::null());
+    command.args(args).stdin(Stdio::null()).kill_on_drop(true);
     let output = tokio::time::timeout(Duration::from_mins(10), command.output())
       .await
       .with_context(|| format!("{} {} did not finish", self.path.display(), args.join(" ")))?
@@ -552,12 +552,21 @@ pub struct Plan {
   pub workers: u32,
 }
 
+/// A container/pod name unique to this attempt of `job`, with an 8-character
+/// random hex suffix so a redelivered job never collides with a terminating
+/// sandbox while staying within Kubernetes' 63-character DNS-1123 limit.
+fn container_name(job: Uuid) -> String {
+  let bytes = *Uuid::new_v4().as_bytes();
+  let suffix = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+  format!("ferricheck-job-{}-{suffix:08x}", job.simple())
+}
+
 impl Plan {
   /// Starts the job's container with `mounts` shared into it, the first
   /// writable one being the job's directory whose size is watched.
   pub async fn start(&self, mounts: &[Mount]) -> anyhow::Result<Arc<Container>> {
     let runtime = &self.runtime;
-    let name = format!("ferricheck-job-{}", self.job.simple());
+    let name = container_name(self.job);
     let deadline = self.limit + runtime.grace;
     let limits = runtime.limits.times(self.workers);
     let labels = [(OWNER_LABEL, runtime.owner.clone()), (JOB_LABEL, self.job.to_string())];
@@ -642,5 +651,24 @@ mod tests {
       Duration::from_secs(3600),
       "it may be extended while it runs"
     );
+  }
+
+  #[test]
+  fn container_names_are_valid_dns_labels_and_unique_across_redeliveries() {
+    let job = Uuid::now_v7();
+    let first = container_name(job);
+    let second = container_name(job);
+    let prefix = format!("ferricheck-job-{}-", job.simple());
+    assert!(first.starts_with(&prefix), "{first}");
+    assert!(second.starts_with(&prefix), "{second}");
+    assert_eq!(first.len(), 56);
+    assert!(first.len() <= 63);
+    assert!(
+      first
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'),
+      "{first}"
+    );
+    assert_ne!(first, second);
   }
 }

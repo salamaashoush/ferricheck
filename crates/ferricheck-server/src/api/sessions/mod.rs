@@ -1166,7 +1166,7 @@ fn over_quota(max: i64) -> ApiError {
 /// location is known to be one the project's session may use.
 async fn plan_limits(state: &AppState, org: Uuid, project: Uuid, location: Uuid) -> ApiResult<crate::plans::Limits> {
   crate::api::locations::refuse_unusable(&state.db, project, &[location], "locationId", true).await?;
-  Ok(crate::api::data::effective(&state.db, org).await?)
+  Ok(crate::api::data::effective_for(state, &state.db, org).await?)
 }
 
 /// Refuses a tunnel that is not one of `project`'s, whose run ended, or
@@ -2022,7 +2022,7 @@ async fn extend(
   if input.seconds == 0 {
     return Err(ApiError::invalid("seconds", "add at least a second"));
   }
-  let plan = crate::api::data::effective(&state.db, access.org_id)
+  let plan = crate::api::data::effective_for(&state, &state.db, access.org_id)
     .await?
     .max_session_seconds;
   let current = u32::try_from(session.max_seconds).unwrap_or(0);

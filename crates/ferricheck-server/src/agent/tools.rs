@@ -94,6 +94,10 @@ pub const BROWSER: &[(&str, &str)] = &[
   ("browser_run_script", "run_script"),
   ("browser_search_page", "search_page"),
   ("browser_page", "page"),
+  ("browser_diagnostics", "diagnostics"),
+  ("browser_screenshot", "screenshot"),
+  ("browser_webmcp_tools", "webmcp_tools"),
+  ("browser_webmcp_call", "webmcp_call"),
 ];
 
 /// Whether a call found under way when a run is taken over by another
@@ -105,6 +109,8 @@ pub fn repeatable(kind: Kind, name: &str) -> bool {
   matches!(class(kind, name), Some(Class::Read))
     || name == "browser_snapshot"
     || name == "browser_search_page"
+    || name == "browser_screenshot"
+    || name == "browser_webmcp_tools"
     || name == "recent_changes"
     || takes_idempotency_key(name)
 }
@@ -227,7 +233,107 @@ fn browser_definitions() -> Vec<Value> {
         "index": { "type": "integer", "description": "For select: the tab's index from list." } },
         "required": ["action"] },
     }),
+    browser_diagnostics_definition(),
+    json!({
+      "name": "browser_screenshot",
+      "description": "Capture the current page (or a CSS selector element, or full scrollable page) as an image. Use sparingly — prefer browser_snapshot unless visual layout, canvas, icons, or rendering glitches must be inspected.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "format": { "type": "string", "enum": ["png", "jpeg", "webp"], "description": "Image format (default png)." },
+          "quality": { "type": "integer", "description": "Quality 0-100 for jpeg/webp." },
+          "full_page": { "type": "boolean", "description": "Capture the full scrollable page instead of the viewport." },
+          "selector": { "type": "string", "description": "CSS selector to screenshot a specific element." },
+          "timeout": { "type": "integer", "description": "Milliseconds to wait for selector." }
+        }
+      },
+    }),
+    json!({
+      "name": "browser_webmcp_tools",
+      "description": "Discover structured page tools registered via WebMCP or 3P developer tools on the current page. Call any discovered tool with browser_webmcp_call.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "timeout": { "type": "integer", "description": "Milliseconds to wait for the page to answer." }
+        }
+      },
+    }),
+    json!({
+      "name": "browser_webmcp_call",
+      "description": "Invoke a page tool discovered via browser_webmcp_tools.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string", "description": "Tool name from browser_webmcp_tools." },
+          "input": { "type": "object", "description": "JSON object matching the page tool's input schema." },
+          "frame": { "type": "string", "description": "Frame name or URL when multiple frames register the same tool." },
+          "source": { "type": "string", "enum": ["webmcp", "devtools_3p"], "description": "Optional tool source selector." },
+          "timeout": { "type": "integer", "description": "Milliseconds before canceling the call." }
+        },
+        "required": ["name"]
+      },
+    }),
   ]
+}
+
+fn browser_diagnostics_definition() -> Value {
+  json!({
+    "name": "browser_diagnostics",
+    "description": "Run Ferridriver's unified page diagnostics on the live browser: `console`/`console_detail` (console logs & uncaught page errors), `network`/`network_detail` (HTTP requests, status codes, headers & timing), `audit` (Lighthouse Performance/Accessibility/Best Practices/SEO/Security), `accessibility` (axe-core violations & score), `page_quality` (SEO, Best Practices, Security headers), `trace_start`/`trace_stop`/`trace_insight` (Core Web Vitals & performance waterfall; pass auto_stop: true on trace_start for 1-call trace), `heap_summary`/`heap_baseline`/`heap_diff`/`heap_query` (V8 heap & memory leak inspection), and `coverage_start`/`coverage_stop` (unused JS/CSS coverage).",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "console",
+            "console_detail",
+            "network",
+            "network_detail",
+            "audit",
+            "accessibility",
+            "page_quality",
+            "trace_start",
+            "trace_stop",
+            "trace_insight",
+            "heap_summary",
+            "heap_baseline",
+            "heap_diff",
+            "heap_query",
+            "coverage_start",
+            "coverage_stop"
+          ],
+          "description": "Diagnostic operation to run."
+        },
+        "level": { "type": "string", "enum": ["all", "log", "info", "warn", "error", "debug"], "description": "Filter level for console." },
+        "limit": { "type": "integer", "description": "Max entries/items to return." },
+        "offset": { "type": "integer", "description": "Pagination offset for console/network/waterfall listings." },
+        "filter": { "type": "string", "description": "Case-insensitive substring match (URL for network, message text for console)." },
+        "resource_type": { "type": "string", "description": "For network: resource type filter (fetch, xhr, script, document, stylesheet, image)." },
+        "id": { "type": "string", "description": "Entry ID for console_detail or network_detail." },
+        "index": { "type": "integer", "description": "Numeric index alias for console_detail or network_detail." },
+        "summary": { "type": "boolean", "description": "For network: return compact summary records without full headers." },
+        "reload": { "type": "boolean", "description": "For trace_start/audit/coverage_start: whether to reload the page." },
+        "auto_stop": { "type": "boolean", "description": "For trace_start: run a 1-call trace + Core Web Vitals analysis." },
+        "preset": { "type": "string", "enum": ["mobile", "desktop"], "description": "Lighthouse preset for audit/trace." },
+        "categories": { "type": "array", "items": { "type": "string" }, "description": "Categories for audit, page_quality, or trace_start." },
+        "include_coverage": { "type": "boolean", "description": "Include JS/CSS coverage in audit or trace_start." },
+        "include_selector_stats": { "type": "boolean", "description": "Include CSS selector stats in audit or trace_start." },
+        "insight": { "type": "string", "description": "For trace_insight: insight key (e.g. RenderBlocking, LCPBreakdown) or waterfall." },
+        "include": { "type": "array", "items": { "type": "string" }, "description": "For accessibility: CSS selectors to restrict axe-core to." },
+        "exclude": { "type": "array", "items": { "type": "string" }, "description": "CSS selectors (accessibility) or audit IDs (page_quality) to skip." },
+        "tags": { "type": "array", "items": { "type": "string" }, "description": "For accessibility: axe-core rule tags (wcag2a, wcag2aa, best-practice)." },
+        "disable_rules": { "type": "array", "items": { "type": "string" }, "description": "For accessibility: axe-core rule IDs to disable." },
+        "min_impact": { "type": "string", "enum": ["minor", "moderate", "serious", "critical"], "description": "For accessibility: minimum violation impact." },
+        "only": { "type": "array", "items": { "type": "string" }, "description": "For page_quality: restrict to these audit IDs." },
+        "node_id": { "type": "integer", "description": "For heap_query: V8 heap object ID." },
+        "query_mode": { "type": "string", "enum": ["retaining_paths", "dominators", "retainers", "object", "duplicate_strings", "detached_dom"], "description": "For heap_query: query mode." },
+        "class_name": { "type": "string", "description": "For heap_query: optional class name regex filter." },
+        "format": { "type": "string", "enum": ["markdown", "json"], "description": "Output format (default markdown)." }
+      },
+      "required": ["type"]
+    },
+  })
 }
 
 fn harness_definition(kind: Kind, name: &str) -> Option<Value> {
@@ -294,9 +400,57 @@ pub fn browser_call(name: &str, input: &Value) -> Option<(&'static str, Value)> 
       }
       arguments
     },
+    "diagnostics" => pick_fields(
+      input,
+      &[
+        "type",
+        "level",
+        "limit",
+        "offset",
+        "filter",
+        "resource_type",
+        "id",
+        "index",
+        "summary",
+        "reload",
+        "auto_stop",
+        "preset",
+        "categories",
+        "include_coverage",
+        "include_selector_stats",
+        "insight",
+        "include",
+        "exclude",
+        "tags",
+        "disable_rules",
+        "min_impact",
+        "only",
+        "node_id",
+        "query_mode",
+        "class_name",
+        "format",
+      ],
+    ),
+    "screenshot" => pick_fields(input, &["format", "quality", "full_page", "selector", "timeout"]),
+    "webmcp_tools" => pick_fields(input, &["timeout"]),
+    "webmcp_call" => pick_fields(input, &["name", "input", "frame", "source", "timeout"]),
     _ => return None,
   };
   Some((tool, arguments))
+}
+
+fn pick_fields(input: &Value, keys: &[&str]) -> Value {
+  let mut out = serde_json::Map::new();
+  if let Some(obj) = input.as_object() {
+    for &key in keys {
+      if let Some(val) = obj.get(key)
+        && !val.is_null()
+      {
+        out.insert(key.to_owned(), val.clone());
+      }
+    }
+  }
+  Value::Object(out)
 }
 
 #[cfg(test)]
@@ -376,6 +530,33 @@ mod tests {
       browser_call("browser_run_script", &json!({ "source": "return 1" })),
       Some(("run_script", json!({ "source": "return 1", "args": [] })))
     );
+    assert_eq!(
+      browser_call(
+        "browser_diagnostics",
+        &json!({ "type": "console", "level": "error", "limit": 20, "unknown": "ignored" })
+      ),
+      Some((
+        "diagnostics",
+        json!({ "type": "console", "level": "error", "limit": 20 })
+      ))
+    );
+    assert_eq!(
+      browser_call("browser_screenshot", &json!({ "full_page": true, "format": "png" })),
+      Some(("screenshot", json!({ "full_page": true, "format": "png" })))
+    );
+    assert_eq!(
+      browser_call("browser_webmcp_tools", &json!({ "timeout": 5000 })),
+      Some(("webmcp_tools", json!({ "timeout": 5000 })))
+    );
+    assert_eq!(
+      browser_call(
+        "browser_webmcp_call",
+        &json!({ "name": "search", "input": { "q": "shoes" } })
+      ),
+      Some(("webmcp_call", json!({ "name": "search", "input": { "q": "shoes" } })))
+    );
     assert!(browser_call("deploy", &json!({})).is_none());
+    assert!(repeatable(Kind::Incident, "browser_screenshot"));
+    assert!(repeatable(Kind::Incident, "browser_webmcp_tools"));
   }
 }

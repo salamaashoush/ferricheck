@@ -25,7 +25,7 @@ migrate:
 
 # Regenerates the offline query data CI builds against.
 prepare:
-  cargo sqlx prepare --workspace -- --all-targets
+  cargo sqlx prepare --workspace -- --all-targets --all-features
 
 # Written to a temporary file first: a redirect truncates the document
 # before a failed build has printed anything.

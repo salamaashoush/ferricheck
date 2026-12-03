@@ -359,6 +359,21 @@ pub(super) const TOOL_ROUTES: &[(&str, Method, &str)] = &[
     "/api/v1/orgs/{org}/projects/{project}/runs/{id}",
   ),
   (
+    "get_run_context",
+    Method::GET,
+    "/api/v1/orgs/{org}/projects/{project}/runs/{id}/context",
+  ),
+  (
+    "get_run_network",
+    Method::GET,
+    "/api/v1/orgs/{org}/projects/{project}/runs/{id}/network",
+  ),
+  (
+    "get_run_screenshot",
+    Method::GET,
+    "/api/v1/orgs/{org}/projects/{project}/runs/{id}/artifacts/{name}",
+  ),
+  (
     "get_check_values",
     Method::GET,
     "/api/v1/orgs/{org}/projects/{project}/checks/{id}/values",
@@ -642,6 +657,11 @@ pub(super) const TOOL_ROUTES: &[(&str, Method, &str)] = &[
     "/api/v1/orgs/{org}/projects/{project}/sessions/{id}",
   ),
   (
+    "get_session_evidence",
+    Method::GET,
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/console",
+  ),
+  (
     "connect_session",
     Method::POST,
     "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/connect",
@@ -916,6 +936,110 @@ impl Mcp {
     body: Option<Value>,
   ) -> Result<Value, Failure> {
     self.send(parts, method, path, body, None).await
+  }
+
+  /// Fetches raw bytes and Content-Type from an in-process GET route (used
+  /// for run artifacts and failure screenshots without JSON parsing).
+  pub(super) async fn fetch_bytes(
+    &self,
+    parts: &http::request::Parts,
+    path: &str,
+  ) -> Result<(Vec<u8>, String), Failure> {
+    let agent = parts.extensions.get::<crate::auth::AgentKey>().copied();
+    let auth = parts.headers.get(header::AUTHORIZATION).cloned();
+    if agent.is_none() && auth.is_none() {
+      return Err(Failure::new("unauthenticated", "no API key was sent"));
+    }
+    let mut request = Request::builder().method(Method::GET).uri(path);
+    if let Some(auth) = auth {
+      request = request.header(header::AUTHORIZATION, auth);
+    }
+    if let Some(agent) = agent {
+      request = request.extension(agent);
+    }
+    let client = parts
+      .extensions
+      .get::<crate::auth::McpClient>()
+      .cloned()
+      .unwrap_or(crate::auth::McpClient(None));
+    request = request.extension(client);
+    request = request.extension(endpoint(parts));
+    if let Some(value) = parts.headers.get(header::USER_AGENT) {
+      request = request.header(header::USER_AGENT, value.clone());
+    }
+    if let Some(resolved) = parts.extensions.get::<crate::auth::ResolvedClient>() {
+      request = request.extension(*resolved);
+    }
+    let internal = |error: &dyn std::fmt::Display| Failure::new("internal", error.to_string());
+    let request = request.body(Body::empty()).map_err(|e| internal(&e))?;
+    let response = self.api.clone().oneshot(request).await.map_err(|e| internal(&e))?;
+    let status = response.status();
+    let content_type = response
+      .headers()
+      .get(header::CONTENT_TYPE)
+      .and_then(|value| value.to_str().ok())
+      .map_or_else(
+        || "application/octet-stream".to_owned(),
+        |value| value.split(';').next().unwrap_or(value).trim().to_owned(),
+      );
+    let bytes = response
+      .into_body()
+      .collect()
+      .await
+      .map_err(|e| internal(&e))?
+      .to_bytes();
+    if !status.is_success() {
+      let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+      return Err(Failure::from_api(status, &body));
+    }
+    Ok((bytes.to_vec(), content_type))
+  }
+
+  /// Resolves the API project base path (`/api/v1/orgs/{org}/projects/{project}`)
+  /// owning `run_id` for `ferricheck://runs/{run_id}/...` MCP resource reads.
+  pub(super) async fn resolve_run_base(&self, parts: &http::request::Parts, run_id: &str) -> Result<String, Failure> {
+    let parsed = run_id
+      .parse::<uuid::Uuid>()
+      .map_err(|_| Failure::new("invalid", "run_id must be a UUID"))?;
+    let scope = endpoint(parts).0;
+    if let (Some(org), Some(project)) = (scope.org.as_deref(), scope.project.as_deref()) {
+      return Ok(format!("/api/v1/orgs/{org}/projects/{project}"));
+    }
+    let orgs = if let Some(org) = scope.org {
+      vec![org]
+    } else {
+      self
+        .organizations(parts)
+        .await?
+        .into_iter()
+        .filter(|org| org["refused"].is_null())
+        .filter_map(|org| org["slug"].as_str().map(str::to_owned))
+        .collect()
+    };
+    if orgs.is_empty() {
+      return Err(Failure::new("forbidden", "these credentials reach no organization"));
+    }
+    let mut last_error: Option<Failure> = None;
+    for org in orgs {
+      match self
+        .call(
+          parts,
+          Method::GET,
+          &format!("/api/v1/orgs/{org}/resolve?kind=run&id={parsed}"),
+          None,
+        )
+        .await
+      {
+        Ok(resolved) => {
+          if let Some(project) = resolved["projectSlug"].as_str() {
+            return Ok(format!("/api/v1/orgs/{org}/projects/{project}"));
+          }
+        },
+        Err(error) if error.code == "not_found" => {},
+        Err(error) => last_error = Some(error),
+      }
+    }
+    Err(last_error.unwrap_or_else(|| Failure::new("not_found", format!("no run {parsed} found"))))
   }
 
   /// Ships inline files as content-addressed blobs and a manifest, has a

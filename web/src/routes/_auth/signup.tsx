@@ -8,6 +8,7 @@ import { clearServerErrors, placeError, retireServerError, useAppForm } from "#/
 import { InlineAlert } from "#/components/app/inline-alert";
 import { FieldGroup } from "#/components/ui/field";
 import { ProviderButtons } from "#/components/app/providers";
+import { useServerMeta } from "#/lib/meta";
 import { landing, remember } from "#/lib/session";
 
 export const Route = createFileRoute("/_auth/signup")({
@@ -26,6 +27,7 @@ function Signup() {
   const { redirect, invitation } = Route.useSearch();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const meta = useServerMeta();
   const [error, setError] = useState<string>();
   // An invitation names the address it went to, which is the only one that
   // may accept it, so the person is not asked to type it again.
@@ -80,7 +82,9 @@ function Signup() {
         description={
           invitation
             ? "Create your account with the address the invitation was sent to."
-            : "Free for up to 20 checks. No credit card needed."
+            : meta.plans
+              ? "Free for up to 20 checks. No credit card needed."
+              : "Create your account to start monitoring."
         }
       />
       <form

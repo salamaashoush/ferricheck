@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::engine::history;
 use crate::events::EventKind;
 use crate::events::publish;
-use crate::plans::{self, DataControls};
+use crate::plans::DataControls;
 use crate::state::AppState;
 use crate::storage::Storage;
 use crate::sweep::{Pass, drain};
@@ -507,7 +507,7 @@ pub async fn apply_org_retention(state: &AppState) -> anyhow::Result<()> {
   .await?;
   let days = |value: Option<i32>| value.and_then(|days| u32::try_from(days).ok());
   for org in orgs {
-    let limits = plans::limits(&org.plan).narrowed(&DataControls {
+    let limits = state.effective_limits(&org.plan).narrowed(&DataControls {
       run_retention_days: days(org.run_retention_days),
       audit_retention_days: days(org.audit_retention_days),
       ..DataControls::default()
@@ -544,7 +544,7 @@ const ROLLUPS: [&str; 4] = [
 /// Deletes each organization's hourly rollups past its run retention a
 /// batch at a time, check by check through their keys.
 async fn trim_history(state: &AppState) -> anyhow::Result<()> {
-  let (plans, days) = history::retentions();
+  let (plans, days) = history::retentions_for(state);
   let server = i32::try_from(state.config.retention_days).unwrap_or(i32::MAX);
   for table in ROLLUPS {
     loop {

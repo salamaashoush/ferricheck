@@ -1358,6 +1358,7 @@ async fn baselines(
 /// trial's tests are not recorded, so its screenshots are not kept.
 async fn keep_screenshots(
   plane: &ControlPlane,
+  ctx: &exec::Context,
   job: &Job,
   visual: Option<&exec::visual::Prepared>,
   results: &mut UnitResults,
@@ -1365,8 +1366,9 @@ async fn keep_screenshots(
   let Some(visual) = visual.filter(|_| job.kind != JobKind::Trial) else {
     return;
   };
+  let private = exec::files::private_dir(&ctx.work_dir, job.id);
   for event in &mut results.finished {
-    event.visual = exec::visual::forward(plane, job.id, visual, &event.event["outcome"])
+    event.visual = exec::visual::forward(plane, job.id, visual, &private, &event.event["outcome"])
       .await
       .0;
   }
@@ -1477,7 +1479,7 @@ async fn run_check(
     .filter(|_| !outcome.cause.is_some_and(ErrorCause::is_unjudged));
   if let Some(results) = results.as_mut() {
     attach(results, &uploaded);
-    keep_screenshots(plane, job, visual.as_ref(), results).await;
+    keep_screenshots(plane, ctx, job, visual.as_ref(), results).await;
   }
   let artifacts = uploaded.into_iter().map(|(artifact, _)| artifact).collect();
   let mut detail = outcome.detail;

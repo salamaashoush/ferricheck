@@ -720,14 +720,48 @@ fn pixels(content_type: &str) -> bool {
   content_type.starts_with("video/") || matches!(content_type, "image/png" | "image/jpeg" | "image/webp" | "image/gif")
 }
 
+/// Maximum size of a non-media attachment read into memory for secret redaction.
+const MAX_REDACT_FILE_BYTES: u64 = 64 * 1024 * 1024;
+
 /// `source` with the job's secrets replaced wherever their bytes appear,
-/// written to `target`; false when it cannot be.
+/// written to `target`; false when it cannot be or exceeds `MAX_REDACT_FILE_BYTES`.
 async fn redact_file(source: &Path, target: &Path, secrets: &Secrets) -> bool {
-  let Ok(bytes) = tokio::fs::read(source).await else {
+  redact_file_limited(source, target, secrets, MAX_REDACT_FILE_BYTES).await
+}
+
+async fn redact_file_limited(source: &Path, target: &Path, secrets: &Secrets, max_bytes: u64) -> bool {
+  let Ok(meta) = tokio::fs::metadata(source).await else {
     return false;
   };
-  let redacted = secrets.redactor().redact_bytes(&bytes);
-  tokio::fs::write(target, redacted.as_ref()).await.is_ok()
+  if meta.len() > max_bytes {
+    tracing::warn!(
+      path = %source.display(),
+      bytes = meta.len(),
+      limit = max_bytes,
+      "attachment exceeds redaction size limit; not keeping it"
+    );
+    return false;
+  }
+  if !secrets.hides_anything() {
+    return tokio::fs::copy(source, target).await.is_ok();
+  }
+  let (from, to, secrets) = (source.to_path_buf(), target.to_path_buf(), secrets.clone());
+  tokio::task::spawn_blocking(move || {
+    use std::io::Read as _;
+    let file = std::fs::File::open(&from).ok()?;
+    let mut bytes = Vec::new();
+    file.take(max_bytes.saturating_add(1)).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > max_bytes {
+      return None;
+    }
+    let redacted = secrets.redactor().redact_bytes(&bytes);
+    std::fs::write(&to, redacted.as_ref()).ok()?;
+    Some(())
+  })
+  .await
+  .ok()
+  .flatten()
+  .is_some()
 }
 
 impl Forwarder {
@@ -786,11 +820,15 @@ impl Forwarder {
           },
         }
       }
-      if done && self.pending.is_empty() {
+      if done && !self.tail.has_more() && self.pending.is_empty() {
         return Forwarded {
           seq: acked,
           lost: false,
         };
+      }
+      if self.tail.has_more() {
+        tokio::task::yield_now().await;
+        continue;
       }
       tokio::select! {
         () = tokio::time::sleep(FOLLOW_EVERY) => {},
@@ -821,8 +859,14 @@ impl Forwarder {
         .await;
       let mut consumed = std::collections::HashSet::new();
       if let Some(visual) = &self.visual {
-        let (records, used) =
-          crate::exec::visual::forward(&self.plane, self.job, visual, &event.event["outcome"]).await;
+        let (records, used) = crate::exec::visual::forward(
+          &self.plane,
+          self.job,
+          visual,
+          self.files.private(),
+          &event.event["outcome"],
+        )
+        .await;
         event.visual = records;
         consumed = used;
       }
@@ -922,6 +966,13 @@ mod tests {
     );
     assert!(pixels("image/png") && pixels("video/webm"));
     assert!(!pixels("image/svg+xml") && !pixels("text/plain") && !pixels("application/json"));
+    let huge = dir.join("huge.txt");
+    std::fs::write(&huge, vec![b'a'; 128]).unwrap();
+    assert!(
+      !redact_file_limited(&huge, &dir.join("huge-out.txt"), &secrets, 64).await,
+      "oversized attachments are refused rather than spiking runner RAM"
+    );
+    assert!(!dir.join("huge-out.txt").exists());
     std::fs::remove_dir_all(dir).unwrap();
   }
 

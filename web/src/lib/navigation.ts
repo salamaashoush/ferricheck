@@ -146,7 +146,7 @@ export function tabPath(entry: Pick<Entry, "path">, tab: Pick<Tab, "path">, org:
 
 export type SettingsKind = Level | "account";
 
-export type SettingsItem = { key: string; label: string; path: string; gate?: Gate };
+export type SettingsItem = { key: string; label: string; path: string; gate?: Gate; billing?: true };
 export type SettingsGroup = { label: string; items: SettingsItem[] };
 
 /**
@@ -161,7 +161,8 @@ export const ORG_SETTINGS: readonly SettingsGroup[] = [
       { key: "general", label: "General", path: "" },
       { key: "members", label: "Members", path: "members", gate: { org: "members.manage" } },
       { key: "roles", label: "Roles", path: "roles", gate: { org: "members.manage" } },
-      { key: "billing", label: "Billing", path: "billing", gate: { member: true } },
+      { key: "ai", label: "AI", path: "ai", gate: { org: "billing.manage" } },
+      { key: "billing", label: "Billing", path: "billing", gate: { member: true }, billing: true },
       { key: "observability", label: "Observability", path: "observability", gate: { org: "organization.edit" } },
       { key: "data", label: "Data", path: "data", gate: { org: "organization.edit" } },
     ],

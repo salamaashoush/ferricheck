@@ -63,6 +63,41 @@ pub struct Id {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct GetRunNetwork {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// The run's id.
+  pub id: String,
+  /// Only requests that failed (status >= 400 or status 0, excluding unprompted 404 `/favicon.ico`).
+  #[serde(default)]
+  pub failed_only: bool,
+  /// Maximum number of network entries to return (default 30, at most 200).
+  pub limit: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct GetRunScreenshot {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// The run's id.
+  pub id: String,
+  /// Specific screenshot artifact name from `get_run`; omitted to automatically pick the run's failure screenshot.
+  pub name: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct GetSessionEvidence {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// The session's id.
+  pub id: String,
+  /// Evidence stream to read: `console`, `network`, or `timeline`.
+  pub kind: String,
+  /// Maximum number of entries to return (default 50, at most 200).
+  pub limit: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct InProject {
   /// The project, by slug, from `list_projects`.
   pub project: String,

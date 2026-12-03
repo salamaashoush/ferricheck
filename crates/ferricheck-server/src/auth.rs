@@ -978,7 +978,7 @@ async fn key_actor(state: &AppState, row: KeyRow) -> Result<(Actor, Vec<(String,
         .await;
     });
   }
-  let limits = crate::plans::limits(&row.plan);
+  let limits = state.effective_limits(&row.plan);
   let buckets = vec![
     (
       format!("key:{}", row.id),
@@ -2124,7 +2124,7 @@ async fn agent_access(
     .ok_or(ApiError::NotFound("organization"))?;
   let standing = org.held?;
   route_scope(parts, standing.scopes)?;
-  let limits = crate::plans::limits(&standing.plan);
+  let limits = state.effective_limits(&standing.plan);
   let decision = limiter::take(
     &state.db,
     &[

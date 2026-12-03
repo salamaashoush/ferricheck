@@ -72,7 +72,7 @@ pub(super) async fn assemble(
   if let Some(failing) = views.iter().find(|view| view.test.outcome.status != "passed") {
     let message = failing.test.error.clone().unwrap_or_default();
     let snapshot = views.iter().find_map(|view| view.snapshot.as_deref());
-    let verdict = evidence::verdict(&evidence.steps, &message, snapshot);
+    let verdict = evidence::verdict(&evidence.steps, &message, snapshot, secrets);
     if !evidence.steps.is_empty() {
       outcome.error = Some(verdict.summary.clone());
     }
@@ -320,7 +320,8 @@ async fn keep_traces<'a>(
       };
       let trace_source = keep.then(|| test.attachment("trace")).flatten();
       let target = out.join(&name);
-      let secrets = secrets.clone();
+      let rewrite_secrets = secrets.clone();
+      let snapshot_secrets = secrets.clone();
       let snapshot_path = test.attachment("error-context").map(|a| a.path.clone());
       async move {
         let model = model.as_ref()?;
@@ -328,7 +329,7 @@ async fn keep_traces<'a>(
           let source = trace_source?;
           let src_path = source.path.clone();
           let dst_path = target.clone();
-          let ok = tokio::task::spawn_blocking(move || stream::rewrite_trace(&src_path, &dst_path, &secrets))
+          let ok = tokio::task::spawn_blocking(move || stream::rewrite_trace(&src_path, &dst_path, &rewrite_secrets))
             .await
             .unwrap_or(false);
           ok.then(|| LocalFile {
@@ -342,10 +343,7 @@ async fn keep_traces<'a>(
         let snapshot = async {
           let path = snapshot_path?;
           let markdown = tokio::fs::read_to_string(path).await.ok()?;
-          let (_, rest) = markdown.split_once("# Page snapshot")?;
-          let (_, rest) = rest.split_once("```yaml\n")?;
-          let (snapshot, _) = rest.split_once("```")?;
-          Some(snapshot.trim_end().to_owned())
+          extract_page_snapshot(&markdown, &snapshot_secrets)
         };
         let (kept_file, snapshot) = tokio::join!(rewrite, snapshot);
         let offset = match (first, test.started_at) {
@@ -373,6 +371,15 @@ async fn keep_traces<'a>(
     views.push(view);
   }
   views
+}
+
+/// Extracts the YAML accessibility snapshot from an `error-context` markdown
+/// attachment with the job's secrets redacted.
+fn extract_page_snapshot(markdown: &str, secrets: &Secrets) -> Option<String> {
+  let (_, rest) = markdown.split_once("# Page snapshot")?;
+  let (_, rest) = rest.split_once("```yaml\n")?;
+  let (snapshot, _) = rest.split_once("```")?;
+  Some(secrets.redact(snapshot.trim_end()))
 }
 
 /// What the check's own script printed, as console lines.
@@ -567,4 +574,27 @@ pub(super) fn collect(listing: &Listing, finished: &[ForwardedEvent]) -> Vec<Col
       }
     })
     .collect()
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use ferricheck_core::protocol::EnvVar;
+
+  #[test]
+  fn error_context_page_snapshot_heading_is_redacted() {
+    let secrets = Secrets::new(vec![EnvVar {
+      name: "SESSION_TOKEN".into(),
+      value: "tok-super-secret".into(),
+      secret: true,
+    }]);
+    let markdown = "# Page snapshot\n```yaml\n- main:\n  - heading \"Account tok-super-secret\" [level=1]\n```\n";
+    let snapshot = extract_page_snapshot(markdown, &secrets).unwrap();
+    assert!(!snapshot.contains("tok-super-secret"), "{snapshot}");
+    let verdict = evidence::verdict(&[], "failed", Some(&snapshot), &secrets);
+    assert_eq!(
+      verdict.observed.as_deref(),
+      Some("Account <secret>SESSION_TOKEN</secret>")
+    );
+  }
 }

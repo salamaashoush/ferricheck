@@ -40,6 +40,7 @@ pub mod keys;
 pub mod lifecycle;
 pub mod locations;
 pub mod maintenance;
+pub mod meta;
 pub mod mfa;
 pub mod network;
 pub mod oauth;
@@ -152,7 +153,7 @@ const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 /// Every documented route.
 #[must_use]
 pub fn openapi_router() -> OpenApiRouter<AppState> {
-  request_router().merge(socket_router())
+  request_router(cfg!(feature = "cloud")).merge(socket_router())
 }
 
 /// The documented routes that stay open as long as their client: live
@@ -163,8 +164,9 @@ fn socket_router() -> OpenApiRouter<AppState> {
 
 /// The documented routes that answer a request and are done, as opposed to
 /// the sockets that stay open.
-fn request_router() -> OpenApiRouter<AppState> {
-  OpenApiRouter::with_openapi(ApiDoc::openapi())
+fn request_router(include_billing: bool) -> OpenApiRouter<AppState> {
+  let router = OpenApiRouter::with_openapi(ApiDoc::openapi())
+    .merge(meta::router())
     .merge(auth::router())
     .merge(mfa::router())
     .merge(passkeys::router())
@@ -227,8 +229,16 @@ fn request_router() -> OpenApiRouter<AppState> {
     .merge(audit::router())
     .merge(audit_destinations::router())
     .merge(data::router())
-    .merge(billing::router())
-    .merge(admin::router())
+    .merge(admin::router());
+  #[cfg(feature = "cloud")]
+  let router = if include_billing {
+    router.merge(billing::router())
+  } else {
+    router
+  };
+  #[cfg(not(feature = "cloud"))]
+  let _ = include_billing;
+  router
 }
 
 /// The `OpenAPI` document, for `ferricheck-server openapi` and the web client's types.
@@ -252,7 +262,8 @@ pub(crate) const UNTRUSTED_CONTENT: &str =
 
 pub fn router(state: AppState, metrics: Option<PrometheusHandle>) -> Router {
   let https = state.config.public_url.scheme() == "https";
-  let (api, mut doc) = request_router().split_for_parts();
+  let include_billing = cfg!(feature = "cloud") && (state.config.plans_active() || state.billing.configured());
+  let (api, mut doc) = request_router(include_billing).split_for_parts();
   let (sockets, socket_doc) = socket_router().split_for_parts();
   doc.merge(socket_doc);
   finish(&mut doc);
@@ -394,7 +405,12 @@ fn layered(app: Router) -> Router {
 /// Routes whose path segment after the prefix is a bearer credential.
 /// Invitations and resets keep theirs in the query, which is never logged;
 /// these links name theirs in the path.
-const TOKEN_PATHS: [&str; 2] = ["/api/v1/respond/", "/api/v1/public/subscriptions/"];
+const TOKEN_PATHS: [&str; 4] = [
+  "/api/v1/respond/",
+  "/api/v1/public/subscriptions/",
+  "/ping/",
+  "/api/v1/calendar/",
+];
 
 /// The path as the request log records it, with any token in it withheld.
 fn logged_path(path: &str) -> std::borrow::Cow<'_, str> {
@@ -445,6 +461,11 @@ mod tests {
     assert_eq!(
       super::logged_path("/api/v1/public/subscriptions/fcsub_secret/confirm"),
       "/api/v1/public/subscriptions/(withheld)/confirm"
+    );
+    assert_eq!(super::logged_path("/ping/fchb_secret"), "/ping/(withheld)");
+    assert_eq!(
+      super::logged_path("/api/v1/calendar/fccal_secret.ics"),
+      "/api/v1/calendar/(withheld)"
     );
     assert_eq!(
       super::logged_path("/api/v1/orgs/acme/incidents"),

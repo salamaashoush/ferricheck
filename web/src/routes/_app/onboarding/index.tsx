@@ -10,6 +10,7 @@ import { clearServerErrors, placeError, retireServerError, useAppForm } from "#/
 import { InlineAlert } from "#/components/app/inline-alert";
 import { slugOf } from "#/components/app/new-project";
 import { FieldGroup } from "#/components/ui/field";
+import { useServerMeta } from "#/lib/meta";
 
 export const Route = createFileRoute("/_app/onboarding/")({
   head: () => ({ meta: [{ title: "Set up your organization · ferricheck" }] }),
@@ -41,6 +42,7 @@ function SlugHint({ path, onChange }: { path: string; onChange: () => void }) {
 function Onboarding() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const meta = useServerMeta();
   const [error, setError] = useState<string>();
   const [editing, setEditing] = useState({ org: false, project: false });
   const form = useAppForm({
@@ -85,7 +87,11 @@ function Onboarding() {
     <AuthFrame>
       <AuthHeader
         title="Set up your organization"
-        description="Teammates, billing and shared settings live in an organization; its projects hold the checks."
+        description={
+          meta.billing
+            ? "Teammates, billing and shared settings live in an organization; its projects hold the checks."
+            : "Teammates and shared settings live in an organization; its projects hold the checks."
+        }
       />
       <form
         method="post"
