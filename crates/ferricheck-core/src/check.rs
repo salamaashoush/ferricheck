@@ -348,6 +348,8 @@ pub enum ScriptStyle {
   /// Top-level code, `page`, `context`, `browser`, `request`, `expect` and
   /// `test` in scope: one test, whose steps are the script's calls.
   Script,
+  /// Gherkin `.feature` scenarios run via `ferridriver bdd`.
+  Bdd,
 }
 
 impl ScriptStyle {
@@ -357,12 +359,38 @@ impl ScriptStyle {
     matches!(self, Self::Test)
   }
 
+  #[must_use]
+  pub const fn as_str(self) -> &'static str {
+    match self {
+      Self::Test => "test",
+      Self::Script => "script",
+      Self::Bdd => "bdd",
+    }
+  }
+
   /// The file the runner writes the script to.
   #[must_use]
   pub const fn file_name(self) -> &'static str {
     match self {
       Self::Test => "check.test.ts",
       Self::Script => "check.ts",
+      Self::Bdd => "check.feature",
+    }
+  }
+}
+
+impl std::str::FromStr for ScriptStyle {
+  type Err = crate::model::UnknownVariant;
+
+  fn from_str(s: &str) -> Result<Self, Self::Err> {
+    match s {
+      "test" => Ok(Self::Test),
+      "script" => Ok(Self::Script),
+      "bdd" => Ok(Self::Bdd),
+      _ => Err(crate::model::UnknownVariant {
+        kind: "ScriptStyle",
+        value: s.to_owned(),
+      }),
     }
   }
 }
@@ -1297,22 +1325,19 @@ impl CheckConfig {
   #[must_use]
   pub fn references(&self) -> std::collections::BTreeSet<String> {
     let mut names = std::collections::BTreeSet::new();
-    // A script's own `{{` is JavaScript, not a placeholder; only its
-    // context options are templates.
+    // A TS/JS script's own `{{` is JavaScript, not a placeholder; only its
+    // context options are templates. BDD `.feature` files have no JS runtime
+    // and use `{{NAME}}` placeholders directly in steps.
     let text = match self {
       Self::Browser(config) => serde_json::to_string(&(&config.context, &config.tls)),
       _ => serde_json::to_string(&self.body()),
     }
     .unwrap_or_default();
-    let mut rest = text.as_str();
-    while let Some(start) = rest.find("{{") {
-      let after = &rest[start + 2..];
-      let Some(end) = after.find("}}") else { break };
-      let name = after[..end].trim();
-      if is_identifier(name) {
-        names.insert(name.to_owned());
-      }
-      rest = &after[end + 2..];
+    collect_placeholders(&text, &mut names);
+    if let Self::Browser(config) = self
+      && config.style == ScriptStyle::Bdd
+    {
+      collect_placeholders(&config.script, &mut names);
     }
     // A multistep check's own extracted values are filled in as it runs.
     if let Self::Multistep(config) = self {
@@ -1341,6 +1366,18 @@ impl CheckConfig {
       }
     }
     names
+  }
+}
+
+fn collect_placeholders(mut rest: &str, names: &mut std::collections::BTreeSet<String>) {
+  while let Some(start) = rest.find("{{") {
+    let after = &rest[start + 2..];
+    let Some(end) = after.find("}}") else { break };
+    let name = after[..end].trim();
+    if is_identifier(name) {
+      names.insert(name.to_owned());
+    }
+    rest = &after[end + 2..];
   }
 }
 
@@ -1845,6 +1882,41 @@ mod tests {
     for case in cases {
       let mut config: CheckConfig = serde_json::from_value(case.clone()).unwrap();
       assert!(config.validate().is_err(), "{case}");
+    }
+  }
+
+  #[test]
+  fn bdd_script_style_round_trips_and_extracts_placeholders() {
+    assert_eq!(ScriptStyle::Bdd.as_str(), "bdd");
+    assert_eq!(ScriptStyle::Bdd.file_name(), "check.feature");
+    assert_eq!("test".parse::<ScriptStyle>().unwrap(), ScriptStyle::Test);
+    assert_eq!("script".parse::<ScriptStyle>().unwrap(), ScriptStyle::Script);
+    assert_eq!("bdd".parse::<ScriptStyle>().unwrap(), ScriptStyle::Bdd);
+    assert!("gherkin".parse::<ScriptStyle>().is_err());
+
+    let mut config = browser_config(&serde_json::json!({
+      "style": "bdd",
+      "script": "Feature: Login\n  Scenario: User signs in\n    Given I navigate to \"{{BASE_URL}}/login\"\n    When I fill \"Password\" with \"{{SECRET}}\"\n    Then I should see \"{{not a name}}\"\n",
+    }));
+    config.validate().unwrap();
+    let body = config.body();
+    assert_eq!(body["style"], "bdd");
+    let round = CheckConfig::from_parts(CheckKind::Browser, body).unwrap();
+    assert_eq!(round, config);
+    assert_eq!(
+      config.references().into_iter().collect::<Vec<_>>(),
+      ["BASE_URL", "SECRET"]
+    );
+
+    for style in ["test", "script"] {
+      let non_bdd = browser_config(&serde_json::json!({
+        "style": style,
+        "script": "const url = `{{BASE_URL}}/login`; const pw = `{{SECRET}}`;",
+      }));
+      assert!(
+        non_bdd.references().is_empty(),
+        "style {style} must ignore {{...}} in JS/TS scripts"
+      );
     }
   }
 }

@@ -401,13 +401,19 @@ pub(super) async fn prepare(
   ctx: &Context,
   job: Uuid,
   check: &BrowserConfig,
+  secrets: &Secrets,
   config: &str,
   extension: &str,
   files: &[JobFile],
 ) -> std::io::Result<JobFiles> {
   let dir = &job_dir(ctx, job);
   tokio::fs::create_dir_all(dir).await?;
-  tokio::fs::write(dir.join(check.style.file_name()), &check.script).await?;
+  let script = if check.style == ScriptStyle::Bdd {
+    std::borrow::Cow::Owned(secrets.render(&check.script))
+  } else {
+    std::borrow::Cow::Borrowed(check.script.as_str())
+  };
+  tokio::fs::write(dir.join(check.style.file_name()), script.as_bytes()).await?;
   tokio::fs::write(dir.join(CONTEXT_EXTENSION), extension).await?;
   for file in files {
     let name = match file.kind {

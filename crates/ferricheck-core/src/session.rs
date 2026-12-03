@@ -13,7 +13,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::check::Viewport;
+use crate::check::{ColorScheme, Geolocation, Viewport};
 use crate::model::SessionKind;
 #[cfg(test)]
 use crate::mux::encode_data;
@@ -48,6 +48,18 @@ pub struct SessionTask {
   /// The emulated device's screen, when a device was chosen.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub screen: Option<DeviceScreen>,
+  /// Emulated `prefers-color-scheme`, when chosen.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub color_scheme: Option<ColorScheme>,
+  /// Emulated BCP-47 locale (e.g. `en-GB`), when chosen.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub locale: Option<String>,
+  /// Emulated IANA time zone (e.g. `Europe/Berlin`), when chosen.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub timezone: Option<String>,
+  /// Emulated geolocation, when chosen.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub geolocation: Option<Geolocation>,
   /// The longest the session may run.
   pub max_seconds: u32,
   /// The longest it may be extended to while it runs, the plan's longest

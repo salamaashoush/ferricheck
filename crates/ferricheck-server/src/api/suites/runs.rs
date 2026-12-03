@@ -25,7 +25,10 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
-use super::tests::{AttemptRow, ListedRow, SuiteAttempt, SuiteTest, TestsQuery, fold_tests};
+use super::tests::{
+  AttemptRow, ListedRow, MAX_BULK_TEST_IDS, SuiteAttempt, SuiteTest, TestTriage, TestsQuery, TriageCategory,
+  TriageSummary, dedup_test_ids, fold_tests,
+};
 use super::{RunBrief, SuiteRef, can_in, run_path};
 use crate::access::ProjectAction;
 use crate::api::audit;
@@ -55,6 +58,8 @@ pub fn router() -> OpenApiRouter<AppState> {
     .routes(routes!(cancel_suite_run))
     .routes(routes!(suite_run_results))
     .routes(routes!(suite_run_tests))
+    .routes(routes!(upsert_test_triage))
+    .routes(routes!(bulk_triage_tests))
     .routes(routes!(export_suite_run))
     .routes(routes!(suite_result))
     .routes(routes!(result_artifact))
@@ -1844,8 +1849,30 @@ struct SuiteAttemptQueryRow {
   runner_name: Option<String>,
 }
 
+#[derive(sqlx::FromRow)]
+struct TriageRow {
+  test_id: Uuid,
+  category: Option<String>,
+  issue_url: Option<String>,
+  note: Option<String>,
+  updated_by_name: Option<String>,
+  updated_at: DateTime<Utc>,
+}
+
+impl TriageRow {
+  fn into_triage(self) -> TestTriage {
+    TestTriage {
+      category: self.category.as_deref().and_then(TriageCategory::from_db),
+      issue_url: self.issue_url,
+      note: self.note,
+      updated_by: self.updated_by_name,
+      updated_at: self.updated_at,
+    }
+  }
+}
+
 /// Loads every test of a suite run with its attempts, folded outcome, mute
-/// status, and (optionally) comparison against the run's baseline.
+/// status, triage, and (optionally) comparison against the run's baseline.
 async fn load_run_tests(state: &AppState, id: Uuid, with_baseline: bool) -> ApiResult<Vec<SuiteTest>> {
   let tests = sqlx::query_as!(
     ListedRow,
@@ -1915,6 +1942,18 @@ async fn load_run_tests(state: &AppState, id: Uuid, with_baseline: bool) -> ApiR
     ),
     None => None,
   };
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  let mut triages: HashMap<Uuid, TestTriage> = sqlx::query_as::<_, TriageRow>(
+    "SELECT test_id, category, issue_url, note, updated_by_name, updated_at
+     FROM suite_test_triage
+     WHERE suite_run_id = $1",
+  )
+  .bind(id)
+  .fetch_all(&state.db)
+  .await?
+  .into_iter()
+  .map(|row| (row.test_id, row.into_triage()))
+  .collect();
   let mut tests = fold_tests(tests, attempts, None);
   for test in &mut tests {
     test.muted = run.muted.contains(&test.test_id);
@@ -1929,22 +1968,34 @@ async fn load_run_tests(state: &AppState, id: Uuid, with_baseline: bool) -> ApiR
       }
       .to_owned()
     });
+    test.triage = triages.remove(&test.test_id);
   }
   Ok(tests)
+}
+
+/// Paginated list of a suite run's tests with a triage summary across all
+/// failed, flaky, and muted tests of the run.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SuiteRunTestsPage {
+  pub items: Vec<SuiteTest>,
+  pub next_cursor: Option<Uuid>,
+  pub triage_summary: TriageSummary,
 }
 
 /// List a suite run's tests.
 ///
 /// Every test of a run with its attempts, folded into how it ended.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/tests", tag = "suites",
-  params(crate::api::types::Cursor, ("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), TestsQuery), responses((status = 200, body = Page<SuiteTest>)))]
+  params(crate::api::types::Cursor, ("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), TestsQuery),
+  responses((status = 200, body = SuiteRunTestsPage)))]
 async fn suite_run_tests(
   State(state): State<AppState>,
   access: ProjectAccess,
   Path(path): Path<(String, String, Uuid)>,
   Query(query): Query<TestsQuery>,
   crate::extract::Query(cursor): crate::extract::Query<crate::api::types::Cursor>,
-) -> ApiResult<Json<Page<SuiteTest>>> {
+) -> ApiResult<Json<SuiteRunTestsPage>> {
   let (_, _, id) = path;
   visible_run(&state, &access, id).await?;
   let wanted: Option<BTreeSet<&str>> = query
@@ -1952,12 +2003,371 @@ async fn suite_run_tests(
     .as_deref()
     .map(|list| list.split(',').map(str::trim).filter(|s| !s.is_empty()).collect());
   let mut tests = load_run_tests(&state, id, true).await?;
+  let triage_summary = TriageSummary::from_tests(&tests);
   tests.retain(|test| {
     wanted
       .as_ref()
       .is_none_or(|wanted| wanted.contains(test.outcome.as_str()))
   });
-  Ok(Json(Page::after(tests, &cursor, |item| item.test_id)))
+  let page = Page::after(tests, &cursor, |item| item.test_id);
+  Ok(Json(SuiteRunTestsPage {
+    items: page.items,
+    next_cursor: page.next_cursor,
+    triage_summary,
+  }))
+}
+
+/// Validates a triage issue URL: must be `http://` or `https://` with a host
+/// and at most 2000 characters. Empty/whitespace input clears the field.
+fn validate_issue_url(value: Option<String>) -> ApiResult<Option<String>> {
+  let Some(trimmed) = value.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()) else {
+    return Ok(None);
+  };
+  if trimmed.chars().count() > 2000 {
+    return Err(ApiError::invalid(
+      "issueUrl",
+      "issueUrl must be at most 2000 characters",
+    ));
+  }
+  let after_scheme = trimmed
+    .split_once("://")
+    .map(|(_, rest)| rest)
+    .ok_or_else(|| ApiError::invalid("issueUrl", "issueUrl must be an http or https URL with a host"))?;
+  if after_scheme.is_empty() || after_scheme.starts_with('/') || after_scheme.starts_with('\\') {
+    return Err(ApiError::invalid(
+      "issueUrl",
+      "issueUrl must be an http or https URL with a host",
+    ));
+  }
+  let parsed = url::Url::parse(&trimmed)
+    .map_err(|_| ApiError::invalid("issueUrl", "issueUrl must be a valid http or https URL"))?;
+  if !matches!(parsed.scheme(), "http" | "https") || !parsed.has_host() {
+    return Err(ApiError::invalid(
+      "issueUrl",
+      "issueUrl must be an http or https URL with a host",
+    ));
+  }
+  // Ensure lowercase http(s):// prefix so Postgres's `^https?://` check always matches.
+  let normalized = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+    trimmed
+  } else {
+    parsed.to_string()
+  };
+  if normalized.chars().count() > 2000 {
+    return Err(ApiError::invalid(
+      "issueUrl",
+      "issueUrl must be at most 2000 characters",
+    ));
+  }
+  Ok(Some(normalized))
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UpsertTriageInput {
+  pub category: Option<TriageCategory>,
+  pub issue_url: Option<String>,
+  pub note: Option<String>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TriageResponse {
+  pub triage: Option<TestTriage>,
+}
+
+async fn suite_run_for_triage(state: &AppState, access: &ProjectAccess, run_id: Uuid) -> ApiResult<Uuid> {
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  sqlx::query_scalar::<_, Uuid>("SELECT suite_id FROM suite_runs WHERE id = $1 AND project_id = $2")
+    .bind(run_id)
+    .bind(access.project_id)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or(ApiError::NotFound("suite run"))
+}
+
+async fn apply_single_triage(
+  tx: &mut sqlx::PgConnection,
+  access: &ProjectAccess,
+  run_id: Uuid,
+  test_id: Uuid,
+  category: Option<TriageCategory>,
+  issue_url: Option<&str>,
+  note: Option<&str>,
+) -> ApiResult<Option<TestTriage>> {
+  if category.is_none() && issue_url.is_none() && note.is_none() {
+    // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+    sqlx::query("DELETE FROM suite_test_triage WHERE suite_run_id = $1 AND test_id = $2")
+      .bind(run_id)
+      .bind(test_id)
+      .execute(&mut *tx)
+      .await?;
+    audit::record(
+      &mut *tx,
+      access,
+      "suite_test.triage_cleared",
+      run_id,
+      json!({ "suiteRunId": run_id, "testId": test_id }),
+    )
+    .await?;
+    return Ok(None);
+  }
+  let category_str = category.map(TriageCategory::as_str);
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  let row = sqlx::query_as::<_, TriageRow>(
+    "INSERT INTO suite_test_triage
+       (suite_run_id, test_id, org_id, category, issue_url, note, updated_by, api_key_id, updated_by_name, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
+             coalesce((SELECT coalesce(name, email) FROM users WHERE id = $7),
+                      (SELECT name FROM api_keys WHERE id = $8)),
+             now())
+     ON CONFLICT (suite_run_id, test_id) DO UPDATE
+       SET category = EXCLUDED.category,
+           issue_url = EXCLUDED.issue_url,
+           note = EXCLUDED.note,
+           updated_by = EXCLUDED.updated_by,
+           api_key_id = EXCLUDED.api_key_id,
+           updated_by_name = EXCLUDED.updated_by_name,
+           updated_at = now()
+     RETURNING test_id, category, issue_url, note, updated_by_name, updated_at",
+  )
+  .bind(run_id)
+  .bind(test_id)
+  .bind(access.org_id)
+  .bind(category_str)
+  .bind(issue_url)
+  .bind(note)
+  .bind(access.actor.user_id())
+  .bind(access.actor.key_id())
+  .fetch_one(&mut *tx)
+  .await?;
+  audit::record(
+    &mut *tx,
+    access,
+    "suite_test.triaged",
+    run_id,
+    json!({
+      "suiteRunId": run_id,
+      "testId": test_id,
+      "category": category_str,
+      "hasIssueUrl": issue_url.is_some(),
+      "hasNote": note.is_some(),
+    }),
+  )
+  .await?;
+  Ok(Some(row.into_triage()))
+}
+
+/// Set or clear failure triage for a test in a suite run.
+///
+/// Records a classification category, linked issue URL, or investigation note
+/// on a single test within a suite run. Passing all three fields as empty/null
+/// clears the triage record.
+#[utoipa::path(put, path = "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/tests/{test_id}/triage", tag = "suites",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), ("test_id" = Uuid, Path)),
+  request_body = UpsertTriageInput,
+  responses((status = 200, body = TriageResponse)))]
+async fn upsert_test_triage(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid, Uuid)>,
+  Json(input): Json<UpsertTriageInput>,
+) -> ApiResult<Json<TriageResponse>> {
+  let (_, _, run_id, test_id) = path;
+  access.allow(ProjectAction::SuitesRun)?;
+  let issue_url = validate_issue_url(input.issue_url)?;
+  let note = optional_text("note", input.note, 1000)?;
+  let suite_id = suite_run_for_triage(&state, &access, run_id).await?;
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  let in_run = sqlx::query_scalar::<_, bool>(
+    "SELECT EXISTS (
+       SELECT 1 FROM suite_units u
+       JOIN tests t ON t.id = $2
+       WHERE u.suite_run_id = $1 AND $2 = ANY(u.tests) AND t.project_id = $3
+     )",
+  )
+  .bind(run_id)
+  .bind(test_id)
+  .bind(access.project_id)
+  .fetch_one(&state.db)
+  .await?;
+  if !in_run {
+    return Err(ApiError::NotFound("test"));
+  }
+  let mut tx = state.db.begin().await?;
+  let triage = apply_single_triage(
+    &mut tx,
+    &access,
+    run_id,
+    test_id,
+    input.category,
+    issue_url.as_deref(),
+    note.as_deref(),
+  )
+  .await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    Some(access.project_id),
+    EventKind::SuiteUpdated,
+    json!({ "suiteId": suite_id, "suiteRunId": run_id, "testId": test_id }),
+  )
+  .await?;
+  tx.commit().await?;
+  Ok(Json(TriageResponse { triage }))
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkTriageInput {
+  /// Suite run tests to classify, 1 to 200 unique ids.
+  pub test_ids: Vec<Uuid>,
+  /// Category to apply, or `null` to clear category without wiping notes or issue URLs.
+  pub category: Option<TriageCategory>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkTriageResult {
+  pub updated: usize,
+}
+
+async fn apply_bulk_triage(
+  tx: &mut sqlx::PgConnection,
+  access: &ProjectAccess,
+  run_id: Uuid,
+  test_ids: &[Uuid],
+  category: Option<TriageCategory>,
+) -> ApiResult<u64> {
+  if let Some(category) = category {
+    let category_str = category.as_str();
+    // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+    let updated = sqlx::query(
+      "INSERT INTO suite_test_triage
+         (suite_run_id, test_id, org_id, category, updated_by, api_key_id, updated_by_name, updated_at)
+       SELECT $1, test_id, $3, $4, $5, $6,
+              coalesce((SELECT coalesce(name, email) FROM users WHERE id = $5),
+                       (SELECT name FROM api_keys WHERE id = $6)),
+              now()
+       FROM unnest($2::uuid[]) AS test_id
+       ON CONFLICT (suite_run_id, test_id) DO UPDATE
+         SET category = EXCLUDED.category,
+             updated_by = EXCLUDED.updated_by,
+             api_key_id = EXCLUDED.api_key_id,
+             updated_by_name = EXCLUDED.updated_by_name,
+             updated_at = now()",
+    )
+    .bind(run_id)
+    .bind(test_ids)
+    .bind(access.org_id)
+    .bind(category_str)
+    .bind(access.actor.user_id())
+    .bind(access.actor.key_id())
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    return Ok(updated);
+  }
+  // Delete rows that have no issue_url or note first so the remaining UPDATE
+  // never violates the non-empty CHECK constraint.
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  let deleted = sqlx::query(
+    "DELETE FROM suite_test_triage
+     WHERE suite_run_id = $1 AND test_id = ANY($2)
+       AND issue_url IS NULL AND note IS NULL",
+  )
+  .bind(run_id)
+  .bind(test_ids)
+  .execute(&mut *tx)
+  .await?
+  .rows_affected();
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  let cleared = sqlx::query(
+    "UPDATE suite_test_triage
+     SET category = NULL,
+         updated_by = $3,
+         api_key_id = $4,
+         updated_by_name = coalesce((SELECT coalesce(name, email) FROM users WHERE id = $3),
+                                    (SELECT name FROM api_keys WHERE id = $4)),
+         updated_at = now()
+     WHERE suite_run_id = $1 AND test_id = ANY($2)
+       AND (issue_url IS NOT NULL OR note IS NOT NULL)",
+  )
+  .bind(run_id)
+  .bind(test_ids)
+  .bind(access.actor.user_id())
+  .bind(access.actor.key_id())
+  .execute(&mut *tx)
+  .await?
+  .rows_affected();
+  Ok(deleted + cleared)
+}
+
+/// Bulk-classify tests in a suite run.
+///
+/// Updates the triage category for up to 200 tests in a suite run without
+/// overwriting existing issue URLs or notes. When `category` is `null`, rows
+/// are deleted only if their issue URL and note are also empty.
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/tests/triage-bulk", tag = "suites",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)),
+  request_body = BulkTriageInput,
+  responses((status = 200, body = BulkTriageResult)))]
+async fn bulk_triage_tests(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
+  Json(input): Json<BulkTriageInput>,
+) -> ApiResult<Json<BulkTriageResult>> {
+  let (_, _, run_id) = path;
+  access.allow(ProjectAction::SuitesRun)?;
+  let test_ids = dedup_test_ids(input.test_ids, MAX_BULK_TEST_IDS)?;
+  let suite_id = suite_run_for_triage(&state, &access, run_id).await?;
+  let mut tx = state.db.begin().await?;
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  let owned = sqlx::query_scalar::<_, i64>(
+    "SELECT count(DISTINCT t.id)
+     FROM suite_units u
+     JOIN tests t ON t.id = ANY(u.tests)
+     WHERE u.suite_run_id = $1 AND t.id = ANY($2) AND t.project_id = $3",
+  )
+  .bind(run_id)
+  .bind(&test_ids)
+  .bind(access.project_id)
+  .fetch_one(&mut *tx)
+  .await?;
+  if usize::try_from(owned).unwrap_or(0) != test_ids.len() {
+    return Err(ApiError::invalid("testIds", "every test must belong to this suite run"));
+  }
+  let updated = apply_bulk_triage(&mut tx, &access, run_id, &test_ids, input.category).await?;
+  let updated = usize::try_from(updated).unwrap_or(0);
+  let action = if input.category.is_some() {
+    "suite_test.triaged_bulk"
+  } else {
+    "suite_test.triage_cleared_bulk"
+  };
+  audit::record(
+    &mut *tx,
+    &access,
+    action,
+    run_id,
+    json!({
+      "suiteRunId": run_id,
+      "count": updated,
+      "testIds": test_ids,
+      "category": input.category.map(TriageCategory::as_str),
+    }),
+  )
+  .await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    Some(access.project_id),
+    EventKind::SuiteUpdated,
+    json!({ "suiteId": suite_id, "suiteRunId": run_id }),
+  )
+  .await?;
+  tx.commit().await?;
+  Ok(Json(BulkTriageResult { updated }))
 }
 
 /// Refuses a run that is not the caller's project's.
@@ -2529,6 +2939,7 @@ mod tests {
         attempts: Vec::new(),
         muted: false,
         on_baseline: None,
+        triage: None,
       },
       SuiteTest {
         test_id: Uuid::nil(),
@@ -2544,6 +2955,7 @@ mod tests {
         attempts: Vec::new(),
         muted: false,
         on_baseline: None,
+        triage: None,
       },
       SuiteTest {
         test_id: Uuid::nil(),
@@ -2559,6 +2971,7 @@ mod tests {
         attempts: Vec::new(),
         muted: false,
         on_baseline: None,
+        triage: None,
       },
       SuiteTest {
         test_id: Uuid::nil(),
@@ -2574,6 +2987,7 @@ mod tests {
         attempts: Vec::new(),
         muted: false,
         on_baseline: None,
+        triage: None,
       },
     ]
   }
@@ -2625,5 +3039,41 @@ mod tests {
     assert!(md.contains("**Duration:** 5.250s"));
     assert!(md.contains("| Status | Test | File | Duration | Error |"));
     assert!(md.contains("| failed | checkout › pays with <card> & \"3DS\" | `checkout.spec.ts:40` | 2.500s | Expected 'ok' & <200> \\| got \"500\" |"));
+  }
+
+  #[test]
+  fn issue_url_validation_accepts_http_and_https_and_rejects_unsafe_schemes() {
+    assert_eq!(validate_issue_url(None).unwrap(), None);
+    assert_eq!(validate_issue_url(Some("   ".to_owned())).unwrap(), None);
+    assert_eq!(
+      validate_issue_url(Some("  https://github.com/acme/web/issues/42  ".to_owned())).unwrap(),
+      Some("https://github.com/acme/web/issues/42".to_owned())
+    );
+    assert_eq!(
+      validate_issue_url(Some("http://jira.local:8080/browse/WEB-1".to_owned())).unwrap(),
+      Some("http://jira.local:8080/browse/WEB-1".to_owned())
+    );
+    assert_eq!(
+      validate_issue_url(Some("HTTPS://linear.app/acme/issue/ENG-1".to_owned())).unwrap(),
+      Some("https://linear.app/acme/issue/ENG-1".to_owned())
+    );
+
+    for bad in [
+      "javascript:alert(1)",
+      "file:///etc/passwd",
+      "data:text/html,<script>alert(1)</script>",
+      "ftp://example.com/issue",
+      "https://",
+      "https:///no-host",
+      "not-a-url",
+    ] {
+      assert!(
+        validate_issue_url(Some(bad.to_owned())).is_err(),
+        "expected {bad} to fail"
+      );
+    }
+
+    let too_long = format!("https://example.com/{}", "a".repeat(2000));
+    assert!(validate_issue_url(Some(too_long)).is_err());
   }
 }

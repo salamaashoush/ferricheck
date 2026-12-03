@@ -282,6 +282,7 @@ pub async fn insert(
     Kind::Author => settings.author_budget,
     Kind::Incident => settings.incident_budget,
   };
+  let model = state.ai.agent_model_for(org).await?;
   let run = sqlx::query_scalar!(
     "INSERT INTO agent_runs (org_id, project_id, kind, goal, url, location_id, credentials, incident_id, check_id,
                              autonomy, model, max_turns, max_seconds, max_micros, created_by, created_via)
@@ -298,7 +299,7 @@ pub async fn insert(
     new.incident,
     new.check,
     settings.autonomy.as_str(),
-    state.ai.agent_model,
+    model,
     i32::try_from(budget.turns).unwrap_or(i32::MAX),
     i32::try_from(budget.minutes * 60).unwrap_or(i32::MAX),
     i64::from(budget.cents) * 10_000,

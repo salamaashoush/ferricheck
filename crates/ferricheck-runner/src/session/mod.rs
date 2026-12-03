@@ -21,14 +21,19 @@ mod ferridriver;
 mod scripts;
 mod served;
 
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
+use ferricheck_core::detail::{ConsoleEntry, NetworkEntry};
 use ferricheck_core::mux::{Chunk, Control, Outgoing, Streams};
 use ferricheck_core::protocol::EnvVar;
-use ferricheck_core::recording::{MouseButton, PageList, RecordedStep, RecorderCommand, RecorderMode, RunnerEvent};
+use ferricheck_core::recording::{
+  EmulationState, MAX_LIVE_CONSOLE, MAX_LIVE_NETWORK, MouseButton, PageList, RecordedStep, RecorderCommand,
+  RecorderMode, RunnerEvent, is_http_url,
+};
 use ferricheck_core::session::{
   Binary, FilledSecret, MAX_STREAMS, SavedState, SessionEnd, SessionOutcome, SessionTask, decode_binary,
 };
@@ -144,23 +149,10 @@ async fn run(
       Err(error) => return (failed(format!("{error:#}")), Some(served)),
     }
   }
-  // The state's values sign the page in, so they are redacted from the
-  // replay as a check's are from its run.
-  let mut redacted = Vec::new();
-  if let Some(state) = &task.storage_state {
-    let set = match &mut link {
-      Some(link) => link
-        .run(engine::SET_STATE, serde_json::json!([state]))
-        .await
-        .map(|_| ())
-        .map_err(|error| anyhow::anyhow!("could not start from the browser file: {error:#}")),
-      None => scripts::set_state(ctx, job, &served.inside_url, state).await,
-    };
-    if let Err(error) = set {
-      return (failed(format!("{error:#}")), Some(served));
-    }
-    redacted = ferricheck_core::browser::storage_state_values(&state.to_string());
-  }
+  let redacted = match apply_storage_state(ctx, job, &served, &mut link, task.storage_state.as_ref()).await {
+    Ok(values) => values,
+    Err(error) => return (failed(format!("{error:#}")), Some(served)),
+  };
   // What the agent may type is redacted from the start, from the replay and
   // from every answer of the session's MCP server, so the model reading
   // them never sees it.
@@ -170,21 +162,23 @@ async fn run(
       secrets.redacting(&value.name, vec![value.value.clone()])
     });
   let hidden = typed_values.hides_anything().then(|| Arc::new(typed_values.clone()));
-  let recorder = match task.replay {
-    Some(limits) => {
-      let secrets = typed_values.redacting("STORAGE_STATE", redacted);
-      let dir = crate::exec::files::private_dir(&ctx.work_dir, job).join("replay");
-      let pages = (task.browser == BrowserName::Chromium).then_some(served.cdp_url.as_str());
-      match evidence::Recorder::start(pages, &local, &dir, limits, secrets, (plane.clone(), job)).await {
-        Ok(recorder) => Some(recorder),
-        Err(error) => {
-          tracing::warn!(%job, error = %format!("{error:#}"), "the session keeps no replay");
-          None
-        },
-      }
-    },
-    None => None,
-  };
+  let initial_emulation = cdp::AppliedEmulation::from_task(task);
+  let history = Shared::default();
+  if initial_emulation.has_any() {
+    history.lock().emulation = Some(initial_emulation.to_state());
+  }
+  let (updates_tx, updates) = mpsc::unbounded_channel::<(u64, RunnerEvent)>();
+  let recorder = start_recorder(
+    ctx,
+    plane,
+    job,
+    task,
+    &served,
+    &local,
+    typed_values.redacting("STORAGE_STATE", redacted),
+    make_live_sink(history.clone(), updates_tx.clone()),
+  )
+  .await;
   let gateway = task.socket_url.as_deref().and_then(|url| url::Url::parse(url).ok());
   let reader = StateReader {
     ctx: ctx.clone(),
@@ -193,7 +187,17 @@ async fn run(
     browser: Reach::Cdp(served.inside_url.clone()),
   };
   let mut state = None;
-  let mut outcome = match live(&served, task, &local, recorder.as_ref(), (reader, link)).await {
+  let mut outcome = match live(
+    &served,
+    task,
+    &local,
+    recorder.as_ref(),
+    (history, (updates_tx, updates)),
+    initial_emulation,
+    (reader, link),
+  )
+  .await
+  {
     Ok(mut live) => {
       live.fill = fill;
       live.hidden = hidden;
@@ -237,6 +241,82 @@ async fn engine_link(served: &served::Served, local: &reqwest::Client) -> anyhow
   }
 }
 
+/// Loads `storage_state` into the browser and returns its secret values for redaction.
+async fn apply_storage_state(
+  ctx: &Context,
+  job: Uuid,
+  served: &served::Served,
+  link: &mut Option<engine::Link>,
+  storage_state: Option<&serde_json::Value>,
+) -> anyhow::Result<Vec<String>> {
+  let Some(state) = storage_state else {
+    return Ok(Vec::new());
+  };
+  match link {
+    Some(link) => {
+      link
+        .run(engine::SET_STATE, serde_json::json!([state]))
+        .await
+        .map_err(|error| anyhow::anyhow!("could not start from the browser file: {error:#}"))?;
+    },
+    None => scripts::set_state(ctx, job, &served.inside_url, state).await?,
+  }
+  Ok(ferricheck_core::browser::storage_state_values(&state.to_string()))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn start_recorder(
+  ctx: &Context,
+  plane: &ControlPlane,
+  job: Uuid,
+  task: &SessionTask,
+  served: &served::Served,
+  local: &reqwest::Client,
+  secrets: crate::secrets::Secrets,
+  live_sink: evidence::LiveSink,
+) -> Option<evidence::Recorder> {
+  let pages = (task.browser == BrowserName::Chromium).then_some(served.cdp_url.as_str());
+  let replay = task.replay.map(|limits| evidence::ReplayTarget {
+    dir: crate::exec::files::private_dir(&ctx.work_dir, job).join("replay"),
+    limits,
+    plane: plane.clone(),
+    job,
+  });
+  match evidence::Recorder::start(pages, local, replay, secrets, Some(live_sink)).await {
+    Ok(recorder) => Some(recorder),
+    Err(error) => {
+      tracing::warn!(%job, error = %format!("{error:#}"), "the session has no live DevTools or replay");
+      None
+    },
+  }
+}
+
+fn make_live_sink(history: Shared, updates: mpsc::UnboundedSender<(u64, RunnerEvent)>) -> evidence::LiveSink {
+  Arc::new(move |event: RunnerEvent| {
+    let sequence = {
+      let mut history = history.lock();
+      match &event {
+        RunnerEvent::Console { entry } => history.push_console(entry.clone()),
+        RunnerEvent::Network { entry } => history.upsert_network(entry.clone()),
+        _ => {},
+      }
+      history.sequence += 1;
+      history.sequence
+    };
+    let _ = updates.send((sequence, event));
+  })
+}
+
+fn make_redactor(recorder: Option<&evidence::Recorder>, history: Shared) -> evidence::Redact {
+  let inner = recorder.map(evidence::Recorder::redactor);
+  Arc::new(move |name: &str, value: &str| {
+    if let Some(redact) = &inner {
+      redact(name, value);
+    }
+    history.lock().redact_devtools(name, value);
+  })
+}
+
 /// The live view over a served browser: the runner's own `DevTools`
 /// connection watching the page opened last, input through it (or, for a
 /// recording, through the recorder's session). A Firefox or `WebKit`
@@ -247,20 +327,28 @@ async fn live(
   task: &SessionTask,
   local: &reqwest::Client,
   recorder: Option<&evidence::Recorder>,
+  (history, (updates_tx, updates)): (Shared, Updates),
+  emulation: cdp::AppliedEmulation,
   (state, link): (StateReader, Option<engine::Link>),
 ) -> anyhow::Result<Live> {
   if let Some(link) = link {
-    return watch_engine(served, task, recorder, (state, link)).await;
+    return watch_engine(
+      served,
+      task,
+      recorder,
+      (history, (updates_tx, updates)),
+      emulation,
+      (state, link),
+    )
+    .await;
   }
   let (frames_tx, frames) = watch::channel(None);
   let (pages_tx, pages) = watch::channel(PageList::default());
   let (watched_tx, watched) = oneshot::channel();
-  let history = Shared::default();
-  let (updates_tx, updates) = mpsc::unbounded_channel::<(u64, RunnerEvent)>();
   let notices = updates_tx.clone();
   // A recording's page is the recorder's to open, so its spec starts with it.
   let url = task.url.as_deref().filter(|_| !task.recorder);
-  let typed = ferridriver::Typed::new(recorder.map(evidence::Recorder::redactor));
+  let typed = ferridriver::Typed::new(Some(make_redactor(recorder, history.clone())));
   let input = cdp::watch(
     &served.cdp_url,
     local,
@@ -268,13 +356,9 @@ async fn live(
     cdp::Watching {
       url,
       viewport: task.viewport,
-      tap: recorder.map(evidence::Recorder::tap),
+      tap: recorder.and_then(evidence::Recorder::tap),
       pages: pages_tx,
-      // A recording's pages are the recorder's, which sizes them itself.
-      device: match (task.viewport, task.screen) {
-        (Some(viewport), Some(screen)) if !task.recorder => Some(cdp::Device { viewport, screen }),
-        _ => None,
-      },
+      emulation,
       // A sandbox's browser runs in a Linux container, whatever the host.
       mac: cfg!(target_os = "macos") && state.ctx.sandbox.is_none(),
     },
@@ -304,8 +388,9 @@ async fn live(
     Some(done),
     served.endpoint(),
   );
+  live.ctx = Some(state.ctx.clone());
   live.typed = Some(typed);
-  live.mark = recorder.map(evidence::Recorder::marker);
+  live.mark = recorder.and_then(evidence::Recorder::marker);
   live.state = Some(state);
   Ok(live)
 }
@@ -316,24 +401,25 @@ async fn watch_engine(
   served: &served::Served,
   task: &SessionTask,
   recorder: Option<&evidence::Recorder>,
+  (history, (updates_tx, updates)): (Shared, Updates),
+  emulation: cdp::AppliedEmulation,
   (mut state, link): (StateReader, engine::Link),
 ) -> anyhow::Result<Live> {
   let (frames_tx, frames) = watch::channel(None);
   let (pages_tx, pages) = watch::channel(PageList::default());
   let (watched_tx, watched) = oneshot::channel();
-  let history = Shared::default();
-  let (updates_tx, updates) = mpsc::unbounded_channel::<(u64, RunnerEvent)>();
   let notices = updates_tx.clone();
-  let typed = ferridriver::Typed::new(recorder.map(evidence::Recorder::redactor));
+  let typed = ferridriver::Typed::new(Some(make_redactor(recorder, history.clone())));
   let (input, scripts) = engine::watch(
     link,
     (frames_tx, pages_tx),
     engine::Watching {
       // A recording's page is the recorder's to open.
       url: task.url.as_deref().filter(|_| !task.recorder),
-      tap: recorder.map(evidence::Recorder::tap),
+      tap: recorder.and_then(evidence::Recorder::tap),
       observer: recorder.map(evidence::Recorder::observer),
       host: served.host.as_ref(),
+      emulation,
     },
     watched_tx,
   )
@@ -362,8 +448,9 @@ async fn watch_engine(
     Some(done),
     served.endpoint(),
   );
+  live.ctx = Some(state.ctx.clone());
   live.typed = Some(typed);
-  live.mark = recorder.map(evidence::Recorder::marker);
+  live.mark = recorder.and_then(evidence::Recorder::marker);
   live.state = Some(state);
   Ok(live)
 }
@@ -552,13 +639,63 @@ fn terminate(pid: u32) {
 
 // ── the live session ──
 
-/// What was recorded so far, numbered so a reconnected socket's snapshot
-/// and the updates queued behind it never repeat a step.
+/// What was recorded so far, plus recent live `DevTools` entries and active
+/// emulation state, numbered so a reconnected socket's snapshot and the
+/// updates queued behind it never repeat an event.
 #[derive(Default)]
 struct History {
   steps: Vec<RecordedStep>,
   mode: RecorderMode,
+  console: VecDeque<ConsoleEntry>,
+  network: VecDeque<NetworkEntry>,
+  emulation: Option<EmulationState>,
   sequence: u64,
+}
+
+impl History {
+  fn push_console(&mut self, entry: ConsoleEntry) {
+    if self.console.len() >= MAX_LIVE_CONSOLE {
+      self.console.pop_front();
+    }
+    self.console.push_back(entry);
+  }
+
+  fn upsert_network(&mut self, entry: NetworkEntry) {
+    if let Some(existing) = self.network.iter_mut().find(|item| item.id == entry.id) {
+      *existing = entry;
+      return;
+    }
+    if self.network.len() >= MAX_LIVE_NETWORK {
+      self.network.pop_front();
+    }
+    self.network.push_back(entry);
+  }
+
+  fn redact_devtools(&mut self, name: &str, value: &str) {
+    if value.is_empty() {
+      return;
+    }
+    let secrets = crate::secrets::Secrets::default().redacting(name, vec![value.to_owned()]);
+    for entry in &mut self.console {
+      secrets.redact_in_place(&mut entry.text);
+      if let Some(location) = &mut entry.location {
+        secrets.redact_in_place(location);
+      }
+    }
+    for entry in &mut self.network {
+      secrets.redact_in_place(&mut entry.url);
+      if let Some(failure) = &mut entry.failure {
+        secrets.redact_in_place(failure);
+      }
+      for (_, header_value) in entry
+        .request_headers
+        .iter_mut()
+        .chain(entry.response_headers.iter_mut())
+      {
+        secrets.redact_in_place(header_value);
+      }
+    }
+  }
 }
 
 type Shared = Arc<Mutex<History>>;
@@ -634,6 +771,8 @@ struct Live {
   /// The secrets typed while recording.
   typed: Option<ferridriver::Typed>,
   state: Option<StateReader>,
+  /// Runner execution context (for SSRF checks on live navigation when `egress.is_none()`).
+  ctx: Option<Context>,
   /// The deadlines last reported: idle (none while busy) and the limit.
   reported: Option<(Option<Instant>, Instant)>,
   /// A press opened a dropdown's options instead, so its release is not
@@ -678,6 +817,7 @@ impl Live {
       mark: None,
       typed: None,
       state: None,
+      ctx: None,
       reported: None,
       released: false,
     }
@@ -891,6 +1031,12 @@ impl Live {
         }
         self.driver.input.pick(index).await;
       },
+      RecorderCommand::Navigate { .. }
+      | RecorderCommand::GoBack
+      | RecorderCommand::GoForward
+      | RecorderCommand::Reload
+      | RecorderCommand::NewTab { .. }
+      | RecorderCommand::SetEmulation(_) => self.chrome_or_emulate(command).await,
       RecorderCommand::MouseDown {
         x,
         y,
@@ -915,6 +1061,89 @@ impl Live {
       },
     }
     None
+  }
+
+  /// Carries out live browser chrome and mid-session emulation commands,
+  /// enforcing SSRF checks on navigation URLs and surfacing errors as notices
+  /// without ending the session.
+  async fn chrome_or_emulate(&mut self, command: RecorderCommand) {
+    match command {
+      RecorderCommand::Navigate { url } => {
+        if let Err(error) = check_navigation_target(&url, self.ctx.as_ref()).await {
+          self.notice(error);
+          return;
+        }
+        if let Some(mark) = &self.mark {
+          mark();
+        }
+        if let Err(error) = self.driver.input.navigate(url).await {
+          self.notice(format!("{error:#}"));
+        }
+      },
+      RecorderCommand::GoBack => {
+        if let Some(mark) = &self.mark {
+          mark();
+        }
+        if let Err(error) = self.driver.input.go_back().await {
+          self.notice(format!("{error:#}"));
+        }
+      },
+      RecorderCommand::GoForward => {
+        if let Some(mark) = &self.mark {
+          mark();
+        }
+        if let Err(error) = self.driver.input.go_forward().await {
+          self.notice(format!("{error:#}"));
+        }
+      },
+      RecorderCommand::Reload => {
+        if let Some(mark) = &self.mark {
+          mark();
+        }
+        if let Err(error) = self.driver.input.reload().await {
+          self.notice(format!("{error:#}"));
+        }
+      },
+      RecorderCommand::NewTab { url } => {
+        if let Some(ref target) = url
+          && let Err(error) = check_navigation_target(target, self.ctx.as_ref()).await
+        {
+          self.notice(error);
+          return;
+        }
+        if let Some(mark) = &self.mark {
+          mark();
+        }
+        if let Err(error) = self.driver.input.new_tab(url).await {
+          self.notice(format!("{error:#}"));
+        }
+      },
+      RecorderCommand::SetEmulation(patch) => {
+        if let Err(error) = RecorderCommand::SetEmulation(patch.clone()).validate() {
+          self.notice(error);
+          return;
+        }
+        if let Some(mark) = &self.mark {
+          mark();
+        }
+        match self.driver.input.set_emulation(patch).await {
+          Ok((emulation, notice)) => {
+            let sequence = {
+              let mut history = self.history.lock();
+              history.emulation = Some(emulation.clone());
+              history.sequence += 1;
+              history.sequence
+            };
+            let _ = self.notices.send((sequence, RunnerEvent::Emulation(emulation)));
+            if let Some(message) = notice {
+              self.notice(message);
+            }
+          },
+          Err(error) => self.notice(format!("{error:#}")),
+        }
+      },
+      _ => {},
+    }
   }
 
   /// Types the job's value `name` into the focused element of the page the
@@ -1019,18 +1248,31 @@ async fn upload(
   mut outgoing: mpsc::Receiver<Outgoing>,
   stop: CancellationToken,
 ) -> mpsc::UnboundedReceiver<(u64, RunnerEvent)> {
-  let (snapshot, seen) = {
+  let (snapshot, devtools, emulation, seen) = {
     let history = history.lock();
-    (
-      RunnerEvent::Steps {
-        steps: history.steps.clone(),
-        mode: history.mode,
-      },
-      history.sequence,
-    )
+    let steps = RunnerEvent::Steps {
+      steps: history.steps.clone(),
+      mode: history.mode,
+    };
+    let devtools = (!history.console.is_empty() || !history.network.is_empty()).then(|| RunnerEvent::Devtools {
+      console: history.console.iter().cloned().collect(),
+      network: history.network.iter().cloned().collect(),
+    });
+    let emulation = history.emulation.clone().map(RunnerEvent::Emulation);
+    (steps, devtools, emulation, history.sequence)
   };
   let text = |event: &RunnerEvent| Message::Text(serde_json::to_string(event).unwrap_or_default().into());
   if sink.send(text(&snapshot)).await.is_err() {
+    return updates;
+  }
+  if let Some(devtools) = &devtools
+    && sink.send(text(devtools)).await.is_err()
+  {
+    return updates;
+  }
+  if let Some(emulation) = &emulation
+    && sink.send(text(emulation)).await.is_err()
+  {
     return updates;
   }
   frames.mark_changed();
@@ -1077,6 +1319,20 @@ async fn upload(
   updates
 }
 
+/// Enforces URL syntax and (when no egress proxy is active) the runner's SSRF
+/// target policy before navigating a live tab.
+async fn check_navigation_target(url: &str, ctx: Option<&Context>) -> Result<(), String> {
+  if !is_http_url(url) {
+    return Err("only http and https URLs are allowed".to_owned());
+  }
+  if let Some(ctx) = ctx
+    && ctx.egress.is_none()
+  {
+    allowed_target(url, ctx).await?;
+  }
+  Ok(())
+}
+
 async fn drive(
   plane: &ControlPlane,
   job: Uuid,
@@ -1108,4 +1364,161 @@ async fn drive(
     }
   };
   live.finish(ending).await
+}
+
+#[cfg(test)]
+mod tests {
+  use ferricheck_core::detail::{ConsoleSource, RequestPhases};
+  use ferricheck_core::session::RecordedSecret;
+
+  use super::*;
+
+  fn dummy_task() -> SessionTask {
+    serde_json::from_value(serde_json::json!({
+      "sessionId": Uuid::nil(),
+      "kind": "ferridriver",
+      "maxSeconds": 600,
+      "idleSeconds": 120,
+    }))
+    .unwrap()
+  }
+
+  #[test]
+  fn history_ring_buffers_cap_at_200_and_re_redact_on_typed_keep() {
+    let history = Shared::default();
+    let (updates_tx, _updates_rx) = mpsc::unbounded_channel();
+    let sink = make_live_sink(history.clone(), updates_tx);
+
+    for i in 0..(MAX_LIVE_CONSOLE + 15) {
+      sink(RunnerEvent::Console {
+        entry: ConsoleEntry {
+          at_ms: Some(u32::try_from(i).unwrap()),
+          source: ConsoleSource::Page,
+          level: "log".into(),
+          text: format!("line-{i} pw=hunter2-typed"),
+          location: Some("https://shop.example/?pw=hunter2-typed".into()),
+        },
+      });
+    }
+    for i in 0..(MAX_LIVE_NETWORK + 10) {
+      sink(RunnerEvent::Network {
+        entry: NetworkEntry {
+          id: format!("req-{i}"),
+          method: "GET".into(),
+          url: format!("https://shop.example/{i}?pw=hunter2-typed"),
+          status: 0,
+          failure: Some("ERR hunter2-typed".into()),
+          mime_type: String::new(),
+          size_bytes: None,
+          start_ms: u32::try_from(i).unwrap(),
+          duration_ms: 0.0,
+          phases: RequestPhases::default(),
+          protocol: None,
+          server_ip: None,
+          step_id: None,
+          request_headers: vec![("X-Debug".into(), "hunter2-typed".into())],
+          response_headers: Vec::new(),
+        },
+      });
+    }
+    // Upsert an existing request by id; count stays capped at MAX_LIVE_NETWORK.
+    let updated_id = format!("req-{}", MAX_LIVE_NETWORK + 9);
+    sink(RunnerEvent::Network {
+      entry: NetworkEntry {
+        id: updated_id.clone(),
+        method: "GET".into(),
+        url: "https://shop.example/final?pw=hunter2-typed".into(),
+        status: 200,
+        failure: None,
+        mime_type: "text/plain".into(),
+        size_bytes: Some(42),
+        start_ms: 1,
+        duration_ms: 5.0,
+        phases: RequestPhases::default(),
+        protocol: None,
+        server_ip: None,
+        step_id: None,
+        request_headers: vec![("X-Debug".into(), "hunter2-typed".into())],
+        response_headers: Vec::new(),
+      },
+    });
+
+    let typed = ferridriver::Typed::new(Some(make_redactor(None, history.clone())));
+    typed.keep(RecordedSecret {
+      name: "PASSWORD".into(),
+      value: "hunter2-typed".into(),
+    });
+
+    let guard = history.lock();
+    assert_eq!(guard.console.len(), MAX_LIVE_CONSOLE);
+    assert_eq!(guard.network.len(), MAX_LIVE_NETWORK);
+    assert_eq!(guard.network.back().unwrap().id, updated_id);
+    assert_eq!(guard.network.back().unwrap().status, 200);
+    let dumped = serde_json::to_string(&(&guard.console, &guard.network)).unwrap();
+    assert!(!dumped.contains("hunter2-typed"), "{dumped}");
+    assert!(dumped.contains("<secret>PASSWORD</secret>"), "{dumped}");
+  }
+
+  #[tokio::test]
+  async fn navigate_and_new_tab_enforce_ssrf_without_ending_session() {
+    let task = dummy_task();
+    let (_frames_tx, frames) = watch::channel(None);
+    let (_pages_tx, pages) = watch::channel(PageList::default());
+    let history = Shared::default();
+    let (notices, mut updates) = mpsc::unbounded_channel();
+    let (req_tx, mut req_rx) = mpsc::channel(8);
+    let mut live = Live::new(
+      &task,
+      (frames, pages),
+      history,
+      (notices, mpsc::unbounded_channel().1),
+      Driver {
+        input: cdp::Input(req_tx),
+        session: None,
+        scripted: false,
+      },
+      None,
+      None,
+    );
+    live.ctx = Some(crate::exec::testing::ctx(false, crate::exec::net::Proxies::none()));
+
+    // Loopback and cloud metadata IPs must be refused when ctx.egress is None.
+    assert!(
+      live
+        .command(RecorderCommand::Navigate {
+          url: "http://127.0.0.1/admin".into(),
+        })
+        .await
+        .is_none(),
+      "SSRF refusal must not end the session"
+    );
+    assert!(
+      live
+        .command(RecorderCommand::NewTab {
+          url: Some("http://169.254.169.254/latest/meta-data/".into()),
+        })
+        .await
+        .is_none(),
+      "SSRF refusal on new_tab must not end the session"
+    );
+    assert!(
+      live
+        .command(RecorderCommand::Navigate {
+          url: "file:///etc/passwd".into(),
+        })
+        .await
+        .is_none(),
+      "non-HTTP URL refusal must not end the session"
+    );
+    assert!(
+      req_rx.try_recv().is_err(),
+      "blocked navigation commands must never reach the browser"
+    );
+
+    // Three notices emitted.
+    for _ in 0..3 {
+      let (_, event) = updates.try_recv().expect("expected notice");
+      assert!(matches!(event, RunnerEvent::Notice { .. }), "{event:?}");
+    }
+  }
 }

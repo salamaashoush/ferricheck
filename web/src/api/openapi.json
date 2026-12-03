@@ -7192,6 +7192,478 @@
         ]
       }
     },
+    "/api/v1/orgs/{org}/ai-provider": {
+      "get": {
+        "tags": [
+          "organizations"
+        ],
+        "summary": "Get the organization's AI provider configuration",
+        "description": "Returns whether the organization uses its own provider, falls back to the server provider, or has no AI configured. Never returns plaintext secrets.",
+        "operationId": "organizations_get_ai_provider",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgAiProvider"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "admin"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "organizations"
+        ],
+        "summary": "Configure the organization's AI provider",
+        "description": "Stores per-organization BYOK AI credentials encrypted under the organization's data key. Switching provider or authentication mode requires fresh credentials; omitting credentials when keeping the same provider and authentication mode preserves existing credentials.",
+        "operationId": "organizations_put_ai_provider",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrgAiProviderInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgAiProvider"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "admin"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "organizations"
+        ],
+        "summary": "Remove the organization's AI provider configuration",
+        "description": "Clears both the multi-provider configuration and any legacy Anthropic key so the organization falls back to the server's AI provider (if configured).",
+        "operationId": "organizations_delete_ai_provider",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No AI provider is configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "admin"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orgs/{org}/ai-provider/test": {
+      "post": {
+        "tags": [
+          "organizations"
+        ],
+        "summary": "Test connectivity to an AI provider configuration",
+        "description": "Runs a single-attempt (0 retries, 15s timeout) connectivity probe using either inline credentials or stored organization credentials when the provider and authentication mode match. Rate-limited to 10 requests per minute per organization and never writes to `ai_calls`.",
+        "operationId": "organizations_test_ai_provider",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrgAiProviderTestInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiProviderTestResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "admin"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/orgs/{org}/alert-routes": {
       "get": {
         "tags": [
@@ -40436,7 +40908,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Page_SuiteTest"
+                  "$ref": "#/components/schemas/SuiteRunTestsPage"
                 }
               }
             }
@@ -40506,6 +40978,311 @@
           {
             "api_key": [
               "checks:read"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/tests/triage-bulk": {
+      "post": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "Bulk-classify tests in a suite run",
+        "description": "Updates the triage category for up to 200 tests in a suite run without overwriting existing issue URLs or notes. When `category` is `null`, rows are deleted only if their issue URL and note are also empty.",
+        "operationId": "suites_bulk_triage_tests",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkTriageInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkTriageResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "suites:run"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/tests/{test_id}/triage": {
+      "put": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "Set or clear failure triage for a test in a suite run",
+        "description": "Records a classification category, linked issue URL, or investigation note on a single test within a suite run. Passing all three fields as empty/null clears the triage record.",
+        "operationId": "suites_upsert_test_triage",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "test_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertTriageInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriageResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "suites:run"
             ]
           },
           {
@@ -41591,6 +42368,154 @@
           {
             "api_key": [
               "checks:read"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/suites/{id}/tests/mute-bulk": {
+      "post": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "Mute suite tests in bulk",
+        "description": "Atomically mutes up to 200 tests belonging to the suite until `until` or `days` from now.",
+        "operationId": "suites_mute_tests_bulk",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkMuteInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkMuteResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "suites:run"
             ]
           },
           {
@@ -61083,6 +62008,16 @@
           }
         }
       },
+      "AiAuthMode": {
+        "type": "string",
+        "description": "Authentication mode for an organization's BYOK AI provider.",
+        "enum": [
+          "none",
+          "api_key",
+          "bearer",
+          "sigv4"
+        ]
+      },
       "AiFeatureUsage": {
         "type": "object",
         "required": [
@@ -61123,6 +62058,55 @@
             "type": "integer",
             "format": "int64",
             "description": "Millionths of a dollar."
+          }
+        }
+      },
+      "AiProvider": {
+        "type": "string",
+        "description": "Which wire protocol a [`Client`] speaks.",
+        "enum": [
+          "anthropic",
+          "openai",
+          "bedrock"
+        ]
+      },
+      "AiProviderSource": {
+        "type": "string",
+        "description": "Where an organization's active AI configuration comes from.",
+        "enum": [
+          "organization",
+          "server",
+          "none"
+        ]
+      },
+      "AiProviderTestResult": {
+        "type": "object",
+        "required": [
+          "ok",
+          "provider",
+          "model",
+          "latencyMs"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/AiProvider"
+          },
+          "model": {
+            "type": "string"
+          },
+          "latencyMs": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -63119,6 +64103,42 @@
               }
             ]
           },
+          "colorScheme": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ColorScheme",
+                "description": "Emulated `prefers-color-scheme`, when chosen."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "locale": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Emulated BCP-47 locale, when chosen."
+          },
+          "timezone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Emulated IANA time zone, when chosen."
+          },
+          "geolocation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Geolocation",
+                "description": "Emulated geolocation, when chosen."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "status": {
             "$ref": "#/components/schemas/SessionStatus"
           },
@@ -63367,6 +64387,56 @@
           "delete"
         ]
       },
+      "BulkMuteInput": {
+        "type": "object",
+        "required": [
+          "testIds",
+          "reason"
+        ],
+        "properties": {
+          "testIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Suite tests to mute, 1 to 200 unique ids."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why, shown wherever the mute is."
+          },
+          "until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the mute expires, up to 90 days from now."
+          },
+          "days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How long, 1 to 90 days; 14 by default when `until` is omitted.",
+            "minimum": 0
+          }
+        }
+      },
+      "BulkMuteResult": {
+        "type": "object",
+        "required": [
+          "muted"
+        ],
+        "properties": {
+          "muted": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
       "BulkRequest": {
         "type": "object",
         "required": [
@@ -63437,6 +64507,45 @@
               "format": "uuid"
             },
             "description": "`run`: the queued jobs."
+          }
+        }
+      },
+      "BulkTriageInput": {
+        "type": "object",
+        "required": [
+          "testIds"
+        ],
+        "properties": {
+          "testIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Suite run tests to classify, 1 to 200 unique ids."
+          },
+          "category": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TriageCategory",
+                "description": "Category to apply, or `null` to clear category without wiping notes or issue URLs."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "BulkTriageResult": {
+        "type": "object",
+        "required": [
+          "updated"
+        ],
+        "properties": {
+          "updated": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       },
@@ -67555,6 +68664,27 @@
           }
         }
       },
+      "DeviceScreen": {
+        "type": "object",
+        "description": "What a device's screen is beside its size: how many device pixels a CSS\npixel takes, whether pages lay out as on a phone (they read their\n`<meta name=\"viewport\">`), and whether it is touched rather than\nclicked.",
+        "required": [
+          "scaleFactor",
+          "mobile",
+          "touch"
+        ],
+        "properties": {
+          "scaleFactor": {
+            "type": "number",
+            "format": "double"
+          },
+          "mobile": {
+            "type": "boolean"
+          },
+          "touch": {
+            "type": "boolean"
+          }
+        }
+      },
       "Diagnosis": {
         "type": "object",
         "required": [
@@ -67802,6 +68932,76 @@
           "globals": {
             "$ref": "#/components/schemas/EditorGlobals",
             "description": "The files among `files` declaring the globals each script style\nsees, which the editor loads as part of the script."
+          }
+        }
+      },
+      "EmulationState": {
+        "type": "object",
+        "description": "The browser's active emulation state, broadcast to live view viewers.",
+        "properties": {
+          "device": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "viewport": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Viewport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "screen": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DeviceScreen"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "userAgent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "colorScheme": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ColorScheme"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "locale": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timezone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "geolocation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Geolocation"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -73490,6 +74690,250 @@
           "audit_destinations.manage",
           "network.manage"
         ]
+      },
+      "OrgAiProvider": {
+        "type": "object",
+        "required": [
+          "source",
+          "hasCredentials",
+          "allowPrivateEgress"
+        ],
+        "properties": {
+          "source": {
+            "$ref": "#/components/schemas/AiProviderSource"
+          },
+          "provider": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AiProvider"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "authMode": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AiAuthMode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "agentModel": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "triageModel": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "baseUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "awsRegion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hasCredentials": {
+            "type": "boolean"
+          },
+          "credentialHint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "serverProvider": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AiProvider"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "serverModel": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "allowPrivateEgress": {
+            "type": "boolean"
+          }
+        }
+      },
+      "OrgAiProviderInput": {
+        "type": "object",
+        "required": [
+          "provider"
+        ],
+        "properties": {
+          "provider": {
+            "$ref": "#/components/schemas/AiProvider"
+          },
+          "authMode": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AiAuthMode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "agentModel": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "triageModel": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "baseUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "awsRegion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "apiKey": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "API key (Anthropic / `OpenAI`-compatible) or Bedrock Bearer token.\nOmit when updating non-secret fields on the same provider and auth mode\nto keep stored credentials."
+          },
+          "accessKeyId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "AWS IAM access key ID for Bedrock `SigV4`."
+          },
+          "secretAccessKey": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "AWS IAM secret access key for Bedrock `SigV4`."
+          },
+          "sessionToken": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional AWS STS session token for Bedrock `SigV4`."
+          }
+        }
+      },
+      "OrgAiProviderTestInput": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AiProvider"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "authMode": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AiAuthMode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "baseUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "awsRegion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "apiKey": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "accessKeyId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "secretAccessKey": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sessionToken": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
       },
       "OrgRow": {
         "type": "object",
@@ -79449,6 +80893,17 @@
                     "null"
                   ],
                   "description": "How it ended in the run's baseline: `passed`, `failed` or `absent`;\nnone without a baseline."
+                },
+                "triage": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/TestTriage",
+                      "description": "Failure triage recorded for this test in the suite run, if any."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               }
             }
@@ -82803,6 +84258,114 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "Navigate the watched tab to `url`.",
+            "required": [
+              "url",
+              "type"
+            ],
+            "properties": {
+              "url": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "navigate"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Navigate the watched tab back in its history.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "go_back"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Navigate the watched tab forward in its history.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "go_forward"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Reload the watched tab.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "reload"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Open a new tab, optionally navigating to `url`.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "url": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "new_tab"
+                ]
+              }
+            }
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SetEmulation",
+                "description": "Update the browser's emulation overrides mid-session."
+              },
+              {
+                "type": "object",
+                "required": [
+                  "type"
+                ],
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "set_emulation"
+                    ]
+                  }
+                }
+              }
+            ],
+            "description": "Update the browser's emulation overrides mid-session."
           }
         ],
         "description": "One message from the person recording, relayed to the runner. Mouse\ncoordinates are CSS pixels in the viewport of the frames."
@@ -82971,6 +84534,96 @@
               }
             ],
             "description": "The person in control pressed on a dropdown: offer its options."
+          },
+          {
+            "type": "object",
+            "description": "Snapshot of recent console and network entries for live `DevTools`.",
+            "required": [
+              "console",
+              "network",
+              "type"
+            ],
+            "properties": {
+              "console": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ConsoleEntry"
+                }
+              },
+              "network": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/NetworkEntry"
+                }
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "devtools"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "One live console entry from the session's pages.",
+            "required": [
+              "entry",
+              "type"
+            ],
+            "properties": {
+              "entry": {
+                "$ref": "#/components/schemas/ConsoleEntry"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "console"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "One live network entry (started or updated) from the session's pages.",
+            "required": [
+              "entry",
+              "type"
+            ],
+            "properties": {
+              "entry": {
+                "$ref": "#/components/schemas/NetworkEntry"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "network"
+                ]
+              }
+            }
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EmulationState",
+                "description": "The browser's current emulation state."
+              },
+              {
+                "type": "object",
+                "required": [
+                  "type"
+                ],
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "emulation"
+                    ]
+                  }
+                }
+              }
+            ],
+            "description": "The browser's current emulation state."
           }
         ],
         "description": "What the person recording receives, beside frames."
@@ -86034,7 +87687,8 @@
         "description": "How a browser check's script is written.",
         "enum": [
           "test",
-          "script"
+          "script",
+          "bdd"
         ]
       },
       "SecretReference": {
@@ -86456,6 +88110,42 @@
               }
             ]
           },
+          "colorScheme": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ColorScheme",
+                "description": "Preferred color scheme (`light` or `dark`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "locale": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A BCP 47 locale such as `en-GB`."
+          },
+          "timezone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An IANA time zone such as `Europe/Berlin`."
+          },
+          "geolocation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Geolocation",
+                "description": "Emulated geolocation; also grants the geolocation permission."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "name": {
             "type": [
               "string",
@@ -86623,6 +88313,79 @@
             "items": {
               "$ref": "#/components/schemas/TimelineItem"
             }
+          }
+        }
+      },
+      "SetEmulation": {
+        "type": "object",
+        "description": "A partial update to the browser's emulation overrides mid-session.",
+        "properties": {
+          "device": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "viewport": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Viewport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "screen": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DeviceScreen"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "userAgent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "colorScheme": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ColorScheme"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "locale": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timezone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "geolocation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Geolocation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "clearGeolocation": {
+            "type": "boolean"
           }
         }
       },
@@ -89509,6 +91272,32 @@
           }
         }
       },
+      "SuiteRunTestsPage": {
+        "type": "object",
+        "description": "Paginated list of a suite run's tests with a triage summary across all\nfailed, flaky, and muted tests of the run.",
+        "required": [
+          "items",
+          "triageSummary"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SuiteTest"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "triageSummary": {
+            "$ref": "#/components/schemas/TriageSummary"
+          }
+        }
+      },
       "SuiteTest": {
         "type": "object",
         "required": [
@@ -89590,6 +91379,17 @@
               "null"
             ],
             "description": "How it ended in the run's baseline: `passed`, `failed` or `absent`;\nnone without a baseline."
+          },
+          "triage": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TestTriage",
+                "description": "Failure triage recorded for this test in the suite run, if any."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -90485,6 +92285,48 @@
           }
         }
       },
+      "TestTriage": {
+        "type": "object",
+        "description": "Failure triage recorded for a test in a specific suite run.",
+        "required": [
+          "updatedAt"
+        ],
+        "properties": {
+          "category": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TriageCategory"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "issueUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updatedBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The person or API key that last updated this triage."
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "Theme": {
         "type": "string",
         "description": "The web app's colour theme; `system` follows the browser.",
@@ -90795,6 +92637,70 @@
             "items": {
               "$ref": "#/components/schemas/OutcomeTotal"
             }
+          }
+        }
+      },
+      "TriageCategory": {
+        "type": "string",
+        "description": "Failure classification attached to a test in a suite run.",
+        "enum": [
+          "product_bug",
+          "automation_bug",
+          "environment",
+          "flaky",
+          "to_investigate"
+        ]
+      },
+      "TriageResponse": {
+        "type": "object",
+        "properties": {
+          "triage": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TestTriage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "TriageSummary": {
+        "type": "object",
+        "description": "Counts of failed, flaky, and muted tests in a suite run by triage category.",
+        "required": [
+          "productBug",
+          "automationBug",
+          "environment",
+          "flaky",
+          "toInvestigate",
+          "untriaged"
+        ],
+        "properties": {
+          "productBug": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "automationBug": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "environment": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "flaky": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "toInvestigate": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "untriaged": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       },
@@ -91895,6 +93801,33 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          }
+        }
+      },
+      "UpsertTriageInput": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TriageCategory"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "issueUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },

@@ -67,6 +67,7 @@ pub enum Purpose {
   BrowserProfile,
   SamlSpKey,
   AnthropicKey,
+  AiProvider,
   AuditDestination,
   PasskeySignIn,
 }
@@ -96,6 +97,7 @@ impl Purpose {
       Self::BrowserProfile => "browser_profile",
       Self::SamlSpKey => "saml_sp_key",
       Self::AnthropicKey => "anthropic_key",
+      Self::AiProvider => "ai_provider",
       Self::AuditDestination => "audit_destination",
       Self::PasskeySignIn => "passkey_sign_in",
     }

@@ -169,6 +169,24 @@ pub fn marker(suite: &str) -> String {
   format!("<!-- ferricheck suite {suite} -->")
 }
 
+/// One browser leg's finished run and its failed/flaky tests, for a unified
+/// cross-browser pull request comment.
+pub struct MatrixLeg<'a> {
+  pub browser: &'a str,
+  pub run: &'a Value,
+  pub tests: &'a [Value],
+}
+
+fn test_title(test: &Value) -> String {
+  test["titlePath"]
+    .as_array()
+    .into_iter()
+    .flatten()
+    .filter_map(Value::as_str)
+    .collect::<Vec<_>>()
+    .join(" › ")
+}
+
 /// The pull request comment for a finished run: its verdict, then each
 /// failed and flaky test, a failure marked new when it passed on the
 /// suite's default branch.
@@ -206,26 +224,87 @@ pub fn comment_body(run: &Value, tests: &[Value]) -> String {
   let name = run["suite"]["name"].as_str().unwrap_or("suite");
   let url = run["url"].as_str().unwrap_or_default();
   let mut body = format!("**{name}** {verdict}: {}. [Open the run]({url})\n", parts.join(", "));
-  let title = |test: &Value| {
-    test["titlePath"]
-      .as_array()
-      .into_iter()
-      .flatten()
-      .filter_map(Value::as_str)
-      .collect::<Vec<_>>()
-      .join(" › ")
-  };
   for test in &failed {
     let tag = if test["onBaseline"] == "failed" {
       "failing on the default branch too"
     } else {
       "new"
     };
-    let _ = write!(body, "\n- Failed: {} ({tag})", title(test));
+    let _ = write!(body, "\n- Failed: {} ({tag})", test_title(test));
   }
   for test in &flaky {
-    let _ = write!(body, "\n- Flaky: {}", title(test));
+    let _ = write!(body, "\n- Flaky: {}", test_title(test));
   }
+  body
+}
+
+/// One unified pull request comment for a cross-browser matrix: a per-browser
+/// summary table, a link to the matrix view, and failed/flaky tests grouped by
+/// browser.
+#[must_use]
+pub fn matrix_comment_body(legs: &[MatrixLeg<'_>], matrix_url: &str) -> String {
+  let name = legs
+    .first()
+    .and_then(|leg| leg.run["suite"]["name"].as_str())
+    .unwrap_or("suite");
+  let overall = if legs.iter().any(|leg| leg.run["status"].as_str() == Some("failed")) {
+    "failed"
+  } else if legs.iter().all(|leg| leg.run["status"].as_str() == Some("passed")) {
+    "passed"
+  } else if legs.iter().any(|leg| leg.run["status"].as_str() == Some("cancelled")) {
+    "was cancelled"
+  } else {
+    "was not judged"
+  };
+
+  let mut body = if matrix_url.is_empty() {
+    format!("**{name}** (cross-browser matrix) {overall}.\n\n")
+  } else {
+    format!("**{name}** (cross-browser matrix) {overall}. [Open matrix]({matrix_url})\n\n")
+  };
+
+  body.push_str("| Browser | Status | Passed | Failed | Flaky | Skipped | Run |\n");
+  body.push_str("| --- | --- | ---: | ---: | ---: | ---: | --- |\n");
+  for leg in legs {
+    let count = |field: &str| leg.run["counts"][field].as_u64().unwrap_or(0);
+    let status = leg.run["status"].as_str().unwrap_or("not_judged");
+    let run_link = leg.run["url"]
+      .as_str()
+      .filter(|url| !url.is_empty())
+      .map_or_else(|| "-".to_owned(), |url| format!("[Open]({url})"));
+    let _ = writeln!(
+      body,
+      "| {} | {} | {} | {} | {} | {} | {} |",
+      leg.browser,
+      status,
+      count("passed"),
+      count("failed"),
+      count("flaky"),
+      count("skipped"),
+      run_link,
+    );
+  }
+
+  for leg in legs {
+    let failed: Vec<&Value> = leg.tests.iter().filter(|test| test["outcome"] == "failed").collect();
+    let flaky: Vec<&Value> = leg.tests.iter().filter(|test| test["outcome"] == "flaky").collect();
+    if failed.is_empty() && flaky.is_empty() {
+      continue;
+    }
+    let _ = write!(body, "\n### {}\n", leg.browser);
+    for test in &failed {
+      let tag = if test["onBaseline"] == "failed" {
+        "failing on the default branch too"
+      } else {
+        "new"
+      };
+      let _ = writeln!(body, "- Failed: {} ({tag})", test_title(test));
+    }
+    for test in &flaky {
+      let _ = writeln!(body, "- Flaky: {}", test_title(test));
+    }
+  }
+
   body
 }
 
@@ -233,7 +312,7 @@ pub fn comment_body(run: &Value, tests: &[Value]) -> String {
 mod tests {
   use serde_json::json;
 
-  use super::comment_body;
+  use super::{MatrixLeg, comment_body, matrix_comment_body};
 
   #[test]
   fn a_comment_tells_new_failures_from_old() {
@@ -258,5 +337,57 @@ mod tests {
       "{body}"
     );
     assert!(body.contains("- Flaky: cart › empties"), "{body}");
+  }
+
+  #[test]
+  fn matrix_comment_body_renders_unified_table_and_per_browser_failures() {
+    let chrome_run = json!({
+      "status": "passed",
+      "suite": { "name": "Checkout e2e" },
+      "url": "https://example.com/r/chrome",
+      "counts": { "passed": 10, "failed": 0, "flaky": 0, "skipped": 1 }
+    });
+    let firefox_run = json!({
+      "status": "failed",
+      "suite": { "name": "Checkout e2e" },
+      "url": "https://example.com/r/firefox",
+      "counts": { "passed": 8, "failed": 1, "flaky": 1, "skipped": 1 }
+    });
+    let firefox_tests = vec![
+      json!({ "outcome": "failed", "onBaseline": "passed", "titlePath": ["checkout", "pays"] }),
+      json!({ "outcome": "flaky", "titlePath": ["cart", "updates"] }),
+    ];
+    let legs = [
+      MatrixLeg {
+        browser: "chromium",
+        run: &chrome_run,
+        tests: &[],
+      },
+      MatrixLeg {
+        browser: "firefox",
+        run: &firefox_run,
+        tests: &firefox_tests,
+      },
+    ];
+    let body = matrix_comment_body(&legs, "https://example.com/r/chrome?matrix=1");
+    assert!(
+      body.starts_with(
+        "**Checkout e2e** (cross-browser matrix) failed. [Open matrix](https://example.com/r/chrome?matrix=1)"
+      ),
+      "{body}"
+    );
+    assert!(
+      body.contains("| chromium | passed | 10 | 0 | 0 | 1 | [Open](https://example.com/r/chrome) |"),
+      "{body}"
+    );
+    assert!(
+      body.contains("| firefox | failed | 8 | 1 | 1 | 1 | [Open](https://example.com/r/firefox) |"),
+      "{body}"
+    );
+    assert!(!body.contains("### chromium"), "{body}");
+    assert!(
+      body.contains("### firefox\n- Failed: checkout › pays (new)\n- Flaky: cart › updates\n"),
+      "{body}"
+    );
   }
 }

@@ -71,6 +71,7 @@ pub(super) fn config_json(
   match config.style {
     ScriptStyle::Test => test["testMatch"] = json!([file]),
     ScriptStyle::Script => test["scriptMatch"] = json!([file]),
+    ScriptStyle::Bdd => test["features"] = json!([file]),
   }
   if !projects.is_empty() {
     test["projects"] = serde_json::Value::Array(projects);
@@ -90,15 +91,20 @@ pub(super) fn config_json(
       test["updateSnapshots"] = json!(update.as_str());
     }
   }
-  json!({
+  let needs_extension =
+    config.style != ScriptStyle::Bdd || !config.trace_hosts.is_empty() || config.context.har.is_some() || launch.har;
+  let mut root = json!({
     "test": test,
     "scripting": {
       "allowEnv": names,
       "permissions": { "read": ["."], "write": ["./out"], "net": true, "sys": false },
     },
     "secrets": { "env": redacted },
-    "extensions": { "paths": [format!("./{CONTEXT_EXTENSION}")] },
-  })
+  });
+  if needs_extension {
+    root["extensions"] = json!({ "paths": [format!("./{CONTEXT_EXTENSION}")] });
+  }
+  root
 }
 
 /// `expect.toHaveScreenshot` for a check: where its baselines are, and the
@@ -134,6 +140,8 @@ pub(super) struct Launch<'a> {
   pub(super) video: bool,
   /// Whether each test's page is photographed as it ends.
   pub(super) screenshot: bool,
+  /// Whether each test records a HAR archive.
+  pub(super) har: bool,
   /// The extension written beside the script and loaded: the check API,
   /// and the automatic fixtures the run needs.
   pub(super) extension: String,

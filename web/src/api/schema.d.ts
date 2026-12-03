@@ -1274,6 +1274,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/ai-provider": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the organization's AI provider configuration
+         * @description Returns whether the organization uses its own provider, falls back to the server provider, or has no AI configured. Never returns plaintext secrets.
+         */
+        get: operations["organizations_get_ai_provider"];
+        /**
+         * Configure the organization's AI provider
+         * @description Stores per-organization BYOK AI credentials encrypted under the organization's data key. Switching provider or authentication mode requires fresh credentials; omitting credentials when keeping the same provider and authentication mode preserves existing credentials.
+         */
+        put: operations["organizations_put_ai_provider"];
+        post?: never;
+        /**
+         * Remove the organization's AI provider configuration
+         * @description Clears both the multi-provider configuration and any legacy Anthropic key so the organization falls back to the server's AI provider (if configured).
+         */
+        delete: operations["organizations_delete_ai_provider"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/ai-provider/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test connectivity to an AI provider configuration
+         * @description Runs a single-attempt (0 retries, 15s timeout) connectivity probe using either inline credentials or stored organization credentials when the provider and authentication mode match. Rate-limited to 10 requests per minute per organization and never writes to `ai_calls`.
+         */
+        post: operations["organizations_test_ai_provider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/alert-routes": {
         parameters: {
             query?: never;
@@ -5093,6 +5141,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/tests/triage-bulk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bulk-classify tests in a suite run
+         * @description Updates the triage category for up to 200 tests in a suite run without overwriting existing issue URLs or notes. When `category` is `null`, rows are deleted only if their issue URL and note are also empty.
+         */
+        post: operations["suites_bulk_triage_tests"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/tests/{test_id}/triage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set or clear failure triage for a test in a suite run
+         * @description Records a classification category, linked issue URL, or investigation note on a single test within a suite run. Passing all three fields as empty/null clears the triage record.
+         */
+        put: operations["suites_upsert_test_triage"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/units/{unit}/events": {
         parameters: {
             query?: never;
@@ -5231,6 +5319,26 @@ export interface paths {
         get: operations["suites_suite_tests"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/suites/{id}/tests/mute-bulk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mute suite tests in bulk
+         * @description Atomically mutes up to 200 tests belonging to the suite until `until` or `days` from now.
+         */
+        post: operations["suites_mute_tests_bulk"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7767,6 +7875,11 @@ export interface components {
             /** Format: double */
             p99Ms?: number | null;
         };
+        /**
+         * @description Authentication mode for an organization's BYOK AI provider.
+         * @enum {string}
+         */
+        AiAuthMode: "none" | "api_key" | "bearer" | "sigv4";
         AiFeatureUsage: {
             /** @description `diagnosis`, `agent` or `triage`. */
             feature: string;
@@ -7785,6 +7898,24 @@ export interface components {
              * @description Millionths of a dollar.
              */
             costMicros: number;
+        };
+        /**
+         * @description Which wire protocol a [`Client`] speaks.
+         * @enum {string}
+         */
+        AiProvider: "anthropic" | "openai" | "bedrock";
+        /**
+         * @description Where an organization's active AI configuration comes from.
+         * @enum {string}
+         */
+        AiProviderSource: "organization" | "server" | "none";
+        AiProviderTestResult: {
+            ok: boolean;
+            provider: components["schemas"]["AiProvider"];
+            model: string;
+            /** Format: int64 */
+            latencyMs: number;
+            error?: string | null;
         };
         /**
          * @description The model's work for the organization: failure explanations against the
@@ -8553,6 +8684,12 @@ export interface components {
             url?: string | null;
             device?: string | null;
             viewport?: components["schemas"]["Viewport"] | null;
+            colorScheme?: components["schemas"]["ColorScheme"] | null;
+            /** @description Emulated BCP-47 locale, when chosen. */
+            locale?: string | null;
+            /** @description Emulated IANA time zone, when chosen. */
+            timezone?: string | null;
+            geolocation?: components["schemas"]["Geolocation"] | null;
             status: components["schemas"]["SessionStatus"];
             /**
              * @description Why it ended: `stopped`, `time_limit`, `idle`, `error`, `cancelled`,
@@ -8638,6 +8775,25 @@ export interface components {
         };
         /** @enum {string} */
         BulkAction: "pause" | "resume" | "run" | "mute" | "unmute" | "add_tags" | "remove_tags" | "delete";
+        BulkMuteInput: {
+            /** @description Suite tests to mute, 1 to 200 unique ids. */
+            testIds: string[];
+            /** @description Why, shown wherever the mute is. */
+            reason: string;
+            /**
+             * Format: date-time
+             * @description When the mute expires, up to 90 days from now.
+             */
+            until?: string | null;
+            /**
+             * Format: int32
+             * @description How long, 1 to 90 days; 14 by default when `until` is omitted.
+             */
+            days?: number | null;
+        };
+        BulkMuteResult: {
+            muted: number;
+        };
         BulkRequest: {
             ids: string[];
             action: components["schemas"]["BulkAction"];
@@ -8661,6 +8817,14 @@ export interface components {
             checks: string[];
             /** @description `run`: the queued jobs. */
             jobs: string[];
+        };
+        BulkTriageInput: {
+            /** @description Suite run tests to classify, 1 to 200 unique ids. */
+            testIds: string[];
+            category?: components["schemas"]["TriageCategory"] | null;
+        };
+        BulkTriageResult: {
+            updated: number;
         };
         /** @description One day on the SLA error-budget burn-down curve. */
         BurnDownPoint: {
@@ -10037,6 +10201,18 @@ export interface components {
              */
             request: string;
         };
+        /**
+         * @description What a device's screen is beside its size: how many device pixels a CSS
+         *     pixel takes, whether pages lay out as on a phone (they read their
+         *     `<meta name="viewport">`), and whether it is touched rather than
+         *     clicked.
+         */
+        DeviceScreen: {
+            /** Format: double */
+            scaleFactor: number;
+            mobile: boolean;
+            touch: boolean;
+        };
         Diagnosis: {
             category: components["schemas"]["FailureCategory"];
             /** @description One or two sentences a person on call can act on. */
@@ -10123,6 +10299,17 @@ export interface components {
              *     sees, which the editor loads as part of the script.
              */
             globals: components["schemas"]["EditorGlobals"];
+        };
+        /** @description The browser's active emulation state, broadcast to live view viewers. */
+        EmulationState: {
+            device?: string | null;
+            viewport?: components["schemas"]["Viewport"] | null;
+            screen?: components["schemas"]["DeviceScreen"] | null;
+            userAgent?: string | null;
+            colorScheme?: components["schemas"]["ColorScheme"] | null;
+            locale?: string | null;
+            timezone?: string | null;
+            geolocation?: components["schemas"]["Geolocation"] | null;
         };
         Encryption: {
             /**
@@ -12397,6 +12584,55 @@ export interface components {
          * @enum {string}
          */
         OrgAction: "projects.create" | "organization.edit" | "organization.delete" | "members.manage" | "owners.manage" | "keys.manage" | "agents.manage" | "sso.manage" | "billing.manage" | "locations.manage" | "values.edit" | "alerts.read" | "channels.edit" | "alerts.edit" | "status_pages.edit" | "status_reports.post" | "audit.read" | "audit_destinations.manage" | "network.manage";
+        OrgAiProvider: {
+            source: components["schemas"]["AiProviderSource"];
+            provider?: components["schemas"]["AiProvider"] | null;
+            authMode?: components["schemas"]["AiAuthMode"] | null;
+            model?: string | null;
+            agentModel?: string | null;
+            triageModel?: string | null;
+            baseUrl?: string | null;
+            awsRegion?: string | null;
+            hasCredentials: boolean;
+            credentialHint?: string | null;
+            /** Format: date-time */
+            updatedAt?: string | null;
+            serverProvider?: components["schemas"]["AiProvider"] | null;
+            serverModel?: string | null;
+            allowPrivateEgress: boolean;
+        };
+        OrgAiProviderInput: {
+            provider: components["schemas"]["AiProvider"];
+            authMode?: components["schemas"]["AiAuthMode"] | null;
+            model?: string | null;
+            agentModel?: string | null;
+            triageModel?: string | null;
+            baseUrl?: string | null;
+            awsRegion?: string | null;
+            /**
+             * @description API key (Anthropic / `OpenAI`-compatible) or Bedrock Bearer token.
+             *     Omit when updating non-secret fields on the same provider and auth mode
+             *     to keep stored credentials.
+             */
+            apiKey?: string | null;
+            /** @description AWS IAM access key ID for Bedrock `SigV4`. */
+            accessKeyId?: string | null;
+            /** @description AWS IAM secret access key for Bedrock `SigV4`. */
+            secretAccessKey?: string | null;
+            /** @description Optional AWS STS session token for Bedrock `SigV4`. */
+            sessionToken?: string | null;
+        };
+        OrgAiProviderTestInput: {
+            provider?: components["schemas"]["AiProvider"] | null;
+            authMode?: components["schemas"]["AiAuthMode"] | null;
+            model?: string | null;
+            baseUrl?: string | null;
+            awsRegion?: string | null;
+            apiKey?: string | null;
+            accessKeyId?: string | null;
+            secretAccessKey?: string | null;
+            sessionToken?: string | null;
+        };
         OrgRow: {
             /** Format: uuid */
             id: string;
@@ -14522,6 +14758,7 @@ export interface components {
                  *     none without a baseline.
                  */
                 onBaseline?: string | null;
+                triage?: components["schemas"]["TestTriage"] | null;
             }[];
             /** Format: uuid */
             nextCursor?: string | null;
@@ -15823,7 +16060,27 @@ export interface components {
             name: string;
             /** @enum {string} */
             type: "treat_as_secret";
-        };
+        } | {
+            url: string;
+            /** @enum {string} */
+            type: "navigate";
+        } | {
+            /** @enum {string} */
+            type: "go_back";
+        } | {
+            /** @enum {string} */
+            type: "go_forward";
+        } | {
+            /** @enum {string} */
+            type: "reload";
+        } | {
+            url?: string | null;
+            /** @enum {string} */
+            type: "new_tab";
+        } | (components["schemas"]["SetEmulation"] & {
+            /** @enum {string} */
+            type: "set_emulation";
+        });
         /**
          * @description What the next click on the recorded page means.
          * @enum {string}
@@ -15859,6 +16116,22 @@ export interface components {
         }) | (components["schemas"]["Picker"] & {
             /** @enum {string} */
             type: "picker";
+        }) | {
+            console: components["schemas"]["ConsoleEntry"][];
+            network: components["schemas"]["NetworkEntry"][];
+            /** @enum {string} */
+            type: "devtools";
+        } | {
+            entry: components["schemas"]["ConsoleEntry"];
+            /** @enum {string} */
+            type: "console";
+        } | {
+            entry: components["schemas"]["NetworkEntry"];
+            /** @enum {string} */
+            type: "network";
+        } | (components["schemas"]["EmulationState"] & {
+            /** @enum {string} */
+            type: "emulation";
         });
         /** @description What a recording wrote, once it ended. */
         RecordingOutput: {
@@ -16913,7 +17186,7 @@ export interface components {
          * @description How a browser check's script is written.
          * @enum {string}
          */
-        ScriptStyle: "test" | "script";
+        ScriptStyle: "test" | "script" | "bdd";
         /**
          * @description A secret a declaration names: where in which of the organization's
          *     stores its value is. A file never carries a secret's value.
@@ -17098,6 +17371,12 @@ export interface components {
              */
             device?: string | null;
             viewport?: components["schemas"]["Viewport"] | null;
+            colorScheme?: components["schemas"]["ColorScheme"] | null;
+            /** @description A BCP 47 locale such as `en-GB`. */
+            locale?: string | null;
+            /** @description An IANA time zone such as `Europe/Berlin`. */
+            timezone?: string | null;
+            geolocation?: components["schemas"]["Geolocation"] | null;
             /** @description What it is for, shown on the sessions page. */
             name?: string | null;
             /**
@@ -17178,6 +17457,18 @@ export interface components {
         SessionStatus: "queued" | "starting" | "live" | "ended" | "cancelled" | "failed" | "no_runner";
         SessionTimeline: {
             items: components["schemas"]["TimelineItem"][];
+        };
+        /** @description A partial update to the browser's emulation overrides mid-session. */
+        SetEmulation: {
+            device?: string | null;
+            viewport?: components["schemas"]["Viewport"] | null;
+            screen?: components["schemas"]["DeviceScreen"] | null;
+            userAgent?: string | null;
+            colorScheme?: components["schemas"]["ColorScheme"] | null;
+            locale?: string | null;
+            timezone?: string | null;
+            geolocation?: components["schemas"]["Geolocation"] | null;
+            clearGeolocation?: boolean;
         };
         Setup: {
             /**
@@ -18229,6 +18520,16 @@ export interface components {
             role?: components["schemas"]["ProjectRole"] | null;
             can: components["schemas"]["ProjectAction"][];
         };
+        /**
+         * @description Paginated list of a suite run's tests with a triage summary across all
+         *     failed, flaky, and muted tests of the run.
+         */
+        SuiteRunTestsPage: {
+            items: components["schemas"]["SuiteTest"][];
+            /** Format: uuid */
+            nextCursor?: string | null;
+            triageSummary: components["schemas"]["TriageSummary"];
+        };
         SuiteTest: {
             /** Format: uuid */
             testId: string;
@@ -18260,6 +18561,7 @@ export interface components {
              *     none without a baseline.
              */
             onBaseline?: string | null;
+            triage?: components["schemas"]["TestTriage"] | null;
         };
         /** @description A test of a suite over a window of its runs. */
         SuiteTestStat: {
@@ -18607,6 +18909,16 @@ export interface components {
             /** Format: date-time */
             lastFailedAt?: string | null;
         };
+        /** @description Failure triage recorded for a test in a specific suite run. */
+        TestTriage: {
+            category?: components["schemas"]["TriageCategory"] | null;
+            issueUrl?: string | null;
+            note?: string | null;
+            /** @description The person or API key that last updated this triage. */
+            updatedBy?: string | null;
+            /** Format: date-time */
+            updatedAt: string;
+        };
         /**
          * @description The web app's colour theme; `system` follows the browser.
          * @enum {string}
@@ -18723,6 +19035,23 @@ export interface components {
             /** Format: int64 */
             bytesDown: number;
             byOutcome: components["schemas"]["OutcomeTotal"][];
+        };
+        /**
+         * @description Failure classification attached to a test in a suite run.
+         * @enum {string}
+         */
+        TriageCategory: "product_bug" | "automation_bug" | "environment" | "flaky" | "to_investigate";
+        TriageResponse: {
+            triage?: components["schemas"]["TestTriage"] | null;
+        };
+        /** @description Counts of failed, flaky, and muted tests in a suite run by triage category. */
+        TriageSummary: {
+            productBug: number;
+            automationBug: number;
+            environment: number;
+            flaky: number;
+            toInvestigate: number;
+            untriaged: number;
         };
         TrustPolicies: {
             policies: components["schemas"]["TrustPolicy"][];
@@ -19193,6 +19522,11 @@ export interface components {
             present: number;
             /** Format: int64 */
             bytes: number;
+        };
+        UpsertTriageInput: {
+            category?: components["schemas"]["TriageCategory"] | null;
+            issueUrl?: string | null;
+            note?: string | null;
         };
         Usage: {
             plan: string;
@@ -25810,6 +26144,366 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The change conflicts with the resource as it is now. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    organizations_get_ai_provider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgAiProvider"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    organizations_put_ai_provider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrgAiProviderInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgAiProvider"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The change conflicts with the resource as it is now. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    organizations_delete_ai_provider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No AI provider is configured */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The change conflicts with the resource as it is now. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    organizations_test_ai_provider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrgAiProviderTestInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiProviderTestResult"];
+                };
             };
             /** @description The request is malformed: its query or body could not be read. */
             400: {
@@ -48456,7 +49150,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Page_SuiteTest"];
+                    "application/json": components["schemas"]["SuiteRunTestsPage"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -48488,6 +49182,205 @@ export interface operations {
             };
             /** @description Nothing is there, or the caller does not reach it. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    suites_bulk_triage_tests: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkTriageInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkTriageResult"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The change conflicts with the resource as it is now. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    suites_upsert_test_triage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+                test_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertTriageInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TriageResponse"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The change conflicts with the resource as it is now. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -49173,6 +50066,105 @@ export interface operations {
             };
             /** @description Nothing is there, or the caller does not reach it. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    suites_mute_tests_bulk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkMuteInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkMuteResult"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The change conflicts with the resource as it is now. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

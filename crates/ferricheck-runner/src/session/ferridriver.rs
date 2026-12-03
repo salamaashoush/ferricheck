@@ -663,7 +663,13 @@ fn session_call(command: &RecorderCommand) -> Option<(&'static str, serde_json::
     | RecorderCommand::FillSecret { .. }
     | RecorderCommand::View { .. }
     | RecorderCommand::SelectPage { .. }
-    | RecorderCommand::Pick { .. } => None,
+    | RecorderCommand::Pick { .. }
+    | RecorderCommand::Navigate { .. }
+    | RecorderCommand::GoBack
+    | RecorderCommand::GoForward
+    | RecorderCommand::Reload
+    | RecorderCommand::NewTab { .. }
+    | RecorderCommand::SetEmulation(_) => None,
   }
 }
 
@@ -671,11 +677,12 @@ fn session_call(command: &RecorderCommand) -> Option<(&'static str, serde_json::
 /// field becomes `process.env.NAME` in the steps, and only the `secret`
 /// event carries it.
 fn start_args(task: &SessionTask) -> serde_json::Value {
-  let target = match task.style {
-    ferricheck_core::ScriptStyle::Test => "test",
-    ferricheck_core::ScriptStyle::Script => "plain",
+  let (language, target) = match task.style {
+    ferricheck_core::ScriptStyle::Test => ("ts", "test"),
+    ferricheck_core::ScriptStyle::Script => ("ts", "plain"),
+    ferricheck_core::ScriptStyle::Bdd => ("gherkin", "script"),
   };
-  json!({ "language": "ts", "target": target, "title": task.title, "url": task.url, "secrets": "env" })
+  json!({ "language": language, "target": target, "title": task.title, "url": task.url, "secrets": "env" })
 }
 
 /// Starts recording on `stream` and answers `controls` once the recorder
@@ -1097,5 +1104,17 @@ mod tests {
     );
     assert_eq!(endpoint_address("ws://127.0.0.1:9300"), Some("127.0.0.1:9300"));
     assert_eq!(endpoint_address("/tmp/session.sock"), None);
+  }
+
+  #[test]
+  fn start_args_maps_bdd_to_gherkin_script() {
+    let task: SessionTask = serde_json::from_value(json!({
+      "sessionId": Uuid::nil(), "kind": "ferridriver", "url": "https://shop.example.com/", "recorder": true,
+      "style": "bdd", "maxSeconds": 900, "idleSeconds": 300,
+    }))
+    .unwrap();
+    let args = start_args(&task);
+    assert_eq!(args["language"], "gherkin");
+    assert_eq!(args["target"], "script");
   }
 }

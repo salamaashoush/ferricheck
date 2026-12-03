@@ -1256,6 +1256,13 @@ export const anthropicKeyQuery = (org: string) =>
     queryFn: () => load(api.GET("/api/v1/orgs/{org}/anthropic-key", { params: { path: { org } } })),
   });
 
+/** The organization's AI provider configuration (Anthropic, OpenAI/compatible, or Amazon Bedrock). */
+export const aiProviderQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "ai-provider"],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/ai-provider", { params: { path: { org } } })),
+  });
+
 /** Every plan with its limits and, where the server takes payments, its prices. The same for every reader. */
 export const plansQuery = queryOptions({
   queryKey: ["plans"],
@@ -1904,6 +1911,17 @@ export type TestDetail = Schemas["TestDetail"];
 export type Suite = Schemas["Suite"];
 export type SuiteTestStat = Schemas["SuiteTestStat"];
 export type CheckTest = Schemas["CheckTest"];
+export type TestTriage = Schemas["TestTriage"];
+export type TriageCategory = Schemas["TriageCategory"];
+export type TriageSummary = Schemas["TriageSummary"];
+export type AiProvider = Schemas["AiProvider"];
+export type AiAuthMode = Schemas["AiAuthMode"];
+export type OrgAiProvider = Schemas["OrgAiProvider"];
+export type OrgAiProviderInput = Schemas["OrgAiProviderInput"];
+export type OrgAiProviderTestInput = Schemas["OrgAiProviderTestInput"];
+export type AiProviderTestResult = Schemas["AiProviderTestResult"];
+export type EmulationState = Schemas["EmulationState"];
+export type SetEmulation = Schemas["SetEmulation"];
 
 /** What a check's next run would read for each name, and which differ from its last run. */
 export const checkValuesQuery = (org: string, project: string, id: string) =>

@@ -169,12 +169,18 @@ async fn ai_usage(state: &AppState, org: Uuid, plan: &str, from: NaiveDate, to: 
   let standing = crate::billing::meter::standing(state, org)
     .await?
     .ok_or(ApiError::NotFound("organization"))?;
-  let own_key = sqlx::query_scalar!(
+  let legacy_own_key = sqlx::query_scalar!(
     r#"SELECT anthropic_key IS NOT NULL AS "own!" FROM organizations WHERE id = $1"#,
     org
   )
   .fetch_one(&state.db)
   .await?;
+  // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
+  let has_org_ai_config: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM org_ai_config WHERE org_id = $1)")
+    .bind(org)
+    .fetch_one(&state.db)
+    .await?;
+  let own_key = legacy_own_key || has_org_ai_config;
   let limits = state.effective_limits(plan);
   let agent_credit_cents = if state.config.plans_active() {
     standing.agent.credit_cents

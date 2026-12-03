@@ -10,12 +10,17 @@
 //! slow viewer sees fewer frames rather than older ones. Streams are flow
 //! controlled each on their own (`ferricheck_core::session`).
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 use bytes::Bytes;
 use ferricheck_core::SessionKind;
+use ferricheck_core::detail::{ConsoleEntry, NetworkEntry};
 use ferricheck_core::mux::{Control, HttpRequestHead, Outgoing, StreamReceiver, StreamSender, Streams};
-use ferricheck_core::recording::{PageList, RecordedStep, RecorderCommand, RecorderMode, RecorderUpdate, RunnerEvent};
+use ferricheck_core::recording::{
+  EmulationState, MAX_LIVE_CONSOLE, MAX_LIVE_NETWORK, PageList, RecordedStep, RecorderCommand, RecorderMode,
+  RecorderUpdate, RunnerEvent,
+};
 use ferricheck_core::session::MAX_STREAMS;
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
@@ -167,6 +172,39 @@ struct Told {
   mode: RecorderMode,
   /// The browser's tabs, once the runner said.
   pages: Option<PageList>,
+  /// Recent live console entries, bounded to [`MAX_LIVE_CONSOLE`].
+  console: VecDeque<ConsoleEntry>,
+  /// Recent live network entries, bounded to [`MAX_LIVE_NETWORK`].
+  network: VecDeque<NetworkEntry>,
+  /// Active browser emulation state, once the runner said.
+  emulation: Option<EmulationState>,
+}
+
+impl Told {
+  fn push_console(&mut self, entry: ConsoleEntry) {
+    if self.console.len() >= MAX_LIVE_CONSOLE {
+      self.console.pop_front();
+    }
+    self.console.push_back(entry);
+  }
+
+  fn upsert_network(&mut self, entry: NetworkEntry) {
+    if let Some(existing) = self.network.iter_mut().find(|item| item.id == entry.id) {
+      *existing = entry;
+      return;
+    }
+    if self.network.len() >= MAX_LIVE_NETWORK {
+      self.network.pop_front();
+    }
+    self.network.push_back(entry);
+  }
+
+  fn set_devtools(&mut self, console: Vec<ConsoleEntry>, network: Vec<NetworkEntry>) {
+    let console_skip = console.len().saturating_sub(MAX_LIVE_CONSOLE);
+    self.console = console.into_iter().skip(console_skip).collect();
+    let network_skip = network.len().saturating_sub(MAX_LIVE_NETWORK);
+    self.network = network.into_iter().skip(network_skip).collect();
+  }
 }
 
 /// One session's relay while its runner is connected here.
@@ -317,6 +355,25 @@ impl Session {
           RecorderUpdate::Pages(pages)
         },
         RunnerEvent::Picker(picker) => RecorderUpdate::Picker(picker),
+        RunnerEvent::Devtools { console, network } => {
+          state.set_devtools(console, network);
+          RecorderUpdate::Devtools {
+            console: state.console.iter().cloned().collect(),
+            network: state.network.iter().cloned().collect(),
+          }
+        },
+        RunnerEvent::Console { entry } => {
+          state.push_console(entry.clone());
+          RecorderUpdate::Console { entry }
+        },
+        RunnerEvent::Network { entry } => {
+          state.upsert_network(entry.clone());
+          RecorderUpdate::Network { entry }
+        },
+        RunnerEvent::Emulation(emulation) => {
+          state.emulation = Some(emulation.clone());
+          RecorderUpdate::Emulation(emulation)
+        },
         // Deadlines go to the session's row, not to its viewers.
         RunnerEvent::Deadlines { .. } => return,
       }
@@ -325,8 +382,8 @@ impl Session {
     let _ = self.updates.send(update);
   }
 
-  /// Every step so far and the tabs, for a viewer that is new or fell
-  /// behind.
+  /// Every step so far, the tabs, buffered `DevTools` entries, and active
+  /// emulation state, for a viewer that is new or fell behind.
   #[must_use]
   pub fn snapshot(&self) -> Vec<RecorderUpdate> {
     let state = self.state.lock();
@@ -335,6 +392,13 @@ impl Session {
       mode: state.mode,
     }];
     updates.extend(state.pages.clone().map(RecorderUpdate::Pages));
+    if !state.console.is_empty() || !state.network.is_empty() {
+      updates.push(RecorderUpdate::Devtools {
+        console: state.console.iter().cloned().collect(),
+        network: state.network.iter().cloned().collect(),
+      });
+    }
+    updates.extend(state.emulation.clone().map(RecorderUpdate::Emulation));
     updates
   }
 
@@ -519,5 +583,106 @@ mod tests {
       None,
       "the runner's socket took the stream with it"
     );
+  }
+
+  #[tokio::test]
+  async fn devtools_ring_buffers_and_emulation_reach_snapshots() {
+    use ferricheck_core::ColorScheme;
+    use ferricheck_core::detail::{ConsoleSource, RequestPhases};
+
+    let relay = Relay::new().unwrap();
+    let (session, _outbox) = relay.open(Uuid::now_v7(), SessionKind::Ferridriver);
+    let (_, mut updates) = session.watch();
+
+    // Push more than MAX_LIVE_CONSOLE entries; oldest should be evicted.
+    for i in 0..(MAX_LIVE_CONSOLE + 25) {
+      session.runner_event(RunnerEvent::Console {
+        entry: ConsoleEntry {
+          at_ms: Some(u32::try_from(i).unwrap()),
+          source: ConsoleSource::Page,
+          level: "log".into(),
+          text: format!("msg-{i}"),
+          location: None,
+        },
+      });
+    }
+
+    // Push more than MAX_LIVE_NETWORK entries and upsert an existing one by id.
+    for i in 0..(MAX_LIVE_NETWORK + 10) {
+      session.runner_event(RunnerEvent::Network {
+        entry: NetworkEntry {
+          id: format!("req-{i}"),
+          method: "GET".into(),
+          url: format!("https://example.com/{i}"),
+          status: 0,
+          failure: None,
+          mime_type: String::new(),
+          size_bytes: None,
+          start_ms: u32::try_from(i).unwrap(),
+          duration_ms: 0.0,
+          phases: RequestPhases::default(),
+          protocol: None,
+          server_ip: None,
+          step_id: None,
+          request_headers: Vec::new(),
+          response_headers: Vec::new(),
+        },
+      });
+    }
+    // Upsert the last network entry with completion status.
+    let last_id = format!("req-{}", MAX_LIVE_NETWORK + 9);
+    session.runner_event(RunnerEvent::Network {
+      entry: NetworkEntry {
+        id: last_id.clone(),
+        method: "GET".into(),
+        url: format!("https://example.com/{}", MAX_LIVE_NETWORK + 9),
+        status: 200,
+        failure: None,
+        mime_type: "text/html".into(),
+        size_bytes: Some(1024),
+        start_ms: u32::try_from(MAX_LIVE_NETWORK + 9).unwrap(),
+        duration_ms: 42.0,
+        phases: RequestPhases::default(),
+        protocol: None,
+        server_ip: None,
+        step_id: None,
+        request_headers: Vec::new(),
+        response_headers: Vec::new(),
+      },
+    });
+
+    let emu = EmulationState {
+      color_scheme: Some(ColorScheme::Dark),
+      locale: Some("en-GB".into()),
+      timezone: Some("Europe/Berlin".into()),
+      ..EmulationState::default()
+    };
+    session.runner_event(RunnerEvent::Emulation(emu.clone()));
+
+    // Lagged/late-joining viewer gets bounded Devtools + Emulation in snapshot().
+    assert!(matches!(
+      updates.recv().await,
+      Err(broadcast::error::RecvError::Lagged(_))
+    ));
+    let snap = session.snapshot();
+    let devtools = snap.iter().find_map(|u| match u {
+      RecorderUpdate::Devtools { console, network } => Some((console, network)),
+      _ => None,
+    });
+    let (console, network) = devtools.expect("devtools in snapshot");
+    assert_eq!(console.len(), MAX_LIVE_CONSOLE);
+    assert_eq!(console.first().unwrap().text, "msg-25");
+    assert_eq!(console.last().unwrap().text, format!("msg-{}", MAX_LIVE_CONSOLE + 24));
+    assert_eq!(network.len(), MAX_LIVE_NETWORK);
+    assert_eq!(network.first().unwrap().id, "req-10");
+    assert_eq!(network.last().unwrap().id, last_id);
+    assert_eq!(network.last().unwrap().status, 200);
+    assert_eq!(network.last().unwrap().size_bytes, Some(1024));
+
+    let emu_update = snap.iter().find_map(|u| match u {
+      RecorderUpdate::Emulation(state) => Some(state),
+      _ => None,
+    });
+    assert_eq!(emu_update, Some(&emu));
   }
 }

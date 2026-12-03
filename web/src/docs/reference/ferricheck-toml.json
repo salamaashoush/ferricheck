@@ -1388,7 +1388,8 @@
       "description": "How a browser check's script is written.",
       "enum": [
         "test",
-        "script"
+        "script",
+        "bdd"
       ],
       "type": "string"
     },

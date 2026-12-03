@@ -29,9 +29,96 @@ use crate::state::AppState;
 pub(super) fn router() -> OpenApiRouter<AppState> {
   OpenApiRouter::new()
     .routes(routes!(suite_tests))
+    .routes(routes!(mute_tests_bulk))
     .routes(routes!(get_test))
     .routes(routes!(mute_test, unmute_test))
     .routes(routes!(check_tests))
+}
+
+/// Failure classification attached to a test in a suite run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TriageCategory {
+  ProductBug,
+  AutomationBug,
+  Environment,
+  Flaky,
+  ToInvestigate,
+}
+
+impl TriageCategory {
+  #[must_use]
+  pub const fn as_str(self) -> &'static str {
+    match self {
+      Self::ProductBug => "product_bug",
+      Self::AutomationBug => "automation_bug",
+      Self::Environment => "environment",
+      Self::Flaky => "flaky",
+      Self::ToInvestigate => "to_investigate",
+    }
+  }
+
+  #[must_use]
+  pub fn from_db(value: &str) -> Option<Self> {
+    match value {
+      "product_bug" => Some(Self::ProductBug),
+      "automation_bug" => Some(Self::AutomationBug),
+      "environment" => Some(Self::Environment),
+      "flaky" => Some(Self::Flaky),
+      "to_investigate" => Some(Self::ToInvestigate),
+      _ => None,
+    }
+  }
+}
+
+/// Failure triage recorded for a test in a specific suite run.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TestTriage {
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub category: Option<TriageCategory>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub issue_url: Option<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub note: Option<String>,
+  /// The person or API key that last updated this triage.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub updated_by: Option<String>,
+  pub updated_at: DateTime<Utc>,
+}
+
+/// Counts of failed, flaky, and muted tests in a suite run by triage category.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TriageSummary {
+  pub product_bug: usize,
+  pub automation_bug: usize,
+  pub environment: usize,
+  pub flaky: usize,
+  pub to_investigate: usize,
+  pub untriaged: usize,
+}
+
+impl TriageSummary {
+  /// Summarizes triage categories across all failed, flaky, and muted tests of a run.
+  #[must_use]
+  pub fn from_tests(tests: &[SuiteTest]) -> Self {
+    let mut summary = Self::default();
+    for test in tests {
+      if !matches!(test.outcome.as_str(), "failed" | "flaky" | "muted") {
+        continue;
+      }
+      match test.triage.as_ref().and_then(|triage| triage.category) {
+        Some(TriageCategory::ProductBug) => summary.product_bug += 1,
+        Some(TriageCategory::AutomationBug) => summary.automation_bug += 1,
+        Some(TriageCategory::Environment) => summary.environment += 1,
+        Some(TriageCategory::Flaky) => summary.flaky += 1,
+        Some(TriageCategory::ToInvestigate) => summary.to_investigate += 1,
+        None => summary.untriaged += 1,
+      }
+    }
+    summary
+  }
 }
 
 /// One attempt of a test, in a suite run or in a monitor's retry chain.
@@ -85,6 +172,9 @@ pub struct SuiteTest {
   /// How it ended in the run's baseline: `passed`, `failed` or `absent`;
   /// none without a baseline.
   pub on_baseline: Option<String>,
+  /// Failure triage recorded for this test in the suite run, if any.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub triage: Option<TestTriage>,
 }
 
 #[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
@@ -165,6 +255,7 @@ pub(crate) fn fold_tests(
       attempts,
       muted: false,
       on_baseline: None,
+      triage: None,
     });
   }
   out
@@ -985,6 +1076,158 @@ async fn unmute_test(
   Ok(StatusCode::NO_CONTENT)
 }
 
+pub(super) const MAX_BULK_TEST_IDS: usize = 200;
+
+/// Deduplicates test ids in first-seen order and enforces `1..=max`.
+pub(super) fn dedup_test_ids(ids: Vec<Uuid>, max: usize) -> ApiResult<Vec<Uuid>> {
+  let mut seen = BTreeSet::new();
+  let unique: Vec<Uuid> = ids.into_iter().filter(|id| seen.insert(*id)).collect();
+  if unique.is_empty() {
+    return Err(ApiError::invalid("testIds", "select at least one test"));
+  }
+  if unique.len() > max {
+    return Err(ApiError::invalid(
+      "testIds",
+      format!("select at most {max} tests at once"),
+    ));
+  }
+  Ok(unique)
+}
+
+/// Resolves a bulk mute expiry from `until` or `days`, bounded to 1..=90 days.
+fn resolve_mute_until(now: DateTime<Utc>, until: Option<DateTime<Utc>>, days: Option<u32>) -> ApiResult<DateTime<Utc>> {
+  match (until, days) {
+    (Some(_), Some(_)) => Err(ApiError::invalid("until", "give either until or days, not both")),
+    (Some(until), None) => {
+      if until <= now {
+        return Err(ApiError::invalid("until", "until must be in the future"));
+      }
+      if until > now + chrono::Duration::days(90) {
+        return Err(ApiError::invalid("until", "mute tests for at most 90 days"));
+      }
+      Ok(until)
+    },
+    (None, days) => {
+      let days = days.unwrap_or(14);
+      if !(1..=90).contains(&days) {
+        return Err(ApiError::invalid("days", "mute tests for 1 to 90 days"));
+      }
+      Ok(now + chrono::Duration::days(i64::from(days)))
+    },
+  }
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkMuteInput {
+  /// Suite tests to mute, 1 to 200 unique ids.
+  pub test_ids: Vec<Uuid>,
+  /// Why, shown wherever the mute is.
+  pub reason: String,
+  /// When the mute expires, up to 90 days from now.
+  pub until: Option<DateTime<Utc>>,
+  /// How long, 1 to 90 days; 14 by default when `until` is omitted.
+  pub days: Option<u32>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkMuteResult {
+  pub muted: usize,
+}
+
+/// Mute suite tests in bulk.
+///
+/// Atomically mutes up to 200 tests belonging to the suite until `until` or
+/// `days` from now.
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/suites/{id}/tests/mute-bulk", tag = "suites",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), request_body = BulkMuteInput,
+  responses((status = 200, body = BulkMuteResult)))]
+async fn mute_tests_bulk(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
+  Json(input): Json<BulkMuteInput>,
+) -> ApiResult<Json<BulkMuteResult>> {
+  let (_, _, suite_id) = path;
+  access.allow(ProjectAction::SuitesRun)?;
+  let test_ids = dedup_test_ids(input.test_ids, MAX_BULK_TEST_IDS)?;
+  let reason = input.reason.trim();
+  if reason.is_empty() {
+    return Err(ApiError::invalid("reason", "say why the tests are muted"));
+  }
+  if reason.chars().count() > 500 {
+    return Err(ApiError::invalid("reason", "use 500 characters at most"));
+  }
+  let until = resolve_mute_until(Utc::now(), input.until, input.days)?;
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  let suite_source = sqlx::query_scalar::<_, String>("SELECT source FROM suites WHERE id = $1 AND project_id = $2")
+    .bind(suite_id)
+    .bind(access.project_id)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or(ApiError::NotFound("suite"))?;
+  let mut tx = state.db.begin().await?;
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  let owned = sqlx::query_scalar::<_, i64>(
+    "SELECT count(*) FROM tests
+     WHERE id = ANY($1) AND project_id = $2 AND source = $3 AND check_id IS NULL",
+  )
+  .bind(&test_ids)
+  .bind(access.project_id)
+  .bind(&suite_source)
+  .fetch_one(&mut *tx)
+  .await?;
+  if usize::try_from(owned).unwrap_or(0) != test_ids.len() {
+    return Err(ApiError::invalid("testIds", "every test must belong to this suite"));
+  }
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  let muted = sqlx::query(
+    "INSERT INTO test_mutes (test_id, org_id, reason, until, muted_by, api_key_id, by_name)
+     SELECT t.id, $2, $3, $4, $5, $6,
+            coalesce((SELECT name FROM users WHERE id = $5), (SELECT name FROM api_keys WHERE id = $6))
+     FROM tests t
+     WHERE t.id = ANY($1) AND t.project_id = $7 AND t.source = $8 AND t.check_id IS NULL
+     ON CONFLICT (test_id) DO UPDATE
+       SET reason = EXCLUDED.reason,
+           until = EXCLUDED.until,
+           muted_by = EXCLUDED.muted_by,
+           api_key_id = EXCLUDED.api_key_id,
+           by_name = EXCLUDED.by_name,
+           created_at = now()",
+  )
+  .bind(&test_ids)
+  .bind(access.org_id)
+  .bind(reason)
+  .bind(until)
+  .bind(access.actor.user_id())
+  .bind(access.actor.key_id())
+  .bind(access.project_id)
+  .bind(&suite_source)
+  .execute(&mut *tx)
+  .await?
+  .rows_affected();
+  let muted = usize::try_from(muted).unwrap_or(0);
+  audit::record(
+    &mut *tx,
+    &access,
+    "tests.muted_bulk",
+    suite_id,
+    json!({ "count": muted, "testIds": test_ids, "reason": reason, "until": until }),
+  )
+  .await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    Some(access.project_id),
+    EventKind::SuiteUpdated,
+    json!({ "suiteId": suite_id }),
+  )
+  .await?;
+  tx.commit().await?;
+  Ok(Json(BulkMuteResult { muted }))
+}
+
 /// A browser check's test with how it has gone lately.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -1073,4 +1316,95 @@ async fn check_tests(
       })
       .collect(),
   )))
+}
+
+#[cfg(test)]
+mod unit_tests {
+  use super::*;
+
+  fn make_test(outcome: &str, category: Option<TriageCategory>, note: Option<&str>) -> SuiteTest {
+    let triage = (category.is_some() || note.is_some()).then(|| TestTriage {
+      category,
+      issue_url: None,
+      note: note.map(str::to_owned),
+      updated_by: Some("Alice".to_owned()),
+      updated_at: Utc::now(),
+    });
+    SuiteTest {
+      test_id: Uuid::now_v7(),
+      stable_id: "s".to_owned(),
+      title_path: vec!["suite".to_owned(), "case".to_owned()],
+      file: "a.spec.ts".to_owned(),
+      line: None,
+      tags: Vec::new(),
+      config_project: String::new(),
+      outcome: outcome.to_owned(),
+      duration_ms: Some(10),
+      error: None,
+      attempts: Vec::new(),
+      muted: outcome == "muted",
+      on_baseline: None,
+      triage,
+    }
+  }
+
+  #[test]
+  fn triage_summary_counts_failed_flaky_and_muted_only() {
+    let tests = vec![
+      make_test("passed", Some(TriageCategory::ProductBug), None),
+      make_test("skipped", None, None),
+      make_test("pending", None, None),
+      make_test("failed", Some(TriageCategory::ProductBug), None),
+      make_test("failed", Some(TriageCategory::AutomationBug), None),
+      make_test("failed", Some(TriageCategory::Environment), None),
+      make_test("flaky", Some(TriageCategory::Flaky), None),
+      make_test("muted", Some(TriageCategory::ToInvestigate), None),
+      make_test("failed", None, None),
+      make_test("flaky", None, Some("note without category")),
+    ];
+    let summary = TriageSummary::from_tests(&tests);
+    assert_eq!(
+      summary,
+      TriageSummary {
+        product_bug: 1,
+        automation_bug: 1,
+        environment: 1,
+        flaky: 1,
+        to_investigate: 1,
+        untriaged: 2,
+      }
+    );
+  }
+
+  #[test]
+  fn dedup_test_ids_preserves_order_and_enforces_bounds() {
+    let a = Uuid::from_u128(1);
+    let b = Uuid::from_u128(2);
+    assert_eq!(dedup_test_ids(vec![b, a, b], 200).unwrap(), vec![b, a]);
+    assert!(dedup_test_ids(vec![], 200).is_err());
+    let too_many: Vec<Uuid> = (1..=201).map(Uuid::from_u128).collect();
+    assert!(dedup_test_ids(too_many, 200).is_err());
+  }
+
+  #[test]
+  fn resolve_mute_until_validates_days_and_until() {
+    let now = DateTime::parse_from_rfc3339("2026-12-01T00:00:00Z")
+      .unwrap()
+      .with_timezone(&Utc);
+    assert_eq!(
+      resolve_mute_until(now, None, None).unwrap(),
+      now + chrono::Duration::days(14)
+    );
+    assert_eq!(
+      resolve_mute_until(now, None, Some(30)).unwrap(),
+      now + chrono::Duration::days(30)
+    );
+    assert!(resolve_mute_until(now, None, Some(0)).is_err());
+    assert!(resolve_mute_until(now, None, Some(91)).is_err());
+    let good_until = now + chrono::Duration::days(7);
+    assert_eq!(resolve_mute_until(now, Some(good_until), None).unwrap(), good_until);
+    assert!(resolve_mute_until(now, Some(now), None).is_err());
+    assert!(resolve_mute_until(now, Some(now + chrono::Duration::days(91)), None).is_err());
+    assert!(resolve_mute_until(now, Some(good_until), Some(7)).is_err());
+  }
 }

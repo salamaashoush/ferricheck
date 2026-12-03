@@ -9,10 +9,11 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use bytes::Bytes;
-use ferricheck_core::Viewport;
-use ferricheck_core::recording::{MAX_VIEW, MouseButton, PageList, PageTab, Picker, RecorderCommand};
-use ferricheck_core::session::DeviceScreen;
-use ferricheck_core::session::encode_tagged_frame;
+use ferricheck_core::recording::{
+  EmulationState, MAX_VIEW, MouseButton, PageList, PageTab, Picker, RecorderCommand, SetEmulation,
+};
+use ferricheck_core::session::{DeviceScreen, SessionTask, encode_tagged_frame};
+use ferricheck_core::{ColorScheme, Geolocation, Viewport};
 use ferridriver_types::keyboard::{KeyStroke, Keyboard, mac_editing_commands};
 use futures::{SinkExt as _, StreamExt as _};
 use parking_lot::Mutex;
@@ -39,17 +40,90 @@ struct Cdp {
   /// The newest frame of the watched page.
   frames: Arc<watch::Sender<Option<Bytes>>>,
   screen: Arc<Mutex<Screen>>,
-  /// The device the session's own pages emulate, if one was chosen.
-  device: Option<Device>,
+  /// Mutable emulation overrides applied to watched and newly attached tabs.
+  emulation: Arc<Mutex<AppliedEmulation>>,
   /// The browser runs on macOS, whose shortcuts are editing commands.
   mac: bool,
 }
 
-/// A device's size and screen, as the session's own pages emulate it.
-#[derive(Clone, Copy)]
-pub(crate) struct Device {
-  pub viewport: Viewport,
-  pub screen: DeviceScreen,
+/// Active browser emulation overrides, mutable mid-session.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct AppliedEmulation {
+  pub device: Option<String>,
+  pub viewport: Option<Viewport>,
+  pub screen: Option<DeviceScreen>,
+  pub user_agent: Option<String>,
+  pub color_scheme: Option<ColorScheme>,
+  pub locale: Option<String>,
+  pub timezone: Option<String>,
+  pub geolocation: Option<Geolocation>,
+}
+
+impl AppliedEmulation {
+  pub(crate) fn from_task(task: &SessionTask) -> Self {
+    Self {
+      device: None,
+      viewport: if task.recorder { None } else { task.viewport },
+      screen: if task.recorder { None } else { task.screen },
+      user_agent: if task.recorder { None } else { task.user_agent.clone() },
+      color_scheme: task.color_scheme,
+      locale: task.locale.clone(),
+      timezone: task.timezone.clone(),
+      geolocation: task.geolocation,
+    }
+  }
+
+  pub(crate) fn to_state(&self) -> EmulationState {
+    EmulationState {
+      device: self.device.clone(),
+      viewport: self.viewport,
+      screen: self.screen,
+      user_agent: self.user_agent.clone(),
+      color_scheme: self.color_scheme,
+      locale: self.locale.clone(),
+      timezone: self.timezone.clone(),
+      geolocation: self.geolocation,
+    }
+  }
+
+  pub(crate) fn has_any(&self) -> bool {
+    self.viewport.is_some()
+      || self.screen.is_some()
+      || self.user_agent.is_some()
+      || self.color_scheme.is_some()
+      || self.locale.is_some()
+      || self.timezone.is_some()
+      || self.geolocation.is_some()
+  }
+
+  pub(crate) fn apply_patch(&mut self, patch: &SetEmulation) {
+    if let Some(device) = &patch.device {
+      self.device = (!device.is_empty()).then(|| device.clone());
+    }
+    if let Some(viewport) = patch.viewport {
+      self.viewport = Some(viewport);
+    }
+    if let Some(screen) = patch.screen {
+      self.screen = Some(screen);
+    }
+    if let Some(user_agent) = &patch.user_agent {
+      self.user_agent = (!user_agent.is_empty()).then(|| user_agent.clone());
+    }
+    if let Some(color_scheme) = patch.color_scheme {
+      self.color_scheme = Some(color_scheme);
+    }
+    if let Some(locale) = &patch.locale {
+      self.locale = (!locale.is_empty()).then(|| locale.clone());
+    }
+    if let Some(timezone) = &patch.timezone {
+      self.timezone = (!timezone.is_empty()).then(|| timezone.clone());
+    }
+    if patch.clear_geolocation {
+      self.geolocation = None;
+    } else if let Some(geo) = patch.geolocation {
+      self.geolocation = Some(geo);
+    }
+  }
 }
 
 /// What the screencast is for: viewers, at the largest size any shows, and
@@ -138,6 +212,21 @@ pub(super) enum Request {
   PickerAt(f64, f64, oneshot::Sender<Option<Picker>>),
   /// Choose this option of the dropdown last offered.
   Pick(u32),
+  /// Navigate the watched tab to `url`.
+  Navigate(String, oneshot::Sender<anyhow::Result<()>>),
+  /// Navigate the watched tab back in its history.
+  GoBack(oneshot::Sender<anyhow::Result<()>>),
+  /// Navigate the watched tab forward in its history.
+  GoForward(oneshot::Sender<anyhow::Result<()>>),
+  /// Reload the watched tab.
+  Reload(oneshot::Sender<anyhow::Result<()>>),
+  /// Open a new tab, optionally navigating to `url`.
+  NewTab(Option<String>, oneshot::Sender<anyhow::Result<()>>),
+  /// Update emulation settings mid-session; returns updated state + optional non-fatal notice.
+  SetEmulation(
+    SetEmulation,
+    oneshot::Sender<anyhow::Result<(EmulationState, Option<String>)>>,
+  ),
 }
 
 /// Where the person's input goes: the watcher, which knows the page.
@@ -177,6 +266,72 @@ impl Input {
   /// Chooses the option at `index` of the dropdown last offered.
   pub(crate) async fn pick(&self, index: u32) {
     let _ = self.0.send(Request::Pick(index)).await;
+  }
+
+  /// Navigates the watched tab to `url`.
+  pub(crate) async fn navigate(&self, url: String) -> anyhow::Result<()> {
+    let (done, answer) = oneshot::channel();
+    self
+      .0
+      .send(Request::Navigate(url, done))
+      .await
+      .map_err(|_| anyhow::anyhow!("the browser is gone"))?;
+    answer.await.map_err(|_| anyhow::anyhow!("the browser is gone"))?
+  }
+
+  /// Navigates the watched tab back in its history.
+  pub(crate) async fn go_back(&self) -> anyhow::Result<()> {
+    let (done, answer) = oneshot::channel();
+    self
+      .0
+      .send(Request::GoBack(done))
+      .await
+      .map_err(|_| anyhow::anyhow!("the browser is gone"))?;
+    answer.await.map_err(|_| anyhow::anyhow!("the browser is gone"))?
+  }
+
+  /// Navigates the watched tab forward in its history.
+  pub(crate) async fn go_forward(&self) -> anyhow::Result<()> {
+    let (done, answer) = oneshot::channel();
+    self
+      .0
+      .send(Request::GoForward(done))
+      .await
+      .map_err(|_| anyhow::anyhow!("the browser is gone"))?;
+    answer.await.map_err(|_| anyhow::anyhow!("the browser is gone"))?
+  }
+
+  /// Reloads the watched tab.
+  pub(crate) async fn reload(&self) -> anyhow::Result<()> {
+    let (done, answer) = oneshot::channel();
+    self
+      .0
+      .send(Request::Reload(done))
+      .await
+      .map_err(|_| anyhow::anyhow!("the browser is gone"))?;
+    answer.await.map_err(|_| anyhow::anyhow!("the browser is gone"))?
+  }
+
+  /// Opens a new tab, optionally navigating to `url`.
+  pub(crate) async fn new_tab(&self, url: Option<String>) -> anyhow::Result<()> {
+    let (done, answer) = oneshot::channel();
+    self
+      .0
+      .send(Request::NewTab(url, done))
+      .await
+      .map_err(|_| anyhow::anyhow!("the browser is gone"))?;
+    answer.await.map_err(|_| anyhow::anyhow!("the browser is gone"))?
+  }
+
+  /// Applies emulation overrides mid-session.
+  pub(crate) async fn set_emulation(&self, patch: SetEmulation) -> anyhow::Result<(EmulationState, Option<String>)> {
+    let (done, answer) = oneshot::channel();
+    self
+      .0
+      .send(Request::SetEmulation(patch, done))
+      .await
+      .map_err(|_| anyhow::anyhow!("the browser is gone"))?;
+    answer.await.map_err(|_| anyhow::anyhow!("the browser is gone"))?
   }
 
   /// Gives the replay a frame of the watched page when the screencast sent
@@ -423,7 +578,7 @@ impl Tabs {
 /// Attaches the watcher to `target` for as long as it lives, listening for
 /// input there. A tab it cannot attach to is still listed, and watched
 /// once something attaches.
-async fn attach(cdp: &Cdp, target: &str, own: bool) -> Option<String> {
+async fn attach(cdp: &Cdp, target: &str, own: bool, context: Option<&str>) -> Option<String> {
   let attached = cdp
     .call(
       "Target.attachToTarget",
@@ -461,36 +616,112 @@ async fn attach(cdp: &Cdp, target: &str, own: bool) -> Option<String> {
   if let Err(error) = listened.await {
     tracing::debug!(error = %format!("{error:#}"), "could not listen for input on a page");
   }
-  if own
-    && let Some(device) = cdp.device
-    && let Err(error) = emulate(cdp, &session, device).await
-  {
-    tracing::debug!(error = %format!("{error:#}"), "could not emulate the session's device on a page");
+  if own {
+    let emulation = cdp.emulation.lock().clone();
+    if emulation.has_any() {
+      apply_emulation_full(cdp, &session, &emulation, context).await;
+    }
   }
   Some(session)
 }
 
-/// Gives a page the device's screen on `session`, which lives as long as
-/// the page: an override ends with the session that set it.
-async fn emulate(cdp: &Cdp, session: &str, device: Device) -> anyhow::Result<()> {
-  cdp
-    .call(
-      "Emulation.setDeviceMetricsOverride",
-      json!({ "width": device.viewport.width, "height": device.viewport.height,
-              "deviceScaleFactor": device.screen.scale_factor, "mobile": device.screen.mobile }),
-      Some(session),
-    )
-    .await?;
-  if device.screen.touch {
-    cdp
+/// Applies every active override in `emulation` to `session` (best-effort per
+/// domain, so one unsupported override never prevents the rest on a new tab).
+async fn apply_emulation_full(cdp: &Cdp, session: &str, emulation: &AppliedEmulation, context: Option<&str>) {
+  if let Some(viewport) = emulation.viewport {
+    let (scale_factor, mobile) = emulation.screen.map_or((1.0, false), |s| (s.scale_factor, s.mobile));
+    if let Err(error) = cdp
       .call(
-        "Emulation.setTouchEmulationEnabled",
-        json!({ "enabled": true, "maxTouchPoints": 5 }),
+        "Emulation.setDeviceMetricsOverride",
+        json!({
+          "width": viewport.width,
+          "height": viewport.height,
+          "deviceScaleFactor": scale_factor,
+          "mobile": mobile,
+        }),
         Some(session),
       )
-      .await?;
+      .await
+    {
+      tracing::debug!(error = %format!("{error:#}"), "could not set device metrics override");
+    }
   }
-  Ok(())
+  if let Some(screen) = emulation.screen {
+    let params = if screen.touch {
+      json!({ "enabled": true, "maxTouchPoints": 5 })
+    } else {
+      json!({ "enabled": false })
+    };
+    if let Err(error) = cdp
+      .call("Emulation.setTouchEmulationEnabled", params, Some(session))
+      .await
+    {
+      tracing::debug!(error = %format!("{error:#}"), "could not set touch emulation");
+    }
+  }
+  if let Some(user_agent) = &emulation.user_agent {
+    let mut params = json!({ "userAgent": user_agent });
+    if let Some(locale) = &emulation.locale {
+      params["acceptLanguage"] = json!(locale);
+    }
+    if let Err(error) = cdp.call("Emulation.setUserAgentOverride", params, Some(session)).await {
+      tracing::debug!(error = %format!("{error:#}"), "could not set user agent override");
+    }
+  }
+  if let Some(scheme) = emulation.color_scheme
+    && let Err(error) = cdp
+      .call(
+        "Emulation.setEmulatedMedia",
+        json!({ "features": [{ "name": "prefers-color-scheme", "value": scheme.as_str() }] }),
+        Some(session),
+      )
+      .await
+  {
+    tracing::debug!(error = %format!("{error:#}"), "could not set color scheme override");
+  }
+  if let Some(geo) = emulation.geolocation {
+    let mut grant = json!({ "permissions": ["geolocation"] });
+    if let Some(context) = context.filter(|ctx| !ctx.is_empty()) {
+      grant["browserContextId"] = json!(context);
+    }
+    let _ = cdp.call("Browser.grantPermissions", grant, None).await;
+    if let Err(error) = cdp
+      .call(
+        "Emulation.setGeolocationOverride",
+        json!({
+          "latitude": geo.latitude,
+          "longitude": geo.longitude,
+          "accuracy": geo.accuracy.unwrap_or(100.0),
+        }),
+        Some(session),
+      )
+      .await
+    {
+      tracing::debug!(error = %format!("{error:#}"), "could not set geolocation override");
+    }
+  }
+  if let Some(locale) = &emulation.locale
+    && let Err(error) = cdp
+      .call(
+        "Emulation.setLocaleOverride",
+        json!({ "locale": locale }),
+        Some(session),
+      )
+      .await
+  {
+    tracing::debug!(error = %format!("{error:#}"), "could not set locale override");
+  }
+  if let Some(timezone) = &emulation.timezone
+    && let Err(error) = cdp
+      .call(
+        "Emulation.setTimezoneOverride",
+        json!({ "timezoneId": timezone }),
+        Some(session),
+      )
+      .await
+  {
+    tracing::debug!(error = %format!("{error:#}"), "could not set timezone override");
+  }
 }
 /// A page that has loaded nothing yet.
 fn is_blank(url: &str) -> bool {
@@ -562,9 +793,10 @@ async fn open_pages(
   tabs.own = tabs
     .latest()
     .and_then(|first| tabs.get(&first).map(|tab| tab.context.clone()));
+  let own_context = tabs.own.clone();
   let own: Vec<bool> = tabs.open.iter().map(|tab| tabs.own(&tab.target)).collect();
   for (tab, own) in tabs.open.iter_mut().zip(own) {
-    tab.session = attach(cdp, &tab.target, own).await;
+    tab.session = attach(cdp, &tab.target, own, own_context.as_deref()).await;
   }
   let first = tabs.latest();
   Ok((tabs, first))
@@ -579,8 +811,8 @@ pub(crate) struct Watching<'a> {
   pub tap: Option<super::evidence::FrameTap>,
   /// The tabs, for viewers.
   pub pages: watch::Sender<PageList>,
-  /// The device the session's own pages emulate.
-  pub device: Option<Device>,
+  /// Initial emulation overrides applied to the session's own pages.
+  pub emulation: AppliedEmulation,
   /// The browser runs on macOS.
   pub mac: bool,
 }
@@ -600,7 +832,7 @@ pub(crate) async fn watch(
     viewport,
     tap,
     pages,
-    device,
+    emulation,
     mac,
   } = watching;
   let replay = tap.clone();
@@ -625,7 +857,7 @@ pub(crate) async fn watch(
       view: (MAX_VIEW, MAX_VIEW),
       replay: tap.is_some(),
     })),
-    device,
+    emulation: Arc::new(Mutex::new(emulation)),
     mac,
   };
   let watched = Arc::new(Mutex::new(Watched::default()));
@@ -654,38 +886,15 @@ pub(crate) async fn watch(
           None => break anyhow::anyhow!("the browser closed"),
         },
         command = commands.recv() => match command {
-          Some(Request::Dispatch(command, answer)) => {
-            let _ = answer.send(drive(&cdp, &watched, &command, (&mut keyboard, &mut touching)).await);
-          },
-          Some(Request::LastFrame(answer)) => {
-            let shown = watched.lock().shown;
-            if let Some(tap) = &replay
-              && !shown
-            {
-              capture(&cdp, &watched, tap).await;
-            }
-            let _ = answer.send(());
-          },
-          Some(Request::View(width, height)) => resize(&cdp, &watched, (width, height)).await,
-          Some(Request::Select(page)) => {
-            if tabs.choose(&page) {
-              follow(&cdp, &watched, &mut tabs, &page).await;
-              report(&pages, &tabs, &watched);
-            }
-          },
-          Some(Request::PickerAt(x, y, answer)) => {
-            if let Some(offered) = picking.take() {
-              forget(&cdp, offered).await;
-            }
-            let (found, picker) = picker_at(&cdp, &watched, x, y).await.unzip();
-            picking = found;
-            let _ = answer.send(picker);
-          },
-          Some(Request::Pick(index)) => {
-            if let Some(offered) = picking.take() {
-              choose(&cdp, offered, index).await;
-            }
-          },
+          Some(request) => handle_request(
+            request,
+            &cdp,
+            &watched,
+            &mut tabs,
+            &pages,
+            replay.as_ref(),
+            (&mut picking, &mut keyboard, &mut touching),
+          ).await,
           // The session is over; nothing listens for the browser now.
           None => return,
         },
@@ -695,6 +904,71 @@ pub(crate) async fn watch(
     let _ = done.send(Err(ended));
   });
   Ok(Input(input))
+}
+
+async fn handle_request(
+  request: Request,
+  cdp: &Cdp,
+  watched: &Mutex<Watched>,
+  tabs: &mut Tabs,
+  pages: &watch::Sender<PageList>,
+  replay: Option<&super::evidence::FrameTap>,
+  (picking, keyboard, touching): (&mut Option<Picking>, &mut Keyboard, &mut bool),
+) {
+  match request {
+    Request::Dispatch(command, answer) => {
+      let _ = answer.send(drive(cdp, watched, &command, (keyboard, touching)).await);
+    },
+    Request::LastFrame(answer) => {
+      let shown = watched.lock().shown;
+      if let Some(tap) = replay
+        && !shown
+      {
+        capture(cdp, watched, tap).await;
+      }
+      let _ = answer.send(());
+    },
+    Request::View(width, height) => resize(cdp, watched, (width, height)).await,
+    Request::Select(page) => {
+      if tabs.choose(&page) {
+        follow(cdp, watched, tabs, &page).await;
+        report(pages, tabs, watched);
+      }
+    },
+    Request::PickerAt(x, y, answer) => {
+      if let Some(offered) = picking.take() {
+        forget(cdp, offered).await;
+      }
+      let (found, picker) = picker_at(cdp, watched, x, y).await.unzip();
+      *picking = found;
+      let _ = answer.send(picker);
+    },
+    Request::Pick(index) => {
+      if let Some(offered) = picking.take() {
+        choose(cdp, offered, index).await;
+      }
+    },
+    Request::Navigate(url, answer) => {
+      let _ = answer.send(navigate(cdp, watched, &url).await);
+    },
+    Request::GoBack(answer) => {
+      let _ = answer.send(history_step(cdp, watched, -1).await);
+    },
+    Request::GoForward(answer) => {
+      let _ = answer.send(history_step(cdp, watched, 1).await);
+    },
+    Request::Reload(answer) => {
+      let _ = answer.send(reload(cdp, watched).await);
+    },
+    Request::NewTab(url, answer) => {
+      let result = new_tab(cdp, watched, tabs, url.as_deref()).await;
+      report(pages, tabs, watched);
+      let _ = answer.send(result);
+    },
+    Request::SetEmulation(patch, answer) => {
+      let _ = answer.send(set_emulation(cdp, watched, tabs, &patch).await);
+    },
+  }
 }
 
 /// Reads the browser's connection: answers to the watcher's calls, the
@@ -936,12 +1210,13 @@ fn report(pages: &watch::Sender<PageList>, tabs: &Tabs, watched: &Mutex<Watched>
     changed
   });
 }
-/// Gives the session's own page its viewport, on a `DevTools` session kept
-/// for as long as the page lives: an override ends with the session that
-/// set it, and the watching one moves from page to page.
+/// Gives the session's own page its viewport and emulation, on a `DevTools`
+/// session kept for as long as the page lives: an override ends with the
+/// session that set it, and the watching one moves from page to page.
 /// Sizes the new page to `viewport` and sends it to `url`.
 async fn prepare(cdp: &Cdp, target: &str, url: Option<&str>, viewport: Option<Viewport>) -> anyhow::Result<()> {
-  if url.is_none() && viewport.is_none() {
+  let emulation = cdp.emulation.lock().clone();
+  if url.is_none() && viewport.is_none() && !emulation.has_any() {
     return Ok(());
   }
   let attached = cdp
@@ -954,18 +1229,16 @@ async fn prepare(cdp: &Cdp, target: &str, url: Option<&str>, viewport: Option<Vi
   let session = attached["sessionId"]
     .as_str()
     .ok_or_else(|| anyhow::anyhow!("the browser did not attach to the page"))?;
-  match (cdp.device, viewport) {
-    (Some(device), _) => emulate(cdp, session, device).await?,
-    (None, Some(viewport)) => {
-      cdp
-        .call(
-          "Emulation.setDeviceMetricsOverride",
-          json!({ "width": viewport.width, "height": viewport.height, "deviceScaleFactor": 1, "mobile": false }),
-          Some(session),
-        )
-        .await?;
-    },
-    (None, None) => {},
+  if emulation.has_any() {
+    apply_emulation_full(cdp, session, &emulation, None).await;
+  } else if let Some(viewport) = viewport {
+    cdp
+      .call(
+        "Emulation.setDeviceMetricsOverride",
+        json!({ "width": viewport.width, "height": viewport.height, "deviceScaleFactor": 1, "mobile": false }),
+        Some(session),
+      )
+      .await?;
   }
   if let Some(url) = url {
     // A page that does not load is the person's to see, not a failure of
@@ -976,6 +1249,309 @@ async fn prepare(cdp: &Cdp, target: &str, url: Option<&str>, viewport: Option<Vi
     }
   }
   Ok(())
+}
+
+async fn navigate(cdp: &Cdp, watched: &Mutex<Watched>, url: &str) -> anyhow::Result<()> {
+  let session = watched
+    .lock()
+    .session
+    .clone()
+    .ok_or_else(|| anyhow::anyhow!("there is no page to navigate yet"))?;
+  let result = cdp.call("Page.navigate", json!({ "url": url }), Some(&session)).await?;
+  if let Some(error) = result["errorText"].as_str().filter(|text| !text.is_empty()) {
+    anyhow::bail!("could not navigate to {url}: {error}");
+  }
+  Ok(())
+}
+
+async fn history_step(cdp: &Cdp, watched: &Mutex<Watched>, delta: isize) -> anyhow::Result<()> {
+  let session = watched
+    .lock()
+    .session
+    .clone()
+    .ok_or_else(|| anyhow::anyhow!("there is no page to navigate yet"))?;
+  let history = cdp.call("Page.getNavigationHistory", json!({}), Some(&session)).await?;
+  let current = history["currentIndex"]
+    .as_i64()
+    .and_then(|value| isize::try_from(value).ok())
+    .unwrap_or(0);
+  let Some(entries) = history["entries"].as_array() else {
+    return Ok(());
+  };
+  let Some(target) = current.checked_add(delta).and_then(|index| usize::try_from(index).ok()) else {
+    return Ok(());
+  };
+  let Some(entry_id) = entries.get(target).and_then(|entry| entry["id"].as_i64()) else {
+    return Ok(());
+  };
+  cdp
+    .call(
+      "Page.navigateToHistoryEntry",
+      json!({ "entryId": entry_id }),
+      Some(&session),
+    )
+    .await?;
+  Ok(())
+}
+
+async fn reload(cdp: &Cdp, watched: &Mutex<Watched>) -> anyhow::Result<()> {
+  let session = watched
+    .lock()
+    .session
+    .clone()
+    .ok_or_else(|| anyhow::anyhow!("there is no page to reload yet"))?;
+  cdp.call("Page.reload", json!({}), Some(&session)).await?;
+  Ok(())
+}
+
+async fn new_tab(cdp: &Cdp, watched: &Mutex<Watched>, tabs: &mut Tabs, url: Option<&str>) -> anyhow::Result<()> {
+  let mut params = json!({ "url": "about:blank" });
+  if let Some(ctx) = tabs.own.as_deref().filter(|ctx| !ctx.is_empty()) {
+    params["browserContextId"] = json!(ctx);
+  }
+  let created = cdp.call("Target.createTarget", params, None).await?;
+  let target = created["targetId"]
+    .as_str()
+    .ok_or_else(|| anyhow::anyhow!("the browser did not create a new tab"))?
+    .to_owned();
+  let context = tabs.own.clone().unwrap_or_default();
+  tabs.add(
+    &target,
+    &json!({ "url": url.unwrap_or("about:blank"), "browserContextId": context }),
+  );
+  let own = tabs.own(&target);
+  let session = attach(cdp, &target, own, tabs.own.as_deref()).await;
+  if let Some(tab) = tabs.get_mut(&target) {
+    tab.session.clone_from(&session);
+  }
+  tabs.choose(&target);
+  follow(cdp, watched, tabs, &target).await;
+  if let (Some(url), Some(session)) = (url, session.as_deref()) {
+    let navigated = cdp.call("Page.navigate", json!({ "url": url }), Some(session)).await?;
+    if let Some(error) = navigated["errorText"].as_str().filter(|text| !text.is_empty()) {
+      anyhow::bail!("could not navigate new tab to {url}: {error}");
+    }
+  }
+  Ok(())
+}
+
+async fn call_emulation(
+  cdp: &Cdp,
+  session: &str,
+  method: &str,
+  params: Value,
+  label: &str,
+  warnings: &mut Vec<String>,
+) {
+  if let Err(error) = cdp.call(method, params, Some(session)).await {
+    warnings.push(format!("{label}: {error}"));
+  }
+}
+
+async fn apply_patch_to_session(
+  cdp: &Cdp,
+  session: &str,
+  patch: &SetEmulation,
+  next: &AppliedEmulation,
+  warnings: &mut Vec<String>,
+) {
+  apply_device_patch(cdp, session, patch, next, warnings).await;
+  apply_env_patch(cdp, session, patch, warnings).await;
+}
+
+async fn apply_device_patch(
+  cdp: &Cdp,
+  session: &str,
+  patch: &SetEmulation,
+  next: &AppliedEmulation,
+  warnings: &mut Vec<String>,
+) {
+  if (patch.viewport.is_some() || patch.screen.is_some())
+    && let Some(viewport) = next.viewport
+  {
+    let (scale_factor, mobile) = next.screen.map_or((1.0, false), |s| (s.scale_factor, s.mobile));
+    let params = json!({
+      "width": viewport.width,
+      "height": viewport.height,
+      "deviceScaleFactor": scale_factor,
+      "mobile": mobile,
+    });
+    call_emulation(
+      cdp,
+      session,
+      "Emulation.setDeviceMetricsOverride",
+      params,
+      "viewport",
+      warnings,
+    )
+    .await;
+  }
+  if let Some(screen) = patch.screen {
+    let params = if screen.touch {
+      json!({ "enabled": true, "maxTouchPoints": 5 })
+    } else {
+      json!({ "enabled": false })
+    };
+    call_emulation(
+      cdp,
+      session,
+      "Emulation.setTouchEmulationEnabled",
+      params,
+      "touch",
+      warnings,
+    )
+    .await;
+  }
+  if patch.user_agent.is_some()
+    && let Some(user_agent) = &next.user_agent
+  {
+    let mut params = json!({ "userAgent": user_agent });
+    if let Some(locale) = &next.locale {
+      params["acceptLanguage"] = json!(locale);
+    }
+    call_emulation(
+      cdp,
+      session,
+      "Emulation.setUserAgentOverride",
+      params,
+      "user agent",
+      warnings,
+    )
+    .await;
+  }
+}
+
+async fn apply_env_patch(cdp: &Cdp, session: &str, patch: &SetEmulation, warnings: &mut Vec<String>) {
+  if let Some(scheme) = patch.color_scheme {
+    let params = json!({ "features": [{ "name": "prefers-color-scheme", "value": scheme.as_str() }] });
+    call_emulation(
+      cdp,
+      session,
+      "Emulation.setEmulatedMedia",
+      params,
+      "color scheme",
+      warnings,
+    )
+    .await;
+  }
+  if patch.clear_geolocation {
+    call_emulation(
+      cdp,
+      session,
+      "Emulation.clearGeolocationOverride",
+      json!({}),
+      "geolocation",
+      warnings,
+    )
+    .await;
+  } else if let Some(geo) = patch.geolocation {
+    let params = json!({
+      "latitude": geo.latitude,
+      "longitude": geo.longitude,
+      "accuracy": geo.accuracy.unwrap_or(100.0),
+    });
+    call_emulation(
+      cdp,
+      session,
+      "Emulation.setGeolocationOverride",
+      params,
+      "geolocation",
+      warnings,
+    )
+    .await;
+  }
+  if let Some(locale) = &patch.locale {
+    call_emulation(
+      cdp,
+      session,
+      "Emulation.setLocaleOverride",
+      json!({ "locale": locale }),
+      "locale",
+      warnings,
+    )
+    .await;
+  }
+  if let Some(timezone) = &patch.timezone {
+    let params = json!({ "timezoneId": timezone });
+    call_emulation(
+      cdp,
+      session,
+      "Emulation.setTimezoneOverride",
+      params,
+      "timezone",
+      warnings,
+    )
+    .await;
+  }
+}
+
+async fn set_emulation(
+  cdp: &Cdp,
+  watched: &Mutex<Watched>,
+  tabs: &Tabs,
+  patch: &SetEmulation,
+) -> anyhow::Result<(EmulationState, Option<String>)> {
+  let watched_session = watched.lock().session.clone();
+  let mut next = cdp.emulation.lock().clone();
+  next.apply_patch(patch);
+  if patch.screen.is_some()
+    && next.viewport.is_none()
+    && let Some(session) = watched_session.as_deref()
+  {
+    next.viewport = layout_viewport(cdp, session).await;
+  }
+  // Collect all attached sessions to update: own tabs plus the watched tab if different.
+  let mut sessions: Vec<String> = tabs
+    .open
+    .iter()
+    .filter(|tab| tabs.own(&tab.target))
+    .filter_map(|tab| tab.session.clone())
+    .collect();
+  if let Some(session) = &watched_session
+    && !sessions.contains(session)
+  {
+    sessions.push(session.clone());
+  }
+  let mut warnings = Vec::new();
+  if patch.geolocation.is_some() {
+    let mut grant = json!({ "permissions": ["geolocation"] });
+    if let Some(ctx) = tabs.own.as_deref().filter(|ctx| !ctx.is_empty()) {
+      grant["browserContextId"] = json!(ctx);
+    }
+    if let Err(error) = cdp.call("Browser.grantPermissions", grant, None).await {
+      tracing::debug!(error = %format!("{error:#}"), "could not grant geolocation permission");
+    }
+  }
+  for session in &sessions {
+    apply_patch_to_session(cdp, session, patch, &next, &mut warnings).await;
+  }
+  *cdp.emulation.lock() = next.clone();
+  if let Some(session) = watched_session {
+    let metrics_changed = patch.viewport.is_some() || patch.screen.is_some();
+    let new_viewport = if metrics_changed {
+      next.viewport.or(layout_viewport(cdp, &session).await)
+    } else {
+      None
+    };
+    {
+      let mut state = watched.lock();
+      if state.session.as_deref() == Some(session.as_str()) {
+        if let Some(vp) = new_viewport {
+          state.viewport = Some(vp);
+        }
+        if let Some(screen) = next.screen {
+          state.touch = screen.touch;
+        }
+      }
+    }
+    if metrics_changed && cdp.screen.lock().casts() {
+      let _ = cdp.call("Page.stopScreencast", json!({}), Some(&session)).await;
+      let page = watched.lock().viewport;
+      start_screencast(cdp, &session, page).await;
+    }
+  }
+  let notice = (!warnings.is_empty()).then(|| format!("emulation warning: {}", warnings.join("; ")));
+  Ok((next.to_state(), notice))
 }
 
 /// The page's layout viewport, in CSS pixels.
@@ -1121,7 +1697,7 @@ async fn follow(cdp: &Cdp, watched: &Mutex<Watched>, tabs: &mut Tabs, target: &s
   let own = tabs.own(target);
   let mut session = tabs.get(target).and_then(|tab| tab.session.clone());
   if session.is_none() {
-    session = attach(cdp, target, own).await;
+    session = attach(cdp, target, own, tabs.own.as_deref()).await;
     if let Some(tab) = tabs.get_mut(target) {
       tab.session.clone_from(&session);
     }
@@ -1130,12 +1706,13 @@ async fn follow(cdp: &Cdp, watched: &Mutex<Watched>, tabs: &mut Tabs, target: &s
     Some(session) => layout_viewport(cdp, session).await,
     None => None,
   };
+  let touch = own && cdp.emulation.lock().screen.is_some_and(|screen| screen.touch);
   *watched.lock() = Watched {
     target: session.as_ref().map(|_| target.to_owned()),
     session: session.clone(),
     viewport,
     shown: false,
-    touch: own && cdp.device.is_some_and(|device| device.screen.touch),
+    touch,
   };
   if let Some(session) = session {
     start_screencast(cdp, &session, viewport).await;
@@ -1225,7 +1802,7 @@ async fn on_event(cdp: &Cdp, watched: &Mutex<Watched>, tabs: &mut Tabs, event: &
       }
       tabs.add(target, info);
       let own = tabs.own(target);
-      let session = attach(cdp, target, own).await;
+      let session = attach(cdp, target, own, tabs.own.as_deref()).await;
       if let Some(tab) = tabs.get_mut(target) {
         tab.session = session;
       }
@@ -1417,7 +1994,13 @@ async fn dispatch(cdp: &Cdp, session: &str, command: &RecorderCommand, keyboard:
     | RecorderCommand::View { .. }
     | RecorderCommand::SelectPage { .. }
     | RecorderCommand::Pick { .. }
-    | RecorderCommand::TreatAsSecret { .. } => {
+    | RecorderCommand::TreatAsSecret { .. }
+    | RecorderCommand::Navigate { .. }
+    | RecorderCommand::GoBack
+    | RecorderCommand::GoForward
+    | RecorderCommand::Reload
+    | RecorderCommand::NewTab { .. }
+    | RecorderCommand::SetEmulation(_) => {
       return Ok(());
     },
   };

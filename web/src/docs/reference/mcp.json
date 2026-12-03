@@ -2788,7 +2788,8 @@
           "description": "How a browser check's script is written.",
           "enum": [
             "test",
-            "script"
+            "script",
+            "bdd"
           ],
           "type": "string"
         },
@@ -4205,7 +4206,8 @@
           "description": "How a browser check's script is written.",
           "enum": [
             "test",
-            "script"
+            "script",
+            "bdd"
           ],
           "type": "string"
         },
@@ -5742,6 +5744,13 @@
           },
           "type": "object"
         },
+        "ColorScheme": {
+          "enum": [
+            "light",
+            "dark"
+          ],
+          "type": "string"
+        },
         "ConnectUrl": {
           "description": "A connect URL: the endpoint's address with a token good for this one\nsession and endpoint until it expires, for clients that cannot send an\n`Authorization` header.",
           "properties": {
@@ -5782,6 +5791,31 @@
             "userId",
             "name",
             "since"
+          ],
+          "type": "object"
+        },
+        "Geolocation": {
+          "properties": {
+            "accuracy": {
+              "description": "Metres.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "latitude": {
+              "format": "double",
+              "type": "number"
+            },
+            "longitude": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "latitude",
+            "longitude"
           ],
           "type": "object"
         },
@@ -5942,7 +5976,8 @@
           "description": "How a browser check's script is written.",
           "enum": [
             "test",
-            "script"
+            "script",
+            "bdd"
           ],
           "type": "string"
         },
@@ -6119,6 +6154,17 @@
         "clients": {
           "$ref": "#/$defs/Clients"
         },
+        "colorScheme": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ColorScheme",
+              "description": "Emulated `prefers-color-scheme`, when chosen."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "connect": {
           "oneOf": [
             {
@@ -6186,6 +6232,17 @@
             "null"
           ]
         },
+        "geolocation": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Geolocation",
+              "description": "Emulated geolocation, when chosen."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "humanRequest": {
           "oneOf": [
             {
@@ -6231,6 +6288,13 @@
         "limitAt": {
           "description": "While it is live, when its time limit ends it, however busy it is.",
           "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "locale": {
+          "description": "Emulated BCP-47 locale, when chosen.",
           "type": [
             "string",
             "null"
@@ -6332,6 +6396,13 @@
         },
         "stoppedBy": {
           "description": "Who ended it, for one that was ended.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timezone": {
+          "description": "Emulated IANA time zone, when chosen.",
           "type": [
             "string",
             "null"
@@ -8142,7 +8213,8 @@
           "description": "How a browser check's script is written.",
           "enum": [
             "test",
-            "script"
+            "script",
+            "bdd"
           ],
           "type": "string"
         },
@@ -8683,6 +8755,13 @@
           },
           "type": "object"
         },
+        "ColorScheme": {
+          "enum": [
+            "light",
+            "dark"
+          ],
+          "type": "string"
+        },
         "ConnectUrl": {
           "description": "A connect URL: the endpoint's address with a token good for this one\nsession and endpoint until it expires, for clients that cannot send an\n`Authorization` header.",
           "properties": {
@@ -8723,6 +8802,31 @@
             "userId",
             "name",
             "since"
+          ],
+          "type": "object"
+        },
+        "Geolocation": {
+          "properties": {
+            "accuracy": {
+              "description": "Metres.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "latitude": {
+              "format": "double",
+              "type": "number"
+            },
+            "longitude": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "latitude",
+            "longitude"
           ],
           "type": "object"
         },
@@ -8883,7 +8987,8 @@
           "description": "How a browser check's script is written.",
           "enum": [
             "test",
-            "script"
+            "script",
+            "bdd"
           ],
           "type": "string"
         },
@@ -9060,6 +9165,17 @@
         "clients": {
           "$ref": "#/$defs/Clients"
         },
+        "colorScheme": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ColorScheme",
+              "description": "Emulated `prefers-color-scheme`, when chosen."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "connect": {
           "oneOf": [
             {
@@ -9127,6 +9243,17 @@
             "null"
           ]
         },
+        "geolocation": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Geolocation",
+              "description": "Emulated geolocation, when chosen."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "humanRequest": {
           "oneOf": [
             {
@@ -9172,6 +9299,13 @@
         "limitAt": {
           "description": "While it is live, when its time limit ends it, however busy it is.",
           "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "locale": {
+          "description": "Emulated BCP-47 locale, when chosen.",
           "type": [
             "string",
             "null"
@@ -9273,6 +9407,13 @@
         },
         "stoppedBy": {
           "description": "Who ended it, for one that was ended.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timezone": {
+          "description": "Emulated IANA time zone, when chosen.",
           "type": [
             "string",
             "null"
@@ -9436,6 +9577,13 @@
           },
           "type": "object"
         },
+        "ColorScheme": {
+          "enum": [
+            "light",
+            "dark"
+          ],
+          "type": "string"
+        },
         "ConnectUrl": {
           "description": "A connect URL: the endpoint's address with a token good for this one\nsession and endpoint until it expires, for clients that cannot send an\n`Authorization` header.",
           "properties": {
@@ -9476,6 +9624,31 @@
             "userId",
             "name",
             "since"
+          ],
+          "type": "object"
+        },
+        "Geolocation": {
+          "properties": {
+            "accuracy": {
+              "description": "Metres.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "latitude": {
+              "format": "double",
+              "type": "number"
+            },
+            "longitude": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "latitude",
+            "longitude"
           ],
           "type": "object"
         },
@@ -9636,7 +9809,8 @@
           "description": "How a browser check's script is written.",
           "enum": [
             "test",
-            "script"
+            "script",
+            "bdd"
           ],
           "type": "string"
         },
@@ -9813,6 +9987,17 @@
         "clients": {
           "$ref": "#/$defs/Clients"
         },
+        "colorScheme": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ColorScheme",
+              "description": "Emulated `prefers-color-scheme`, when chosen."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "connect": {
           "oneOf": [
             {
@@ -9880,6 +10065,17 @@
             "null"
           ]
         },
+        "geolocation": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Geolocation",
+              "description": "Emulated geolocation, when chosen."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "humanRequest": {
           "oneOf": [
             {
@@ -9925,6 +10121,13 @@
         "limitAt": {
           "description": "While it is live, when its time limit ends it, however busy it is.",
           "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "locale": {
+          "description": "Emulated BCP-47 locale, when chosen.",
           "type": [
             "string",
             "null"
@@ -10026,6 +10229,13 @@
         },
         "stoppedBy": {
           "description": "Who ended it, for one that was ended.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timezone": {
+          "description": "Emulated IANA time zone, when chosen.",
           "type": [
             "string",
             "null"
@@ -12210,7 +12420,8 @@
           "description": "How a browser check's script is written.",
           "enum": [
             "test",
-            "script"
+            "script",
+            "bdd"
           ],
           "type": "string"
         },
@@ -19860,6 +20071,13 @@
           },
           "type": "object"
         },
+        "ColorScheme": {
+          "enum": [
+            "light",
+            "dark"
+          ],
+          "type": "string"
+        },
         "ConnectUrl": {
           "description": "A connect URL: the endpoint's address with a token good for this one\nsession and endpoint until it expires, for clients that cannot send an\n`Authorization` header.",
           "properties": {
@@ -19900,6 +20118,31 @@
             "userId",
             "name",
             "since"
+          ],
+          "type": "object"
+        },
+        "Geolocation": {
+          "properties": {
+            "accuracy": {
+              "description": "Metres.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "latitude": {
+              "format": "double",
+              "type": "number"
+            },
+            "longitude": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "latitude",
+            "longitude"
           ],
           "type": "object"
         },
@@ -20060,7 +20303,8 @@
           "description": "How a browser check's script is written.",
           "enum": [
             "test",
-            "script"
+            "script",
+            "bdd"
           ],
           "type": "string"
         },
@@ -20237,6 +20481,17 @@
         "clients": {
           "$ref": "#/$defs/Clients"
         },
+        "colorScheme": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ColorScheme",
+              "description": "Emulated `prefers-color-scheme`, when chosen."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "connect": {
           "oneOf": [
             {
@@ -20304,6 +20559,17 @@
             "null"
           ]
         },
+        "geolocation": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Geolocation",
+              "description": "Emulated geolocation, when chosen."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "humanRequest": {
           "oneOf": [
             {
@@ -20349,6 +20615,13 @@
         "limitAt": {
           "description": "While it is live, when its time limit ends it, however busy it is.",
           "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "locale": {
+          "description": "Emulated BCP-47 locale, when chosen.",
           "type": [
             "string",
             "null"
@@ -20450,6 +20723,13 @@
         },
         "stoppedBy": {
           "description": "Who ended it, for one that was ended.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timezone": {
+          "description": "Emulated IANA time zone, when chosen.",
           "type": [
             "string",
             "null"
@@ -23902,6 +24182,17 @@
                 "type": "string"
               },
               "type": "array"
+            },
+            "triage": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/TestTriage",
+                  "description": "Failure triage recorded for this test in the suite run, if any."
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -23916,6 +24207,59 @@
             "muted"
           ],
           "type": "object"
+        },
+        "TestTriage": {
+          "description": "Failure triage recorded for a test in a specific suite run.",
+          "properties": {
+            "category": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/TriageCategory"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "issueUrl": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "note": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "updatedAt": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "updatedBy": {
+              "description": "The person or API key that last updated this triage.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "updatedAt"
+          ],
+          "type": "object"
+        },
+        "TriageCategory": {
+          "description": "Failure classification attached to a test in a suite run.",
+          "enum": [
+            "product_bug",
+            "automation_bug",
+            "environment",
+            "flaky",
+            "to_investigate"
+          ],
+          "type": "string"
         }
       },
       "properties": {
@@ -25879,6 +26223,17 @@
             "clients": {
               "$ref": "#/$defs/Clients"
             },
+            "colorScheme": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/ColorScheme",
+                  "description": "Emulated `prefers-color-scheme`, when chosen."
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "connect": {
               "oneOf": [
                 {
@@ -25946,6 +26301,17 @@
                 "null"
               ]
             },
+            "geolocation": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/Geolocation",
+                  "description": "Emulated geolocation, when chosen."
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "humanRequest": {
               "oneOf": [
                 {
@@ -25991,6 +26357,13 @@
             "limitAt": {
               "description": "While it is live, when its time limit ends it, however busy it is.",
               "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "locale": {
+              "description": "Emulated BCP-47 locale, when chosen.",
               "type": [
                 "string",
                 "null"
@@ -26097,6 +26470,13 @@
                 "null"
               ]
             },
+            "timezone": {
+              "description": "Emulated IANA time zone, when chosen.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "touchedAt": {
               "description": "When someone last asked to keep it alive.",
               "format": "date-time",
@@ -26178,6 +26558,13 @@
           },
           "type": "object"
         },
+        "ColorScheme": {
+          "enum": [
+            "light",
+            "dark"
+          ],
+          "type": "string"
+        },
         "ConnectUrl": {
           "description": "A connect URL: the endpoint's address with a token good for this one\nsession and endpoint until it expires, for clients that cannot send an\n`Authorization` header.",
           "properties": {
@@ -26218,6 +26605,31 @@
             "userId",
             "name",
             "since"
+          ],
+          "type": "object"
+        },
+        "Geolocation": {
+          "properties": {
+            "accuracy": {
+              "description": "Metres.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "latitude": {
+              "format": "double",
+              "type": "number"
+            },
+            "longitude": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "latitude",
+            "longitude"
           ],
           "type": "object"
         },
@@ -26378,7 +26790,8 @@
           "description": "How a browser check's script is written.",
           "enum": [
             "test",
-            "script"
+            "script",
+            "bdd"
           ],
           "type": "string"
         },
@@ -34835,7 +35248,8 @@
           "description": "How a browser check's script is written.",
           "enum": [
             "test",
-            "script"
+            "script",
+            "bdd"
           ],
           "type": "string"
         },
@@ -37170,7 +37584,8 @@
           "description": "How a browser check's script is written.",
           "enum": [
             "test",
-            "script"
+            "script",
+            "bdd"
           ],
           "type": "string"
         },

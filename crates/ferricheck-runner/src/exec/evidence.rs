@@ -51,9 +51,10 @@ pub struct Evidence {
 /// The file names a test's actions are attributed to, one per script style:
 /// actions whose call site is elsewhere (the runner's own screenshot,
 /// attachments, the check API) are not the script's and are left out.
-const SCRIPT_FILES: [&str; 2] = [
+const SCRIPT_FILES: [&str; 3] = [
   ferricheck_core::ScriptStyle::Test.file_name(),
   ferricheck_core::ScriptStyle::Script.file_name(),
+  ferricheck_core::ScriptStyle::Bdd.file_name(),
 ];
 
 fn is_script_file(path: &str) -> bool {
@@ -948,5 +949,14 @@ mod tests {
     assert_eq!(classify("Test timeout of 30000ms exceeded."), FailureKind::Timeout);
     assert_eq!(classify("expect(received).toBe(expected)"), FailureKind::Assertion);
     assert_eq!(classify("ReferenceError: x is not defined"), FailureKind::ScriptError);
+  }
+
+  #[test]
+  fn recognizes_bdd_feature_as_script_file() {
+    assert!(is_script_file("check.feature"));
+    assert!(is_script_file("/work/job/check.feature"));
+    assert!(is_script_file("check.test.ts"));
+    assert!(is_script_file("check.ts"));
+    assert!(!is_script_file("worker.rs"));
   }
 }

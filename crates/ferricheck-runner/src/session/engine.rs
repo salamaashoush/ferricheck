@@ -15,12 +15,12 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use ferricheck_core::Viewport;
-use ferricheck_core::recording::{PageList, PageTab, Picker, RecorderCommand};
+use ferricheck_core::recording::{EmulationState, PageList, PageTab, Picker, RecorderCommand, SetEmulation};
 use ferricheck_core::session::encode_tagged_frame;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot, watch};
 
-use super::cdp::{Input, Request};
+use super::cdp::{AppliedEmulation, Input, Request};
 use super::evidence::{FrameTap, Observer, Tab};
 
 /// How often the tab shown is screenshot while it is watched.
@@ -43,6 +43,115 @@ pub(crate) const GET_STATE: &str = "return await context.storageState();";
 
 const OPEN: &str = "await page.goto(args[0], { waitUntil: 'commit' });
 return true;";
+
+/// Browser chrome navigation on the watched tab or opening a new tab.
+const CHROME: &str = "const [action, url, index] = args;
+const tab = context.pages()[index] ?? page;
+if (action === 'navigate') {
+  await tab.goto(url, { waitUntil: 'commit' });
+  return { ok: true };
+}
+if (action === 'back') {
+  if (typeof tab.goBack === 'function') {
+    await tab.goBack({ waitUntil: 'commit' }).catch(() => null);
+  } else {
+    await tab.evaluate(() => history.back()).catch(() => null);
+  }
+  return { ok: true };
+}
+if (action === 'forward') {
+  if (typeof tab.goForward === 'function') {
+    await tab.goForward({ waitUntil: 'commit' }).catch(() => null);
+  } else {
+    await tab.evaluate(() => history.forward()).catch(() => null);
+  }
+  return { ok: true };
+}
+if (action === 'reload') {
+  if (typeof tab.reload === 'function') {
+    await tab.reload({ waitUntil: 'commit' });
+  } else {
+    await tab.evaluate(() => location.reload());
+  }
+  return { ok: true };
+}
+if (action === 'new_tab') {
+  if (typeof context.newPage !== 'function') {
+    return { ok: false, notice: 'opening a new tab is not supported on this browser' };
+  }
+  const created = await context.newPage();
+  if (url) {
+    await created.goto(url, { waitUntil: 'commit' });
+  }
+  return { ok: true };
+}
+return { ok: false, notice: 'unsupported navigation action' };";
+
+/// Mid-session emulation overrides for non-Chromium engines, reporting any
+/// unsupported capabilities without failing the session.
+const EMULATE: &str = "const [patch, index] = args;
+const tab = context.pages()[index] ?? page;
+const applied = {};
+const unsupported = [];
+if (patch.viewport) {
+  try {
+    if (typeof tab.setViewportSize === 'function') {
+      await tab.setViewportSize({ width: patch.viewport.width, height: patch.viewport.height });
+      applied.viewport = true;
+    } else {
+      unsupported.push('viewport');
+    }
+  } catch (e) {
+    unsupported.push('viewport');
+  }
+}
+if (patch.colorScheme) {
+  try {
+    if (typeof tab.emulateMedia === 'function') {
+      await tab.emulateMedia({ colorScheme: patch.colorScheme });
+      applied.colorScheme = true;
+    } else {
+      unsupported.push('colorScheme');
+    }
+  } catch (e) {
+    unsupported.push('colorScheme');
+  }
+}
+if (patch.clearGeolocation) {
+  try {
+    if (typeof context.setGeolocation === 'function') {
+      await context.setGeolocation(null);
+      applied.clearGeolocation = true;
+    } else {
+      unsupported.push('geolocation');
+    }
+  } catch (e) {
+    unsupported.push('geolocation');
+  }
+} else if (patch.geolocation) {
+  try {
+    if (typeof context.grantPermissions === 'function') {
+      await context.grantPermissions(['geolocation']).catch(() => null);
+    }
+    if (typeof context.setGeolocation === 'function') {
+      await context.setGeolocation({
+        latitude: patch.geolocation.latitude,
+        longitude: patch.geolocation.longitude,
+        accuracy: patch.geolocation.accuracy ?? 100,
+      });
+      applied.geolocation = true;
+    } else {
+      unsupported.push('geolocation');
+    }
+  } catch (e) {
+    unsupported.push('geolocation');
+  }
+}
+if (patch.screen) unsupported.push('device screen');
+if (patch.userAgent) unsupported.push('user agent');
+if (patch.locale) unsupported.push('locale');
+if (patch.timezone) unsupported.push('timezone');
+return { applied, unsupported };";
 
 const TABS: &str = "return await Promise.all(context.pages().map(async (tab) => ({
   url: tab.url(),
@@ -492,6 +601,8 @@ pub(crate) struct Watching<'a> {
   /// The session host that launched the browser, when present: unlocks native
   /// `screencast` frame/tab streaming and zero-QuickJS `input`/`page.select`.
   pub host: Option<&'a super::ferridriver::Session>,
+  /// Initial emulation overrides configured on the session.
+  pub emulation: AppliedEmulation,
 }
 
 /// Starts watching the browser behind `link`, opening the page to watch
@@ -503,6 +614,16 @@ pub(crate) async fn watch(
   watching: Watching<'_>,
   done: oneshot::Sender<anyhow::Result<()>>,
 ) -> anyhow::Result<(Input, Scripts)> {
+  if watching.emulation.color_scheme.is_some() || watching.emulation.geolocation.is_some() {
+    let initial = SetEmulation {
+      color_scheme: watching.emulation.color_scheme,
+      geolocation: watching.emulation.geolocation,
+      ..SetEmulation::default()
+    };
+    if let Err(error) = link.run(EMULATE, json!([initial, 0])).await {
+      tracing::debug!(error = %format!("{error:#}"), "could not apply initial engine emulation");
+    }
+  }
   if let Some(url) = watching.url {
     link
       .run(OPEN, json!([url]))
@@ -538,6 +659,7 @@ pub(crate) async fn watch(
     tap: watching.tap,
     observer: watching.observer,
     native_cast,
+    emulation: watching.emulation,
     tabs: Vec::new(),
     active: 0,
     watched: None,
@@ -563,6 +685,8 @@ struct View {
   /// Native session-host screencast stream + viewer-active flag; when `Some`,
   /// frames and tab updates arrive via push instead of scripted polling.
   native_cast: Option<(super::ferridriver::Screencast, Arc<AtomicBool>)>,
+  /// Mutable emulation state for the session.
+  emulation: AppliedEmulation,
   /// Each tab's URL and title, in the order they opened.
   tabs: Vec<(String, String)>,
   /// The tab scripts and the MCP server's tools act on.
@@ -725,7 +849,97 @@ impl View {
           tracing::debug!(error = %format!("{error:#}"), "could not choose an option");
         }
       },
+      Request::Navigate(url, answer) => {
+        let _ = answer.send(self.chrome("navigate", Some(&url)).await);
+      },
+      Request::GoBack(answer) => {
+        let _ = answer.send(self.chrome("back", None).await);
+      },
+      Request::GoForward(answer) => {
+        let _ = answer.send(self.chrome("forward", None).await);
+      },
+      Request::Reload(answer) => {
+        let _ = answer.send(self.chrome("reload", None).await);
+      },
+      Request::NewTab(url, answer) => {
+        let result = self.chrome("new_tab", url.as_deref()).await;
+        let _ = answer.send(result);
+      },
+      Request::SetEmulation(patch, answer) => {
+        let _ = answer.send(Ok(self.emulate(&patch).await));
+      },
     }
+  }
+
+  async fn chrome(&mut self, action: &str, url: Option<&str>) -> anyhow::Result<()> {
+    let index = self.shown();
+    let result = self.link.run(CHROME, json!([action, url, index])).await?;
+    if result["ok"] == false {
+      let notice = result["notice"]
+        .as_str()
+        .unwrap_or("this browser does not support that navigation action");
+      anyhow::bail!("{notice}");
+    }
+    if action == "new_tab" {
+      self.watched = None;
+    }
+    if self.native_cast.is_none() {
+      self.refresh().await;
+      if self.viewers {
+        self.capture().await;
+      }
+    }
+    Ok(())
+  }
+
+  async fn emulate(&mut self, patch: &SetEmulation) -> (EmulationState, Option<String>) {
+    let index = self.shown();
+    let outcome = match self.link.run(EMULATE, json!([patch, index])).await {
+      Ok(value) => value,
+      Err(error) => {
+        return (
+          self.emulation.to_state(),
+          Some(format!("emulation change is not supported on this browser: {error:#}")),
+        );
+      },
+    };
+    let applied = &outcome["applied"];
+    if applied["viewport"] == true
+      && let Some(viewport) = patch.viewport
+    {
+      self.emulation.viewport = Some(viewport);
+      if let Some(device) = &patch.device {
+        self.emulation.device = (!device.is_empty()).then(|| device.clone());
+      }
+    }
+    if applied["colorScheme"] == true
+      && let Some(scheme) = patch.color_scheme
+    {
+      self.emulation.color_scheme = Some(scheme);
+    }
+    if applied["clearGeolocation"] == true {
+      self.emulation.geolocation = None;
+    } else if applied["geolocation"] == true
+      && let Some(geo) = patch.geolocation
+    {
+      self.emulation.geolocation = Some(geo);
+    }
+    if applied["viewport"] == true && self.native_cast.is_none() && self.viewers {
+      self.capture().await;
+    }
+    let unsupported: Vec<&str> = outcome["unsupported"]
+      .as_array()
+      .into_iter()
+      .flatten()
+      .filter_map(Value::as_str)
+      .collect();
+    let notice = (!unsupported.is_empty()).then(|| {
+      format!(
+        "some emulation settings are not supported mid-session on this browser: {}",
+        unsupported.join(", ")
+      )
+    });
+    (self.emulation.to_state(), notice)
   }
 
   async fn capture(&mut self) {

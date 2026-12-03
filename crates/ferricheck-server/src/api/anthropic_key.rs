@@ -49,10 +49,32 @@ async fn load(state: &AppState, org: uuid::Uuid) -> ApiResult<AnthropicKey> {
   )
   .fetch_one(&state.db)
   .await?;
+  if row.set {
+    return Ok(AnthropicKey {
+      set: true,
+      hint: row.anthropic_key_hint,
+      set_at: row.anthropic_key_set_at,
+    });
+  }
+  // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
+  let org_ai: Option<(Option<String>, DateTime<Utc>)> = sqlx::query_as(
+    "SELECT credential_hint, updated_at FROM org_ai_config
+     WHERE org_id = $1 AND provider = 'anthropic' AND credentials_encrypted IS NOT NULL",
+  )
+  .bind(org)
+  .fetch_optional(&state.db)
+  .await?;
+  if let Some((hint, updated_at)) = org_ai {
+    return Ok(AnthropicKey {
+      set: true,
+      hint,
+      set_at: Some(updated_at),
+    });
+  }
   Ok(AnthropicKey {
-    set: row.set,
-    hint: row.anthropic_key_hint,
-    set_at: row.anthropic_key_set_at,
+    set: false,
+    hint: None,
+    set_at: None,
   })
 }
 
@@ -95,6 +117,15 @@ async fn put_key(
   )
   .fetch_one(&mut *tx)
   .await?;
+  // Clear any multi-provider org_ai_config row in the same transaction so the
+  // legacy Anthropic key written here is not shadowed.
+  // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
+  let removed_org_ai = sqlx::query("DELETE FROM org_ai_config WHERE org_id = $1")
+    .bind(access.org_id)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected()
+    > 0;
   sqlx::query!(
     "UPDATE organizations SET anthropic_key = $2, anthropic_key_hint = $3, anthropic_key_set_at = now()
      WHERE id = $1",
@@ -109,7 +140,7 @@ async fn put_key(
     &access,
     "organization.anthropic_key_set",
     &access.slug,
-    json!({ "hint": hint, "replaced": replaced }),
+    json!({ "hint": hint, "replaced": replaced || removed_org_ai }),
   )
   .await?;
   publish(&mut *tx, access.org_id, None, EventKind::BillingUpdated, json!({})).await?;
@@ -125,15 +156,27 @@ async fn put_key(
 async fn delete_key(State(state): State<AppState>, access: OrgAccess) -> ApiResult<StatusCode> {
   access.require(OrgAction::BillingManage)?;
   let mut tx = state.db.begin().await?;
-  let hint = sqlx::query_scalar!(
+  let legacy_hint = sqlx::query_scalar!(
     "UPDATE organizations o SET anthropic_key = NULL, anthropic_key_hint = NULL, anthropic_key_set_at = NULL
      FROM (SELECT id, anthropic_key_hint FROM organizations WHERE id = $1 AND anthropic_key IS NOT NULL FOR UPDATE) old
      WHERE o.id = old.id RETURNING old.anthropic_key_hint",
     access.org_id
   )
   .fetch_optional(&mut *tx)
-  .await?
-  .ok_or(ApiError::NotFound("Anthropic key"))?;
+  .await?;
+  let hint = if let Some(hint) = legacy_hint {
+    hint
+  } else {
+    // Interoperate cleanly when an Anthropic key was stored via `/ai-provider`.
+    // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
+    sqlx::query_scalar::<_, Option<String>>(
+      "DELETE FROM org_ai_config WHERE org_id = $1 AND provider = 'anthropic' RETURNING credential_hint",
+    )
+    .bind(access.org_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(ApiError::NotFound("Anthropic key"))?
+  };
   audit::record(
     &mut *tx,
     &access,

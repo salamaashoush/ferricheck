@@ -4,6 +4,7 @@
 pub mod admin;
 pub mod agent_runs;
 pub mod agents;
+pub mod ai_provider;
 pub mod alert_routes;
 pub mod anthropic_key;
 pub mod audit;
@@ -215,6 +216,7 @@ fn request_router(include_billing: bool) -> OpenApiRouter<AppState> {
     .merge(locations::router())
     .merge(signals::router())
     .merge(observability::router())
+    .merge(ai_provider::router())
     .merge(anthropic_key::router())
     .merge(keys::router())
     .merge(roles::router())

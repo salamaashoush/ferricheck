@@ -1875,4 +1875,59 @@ mod tests {
     assert_eq!(back.len(), 1);
     assert_eq!(back[header::CONTENT_TYPE], "text/event-stream");
   }
+
+  #[test]
+  fn live_chrome_and_emulation_commands_require_active_driver() {
+    let me = Some(Uuid::now_v7());
+    let other = Some(Uuid::now_v7());
+    let driver = Rights {
+      viewer: me,
+      drive: true,
+      record: false,
+      relayed: false,
+    };
+    let passive = Rights {
+      viewer: me,
+      drive: false,
+      record: false,
+      relayed: false,
+    };
+    let valid_commands = [
+      r#"{"type":"navigate","url":"https://example.com"}"#,
+      r#"{"type":"go_back"}"#,
+      r#"{"type":"go_forward"}"#,
+      r#"{"type":"reload"}"#,
+      r#"{"type":"new_tab"}"#,
+      r#"{"type":"new_tab","url":"https://example.com/about"}"#,
+      r#"{"type":"set_emulation","colorScheme":"dark","viewport":{"width":393,"height":852}}"#,
+    ];
+    for text in valid_commands {
+      assert!(command(text, driver, me).is_ok(), "active driver allowed: {text}");
+      assert!(
+        command(text, passive, me).is_err(),
+        "passive viewer without drive right refused: {text}"
+      );
+      assert!(
+        command(text, driver, None).is_err(),
+        "driver without control refused: {text}"
+      );
+      assert!(
+        command(text, driver, other).is_err(),
+        "someone else holds control refused: {text}"
+      );
+    }
+    // Malformed commands are refused even for the active driver.
+    for malformed in [
+      r#"{"type":"navigate","url":"file:///etc/passwd"}"#,
+      r#"{"type":"navigate","url":"javascript:alert(1)"}"#,
+      r#"{"type":"new_tab","url":"chrome://settings"}"#,
+      r#"{"type":"set_emulation"}"#,
+      r#"{"type":"set_emulation","viewport":{"width":50,"height":50}}"#,
+    ] {
+      assert!(
+        command(malformed, driver, me).is_err(),
+        "malformed refused: {malformed}"
+      );
+    }
+  }
 }

@@ -124,7 +124,7 @@ impl AppState {
       .timeout(std::time::Duration::from_secs(30))
       .build()?;
     let egress = crate::egress::Egress::new(config.allow_private_egress)?;
-    let ai = Ai::new(http.clone(), db.clone(), keys.clone(), &config);
+    let ai = Ai::new(http.clone(), egress.clone(), db.clone(), keys.clone(), &config);
     let billing = crate::billing::Billing::new(http.clone(), &config);
     let twilio = crate::phone::Twilio::from_config(http.clone(), &config.twilio);
     Ok(Self {

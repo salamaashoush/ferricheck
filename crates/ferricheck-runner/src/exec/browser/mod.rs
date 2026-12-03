@@ -116,6 +116,7 @@ fn launch_for<'a>(config: &BrowserConfig, ctx: &Context, secrets: &Secrets, extr
     visual: extras.visual,
     video: extras.capture.video != Keep::Never,
     screenshot: extras.capture.screenshot != Keep::Never,
+    har: extras.capture.har != Keep::Never,
     extension: context_extension(
       &extras.run,
       trace,
@@ -148,12 +149,12 @@ pub async fn run(
   let started = Instant::now();
   let dir = job_dir(ctx, job);
   let settings = config_json(config, timeout, secrets, &launch).to_string();
-  let job_files = match prepare(ctx, job, config, &settings, &launch.extension, files).await {
+  let job_files = match prepare(ctx, job, config, secrets, &settings, &launch.extension, files).await {
     Ok(files) => files,
     Err(error) => return Outcome::platform_error(elapsed_ms(started), format!("Could not prepare the run: {error}")),
   };
   let stream_file = dir.join(STREAM);
-  let command = test_command(ctx, &dir, secrets, &stream_file);
+  let command = test_command(ctx, &dir, secrets, &stream_file, config.style);
   let (done, finished) = tokio::sync::watch::channel(false);
   let events = Events::new(&[], secrets.clone());
   let follower = tokio::spawn(follow(
@@ -261,9 +262,9 @@ fn without_results(
   None
 }
 
-/// A listing with no tests: a test file that declares none is the check's
-/// fault, and a plain script, always one test, listed as none means a
-/// ferridriver from before plain scripts.
+/// A listing with no tests: a test file or feature that declares none is
+/// the check's fault, and a plain script, always one test, listed as none
+/// means a ferridriver from before plain scripts.
 fn nothing_listed(style: ScriptStyle, duration_ms: u32) -> Outcome {
   match style {
     ScriptStyle::Test => Outcome::error(
@@ -276,14 +277,23 @@ fn nothing_listed(style: ScriptStyle, duration_ms: u32) -> Outcome {
       duration_ms,
       "ferridriver listed nothing to run for the plain script, so it predates plain scripts".to_owned(),
     ),
+    ScriptStyle::Bdd => Outcome::error(
+      duration_ms,
+      "the feature defines no scenarios: write a Feature with at least one Scenario".to_owned(),
+    ),
   }
 }
 
-/// `ferridriver test` over the check's script, writing its stream to `stream`.
-fn test_command(ctx: &Context, dir: &Path, secrets: &Secrets, stream: &Path) -> Ferridriver {
+/// `ferridriver test` (or `ferridriver bdd` for Gherkin features) over the
+/// check's script, writing its stream to `stream`.
+fn test_command(ctx: &Context, dir: &Path, secrets: &Secrets, stream: &Path, style: ScriptStyle) -> Ferridriver {
+  let subcommand = match style {
+    ScriptStyle::Bdd => "bdd",
+    ScriptStyle::Test | ScriptStyle::Script => "test",
+  };
   let mut command = command(ctx, dir, secrets);
   command
-    .args(["test", "--no-inherit", "-c", "ferridriver.json", "--reporter"])
+    .args([subcommand, "--no-inherit", "-c", "ferridriver.json", "--reporter"])
     .arg(format!("stream={}", stream.display()))
     .arg("--headless");
   command
@@ -1010,5 +1020,129 @@ mod tests {
     });
     let ev = events.take(started.to_string().as_bytes()).unwrap();
     assert_eq!(ev.stable_id.as_deref(), Some("id-pay"));
+  }
+
+  #[test]
+  fn bdd_config_sets_features_and_omits_extensions_unless_trace_or_har() {
+    let secrets = Secrets::default();
+    let bdd: BrowserConfig = serde_json::from_value(json!({
+      "style": "bdd",
+      "script": "Feature: Home\n  Scenario: Loads\n    Given I navigate to \"https://example.com\"\n",
+    }))
+    .unwrap();
+    let plain = config_json(&bdd, Duration::from_secs(30), &secrets, &Launch::default());
+    assert_eq!(plain["test"]["features"], json!(["check.feature"]));
+    assert!(plain["test"].get("testMatch").is_none());
+    assert!(plain["test"].get("scriptMatch").is_none());
+    assert!(
+      plain.get("extensions").is_none(),
+      "pure-Rust BDD path omits extensions when neither trace_hosts nor HAR is set"
+    );
+
+    let mut with_trace = bdd.clone();
+    with_trace.trace_hosts = vec!["api.example.com".into()];
+    let traced = config_json(&with_trace, Duration::from_secs(30), &secrets, &Launch::default());
+    assert_eq!(traced["extensions"]["paths"], json!(["./ferricheck-context.ts"]));
+
+    let mut with_har_replay = bdd.clone();
+    with_har_replay.context.har = Some(ferricheck_core::browser::HarReplay {
+      archive: "checkout.har".into(),
+      not_found: ferricheck_core::browser::HarNotFound::Abort,
+      url: None,
+    });
+    let replayed = config_json(&with_har_replay, Duration::from_secs(30), &secrets, &Launch::default());
+    assert_eq!(replayed["extensions"]["paths"], json!(["./ferricheck-context.ts"]));
+
+    let recorded = config_json(
+      &bdd,
+      Duration::from_secs(30),
+      &secrets,
+      &Launch {
+        har: true,
+        ..Launch::default()
+      },
+    );
+    assert_eq!(recorded["extensions"]["paths"], json!(["./ferricheck-context.ts"]));
+  }
+
+  #[test]
+  fn bdd_command_and_nothing_listed_handle_gherkin_features() {
+    let ctx = crate::exec::testing::ctx(true, crate::exec::net::Proxies::none());
+    let dir = std::env::temp_dir();
+    let stream = dir.join(STREAM);
+    let secrets = Secrets::default();
+
+    let bdd_cmd = test_command(&ctx, &dir, &secrets, &stream, ScriptStyle::Bdd)
+      .command()
+      .unwrap();
+    let bdd_args: Vec<String> = bdd_cmd
+      .as_std()
+      .get_args()
+      .map(|a| a.to_string_lossy().into_owned())
+      .collect();
+    assert_eq!(bdd_args[0], "bdd");
+    assert!(bdd_args.contains(&"--headless".to_owned()));
+
+    let test_cmd = test_command(&ctx, &dir, &secrets, &stream, ScriptStyle::Test)
+      .command()
+      .unwrap();
+    let test_args: Vec<String> = test_cmd
+      .as_std()
+      .get_args()
+      .map(|a| a.to_string_lossy().into_owned())
+      .collect();
+    assert_eq!(test_args[0], "test");
+
+    let empty = nothing_listed(ScriptStyle::Bdd, 42);
+    assert_eq!(empty.status, RunStatus::Error);
+    assert_eq!(empty.cause, Some(ErrorCause::Check));
+    assert_eq!(
+      empty.error.as_deref(),
+      Some("the feature defines no scenarios: write a Feature with at least one Scenario")
+    );
+  }
+
+  #[tokio::test]
+  async fn prepare_renders_placeholders_for_bdd_only() {
+    let mut ctx = crate::exec::testing::ctx(true, crate::exec::net::Proxies::none());
+    ctx.work_dir = std::env::temp_dir().join(format!("ferricheck-bdd-prepare-{}", Uuid::now_v7()));
+    let secrets = Secrets::new(vec![
+      ferricheck_core::protocol::EnvVar {
+        name: "BASE_URL".into(),
+        value: "https://staging.example.com".into(),
+        secret: false,
+      },
+      ferricheck_core::protocol::EnvVar {
+        name: "APP_PASSWORD".into(),
+        value: "s3cr3t-pass".into(),
+        secret: true,
+      },
+    ]);
+    let bdd_job = Uuid::now_v7();
+    let bdd: BrowserConfig = serde_json::from_value(json!({
+      "style": "bdd",
+      "script": "Feature: Login\n  Scenario: Signs in\n    Given I navigate to \"{{BASE_URL}}/login\"\n    When I fill \"Password\" with \"{{APP_PASSWORD}}\"\n",
+    }))
+    .unwrap();
+    let _bdd_files = prepare(&ctx, bdd_job, &bdd, &secrets, "{}", "", &[]).await.unwrap();
+    let written = tokio::fs::read_to_string(job_dir(&ctx, bdd_job).join("check.feature"))
+      .await
+      .unwrap();
+    assert!(written.contains("https://staging.example.com/login"), "{written}");
+    assert!(written.contains("s3cr3t-pass"), "{written}");
+
+    let ts_job = Uuid::now_v7();
+    let ts: BrowserConfig = serde_json::from_value(json!({
+      "style": "test",
+      "script": "const x = '{{BASE_URL}}';",
+    }))
+    .unwrap();
+    let _ts_files = prepare(&ctx, ts_job, &ts, &secrets, "{}", "", &[]).await.unwrap();
+    let ts_written = tokio::fs::read_to_string(job_dir(&ctx, ts_job).join("check.test.ts"))
+      .await
+      .unwrap();
+    assert_eq!(ts_written, "const x = '{{BASE_URL}}';");
+
+    let _ = tokio::fs::remove_dir_all(&ctx.work_dir).await;
   }
 }

@@ -1479,14 +1479,14 @@
         {
           "default": null,
           "env": null,
-          "help": "The browser the workers must have.",
+          "help": "The browser(s) the workers must have; repeat or comma-separate for a cross-browser matrix (`--browser chromium,firefox`).",
           "long": "browser",
           "name": "--browser",
           "positional": false,
-          "repeated": false,
+          "repeated": true,
           "required": false,
           "short": null,
-          "value": "BROWSER",
+          "value": "BROWSERS",
           "values": [
             {
               "help": null,

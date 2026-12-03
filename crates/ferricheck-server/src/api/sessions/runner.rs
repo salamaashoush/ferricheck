@@ -189,17 +189,17 @@ pub(crate) async fn task(state: &AppState, id: Uuid) -> anyhow::Result<SessionTa
     .map(serde_json::from_value)
     .transpose()
     .context("the session's proxy could not be read")?;
+  let emulation = super::load_emulation(&state.db, &[id])
+    .await?
+    .remove(&id)
+    .unwrap_or_default();
   Ok(SessionTask {
     session_id: id,
     kind: row.kind.parse()?,
     url: row.url,
     recorder: row.recorder,
     title: format!("recorded on {host}"),
-    style: if row.script_style == "script" {
-      ScriptStyle::Script
-    } else {
-      ScriptStyle::Test
-    },
+    style: row.script_style.parse().unwrap_or(ScriptStyle::Test),
     viewport,
     user_agent: device
       .map(|device| device.user_agent.clone())
@@ -209,6 +209,10 @@ pub(crate) async fn task(state: &AppState, id: Uuid) -> anyhow::Result<SessionTa
       mobile: device.is_mobile,
       touch: device.has_touch,
     }),
+    color_scheme: emulation.color_scheme,
+    locale: emulation.locale,
+    timezone: emulation.timezone,
+    geolocation: emulation.geolocation,
     max_seconds: u32::try_from(row.max_seconds).unwrap_or(900),
     idle_seconds: u32::try_from(row.idle_seconds).unwrap_or(300),
     extendable_to: limits.max_session_seconds,

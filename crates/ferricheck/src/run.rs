@@ -72,9 +72,14 @@ pub struct RunArgs {
   /// A label every worker taking the run's tests must carry; repeat for more.
   #[arg(long = "label", value_name = "LABEL")]
   labels: Vec<String>,
-  /// The browser the workers must have.
-  #[arg(long, value_parser = ["chromium", "firefox", "webkit", "lightpanda"])]
-  browser: Option<String>,
+  /// The browser(s) the workers must have; repeat or comma-separate for a
+  /// cross-browser matrix (`--browser chromium,firefox`).
+  #[arg(
+    long = "browser",
+    value_delimiter = ',',
+    value_parser = ["chromium", "firefox", "webkit", "lightpanda"]
+  )]
+  browsers: Vec<String>,
   /// Stop handing out tests once this many have failed.
   #[arg(long, value_name = "N")]
   max_failures: Option<u32>,
@@ -192,6 +197,47 @@ struct Visual {
 struct Report {
   name: String,
   path: PathBuf,
+}
+
+/// Deduplicates browser names while preserving first-seen order.
+fn dedup_browsers(browsers: &[String]) -> Vec<String> {
+  let mut seen = HashSet::new();
+  browsers
+    .iter()
+    .filter(|browser| seen.insert((*browser).as_str()))
+    .cloned()
+    .collect()
+}
+
+/// Inserts `-<browser>` before the file extension of a report path
+/// (`results.xml` -> `results-firefox.xml`, `results` -> `results-firefox`).
+fn suffix_path(path: &Path, browser: &str) -> PathBuf {
+  let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+    return path.to_path_buf();
+  };
+  let file_name = match path.extension().and_then(|e| e.to_str()) {
+    Some(ext) => format!("{stem}-{browser}.{ext}"),
+    None => format!("{stem}-{browser}"),
+  };
+  path.with_file_name(file_name)
+}
+
+/// Derives per-browser report paths so concurrent matrix legs do not overwrite
+/// each other's reports.
+fn browser_reports(reports: &[Report], browser: &str) -> Vec<Report> {
+  reports
+    .iter()
+    .map(|report| Report {
+      name: report.name.clone(),
+      path: suffix_path(&report.path, browser),
+    })
+    .collect()
+}
+
+/// Padded `[browser]` tag aligned to the widest browser name in the matrix.
+fn browser_prefix(browser: &str, max_width: usize) -> String {
+  let width = max_width + 2;
+  format!("{:<width$}", format!("[{browser}]"))
 }
 
 fn reports(given: &[String]) -> anyhow::Result<Vec<Report>> {
@@ -510,21 +556,20 @@ fn identity(args: &RunArgs, dir: &Path) -> crate::ci::Identity {
   ci
 }
 
-/// Starts the run, idempotently: a retried step of the same CI build gets
-/// the run it started. A re-attempt asks for only the tests the attempt
-/// before left without a final pass.
-async fn start(
+/// Builds the `POST /suite-runs` request payload for a single run or matrix leg.
+fn run_request_body(
   args: &RunArgs,
   suite: &Suite<'_>,
   ci: &crate::ci::Identity,
+  browser: Option<&str>,
   ephemeral: Option<&crate::ephemeral::Ephemeral>,
-) -> anyhow::Result<Value> {
-  let (project, dir, config, mode, shipped) = (suite.project, suite.dir, suite.config, suite.mode, suite.shipped);
+) -> Value {
+  let (dir, config, mode, shipped) = (suite.dir, suite.config, suite.mode, suite.shipped);
   let config_name = config
     .filter(|_| args.config.is_some())
     .and_then(|path| path.strip_prefix(dir).ok())
     .map(|relative| relative.to_string_lossy().replace('\\', "/"));
-  let body = json!({
+  json!({
     "environment": args.environment,
     "manifest": shipped.manifest,
     "listing": shipped.listing,
@@ -536,7 +581,7 @@ async fn start(
     "onlyFailed": ci.attempt.is_some_and(|attempt| attempt > 1) && !args.attempts.rerun_all,
     "location": args.location,
     "labels": args.labels,
-    "browser": args.browser,
+    "browser": browser,
     "maxFailures": args.max_failures,
     "retries": args.retries,
     "workers": args.workers,
@@ -544,14 +589,28 @@ async fn start(
     "unitSeconds": args.unit_seconds,
     "tunnel": ephemeral.map_or_else(|| args.tunnel.clone(), |tunnel| Some(tunnel.id.clone())),
     "skipWebServer": ephemeral.is_some_and(|tunnel| tunnel.skips_web_servers),
-  });
+  })
+}
+
+/// Starts the run, idempotently: a retried step of the same CI build gets
+/// the run it started. A re-attempt asks for only the tests the attempt
+/// before left without a final pass.
+async fn start(
+  args: &RunArgs,
+  suite: &Suite<'_>,
+  ci: &crate::ci::Identity,
+  browser: Option<&str>,
+  idempotency_key: &str,
+  ephemeral: Option<&crate::ephemeral::Ephemeral>,
+) -> anyhow::Result<Value> {
+  let body = run_request_body(args, suite, ci, browser, ephemeral);
   args
     .remote
     .send_keyed(
       Method::POST,
-      &projects::path(project, "suite-runs"),
+      &projects::path(suite.project, "suite-runs"),
       &body,
-      &args.idempotency.key(),
+      idempotency_key,
     )
     .await
 }
@@ -589,7 +648,19 @@ pub async fn run(args: RunArgs, out: Output) -> anyhow::Result<Value> {
     shipped: &shipped,
     reports: &reports,
   };
-  let result = start_and_follow(&args, &suite, ephemeral.as_ref(), out).await;
+  let browsers = dedup_browsers(&args.browsers);
+  let result = if browsers.len() > 1 {
+    start_and_follow_matrix(&args, &suite, &browsers, ephemeral.as_ref(), out).await
+  } else {
+    start_and_follow(
+      &args,
+      &suite,
+      browsers.first().map(String::as_str),
+      ephemeral.as_ref(),
+      out,
+    )
+    .await
+  };
   if let Some(ephemeral) = ephemeral {
     ephemeral.close().await;
   }
@@ -609,12 +680,13 @@ struct Suite<'a> {
 async fn start_and_follow(
   args: &RunArgs,
   suite: &Suite<'_>,
+  browser: Option<&str>,
   ephemeral: Option<&crate::ephemeral::Ephemeral>,
   out: Output,
 ) -> anyhow::Result<Value> {
   let project = suite.project;
   let ci = identity(args, suite.dir);
-  let started = start(args, suite, &ci, ephemeral).await?;
+  let started = start(args, suite, &ci, browser, &args.idempotency.key(), ephemeral).await?;
   let id = started["id"]
     .as_str()
     .context("the control plane returned no suite run")?
@@ -647,7 +719,7 @@ async fn start_and_follow(
   }
   let github = github(args, out);
   if let Some(github) = &github {
-    tell_github(github, args, &ci, &started, None, out).await;
+    tell_github(github, args, &ci, &started, None, None, out).await;
   }
   if args.no_wait {
     return Ok(started);
@@ -677,9 +749,489 @@ async fn start_and_follow(
       ))
       .await
       .ok();
-    tell_github(github, args, &ci, &run, tests.as_ref(), out).await;
+    tell_github(github, args, &ci, &run, tests.as_ref(), None, out).await;
   }
   verdict(run, followed, visual.as_ref(), args, out)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LegOutcome {
+  Passed,
+  Failed,
+  NotJudged,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MatrixVerdict {
+  Passed,
+  Failed,
+  NotJudged,
+}
+
+impl MatrixVerdict {
+  const fn as_str(self) -> &'static str {
+    match self {
+      Self::Passed => "passed",
+      Self::Failed => "failed",
+      Self::NotJudged => "not_judged",
+    }
+  }
+}
+
+/// Aggregates per-browser leg outcomes: any failure fails the matrix (exit 1),
+/// else any unjudged leg makes the matrix not judged (exit 3), else passed (0).
+fn aggregate_matrix_verdict(outcomes: &[LegOutcome]) -> MatrixVerdict {
+  if outcomes.contains(&LegOutcome::Failed) {
+    MatrixVerdict::Failed
+  } else if outcomes.contains(&LegOutcome::NotJudged) {
+    MatrixVerdict::NotJudged
+  } else {
+    MatrixVerdict::Passed
+  }
+}
+
+/// Evaluates a single leg's effective outcome under `--visual-changes` and
+/// `--fail-on-flaky`, plus the display status for the summary table.
+fn leg_outcome(run: &Value, ended: bool, visual: Option<&Visual>, args: &RunArgs) -> (LegOutcome, String) {
+  if !ended {
+    return (LegOutcome::NotJudged, "timeout".to_owned());
+  }
+  let mode = args.visual_changes;
+  let outstanding = visual.map_or(0, |visual| visual.outstanding);
+  let flaky = run["counts"]["flaky"].as_u64().unwrap_or(0);
+  match run["status"].as_str() {
+    Some("passed") if outstanding > 0 && mode == VisualChanges::Fail => (LegOutcome::Failed, "failed".to_owned()),
+    Some("passed") if args.attempts.fail_on_flaky && flaky > 0 => (LegOutcome::Failed, "failed".to_owned()),
+    Some("passed") => (LegOutcome::Passed, "passed".to_owned()),
+    Some("failed") if mode == VisualChanges::Pass && visual.is_some_and(|visual| visual.only_screenshots_failed) => {
+      (LegOutcome::Passed, "passed".to_owned())
+    },
+    Some("failed") => (LegOutcome::Failed, "failed".to_owned()),
+    Some("cancelled") => (LegOutcome::NotJudged, "cancelled".to_owned()),
+    _ => (LegOutcome::NotJudged, "not_judged".to_owned()),
+  }
+}
+
+/// Cancels a set of suite runs concurrently, ignoring individual errors.
+async fn cancel_runs(remote: &Remote, project: &str, ids: &[String], ci: bool) -> Vec<Value> {
+  let mut set = tokio::task::JoinSet::new();
+  for id in ids {
+    let remote = remote.clone();
+    let path = projects::path(project, &format!("suite-runs/{id}/cancel"));
+    set.spawn(async move {
+      remote
+        .send(Method::POST, &path, Some(&json!({ "ci": ci })))
+        .await
+        .unwrap_or(Value::Null)
+    });
+  }
+  let mut results = Vec::with_capacity(ids.len());
+  while let Some(joined) = set.join_next().await {
+    if let Ok(val) = joined {
+      results.push(val);
+    }
+  }
+  results
+}
+
+async fn cancel_matrix(remote: &Remote, project: &str, ids: &[String], ci: bool, out: Output) -> anyhow::Error {
+  out.line(if ci {
+    format!(
+      "the CI job was cancelled; cancelling {}",
+      plural(ids.len() as u64, "run")
+    )
+  } else {
+    format!("interrupted; cancelling {}", plural(ids.len() as u64, "run"))
+  });
+  let cancelled = cancel_runs(remote, project, ids, ci).await;
+  let failure =
+    Failure::new("interrupted", "interrupted; the matrix runs were cancelled").with_data(json!({ "runs": cancelled }));
+  Failure {
+    exit: NOT_JUDGED_EXIT,
+    ..failure
+  }
+  .into()
+}
+
+struct StartedLeg {
+  browser: String,
+  id: String,
+  started: Value,
+}
+
+/// Starts all matrix browser legs concurrently; if any fails to start, cancels
+/// the legs that did start so nothing is orphaned.
+async fn start_matrix_legs(
+  args: &RunArgs,
+  suite: &Suite<'_>,
+  ci: &crate::ci::Identity,
+  browsers: &[String],
+  ephemeral: Option<&crate::ephemeral::Ephemeral>,
+) -> anyhow::Result<Vec<StartedLeg>> {
+  let project = suite.project;
+  let mut start_set = tokio::task::JoinSet::new();
+  let start_path = projects::path(project, "suite-runs");
+  for (index, browser) in browsers.iter().enumerate() {
+    let body = run_request_body(args, suite, ci, Some(browser.as_str()), ephemeral);
+    let key = args.idempotency.key_for(Some(browser.as_str()));
+    let remote = args.remote.clone();
+    let path = start_path.clone();
+    let browser = browser.clone();
+    start_set.spawn(async move {
+      let res = remote.send_keyed(Method::POST, &path, &body, &key).await;
+      (index, browser, res)
+    });
+  }
+
+  let mut started_slots: Vec<Option<(String, Value)>> = vec![None; browsers.len()];
+  let mut start_error: Option<anyhow::Error> = None;
+  while let Some(joined) = start_set.join_next().await {
+    match joined {
+      Ok((index, browser, Ok(value))) => {
+        started_slots[index] = Some((browser, value));
+      },
+      Ok((_, browser, Err(error))) => {
+        if start_error.is_none() {
+          start_error = Some(error.context(format!("starting {browser} run")));
+        }
+      },
+      Err(error) => {
+        if start_error.is_none() {
+          start_error = Some(anyhow::Error::from(error).context("starting matrix run"));
+        }
+      },
+    }
+  }
+  if let Some(error) = start_error {
+    let ids: Vec<String> = started_slots
+      .iter()
+      .flatten()
+      .filter_map(|(_, run)| run["id"].as_str().map(str::to_owned))
+      .collect();
+    if !ids.is_empty() {
+      cancel_runs(&args.remote, project, &ids, false).await;
+    }
+    return Err(error);
+  }
+
+  let mut legs: Vec<StartedLeg> = Vec::with_capacity(browsers.len());
+  for (browser, started) in started_slots.into_iter().flatten() {
+    let Some(id) = started["id"].as_str().map(str::to_owned) else {
+      let ids: Vec<String> = legs.iter().map(|leg| leg.id.clone()).collect();
+      if !ids.is_empty() {
+        cancel_runs(&args.remote, project, &ids, false).await;
+      }
+      bail!("the control plane returned no suite run for {browser}");
+    };
+    legs.push(StartedLeg { browser, id, started });
+  }
+  Ok(legs)
+}
+
+/// Follows all matrix legs concurrently under one shared deadline, cancelling
+/// every still-running leg on Ctrl-C or SIGTERM.
+async fn follow_matrix_legs(
+  args: &RunArgs,
+  project: &str,
+  legs: &[StartedLeg],
+  max_browser_width: usize,
+  out: Output,
+) -> anyhow::Result<Vec<bool>> {
+  let deadline = tokio::time::Instant::now() + Duration::from_secs(args.timeout);
+  let mut follow_set = tokio::task::JoinSet::new();
+  let mut running_ids: HashSet<String> = HashSet::with_capacity(legs.len());
+  for (index, leg) in legs.iter().enumerate() {
+    running_ids.insert(leg.id.clone());
+    let remote = args.remote.clone();
+    let project_owned = project.to_owned();
+    let id = leg.id.clone();
+    let prefix = browser_prefix(&leg.browser, max_browser_width);
+    follow_set.spawn(async move {
+      let ended = follow_until(&remote, &project_owned, &id, deadline, Some(&prefix), out).await;
+      (index, ended)
+    });
+  }
+
+  let mut ended_by_leg = vec![false; legs.len()];
+  loop {
+    tokio::select! {
+      joined = follow_set.join_next() => match joined {
+        Some(Ok((index, Ok(ended)))) => {
+          ended_by_leg[index] = ended;
+          if ended {
+            running_ids.remove(&legs[index].id);
+          }
+        },
+        Some(Ok((index, Err(error)))) => {
+          follow_set.abort_all();
+          let remaining: Vec<String> = running_ids.into_iter().collect();
+          if !remaining.is_empty() {
+            cancel_runs(&args.remote, project, &remaining, false).await;
+          }
+          return Err(error.context(format!("following {} run", legs[index].browser)));
+        },
+        Some(Err(error)) => {
+          follow_set.abort_all();
+          let remaining: Vec<String> = running_ids.into_iter().collect();
+          if !remaining.is_empty() {
+            cancel_runs(&args.remote, project, &remaining, false).await;
+          }
+          return Err(anyhow::Error::from(error).context("following matrix run"));
+        },
+        None => return Ok(ended_by_leg),
+      },
+      () = interrupted() => {
+        follow_set.abort_all();
+        let remaining: Vec<String> = running_ids.into_iter().collect();
+        return Err(cancel_matrix(&args.remote, project, &remaining, false, out).await);
+      },
+      () = terminated() => {
+        follow_set.abort_all();
+        let remaining: Vec<String> = running_ids.into_iter().collect();
+        return Err(cancel_matrix(&args.remote, project, &remaining, true, out).await);
+      },
+    }
+  }
+}
+
+fn finish_matrix_verdict(
+  build_id: &str,
+  matrix_url: &str,
+  final_runs: &[Value],
+  outcomes: &[LegOutcome],
+  summary_rows: &[Vec<String>],
+  out: Output,
+) -> anyhow::Result<Value> {
+  out.line("");
+  out.line(crate::output::table(
+    &["BROWSER", "STATUS", "PASSED", "FLAKY", "FAILED", "SKIPPED", "URL"],
+    summary_rows,
+  ));
+  if !matrix_url.is_empty() {
+    out.line(format!("matrix: {matrix_url}"));
+  }
+
+  let leg_count = outcomes.len() as u64;
+  let overall = aggregate_matrix_verdict(outcomes);
+  let data = json!({
+    "buildId": build_id,
+    "matrixUrl": matrix_url,
+    "status": overall.as_str(),
+    "runs": final_runs,
+  });
+
+  match overall {
+    MatrixVerdict::Passed => {
+      out.line(format!(
+        "passed: cross-browser matrix ({})",
+        plural(leg_count, "browser")
+      ));
+      Ok(data)
+    },
+    MatrixVerdict::Failed => {
+      let failed_count = outcomes.iter().filter(|o| **o == LegOutcome::Failed).count();
+      Err(
+        Failure::new(
+          "tests_failed",
+          format!(
+            "failed: cross-browser matrix ({failed_count} of {} failed)",
+            plural(leg_count, "browser")
+          ),
+        )
+        .with_data(data)
+        .into(),
+      )
+    },
+    MatrixVerdict::NotJudged => {
+      let unjudged_count = outcomes.iter().filter(|o| **o == LegOutcome::NotJudged).count();
+      Err(
+        Failure {
+          exit: NOT_JUDGED_EXIT,
+          ..Failure::new(
+            "not_judged",
+            format!(
+              "not judged: cross-browser matrix ({unjudged_count} of {} had no verdict)",
+              plural(leg_count, "browser")
+            ),
+          )
+          .with_data(data)
+        }
+        .into(),
+      )
+    },
+  }
+}
+
+struct MatrixResults {
+  final_runs: Vec<Value>,
+  outcomes: Vec<LegOutcome>,
+  summary_rows: Vec<Vec<String>>,
+  pr_tests: Vec<Vec<Value>>,
+}
+
+async fn collect_matrix_results(
+  args: &RunArgs,
+  suite: &Suite<'_>,
+  ci: &crate::ci::Identity,
+  legs: &[StartedLeg],
+  ended_by_leg: &[bool],
+  github: Option<&crate::github::GitHub>,
+  out: Output,
+) -> anyhow::Result<MatrixResults> {
+  let project = suite.project;
+  let max_browser_width = legs.iter().map(|leg| leg.browser.len()).max().unwrap_or(0);
+  let mut final_runs: Vec<Value> = Vec::with_capacity(legs.len());
+  let mut outcomes: Vec<LegOutcome> = Vec::with_capacity(legs.len());
+  let mut summary_rows: Vec<Vec<String>> = Vec::with_capacity(legs.len());
+  let mut pr_tests: Vec<Vec<Value>> = Vec::with_capacity(legs.len());
+
+  for (index, leg) in legs.iter().enumerate() {
+    let tag = browser_prefix(&leg.browser, max_browser_width);
+    let run = args
+      .remote
+      .send(
+        Method::GET,
+        &projects::path(project, &format!("suite-runs/{}", leg.id)),
+        None,
+      )
+      .await?;
+    if !suite.reports.is_empty() {
+      let leg_reports = browser_reports(suite.reports, &leg.browser);
+      write_reports(args, project, &leg.id, &run, &leg_reports, out).await?;
+    }
+    let visual = visual(&args.remote, project, &leg.id, &run, args.visual_changes).await?;
+    if let Some(visual) = &visual {
+      out.line(format!("{tag} {}", visual.line));
+    }
+    if let Some(github) = github {
+      post_github_status(github, args, ci, &run, Some(leg.browser.as_str()), out).await;
+      if args.github.pr_comment && ci.pull_request.is_some() {
+        let tests = args
+          .remote
+          .every(&projects::path(
+            project,
+            &format!("suite-runs/{}/tests?outcome=failed,flaky", leg.id),
+          ))
+          .await
+          .ok()
+          .and_then(|val| val.as_array().cloned())
+          .unwrap_or_default();
+        pr_tests.push(tests);
+      }
+    }
+    let (outcome, display_status) = leg_outcome(&run, ended_by_leg[index], visual.as_ref(), args);
+    let count = |field: &str| run["counts"][field].as_u64().unwrap_or(0);
+    summary_rows.push(vec![
+      leg.browser.clone(),
+      display_status,
+      count("passed").to_string(),
+      count("flaky").to_string(),
+      count("failed").to_string(),
+      count("skipped").to_string(),
+      run["url"].as_str().unwrap_or_default().to_owned(),
+    ]);
+    outcomes.push(outcome);
+    final_runs.push(run);
+  }
+
+  Ok(MatrixResults {
+    final_runs,
+    outcomes,
+    summary_rows,
+    pr_tests,
+  })
+}
+
+async fn start_and_follow_matrix(
+  args: &RunArgs,
+  suite: &Suite<'_>,
+  browsers: &[String],
+  ephemeral: Option<&crate::ephemeral::Ephemeral>,
+  out: Output,
+) -> anyhow::Result<Value> {
+  let project = suite.project;
+  let mut ci = identity(args, suite.dir);
+  let build_id = ci
+    .build_id
+    .clone()
+    .unwrap_or_else(|| format!("matrix-{}", uuid::Uuid::now_v7()));
+  ci.build_id = Some(build_id.clone());
+
+  let legs = start_matrix_legs(args, suite, &ci, browsers, ephemeral).await?;
+  let max_browser_width = legs.iter().map(|leg| leg.browser.len()).max().unwrap_or(0);
+  for leg in &legs {
+    let tag = browser_prefix(&leg.browser, max_browser_width);
+    let units = leg.started["units"].as_array().map_or(0, Vec::len) as u64;
+    out.line(format!(
+      "{tag} suite run {} of {} in {project}: {} in {} at {}",
+      leg.id,
+      leg.started["suite"]["name"].as_str().unwrap_or("?"),
+      plural(leg.started["counts"]["total"].as_u64().unwrap_or(0), "test"),
+      plural(units, "unit"),
+      leg.started["location"]["name"].as_str().unwrap_or("?"),
+    ));
+    if let Some(url) = leg.started["url"].as_str() {
+      out.line(format!("{tag}   {url}"));
+    }
+  }
+
+  let matrix_url = legs
+    .first()
+    .and_then(|leg| leg.started["url"].as_str())
+    .map_or_default(|url| format!("{url}?matrix=1"));
+  if !matrix_url.is_empty() {
+    out.line(format!("matrix: {matrix_url}"));
+  }
+
+  let github = github(args, out);
+  if let Some(github) = &github {
+    for leg in &legs {
+      tell_github(github, args, &ci, &leg.started, None, Some(leg.browser.as_str()), out).await;
+    }
+  }
+
+  if args.no_wait {
+    let runs: Vec<Value> = legs.into_iter().map(|leg| leg.started).collect();
+    return Ok(json!({
+      "buildId": build_id,
+      "matrixUrl": matrix_url,
+      "status": "running",
+      "runs": runs,
+    }));
+  }
+
+  let ended_by_leg = follow_matrix_legs(args, project, &legs, max_browser_width, out).await?;
+  let results = collect_matrix_results(args, suite, &ci, &legs, &ended_by_leg, github.as_ref(), out).await?;
+
+  if let (Some(github), true, Some(pull_request)) = (&github, args.github.pr_comment, ci.pull_request)
+    && let Some(first_run) = results.final_runs.first()
+  {
+    let suite_name = first_run["suite"]["name"].as_str().unwrap_or("suite");
+    let marker = crate::github::marker(first_run["suite"]["id"].as_str().unwrap_or(suite_name));
+    let matrix_legs: Vec<crate::github::MatrixLeg<'_>> = legs
+      .iter()
+      .enumerate()
+      .map(|(index, leg)| crate::github::MatrixLeg {
+        browser: &leg.browser,
+        run: &results.final_runs[index],
+        tests: results.pr_tests.get(index).map_or(&[], Vec::as_slice),
+      })
+      .collect();
+    let body = crate::github::matrix_comment_body(&matrix_legs, &matrix_url);
+    match github.comment(pull_request, &marker, &body).await {
+      Ok(()) => out.line(format!("github: commented on pull request #{pull_request}")),
+      Err(error) => out.line(format!("github: the pull request comment was not written: {error:#}")),
+    }
+  }
+
+  finish_matrix_verdict(
+    &build_id,
+    &matrix_url,
+    &results.final_runs,
+    &results.outcomes,
+    &results.summary_rows,
+    out,
+  )
 }
 
 async fn interrupted() {
@@ -742,17 +1294,19 @@ fn github(args: &RunArgs, out: Output) -> Option<crate::github::GitHub> {
   }
 }
 
-/// Posts the run to GitHub as `--github-status` and `--pr-comment` ask: a
-/// pending status when it starts, then its verdict, and the comment once it
-/// ends. What GitHub refuses is said and never fails the run.
-async fn tell_github(
+/// Posts a commit status for a run, suffixing the context with `(<browser>)`
+/// when part of a cross-browser matrix.
+async fn post_github_status(
   github: &crate::github::GitHub,
   args: &RunArgs,
   ci: &crate::ci::Identity,
   run: &Value,
-  tests: Option<&Value>,
+  browser_suffix: Option<&str>,
   out: Output,
 ) {
+  let Some(sha) = ci.commit.as_deref().filter(|_| args.github.github_status) else {
+    return;
+  };
   let status = run["status"].as_str().unwrap_or("running");
   let url = run["url"].as_str().unwrap_or_default();
   let suite = run["suite"]["name"].as_str().unwrap_or("suite");
@@ -770,19 +1324,37 @@ async fn tell_github(
     "cancelled" => ("error", "cancelled".to_owned()),
     _ => ("error", "not judged: the platform could not run every test".to_owned()),
   };
-  if let Some(sha) = ci.commit.as_deref().filter(|_| args.github.github_status) {
-    match github
-      .status(sha, &format!("ferricheck/{suite}"), state, &description, url)
-      .await
-    {
-      Ok(()) => {
-        if status != "running" {
-          out.line(format!("github: commit status {state} on {}", &sha[..sha.len().min(7)]));
-        }
-      },
-      Err(error) => out.line(format!("github: the commit status was not posted: {error:#}")),
-    }
+  let context = match browser_suffix {
+    Some(browser) => format!("ferricheck/{suite} ({browser})"),
+    None => format!("ferricheck/{suite}"),
+  };
+  match github.status(sha, &context, state, &description, url).await {
+    Ok(()) => {
+      if status != "running" {
+        out.line(format!(
+          "github: commit status {state} ({context}) on {}",
+          &sha[..sha.len().min(7)]
+        ));
+      }
+    },
+    Err(error) => out.line(format!("github: the commit status was not posted: {error:#}")),
   }
+}
+
+/// Posts the run to GitHub as `--github-status` and `--pr-comment` ask: a
+/// pending status when it starts, then its verdict, and the comment once it
+/// ends. What GitHub refuses is said and never fails the run.
+async fn tell_github(
+  github: &crate::github::GitHub,
+  args: &RunArgs,
+  ci: &crate::ci::Identity,
+  run: &Value,
+  tests: Option<&Value>,
+  browser_suffix: Option<&str>,
+  out: Output,
+) {
+  post_github_status(github, args, ci, run, browser_suffix, out).await;
+  let suite = run["suite"]["name"].as_str().unwrap_or("suite");
   if let (true, Some(pull_request), Some(tests)) = (args.github.pr_comment, ci.pull_request, tests) {
     let tests = tests.as_array().cloned().unwrap_or_default();
     let marker = crate::github::marker(run["suite"]["id"].as_str().unwrap_or(suite));
@@ -882,6 +1454,17 @@ fn screenshots_alone(comparisons: &Value, failing: &Value) -> bool {
 /// Returns whether it ended before the timeout.
 async fn follow(remote: &Remote, project: &str, id: &str, timeout: u64, out: Output) -> anyhow::Result<bool> {
   let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout);
+  follow_until(remote, project, id, deadline, None, out).await
+}
+
+async fn follow_until(
+  remote: &Remote,
+  project: &str,
+  id: &str,
+  deadline: tokio::time::Instant,
+  prefix: Option<&str>,
+  out: Output,
+) -> anyhow::Result<bool> {
   let mut after = 0i64;
   let mut failed_before: HashSet<String> = HashSet::new();
   loop {
@@ -902,7 +1485,7 @@ async fn follow(remote: &Remote, project: &str, id: &str, timeout: u64, out: Out
       .await?;
     let items = page["items"].as_array().cloned().unwrap_or_default();
     for item in &items {
-      out.line(result_line(item, &mut failed_before));
+      out.line(result_line(item, &mut failed_before, prefix));
     }
     after = page["seq"].as_i64().unwrap_or(after);
     if page["status"] != "running" && items.is_empty() {
@@ -915,8 +1498,8 @@ async fn follow(remote: &Remote, project: &str, id: &str, timeout: u64, out: Out
 }
 
 /// `passed   tests/a.spec.ts › adds  12 ms`, with a retry's or failure's
-/// error after it.
-fn result_line(item: &Value, failed_before: &mut HashSet<String>) -> String {
+/// error after it, optionally prefixed with a padded `[browser]` tag.
+fn result_line(item: &Value, failed_before: &mut HashSet<String>, prefix: Option<&str>) -> String {
   let test = item["stableId"].as_str().unwrap_or_default().to_owned();
   let status = item["status"].as_str().unwrap_or("?");
   let last = item["final"].as_bool().unwrap_or(true);
@@ -941,7 +1524,10 @@ fn result_line(item: &Value, failed_before: &mut HashSet<String>) -> String {
     .filter(|_| !matches!(status, "passed" | "skipped"))
     .and_then(|error| error.lines().find(|line| !line.trim().is_empty()))
     .map_or_default(|line| format!(": {}", line.trim()));
-  format!("  {label:<9}{title}  {duration} ms{error}")
+  match prefix {
+    Some(prefix) => format!("{prefix} {label:<9}{title}  {duration} ms{error}"),
+    None => format!("  {label:<9}{title}  {duration} ms{error}"),
+  }
 }
 
 /// The run's verdict as the command's outcome: 0 passed, 1 failed, and 3
@@ -1122,10 +1708,15 @@ fn local_lines(lines: &str) -> String {
 #[cfg(test)]
 mod tests {
   use std::collections::HashSet;
+  use std::path::PathBuf;
 
   use serde_json::json;
 
-  use super::{reports, result_line, screenshots_alone};
+  use super::{
+    LegOutcome, MatrixVerdict, Report, aggregate_matrix_verdict, browser_prefix, browser_reports, dedup_browsers,
+    reports, result_line, screenshots_alone,
+  };
+  use crate::remote::Idempotency;
 
   #[test]
   fn reporters_are_name_and_path() {
@@ -1176,12 +1767,103 @@ mod tests {
     let retry = json!({ "stableId": "a", "status": "failed", "final": false, "titlePath": ["a.spec.ts", "flaky"],
                         "durationMs": 3, "error": "expect(value).toBe() failed\n\nExpected: 1" });
     assert_eq!(
-      result_line(&retry, &mut failed),
+      result_line(&retry, &mut failed, None),
       "  retry    a.spec.ts › flaky  3 ms: expect(value).toBe() failed"
     );
     let pass = json!({ "stableId": "a", "status": "passed", "final": true, "titlePath": ["a.spec.ts", "flaky"],
                        "durationMs": 2 });
-    assert_eq!(result_line(&pass, &mut failed), "  flaky    a.spec.ts › flaky  2 ms");
+    assert_eq!(
+      result_line(&pass, &mut failed, None),
+      "  flaky    a.spec.ts › flaky  2 ms"
+    );
+  }
+
+  #[test]
+  fn result_line_prefixes_and_pads_browser_tags() {
+    let mut failed = HashSet::new();
+    let item = json!({ "stableId": "a", "status": "passed", "final": true, "titlePath": ["a.spec.ts", "ok"],
+                       "durationMs": 12 });
+    let chrome = browser_prefix("chromium", 8);
+    let firefox = browser_prefix("firefox", 8);
+    let webkit = browser_prefix("webkit", 8);
+    assert_eq!(chrome.len(), firefox.len());
+    assert_eq!(chrome.len(), webkit.len());
+    assert_eq!(
+      result_line(&item, &mut failed, Some(&chrome)),
+      "[chromium] passed   a.spec.ts › ok  12 ms"
+    );
+    assert_eq!(
+      result_line(&item, &mut failed, Some(&firefox)),
+      "[firefox]  passed   a.spec.ts › ok  12 ms"
+    );
+    assert_eq!(
+      result_line(&item, &mut failed, Some(&webkit)),
+      "[webkit]   passed   a.spec.ts › ok  12 ms"
+    );
+  }
+
+  #[test]
+  fn dedup_browsers_preserves_order() {
+    let input: Vec<String> = ["firefox", "chromium", "firefox", "webkit", "chromium"]
+      .into_iter()
+      .map(str::to_owned)
+      .collect();
+    assert_eq!(dedup_browsers(&input), vec!["firefox", "chromium", "webkit"]);
+    assert_eq!(dedup_browsers(&[]), Vec::<String>::new());
+  }
+
+  #[test]
+  fn browser_reports_suffixes_file_stems() {
+    let base = vec![
+      Report {
+        name: "junit".to_owned(),
+        path: PathBuf::from("/tmp/out/results.xml"),
+      },
+      Report {
+        name: "json".to_owned(),
+        path: PathBuf::from("/tmp/out/report"),
+      },
+    ];
+    let suffixed = browser_reports(&base, "firefox");
+    assert_eq!(suffixed[0].name, "junit");
+    assert_eq!(suffixed[0].path, PathBuf::from("/tmp/out/results-firefox.xml"));
+    assert_eq!(suffixed[1].name, "json");
+    assert_eq!(suffixed[1].path, PathBuf::from("/tmp/out/report-firefox"));
+  }
+
+  #[test]
+  fn idempotency_key_for_derives_per_browser_keys() {
+    let keyed = Idempotency::with_key(Some("build-99".to_owned()));
+    assert_eq!(keyed.key_for(None), "build-99");
+    assert_eq!(keyed.key_for(Some("chromium")), "build-99:chromium");
+    assert_eq!(keyed.key_for(Some("webkit")), "build-99:webkit");
+
+    let random = Idempotency::with_key(None);
+    assert_ne!(random.key_for(Some("chromium")), random.key_for(Some("firefox")));
+  }
+
+  #[test]
+  fn aggregate_matrix_verdict_prioritizes_failed_then_not_judged() {
+    assert_eq!(
+      aggregate_matrix_verdict(&[LegOutcome::Passed, LegOutcome::Passed]),
+      MatrixVerdict::Passed
+    );
+    assert_eq!(
+      aggregate_matrix_verdict(&[LegOutcome::Passed, LegOutcome::Failed]),
+      MatrixVerdict::Failed
+    );
+    assert_eq!(
+      aggregate_matrix_verdict(&[LegOutcome::Failed, LegOutcome::NotJudged]),
+      MatrixVerdict::Failed
+    );
+    assert_eq!(
+      aggregate_matrix_verdict(&[LegOutcome::Passed, LegOutcome::NotJudged]),
+      MatrixVerdict::NotJudged
+    );
+    assert_eq!(
+      aggregate_matrix_verdict(&[LegOutcome::NotJudged, LegOutcome::NotJudged]),
+      MatrixVerdict::NotJudged
+    );
   }
 
   #[test]
