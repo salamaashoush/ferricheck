@@ -21,18 +21,60 @@ Both Rust images download the ferridriver release the workspace pins (the
 statically linked Linux CLI, checked against its published checksum) and
 take `--build-context ferridriver=<dir holding ferridriver>` for one built
 elsewhere. The control plane image takes `--build-arg PROFILE=release-fast`
-(thin LTO) on a machine without the memory fat LTO needs.
+(thin LTO) on a machine without the memory fat LTO needs, and
+`--build-arg CARGO_FEATURES=otel` to strip the `cloud` billing/plan feature
+for a self-hosted-only binary (the default `CARGO_FEATURES=otel,cloud`
+keeps SaaS support available while auto-detecting paywall-free self-hosted
+mode whenever `STRIPE_SECRET_KEY` is unset).
 
-## Docker Compose
+## Quick start: single-box self-hosting
+
+For a fast, single-host install without S3/RustFS or an SMTP server, use
+`deploy/compose/selfhost.yaml` and `deploy/compose/.env.selfhost.example`.
+It starts Postgres 18, `ferricheck-server serve --embedded-runner` (with
+artifacts stored on a local Docker volume), and `web` in one command:
+
+```bash
+cd deploy/compose
+cp .env.selfhost.example .env   # set POSTGRES_PASSWORD and FERRICHECK_SECRET_KEY (openssl rand -base64 32)
+docker compose -f selfhost.yaml up -d
+```
+
+Open `http://localhost:3000` (or the port set in `FERRICHECK_PORT`).
+
+- **Optional automatic HTTPS (Caddy)**: set `FERRICHECK_DOMAIN`,
+  `ACME_EMAIL`, `FERRICHECK_PUBLIC_URL=https://<domain>`, and
+  `FERRICHECK_TRUST_PROXY=true` in `.env`, then start with the `tls` profile:
+
+  ```bash
+  docker compose -f selfhost.yaml --profile tls up -d
+  ```
+
+- **Zero-SMTP bootstrap**: `selfhost.yaml` defaults to `FERRICHECK_EMAIL=off`,
+  so you do not need an SMTP server to get started. The first account that
+  signs up is automatically verified and promoted to staff, and any
+  invitation or password-reset links are printed in the server logs.
+- **Headless bootstrap**: set `FERRICHECK_ADMIN_EMAIL` and
+  `FERRICHECK_ADMIN_PASSWORD` (at least 10 characters) in `.env` to create a
+  verified staff account automatically on first boot.
+- **Granting staff or verifying accounts via CLI**: run
+  `ferricheck-server operator grant <email> --staff --verify` against the
+  control plane database (for example,
+  `docker compose -f selfhost.yaml exec server ferricheck-server operator grant ops@example.com --staff --verify`).
+- **Unrestricted by default**: self-hosted installs run without commercial
+  plan tiers or paywalls (`FERRICHECK_PLANS_ENABLED` auto-detects from
+  `STRIPE_SECRET_KEY`).
+
+## Docker Compose (multi-replica with sandboxed runners)
 
 [Deploy on Hetzner](/docs/self-hosting/hetzner) walks through this file
 on two Hetzner Cloud servers from nothing, with backups, mail, DNS and a
 dead-man's switch.
 
-`deploy/compose` runs the whole stack on one Docker host: two control plane
-replicas, the web app, Postgres, RustFS for artifacts and Caddy in front
-(`compose.yaml`), and a runner with the Docker sandbox (`runner.yaml`), on
-the same host or another.
+`deploy/compose` runs the full multi-replica stack on one Docker host: two
+control plane replicas, the web app, Postgres, RustFS for artifacts and
+Caddy in front (`compose.yaml`), and a runner with the Docker sandbox
+(`runner.yaml`), on the same host or another.
 
 ```bash
 cd deploy/compose
@@ -57,16 +99,20 @@ docker compose up -d
   app and the runner, which nothing outside reaches.
 - The replicas refuse to start without `FERRICHECK_SMTP_URL`, which sends
   verification, invitation and password reset emails and email alerts.
-  Without an SMTP server, set `FERRICHECK_EMAIL=off` in `.env` instead, and
-  those emails stay unsent.
+  Without an SMTP server, set `FERRICHECK_EMAIL=off` in `.env` instead: the
+  first account that signs up is automatically verified as staff, and
+  invitation or reset links are logged instead of emailed.
 - The stack's network has IPv6 (Docker 27 or newer gives it a unique
   local prefix), so Caddy sees an IPv6 client's own address and sign-in
   limits, sessions and the audit log name it. On a host whose kernel has
   IPv6 turned off, set `enable_ipv6: false` for the `default` network in
   an override file and publish no `AAAA` record.
-- Nobody is staff by signing up, the first account included. Grant it where
+- With email enabled (`FERRICHECK_EMAIL=required`), nobody is staff by
+  signing up, the first account included (unless bootstrapped via
+  `FERRICHECK_ADMIN_EMAIL` / `FERRICHECK_ADMIN_PASSWORD`). Grant staff where
   the database is: `docker compose exec controlplane-1 ferricheck-server
-  operator grant <email> --staff`, to an address already verified. Add a location,
+  operator grant <email> --staff --verify` (omit `--verify` if the address
+  is already verified). Add a location,
   create a key on its Keys tab, put it in `FERRICHECK_LOCATION_KEY` with `DOCKER_GID` (the group
   owning `/var/run/docker.sock`), and start the runner:
   `docker compose -f compose.yaml -f runner.yaml up -d runner`. Its work

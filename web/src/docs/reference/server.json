@@ -459,6 +459,45 @@
         },
         {
           "default": null,
+          "env": "FERRICHECK_PLANS_ENABLED",
+          "help": "Enforce commercial plan tiers and quotas (`true`/`false` or `on`/`off`). Unset, defaults to `true` only when compiled with the `cloud` feature and `STRIPE_SECRET_KEY` is configured; otherwise `false` so self-hosted installs run unrestricted with no paywalls.",
+          "long": "plans-enabled",
+          "name": "--plans-enabled",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "PLANS_ENABLED",
+          "values": []
+        },
+        {
+          "default": null,
+          "env": "FERRICHECK_ADMIN_EMAIL",
+          "help": "Initial administrator email for headless zero-SMTP bootstrap. Created as a verified staff account at startup if no account with this address exists yet; requires `FERRICHECK_ADMIN_PASSWORD`.",
+          "long": "admin-email",
+          "name": "--admin-email",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "ADMIN_EMAIL",
+          "values": []
+        },
+        {
+          "default": null,
+          "env": "FERRICHECK_ADMIN_PASSWORD",
+          "help": "Password for `FERRICHECK_ADMIN_EMAIL` (at least 10 characters).",
+          "long": "admin-password",
+          "name": "--admin-password",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "ADMIN_PASSWORD",
+          "values": []
+        },
+        {
+          "default": null,
           "env": "STRIPE_SECRET_KEY",
           "help": "Stripe billing. Without the key, the webhook secret and both prices of a plan, organizations stay on the plan an operator gave them and nothing is metered against an allowance.",
           "long": "stripe-secret-key",
@@ -1636,6 +1675,45 @@
         },
         {
           "default": null,
+          "env": "FERRICHECK_PLANS_ENABLED",
+          "help": "Enforce commercial plan tiers and quotas (`true`/`false` or `on`/`off`). Unset, defaults to `true` only when compiled with the `cloud` feature and `STRIPE_SECRET_KEY` is configured; otherwise `false` so self-hosted installs run unrestricted with no paywalls.",
+          "long": "plans-enabled",
+          "name": "--plans-enabled",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "PLANS_ENABLED",
+          "values": []
+        },
+        {
+          "default": null,
+          "env": "FERRICHECK_ADMIN_EMAIL",
+          "help": "Initial administrator email for headless zero-SMTP bootstrap. Created as a verified staff account at startup if no account with this address exists yet; requires `FERRICHECK_ADMIN_PASSWORD`.",
+          "long": "admin-email",
+          "name": "--admin-email",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "ADMIN_EMAIL",
+          "values": []
+        },
+        {
+          "default": null,
+          "env": "FERRICHECK_ADMIN_PASSWORD",
+          "help": "Password for `FERRICHECK_ADMIN_EMAIL` (at least 10 characters).",
+          "long": "admin-password",
+          "name": "--admin-password",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "ADMIN_PASSWORD",
+          "values": []
+        },
+        {
+          "default": null,
           "env": "STRIPE_SECRET_KEY",
           "help": "Stripe billing. Without the key, the webhook secret and both prices of a plan, organizations stay on the plan an operator gave them and nothing is metered against an allowance.",
           "long": "stripe-secret-key",
@@ -2283,6 +2361,28 @@
           "short": null,
           "value": "PUBLIC_URL",
           "values": []
+        },
+        {
+          "default": "required",
+          "env": "FERRICHECK_EMAIL",
+          "help": "Whether email is enabled on this server (`off` verifies unverified addresses when granting staff/roles).",
+          "long": "email",
+          "name": "--email",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "EMAIL",
+          "values": [
+            {
+              "help": null,
+              "name": "required"
+            },
+            {
+              "help": null,
+              "name": "off"
+            }
+          ]
         }
       ],
       "examples": [
@@ -2353,6 +2453,19 @@
                   "name": "viewer"
                 }
               ]
+            },
+            {
+              "default": null,
+              "env": null,
+              "help": "Mark an unverified email address as verified before granting.",
+              "long": "verify",
+              "name": "--verify",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": null,
+              "values": []
             },
             {
               "default": null,
@@ -2621,6 +2734,28 @@
               "short": null,
               "value": "PUBLIC_URL",
               "values": []
+            },
+            {
+              "default": "required",
+              "env": "FERRICHECK_EMAIL",
+              "help": "Whether email is enabled on this server (`off` verifies unverified addresses when granting staff/roles).",
+              "long": "email",
+              "name": "--email",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "EMAIL",
+              "values": [
+                {
+                  "help": null,
+                  "name": "required"
+                },
+                {
+                  "help": null,
+                  "name": "off"
+                }
+              ]
             }
           ],
           "examples": [],

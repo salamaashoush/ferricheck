@@ -152,6 +152,16 @@ pub struct Declared {
 
 /// Reads the declaration and inlines script files.
 pub fn read(file: &Path) -> anyhow::Result<Declaration> {
+  read_inner(file, true)
+}
+
+/// Reads the declaration for an offline local dry-run (`ferricheck test
+/// --local`), where `project` may be omitted.
+pub fn read_local(file: &Path) -> anyhow::Result<Declaration> {
+  read_inner(file, false)
+}
+
+fn read_inner(file: &Path, require_project: bool) -> anyhow::Result<Declaration> {
   let text = std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
   let table: toml::Table = toml::from_str(&text).with_context(|| format!("parsing {}", file.display()))?;
   let mut declaration = json_of(&toml::Value::Table(table));
@@ -176,6 +186,7 @@ pub fn read(file: &Path) -> anyhow::Result<Declaration> {
   let project = match declaration.get("project") {
     Some(Value::String(project)) if !project.trim().is_empty() => project.trim().to_owned(),
     Some(_) => anyhow::bail!("{}: project is a project's slug", file.display()),
+    None if !require_project => "local".to_owned(),
     None => {
       return Err(
         Failure::new(

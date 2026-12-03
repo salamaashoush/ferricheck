@@ -181,7 +181,7 @@ impl Actor {
         sso_org,
         second_factor,
         ..
-      } => *second_factor || (*method == SessionMethod::Sso && *sso_org == Some(org)),
+      } => session_meets_mfa(true, org, *method, *sso_org, *second_factor),
       Self::ApiKey { .. } | Self::Agent { .. } | Self::Share { .. } => true,
     }
   }
@@ -774,17 +774,37 @@ impl Holder {
     }))
   }
 
-  /// A signed-in person's standing in the project, with their session and
-  /// the allowlist, in one query: the inputs the reach queries read, put
-  /// together by the same rules (`access::standing_in`).
+  /// A signed-in person's standing in the project, with their session, MFA
+  /// policy and the allowlist, in one query: the inputs the reach queries
+  /// read, put together by the same rules (`access::standing_in`).
   async fn person_standing(
     &self,
     state: &AppState,
     user: Uuid,
     address: Option<String>,
   ) -> Result<Option<(ProjectRole, ProjectActions, Scopes)>, ApiError> {
-    let row = sqlx::query!(
-      r#"WITH groups AS (
+    #[derive(sqlx::FromRow)]
+    #[allow(clippy::struct_excessive_bools)]
+    struct PersonStandingRow {
+      role: Option<String>,
+      require_mfa: bool,
+      live: bool,
+      session_method: Option<String>,
+      session_sso_org: Option<Uuid>,
+      session_second_factor: bool,
+      has_mfa_session: bool,
+      admits: bool,
+      default_access: Option<String>,
+      custom: Vec<String>,
+      roles: Vec<String>,
+      groups: Vec<String>,
+      extra: Vec<String>,
+    }
+
+    // Static SQL with bound parameters; enforces organizations.require_mfa on
+    // long-lived connections consistently with `person_access`.
+    let row: PersonStandingRow = sqlx::query_as(
+      "WITH groups AS (
            SELECT g AS name FROM sso_identities i, unnest(i.groups) g WHERE i.org_id = $1 AND i.user_id = $2
            UNION
            SELECT sg.display_name FROM scim_groups sg JOIN scim_group_members gm ON gm.group_id = sg.id
@@ -803,24 +823,46 @@ impl Holder {
          )
          SELECT (SELECT m.role FROM memberships m JOIN organizations o ON o.id = m.org_id
                  WHERE m.org_id = $1 AND m.user_id = $2 AND m.suspended_at IS NULL
-                   AND o.deletion_requested_at IS NULL) AS "role?",
-                ($4::uuid IS NULL OR EXISTS (SELECT 1 FROM sessions WHERE id = $4 AND expires_at > now())) AS "live!",
-                org_network_admits($1, $5::text::inet) AS "admits!",
+                   AND o.deletion_requested_at IS NULL) AS role,
+                coalesce((SELECT o.require_mfa FROM organizations o
+                          WHERE o.id = $1 AND o.deletion_requested_at IS NULL), false) AS require_mfa,
+                ($4::uuid IS NULL OR EXISTS (SELECT 1 FROM sessions WHERE id = $4 AND expires_at > now())) AS live,
+                (SELECT s.method FROM sessions s WHERE s.id = $4 AND s.expires_at > now()) AS session_method,
+                (SELECT s.sso_org_id FROM sessions s WHERE s.id = $4 AND s.expires_at > now()) AS session_sso_org,
+                coalesce((SELECT s.second_factor FROM sessions s WHERE s.id = $4 AND s.expires_at > now()), false)
+                  AS session_second_factor,
+                ($4::uuid IS NULL AND EXISTS (
+                  SELECT 1 FROM sessions s
+                  WHERE s.user_id = $2 AND s.expires_at > now()
+                    AND (s.second_factor OR (s.method = 'sso' AND s.sso_org_id = $1))
+                )) AS has_mfa_session,
+                org_network_admits($1, $5::text::inet) AS admits,
                 (SELECT p.default_access FROM projects p WHERE p.id = $3 AND p.org_id = $1 AND p.deleted_at IS NULL)
-                  AS "default_access?",
-                coalesce((SELECT array_agg(DISTINCT a) FROM held, unnest(held.project_actions) a), '{}') AS "custom!",
-                coalesce((SELECT array_agg(role) FROM here), '{}') AS "roles!",
-                coalesce((SELECT array_agg(group_name) FROM here), '{}') AS "groups!",
-                coalesce((SELECT array_agg(extra) FROM here), '{}') AS "extra!""#,
-      self.org,
-      user,
-      self.project,
-      self.session,
-      address,
+                  AS default_access,
+                coalesce((SELECT array_agg(DISTINCT a) FROM held, unnest(held.project_actions) a), '{}') AS custom,
+                coalesce((SELECT array_agg(role) FROM here), '{}') AS roles,
+                coalesce((SELECT array_agg(group_name) FROM here), '{}') AS groups,
+                coalesce((SELECT array_agg(extra) FROM here), '{}') AS extra",
     )
+    .bind(self.org)
+    .bind(user)
+    .bind(self.project)
+    .bind(self.session)
+    .bind(address)
     .fetch_one(&state.db)
     .await?;
-    if !row.live || !(self.network_exempt || row.admits) {
+    if !row.live
+      || !(self.network_exempt || row.admits)
+      || !person_mfa_allowed(
+        self.org,
+        row.require_mfa,
+        self.session,
+        row.session_method.as_deref(),
+        row.session_sso_org,
+        row.session_second_factor,
+        row.has_mfa_session,
+      )
+    {
       return Ok(None);
     }
     let (Some(role), Some(default)) = (row.role, row.default_access) else {
@@ -837,6 +879,43 @@ impl Holder {
       )?
       .map(|(role, extra)| (role, extra, Scopes::EVERYTHING)),
     )
+  }
+}
+
+/// Whether a session satisfies an organization's two-factor policy.
+fn session_meets_mfa(
+  require_mfa: bool,
+  org: Uuid,
+  method: SessionMethod,
+  sso_org: Option<Uuid>,
+  second_factor: bool,
+) -> bool {
+  !require_mfa || second_factor || (method == SessionMethod::Sso && sso_org == Some(org))
+}
+
+/// Evaluates an organization's `require_mfa` policy for [`Holder::person_standing`]:
+/// when a session id is pinned, that exact session must meet MFA; when a
+/// session-less connect URL is held for a user, the user must hold an active
+/// MFA-verified or same-org SSO session.
+fn person_mfa_allowed(
+  org: Uuid,
+  require_mfa: bool,
+  session: Option<Uuid>,
+  session_method: Option<&str>,
+  session_sso_org: Option<Uuid>,
+  session_second_factor: bool,
+  has_mfa_session: bool,
+) -> bool {
+  if !require_mfa {
+    return true;
+  }
+  if session.is_some() {
+    let Some(method) = session_method.map(SessionMethod::parse) else {
+      return false;
+    };
+    session_meets_mfa(true, org, method, session_sso_org, session_second_factor)
+  } else {
+    has_mfa_session
   }
 }
 
@@ -2308,4 +2387,108 @@ pub fn forwarded_for(headers: &axum::http::HeaderMap) -> Option<std::net::IpAddr
     .trim()
     .parse()
     .ok()
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn holder_person_standing_enforces_require_mfa_consistently_with_session_auth() {
+    let org = Uuid::now_v7();
+    let other_org = Uuid::now_v7();
+    let session = Some(Uuid::now_v7());
+
+    // When require_mfa is false, password sessions without 2FA are allowed.
+    assert!(person_mfa_allowed(
+      org,
+      false,
+      session,
+      Some("password"),
+      None,
+      false,
+      false
+    ));
+
+    // When require_mfa is true, password/OAuth sessions without second_factor are denied.
+    assert!(!person_mfa_allowed(
+      org,
+      true,
+      session,
+      Some("password"),
+      None,
+      false,
+      false
+    ));
+    assert!(!person_mfa_allowed(
+      org,
+      true,
+      session,
+      Some("oauth"),
+      None,
+      false,
+      false
+    ));
+
+    // A second factor satisfies require_mfa regardless of login method.
+    assert!(person_mfa_allowed(
+      org,
+      true,
+      session,
+      Some("password"),
+      None,
+      true,
+      false
+    ));
+    assert!(person_mfa_allowed(
+      org,
+      true,
+      session,
+      Some("passkey"),
+      None,
+      true,
+      false
+    ));
+
+    // SSO satisfies require_mfa only for the organization whose IdP signed the session in.
+    assert!(person_mfa_allowed(
+      org,
+      true,
+      session,
+      Some("sso"),
+      Some(org),
+      false,
+      false
+    ));
+    assert!(!person_mfa_allowed(
+      org,
+      true,
+      session,
+      Some("sso"),
+      Some(other_org),
+      false,
+      false
+    ));
+
+    // A missing/expired session fails closed when require_mfa is true.
+    assert!(!person_mfa_allowed(org, true, session, None, None, false, false));
+
+    // Session-less connect tokens require an active MFA/same-org-SSO session when require_mfa is true.
+    assert!(!person_mfa_allowed(org, true, None, None, None, false, false));
+    assert!(person_mfa_allowed(org, true, None, None, None, false, true));
+
+    // Consistency with Actor::meets_mfa.
+    let user = |method: SessionMethod, sso_org: Option<Uuid>, second_factor: bool| Actor::User {
+      user_id: Uuid::now_v7(),
+      session_id: Uuid::now_v7(),
+      is_staff: false,
+      method,
+      sso_org,
+      second_factor,
+    };
+    assert!(!user(SessionMethod::Password, None, false).meets_mfa(org));
+    assert!(user(SessionMethod::Password, None, true).meets_mfa(org));
+    assert!(user(SessionMethod::Sso, Some(org), false).meets_mfa(org));
+    assert!(!user(SessionMethod::Sso, Some(other_org), false).meets_mfa(org));
+  }
 }

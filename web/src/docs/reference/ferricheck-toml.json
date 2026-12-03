@@ -14,8 +14,29 @@
             "null"
           ]
         },
+        "disableRules": {
+          "description": "Specific axe-core rule ids disabled before running the audit.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "exclude": {
+          "description": "CSS selectors of subtrees to leave out of the audit.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "ignoreRules": {
           "description": "Rule ids whose violations are reported as ignored and never judged.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "include": {
+          "description": "CSS selectors to restrict the audit to; empty audits the whole document.",
           "items": {
             "type": "string"
           },

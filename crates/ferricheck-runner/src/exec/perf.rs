@@ -8,9 +8,10 @@ use std::time::{Duration, Instant};
 
 use ferricheck_core::capture::CaptureDirective;
 use ferricheck_core::detail::{NETWORK_LOG, NetworkEntry, NetworkLog, RequestPhases};
-use ferricheck_core::protocol::{ArtifactKind, InsightSummary, RunDetail, WebVitals};
-use ferricheck_core::{Metric, PerformanceConfig};
+use ferricheck_core::protocol::{ArtifactKind, BootupScriptSummary, InsightSummary, RunDetail, WebVitals};
+use ferricheck_core::{Device, Metric, PerformanceConfig};
 use ferridriver_perf::insights::Severity;
+use ferridriver_perf::{AnalyzeOptions, ScoringPreset, ScoringThrottling};
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -23,6 +24,8 @@ use crate::secrets::Secrets;
 
 /// A trace of a heavy page runs to tens of megabytes of JSON.
 const MAX_TRACE: usize = 512 * 1024 * 1024;
+/// Cap script bootup entries kept on `WebVitals` to keep run detail rows compact.
+const MAX_BOOTUP_SCRIPTS: usize = 10;
 
 const SCRIPT: &str = r"
 const [url, device, timeout, proxy] = args;
@@ -130,9 +133,9 @@ pub async fn run(
     },
   };
 
-  let report = ferridriver_perf::analyze_values(&loaded.events);
-  let vitals = vitals(&report, &loaded.url);
-  let insights = insights(&report);
+  let report = analyze(&loaded.events, config.device);
+  let vitals = vitals(&report, &loaded.url, secrets);
+  let insights = insights(&report, secrets);
   let detail = RunDetail {
     web_vitals: Some(vitals.clone()),
     insights,
@@ -214,7 +217,23 @@ fn save_requests(dir: &std::path::Path, report: &ferridriver_perf::Report, secre
   })
 }
 
-fn vitals(report: &ferridriver_perf::Report, url: &str) -> WebVitals {
+const fn scoring_preset(device: Device) -> ScoringPreset {
+  match device {
+    Device::Desktop => ScoringPreset::Desktop,
+    Device::Mobile => ScoringPreset::Mobile,
+  }
+}
+
+fn analyze(events: &[serde_json::Value], device: Device) -> ferridriver_perf::Report {
+  let options = AnalyzeOptions {
+    preset: scoring_preset(device),
+    throttling: ScoringThrottling::Simulated,
+    coverage: None,
+  };
+  ferridriver_perf::analyze_values_with_options(events, &options)
+}
+
+fn vitals(report: &ferridriver_perf::Report, url: &str, secrets: &Secrets) -> WebVitals {
   // The trace may spell the document's URL differently from the address
   // bar (a trailing slash, a fragment), so compare them normalised.
   fn key(address: &str) -> &str {
@@ -223,33 +242,68 @@ fn vitals(report: &ferridriver_perf::Report, url: &str) -> WebVitals {
   let metrics = &report.metrics;
   let target = key(url);
   let document = report.requests.iter().find(|request| key(&request.url) == target);
+  let has_main_thread =
+    !report.main_thread_breakdown.is_empty() || !report.long_tasks.is_empty() || metrics.total_blocking_time.is_some();
+  let long_tasks_count = has_main_thread.then(|| u32::try_from(report.long_tasks.len()).unwrap_or(u32::MAX));
+  let main_thread_ms = (!report.main_thread_breakdown.is_empty())
+    .then(|| report.main_thread_breakdown.iter().map(|c| c.duration_ms).sum());
+  let bootup_scripts = report
+    .bootup_time
+    .iter()
+    .take(MAX_BOOTUP_SCRIPTS)
+    .map(|script| BootupScriptSummary {
+      url: secrets.redact(&script.url),
+      total_ms: script.total_ms,
+      scripting_ms: script.scripting_ms,
+      script_parse_compile_ms: script.script_parse_compile_ms,
+    })
+    .collect();
   WebVitals {
     lcp_ms: metrics.largest_contentful_paint,
     fcp_ms: metrics.first_contentful_paint,
     cls: Some(metrics.cumulative_layout_shift),
-    ttfb_ms: document.map(|request| request.server_response_ms),
+    ttfb_ms: metrics
+      .time_to_first_byte
+      .or_else(|| document.map(|request| request.server_response_ms)),
     load_ms: metrics.load,
     requests: u32::try_from(metrics.total_requests).unwrap_or(u32::MAX),
     transfer_bytes: u32::try_from(metrics.total_transfer_bytes.max(0)).unwrap_or(u32::MAX),
+    score: report
+      .score
+      .as_ref()
+      .or(report.observed_score.as_ref())
+      .map(|s| u32::from(s.overall)),
+    observed_score: report.observed_score.as_ref().map(|s| u32::from(s.overall)),
+    tbt_ms: metrics.total_blocking_time,
+    inp_ms: metrics.interaction_to_next_paint,
+    tti_ms: metrics.time_to_interactive,
+    speed_index_ms: None,
+    simulated_fcp_ms: report.simulated.as_ref().and_then(|s| s.fcp_ms),
+    simulated_lcp_ms: report.simulated.as_ref().and_then(|s| s.lcp_ms),
+    simulated_tbt_ms: report.simulated.as_ref().and_then(|s| s.tbt_ms),
+    simulated_tti_ms: None,
+    long_tasks_count,
+    main_thread_ms,
+    bootup_scripts,
   }
 }
 
 /// Failing insights first; passing ones are noise on a run page.
-fn insights(report: &ferridriver_perf::Report) -> Vec<InsightSummary> {
+fn insights(report: &ferridriver_perf::Report, secrets: &Secrets) -> Vec<InsightSummary> {
   let mut found: Vec<InsightSummary> = report
     .insights
     .iter()
     .filter(|insight| insight.severity != Severity::Pass)
     .map(|insight| InsightSummary {
       key: insight.key.clone(),
-      title: insight.title.clone(),
+      title: secrets.redact(&insight.title),
       severity: match insight.severity {
         Severity::Fail => "fail",
         Severity::Informative => "informative",
         Severity::Pass => "pass",
       }
       .to_owned(),
-      description: insight.description.clone(),
+      description: secrets.redact(&insight.description),
     })
     .collect();
   found.sort_by_key(|insight| insight.severity != "fail");
@@ -310,7 +364,56 @@ fn save_trace(dir: &std::path::Path, events: &[serde_json::Value]) -> Option<Loc
 #[cfg(test)]
 mod tests {
   use super::*;
+  use ferricheck_core::protocol::EnvVar;
   use ferricheck_core::{Budget, Device};
+  use ferridriver_perf::{CoverageData, CoverageEntrySummary};
+  use serde_json::json;
+
+  fn sample_trace_events(extra_scripts: u32) -> Vec<serde_json::Value> {
+    let mut events = vec![
+      json!({"name":"thread_name","ph":"M","ts":0,"pid":1,"tid":1,"args":{"name":"CrRendererMain"}}),
+      json!({"name":"TracingStartedInBrowser","ph":"I","ts":1000,"pid":1,"tid":1,
+             "args":{"data":{"frames":[{"frame":"F1","url":"about:blank","isInPrimaryMainFrame":true,"isOutermostMainFrame":true}]}}}),
+      json!({"name":"navigationStart","ph":"I","ts":2000,"pid":1,"tid":1,
+             "args":{"frame":"F1","data":{"navigationId":"N1","documentLoaderURL":"https://site.example/","frame":"F1"}}}),
+      json!({"name":"ResourceSendRequest","ph":"I","ts":3000,"pid":1,"tid":1,
+             "args":{"data":{"requestId":"1","url":"https://site.example/","requestMethod":"GET","priority":"VeryHigh",
+                             "frame":"F1","renderBlocking":"blocking","resourceType":"Document"}}}),
+      json!({"name":"ResourceReceiveResponse","ph":"I","ts":13_000,"pid":1,"tid":1,
+             "args":{"data":{"requestId":"1","statusCode":200,"mimeType":"text/html","protocol":"h2","encodedDataLength":2000,
+                             "timing":{"requestTime":0.003,"sendStart":0.0,"sendEnd":1.0,"receiveHeadersStart":41.0,"receiveHeadersEnd":45.0}}}}),
+      json!({"name":"ResourceFinish","ph":"I","ts":60_000,"pid":1,"tid":1,
+             "args":{"data":{"requestId":"1","finishTime":0.060,"encodedDataLength":2000,"decodedBodyLength":2000,"didFail":false}}}),
+      json!({"name":"ResourceSendRequest","ph":"I","ts":20_000,"pid":1,"tid":1,
+             "args":{"data":{"requestId":"2","url":"https://site.example/app.js?token=s3cr3t-api-key","requestMethod":"GET","priority":"High",
+                             "frame":"F1","renderBlocking":"blocking","resourceType":"Script",
+                             "initiator":{"type":"parser","url":"https://site.example/"}}}}),
+      json!({"name":"ResourceReceiveResponse","ph":"I","ts":40_000,"pid":1,"tid":1,
+             "args":{"data":{"requestId":"2","statusCode":200,"mimeType":"text/javascript","protocol":"h2","encodedDataLength":120_000,
+                             "timing":{"requestTime":0.020,"sendStart":0.0,"sendEnd":1.0,"receiveHeadersStart":20.0,"receiveHeadersEnd":25.0}}}}),
+      json!({"name":"ResourceFinish","ph":"I","ts":90_000,"pid":1,"tid":1,
+             "args":{"data":{"requestId":"2","finishTime":0.090,"encodedDataLength":120_000,"decodedBodyLength":120_000,"didFail":false}}}),
+      json!({"name":"firstContentfulPaint","ph":"I","ts":102_000,"pid":1,"tid":1,"args":{"frame":"F1","data":{"frame":"F1"}}}),
+      json!({"name":"largestContentfulPaint::Candidate","ph":"I","ts":202_000,"pid":1,"tid":1,
+             "args":{"frame":"F1","data":{"frame":"F1","type":"text","size":5000}}}),
+      json!({"name":"RunTask","ph":"X","ts":110_000,"dur":120_000,"pid":1,"tid":1,"args":{}}),
+      json!({"name":"v8.compile","ph":"X","ts":111_000,"dur":20_000,"pid":1,"tid":1,
+             "args":{"data":{"url":"https://site.example/app.js?token=s3cr3t-api-key"}}}),
+      json!({"name":"EvaluateScript","ph":"X","ts":131_000,"dur":90_000,"pid":1,"tid":1,
+             "args":{"data":{"url":"https://site.example/app.js?token=s3cr3t-api-key"}}}),
+    ];
+    for idx in 0..extra_scripts {
+      let ts = 240_000_i64 + i64::from(idx) * 20_000;
+      let url = format!("https://site.example/chunk-{idx}.js");
+      events.push(json!({"name":"RunTask","ph":"X","ts":ts,"dur":10_000,"pid":1,"tid":1,"args":{}}));
+      events.push(
+        json!({"name":"EvaluateScript","ph":"X","ts":ts + 1000,"dur":8000,"pid":1,"tid":1,
+                         "args":{"data":{"url":url}}}),
+      );
+    }
+    events.push(json!({"name":"MarkLoad","ph":"I","ts":600_000,"pid":1,"tid":1,"args":{"data":{"frame":"F1"}}}));
+    events
+  }
 
   #[test]
   fn budgets_name_what_broke() {
@@ -342,5 +445,99 @@ mod tests {
     assert!(over_budget(&config, &vitals).is_none());
     vitals.lcp_ms = None;
     assert_eq!(over_budget(&config, &vitals).unwrap(), "LCP was never reported");
+  }
+
+  #[test]
+  fn desktop_and_mobile_presets_populate_vitals_and_redact_bootup_urls() {
+    let events = sample_trace_events(12);
+    let secrets = Secrets::new(vec![EnvVar {
+      name: "API_KEY".into(),
+      value: "s3cr3t-api-key".into(),
+      secret: true,
+    }]);
+
+    let desktop_report = analyze(&events, Device::Desktop);
+    let mobile_report = analyze(&events, Device::Mobile);
+    assert_eq!(
+      desktop_report.score.as_ref().map(|s| s.preset),
+      Some(ScoringPreset::Desktop)
+    );
+    assert_eq!(
+      mobile_report.score.as_ref().map(|s| s.preset),
+      Some(ScoringPreset::Mobile)
+    );
+    assert_eq!(
+      desktop_report.simulated.as_ref().map(|s| s.preset.as_str()),
+      Some("desktop-dense-4g")
+    );
+    assert_eq!(
+      mobile_report.simulated.as_ref().map(|s| s.preset.as_str()),
+      Some("mobile-slow-4g")
+    );
+
+    let desktop_vitals = vitals(&desktop_report, "https://site.example/", &secrets);
+    let mobile_vitals = vitals(&mobile_report, "https://site.example/", &secrets);
+
+    assert!(desktop_vitals.score.is_some());
+    assert!(desktop_vitals.observed_score.is_some());
+    assert!(mobile_vitals.score.is_some());
+    // Mobile Slow 4G Lantern projects slower FCP/LCP than Desktop Dense 4G.
+    assert!(mobile_vitals.simulated_lcp_ms.unwrap() > desktop_vitals.simulated_lcp_ms.unwrap());
+    assert!(desktop_vitals.simulated_fcp_ms.is_some());
+    assert!(desktop_vitals.simulated_tbt_ms.is_some());
+    assert_eq!(desktop_vitals.tbt_ms, Some(70.0));
+    assert!(desktop_vitals.tti_ms.is_some());
+    assert_eq!(desktop_vitals.long_tasks_count, Some(1));
+    assert!(desktop_vitals.main_thread_ms.is_some_and(|ms| ms >= 120.0));
+
+    // Bootup scripts are bounded to top 10 and secret query tokens are redacted.
+    assert_eq!(desktop_vitals.bootup_scripts.len(), MAX_BOOTUP_SCRIPTS);
+    let top = &desktop_vitals.bootup_scripts[0];
+    assert!(!top.url.contains("s3cr3t-api-key"), "secret leaked in {}", top.url);
+    assert!(top.url.contains("<secret>API_KEY</secret>"), "got {}", top.url);
+    assert!((top.scripting_ms - 90.0).abs() < 1e-6);
+    assert!((top.script_parse_compile_ms - 20.0).abs() < 1e-6);
+    assert!((top.total_ms - 110.0).abs() < 1e-6);
+  }
+
+  #[test]
+  fn insights_surface_unused_code_and_keep_failures_first() {
+    let events = sample_trace_events(0);
+    let secrets = Secrets::new(vec![EnvVar {
+      name: "API_KEY".into(),
+      value: "s3cr3t-api-key".into(),
+      secret: true,
+    }]);
+    let coverage = CoverageData {
+      js: vec![CoverageEntrySummary::new(
+        "https://site.example/app.js?token=s3cr3t-api-key",
+        120_000,
+        20_000,
+      )],
+      css: vec![CoverageEntrySummary::new(
+        "https://site.example/main.css",
+        30_000,
+        5_000,
+      )],
+    };
+    let options = AnalyzeOptions {
+      preset: ScoringPreset::Desktop,
+      throttling: ScoringThrottling::Simulated,
+      coverage: Some(&coverage),
+    };
+    let report = ferridriver_perf::analyze_values_with_options(&events, &options);
+    let found = insights(&report, &secrets);
+    assert!(
+      found
+        .iter()
+        .any(|i| i.key == "UnusedJavaScript" && i.severity == "fail")
+    );
+    assert!(found.iter().any(|i| i.key == "UnusedCSS" && i.severity == "fail"));
+    // Every surfaced insight must have redacted descriptions and fail-before-informative ordering.
+    assert!(found.iter().all(|i| !i.description.contains("s3cr3t-api-key")));
+    let first_non_fail = found.iter().position(|i| i.severity != "fail");
+    if let Some(idx) = first_non_fail {
+      assert!(found[idx..].iter().all(|i| i.severity != "fail"));
+    }
   }
 }

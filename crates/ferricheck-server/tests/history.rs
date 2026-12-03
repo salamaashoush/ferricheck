@@ -171,6 +171,7 @@ fn vitals(lcp: f64, fcp: f64) -> WebVitals {
     load_ms: Some(lcp + 200.0),
     requests: 31,
     transfer_bytes: 412_000,
+    ..Default::default()
   }
 }
 

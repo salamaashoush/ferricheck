@@ -726,6 +726,17 @@ pub struct TestOutcome {
   pub error: Option<String>,
 }
 
+/// JavaScript execution and parse/compile time attributed to one script URL.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct BootupScriptSummary {
+  pub url: String,
+  pub total_ms: f64,
+  pub scripting_ms: f64,
+  pub script_parse_compile_ms: f64,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
@@ -738,6 +749,45 @@ pub struct WebVitals {
   pub requests: u32,
   /// Saturates at 4 GiB, far past any page.
   pub transfer_bytes: u32,
+  /// 0–100 Lighthouse Performance score (simulated Lantern primary, observed fallback).
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub score: Option<u32>,
+  /// 0–100 Lighthouse Performance score computed from raw observed metrics.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub observed_score: Option<u32>,
+  /// Total Blocking Time in milliseconds.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub tbt_ms: Option<f64>,
+  /// Interaction to Next Paint in milliseconds.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub inp_ms: Option<f64>,
+  /// Time to Interactive in milliseconds.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub tti_ms: Option<f64>,
+  /// Speed Index in milliseconds.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub speed_index_ms: Option<f64>,
+  /// Lantern simulated First Contentful Paint in milliseconds.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub simulated_fcp_ms: Option<f64>,
+  /// Lantern simulated Largest Contentful Paint in milliseconds.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub simulated_lcp_ms: Option<f64>,
+  /// Lantern simulated Total Blocking Time in milliseconds.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub simulated_tbt_ms: Option<f64>,
+  /// Lantern simulated Time to Interactive in milliseconds.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub simulated_tti_ms: Option<f64>,
+  /// Number of main-thread tasks exceeding 50 ms.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub long_tasks_count: Option<u32>,
+  /// Total main-thread self-time across all work categories in milliseconds.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub main_thread_ms: Option<f64>,
+  /// Slowest scripts by JavaScript bootup time (bounded to top 10).
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub bootup_scripts: Vec<BootupScriptSummary>,
 }
 
 impl WebVitals {

@@ -13,7 +13,8 @@
 //! Paths are relative to the repository's root (the suite's directory
 //! outside one), so a monorepo's shared files and hoisted `node_modules`
 //! come along. Packages ferridriver serves itself (`@ferridriver/test`,
-//! `@playwright/test`, `@cucumber/cucumber`) and Node's built-in modules
+//! `@playwright/test`, `playwright/test`, `playwright-core`, `playwright-bdd`,
+//! `@cucumber/cucumber`, `cucumber`) and Node's built-in modules
 //! are never shipped.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -30,8 +31,12 @@ const NATIVE: &[&str] = &[
   "@ferridriver/test",
   "@playwright/test",
   "playwright",
+  "playwright/test",
+  "playwright-core",
+  "playwright-bdd",
   "ferridriver",
   "@cucumber/cucumber",
+  "cucumber",
 ];
 const NODE_BUILTINS: &[&str] = &[
   "assert",
@@ -597,5 +602,40 @@ mod tests {
     assert!(!shipped_package("node:fs"));
     assert!(!shipped_package("@playwright/test"));
     assert!(shipped_package("zod"));
+  }
+
+  #[test]
+  fn native_ferridriver_modules_are_never_shipped_or_skipped() {
+    for module in [
+      "@ferridriver/test",
+      "@playwright/test",
+      "playwright",
+      "playwright/test",
+      "playwright-core",
+      "playwright-bdd",
+      "ferridriver",
+      "@cucumber/cucumber",
+      "cucumber",
+    ] {
+      assert!(NATIVE.contains(&module), "{module} missing from NATIVE");
+      assert!(!shipped_package(module), "{module} should not be shipped");
+    }
+
+    let root = std::env::temp_dir().join(format!("ferricheck-native-{}", uuid::Uuid::now_v7()));
+    write(
+      &root,
+      "steps/checkout.ts",
+      concat!(
+        "import { createBdd } from 'playwright-bdd';\n",
+        "import { Given } from '@cucumber/cucumber';\n",
+        "import { When } from 'cucumber';\n",
+        "import { test } from 'playwright/test';\n",
+        "import { chromium } from 'playwright-core';\n",
+        "import { expect } from '@playwright/test';\n",
+      ),
+    );
+    let (_tree, skipped) = collect(&root, &[]).unwrap();
+    assert!(skipped.is_empty(), "native modules reported as skipped: {skipped:?}");
+    std::fs::remove_dir_all(root).unwrap();
   }
 }

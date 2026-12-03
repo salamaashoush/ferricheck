@@ -184,7 +184,20 @@ mod tests {
       "file:///tmp/ferricheck-state-test",
     ];
     args.extend_from_slice(extra);
-    let config = Wrapper::try_parse_from(args).unwrap().server;
+    let mut config = Wrapper::try_parse_from(args).unwrap().server;
+    // Isolate unit tests from ambient `.env` values loaded by parallel `#[sqlx::test]` cases.
+    if !extra.contains(&"--smtp-url") {
+      config.smtp_url = None;
+    }
+    if !extra.contains(&"--stripe-secret-key") {
+      config.stripe_secret_key = None;
+    }
+    if !extra.contains(&"--anthropic-api-key") {
+      config.anthropic_api_key = None;
+    }
+    if !extra.contains(&"--plans-enabled") {
+      config.plans_enabled = None;
+    }
     let pool = sqlx::PgPool::connect_lazy("postgres://unused/unused").unwrap();
     AppState::new(pool, config).unwrap()
   }

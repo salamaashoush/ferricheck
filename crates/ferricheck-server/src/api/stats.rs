@@ -576,6 +576,7 @@ async fn vitals(
         load_ms: mean(hour.load_samples, hour.load_sum),
         requests: per_run(hour.requests_sum, hour.samples),
         transfer_bytes: per_run(hour.transfer_sum, hour.samples),
+        ..Default::default()
       },
     }));
   }

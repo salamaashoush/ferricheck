@@ -38,6 +38,12 @@ pub const fn price(model: &str) -> Price {
     b"claude-haiku-5-5" => per_mtok(10, 50, 10),
     b"claude-haiku-4-5" => per_mtok(100, 500, 100),
     b"claude-fable-5-2" => per_mtok(800, 4000, 200),
+    b"gpt-4o-mini" => per_mtok(15, 60, 75),
+    b"gpt-4o" => per_mtok(250, 1000, 1250),
+    b"gpt-4.1-mini" => per_mtok(40, 160, 100),
+    b"gpt-4.1-nano" => per_mtok(10, 40, 25),
+    b"gpt-4.1" => per_mtok(200, 800, 500),
+    b"o3-mini" | b"o4-mini" => per_mtok(110, 440, 275),
     _ => DEAREST,
   }
 }

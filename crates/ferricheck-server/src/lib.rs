@@ -311,9 +311,9 @@ pub async fn serve(
   engine::maintenance::ensure_partitions(&state).await?;
   engine::public_locations::declare(&pool, &config.public_locations).await?;
   engine::operator::bootstrap(&pool, &config).await?;
-  engine::spawn_hub(&state.background());
+  let mut background_tasks = engine::spawn_hub(&state.background());
   if config.role == config::Role::All {
-    engine::spawn_all(&state.background());
+    background_tasks.extend(engine::spawn_all(&state.background()));
   }
   let shutdown = state.shutdown.clone();
   match (&metrics, config.metrics_bind) {
@@ -324,7 +324,7 @@ pub async fn serve(
         .with_context(|| format!("binding {address} for metrics"))?;
       tracing::info!(%address, "serving /metrics");
       let stop = shutdown.clone();
-      tokio::spawn(async move {
+      background_tasks.spawn("metrics_server", async move {
         let _ = axum::serve(listener, metrics)
           .with_graceful_shutdown(stop.cancelled_owned())
           .await;
@@ -350,9 +350,20 @@ pub async fn serve(
   if let Some(listening) = listening {
     let _ = listening.send(());
   }
-  axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
-    .with_graceful_shutdown(shutdown.cancelled_owned())
-    .await?;
+  let served = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
+    .with_graceful_shutdown(shutdown.clone().cancelled_owned())
+    .await;
+  shutdown.cancel();
+  let drained = background_tasks.drain(engine::DRAIN_TIMEOUT).await;
+  if drained.timed_out > 0 || drained.panicked > 0 {
+    tracing::warn!(
+      completed = drained.completed,
+      panicked = drained.panicked,
+      timed_out = drained.timed_out,
+      "background task drain finished with warnings"
+    );
+  }
+  served?;
   Ok(())
 }
 
@@ -374,7 +385,7 @@ pub async fn gateway(config: ServerConfig, listening: Option<tokio::sync::onesho
   );
   let background = connect_background(&config).await?;
   let state = AppState::with_pools(pool.clone(), background, pool, config.clone())?;
-  engine::spawn_hub(&state.background());
+  let background_tasks = engine::spawn_hub(&state.background());
   let shutdown = state.shutdown.clone();
   let app = api::gateway_router(state);
   tokio::spawn({
@@ -391,8 +402,19 @@ pub async fn gateway(config: ServerConfig, listening: Option<tokio::sync::onesho
   if let Some(listening) = listening {
     let _ = listening.send(());
   }
-  axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
-    .with_graceful_shutdown(shutdown.cancelled_owned())
-    .await?;
+  let served = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
+    .with_graceful_shutdown(shutdown.clone().cancelled_owned())
+    .await;
+  shutdown.cancel();
+  let drained = background_tasks.drain(engine::DRAIN_TIMEOUT).await;
+  if drained.timed_out > 0 || drained.panicked > 0 {
+    tracing::warn!(
+      completed = drained.completed,
+      panicked = drained.panicked,
+      timed_out = drained.timed_out,
+      "gateway background task drain finished with warnings"
+    );
+  }
+  served?;
   Ok(())
 }

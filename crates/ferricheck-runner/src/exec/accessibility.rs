@@ -61,7 +61,11 @@ try {
 }
 // Content rendered after load is part of what people use.
 await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
-const accessibility = await page.checkAccessibility({ tags: options.tags });
+const a11yOptions = { tags: options.tags };
+if (options.include && options.include.length) a11yOptions.include = options.include;
+if (options.exclude && options.exclude.length) a11yOptions.exclude = options.exclude;
+if (options.disableRules && options.disableRules.length) a11yOptions.disableRules = options.disableRules;
+const accessibility = await page.checkAccessibility(a11yOptions);
 const quality = options.quality ? await page.checkPageQuality() : null;
 const landed = page.url();
 await page.screenshot({ path: 'screenshot.jpeg', type: 'jpeg', quality: 70 }).catch(() => {});
@@ -96,6 +100,7 @@ struct Loaded {
 
 /// `AccessibilityReport` in ferridriver's `index.d.ts`.
 #[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
 struct RawReport {
   #[serde(default)]
   violations: Vec<RawRule>,
@@ -103,6 +108,8 @@ struct RawReport {
   incomplete: Vec<RawRule>,
   #[serde(default)]
   engine: String,
+  #[serde(default)]
+  lighthouse_score: Option<u8>,
 }
 
 #[derive(Deserialize)]
@@ -134,12 +141,27 @@ struct RawNode {
 
 /// `PageQualityReport` in ferridriver's `index.d.ts`.
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct RawQuality {
   #[serde(default)]
   audits: Vec<RawAudit>,
+  #[serde(default)]
+  scores: Option<RawQualityScores>,
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawQualityScores {
+  #[serde(default)]
+  seo: Option<u8>,
+  #[serde(default)]
+  best_practices: Option<u8>,
+  #[serde(default)]
+  security: Option<u8>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct RawAudit {
   id: String,
   category: String,
@@ -150,6 +172,10 @@ struct RawAudit {
   explanation: Option<String>,
   #[serde(default)]
   items: Vec<RawItem>,
+  #[serde(default)]
+  score_display_mode: Option<String>,
+  #[serde(default)]
+  help_url: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -188,16 +214,7 @@ pub async fn run(
     Ok(files) => files,
     Err(error) => return Outcome::platform_error(0, format!("Could not prepare the run: {error}")),
   };
-  let options = json!({
-    "device": config.device,
-    "viewport": config.viewport,
-    "tags": config.tags,
-    "quality": config.page_quality.is_some(),
-    "trace": capture.trace != Keep::Never,
-    "timeout": u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
-    "proxy": ctx.egress.as_ref().map(crate::egress::Settings::context_proxy),
-  })
-  .to_string();
+  let options = script_options(config, timeout, ctx.egress.as_ref(), capture).to_string();
   let mut child = command(ctx, &dir, &Secrets::default());
   child.args([
     "run",
@@ -245,6 +262,26 @@ pub async fn run(
   };
   outcome.files = evidence(&files, &dir, capture, outcome.status.is_failure()).await;
   outcome
+}
+
+fn script_options(
+  config: &AccessibilityConfig,
+  timeout: Duration,
+  egress: Option<&crate::egress::Settings>,
+  capture: CaptureDirective,
+) -> serde_json::Value {
+  json!({
+    "device": config.device,
+    "viewport": config.viewport,
+    "tags": config.tags,
+    "include": config.include,
+    "exclude": config.exclude,
+    "disableRules": config.disable_rules,
+    "quality": config.page_quality.is_some(),
+    "trace": capture.trace != Keep::Never,
+    "timeout": u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
+    "proxy": egress.map(crate::egress::Settings::context_proxy),
+  })
 }
 
 /// Why a run has nothing to judge.
@@ -331,8 +368,14 @@ fn audit(
     violations,
     ignored: skipped,
     needs_review,
-    page_quality: quality
-      .map(|quality| PageQualityResult::scored(quality.audits.into_iter().map(page_audit).collect())),
+    page_quality: quality.map(|quality| {
+      let audits: Vec<PageQualityAudit> = quality.audits.into_iter().map(page_audit).collect();
+      match quality.scores {
+        Some(scores) => PageQualityResult::with_scores(audits, scores.seo, scores.best_practices, scores.security),
+        None => PageQualityResult::scored(audits),
+      }
+    }),
+    lighthouse_score: report.lighthouse_score,
   }
 }
 
@@ -392,6 +435,8 @@ fn page_audit(audit: RawAudit) -> PageQualityAudit {
     title: audit.title,
     passed: audit.passed,
     explanation: audit.explanation.filter(|text| !text.is_empty()),
+    score_display_mode: audit.score_display_mode.filter(|mode| !mode.is_empty()),
+    help_url: audit.help_url.filter(|url| !url.is_empty()),
   }
 }
 
@@ -513,5 +558,129 @@ mod tests {
       config.judge(&found).unwrap(),
       "1 critical violation, over the limit of 0; 1 serious violation, over the limit of 0"
     );
+  }
+
+  #[test]
+  fn preserves_pr31_24_audit_scores_metadata_and_lighthouse_score() {
+    let config = config(&json!({
+      "url": "https://example.com/",
+      "include": ["#main"],
+      "exclude": [".ads"],
+      "disableRules": ["region"],
+      "pageQuality": { "seo": 80, "bestPractices": 90 }
+    }));
+    // Full 24-audit Lighthouse 13.7.0 payload matching ferridriver PR #31:
+    // 11 SEO (10 binary with weighted `is-crawlable` failed -> official score 69, plus 1 informative `structured-data`),
+    // 8 binary Best Practices (all passed -> 100), plus 5 informative security headers (3 passed -> 60).
+    let audits = vec![
+      json!({ "id": "doctype", "category": "best-practices", "title": "Page has doctype", "passed": true, "scoreDisplayMode": "binary", "helpUrl": "https://developer.chrome.com/docs/lighthouse/best-practices/doctype/" }),
+      json!({ "id": "charset", "category": "best-practices", "title": "Charset declared", "passed": true, "scoreDisplayMode": "binary" }),
+      json!({ "id": "viewport", "category": "best-practices", "title": "Has viewport", "passed": true, "scoreDisplayMode": "binary" }),
+      json!({ "id": "document-title", "category": "seo", "title": "Has title", "passed": true, "scoreDisplayMode": "binary" }),
+      json!({ "id": "meta-description", "category": "seo", "title": "Has description", "passed": true, "scoreDisplayMode": "binary" }),
+      json!({ "id": "canonical", "category": "seo", "title": "Valid canonical", "passed": true, "scoreDisplayMode": "not-applicable" }),
+      json!({ "id": "hreflang", "category": "seo", "title": "Valid hreflang", "passed": true, "scoreDisplayMode": "not-applicable" }),
+      json!({ "id": "crawlable-anchors", "category": "seo", "title": "Links crawlable", "passed": true, "scoreDisplayMode": "binary" }),
+      json!({ "id": "link-text", "category": "seo", "title": "Descriptive link text", "passed": true, "scoreDisplayMode": "binary" }),
+      json!({ "id": "image-alt", "category": "seo", "title": "Images have alt", "passed": true, "scoreDisplayMode": "binary" }),
+      json!({ "id": "image-aspect-ratio", "category": "best-practices", "title": "Aspect ratio", "passed": true, "scoreDisplayMode": "binary" }),
+      json!({ "id": "image-size-responsive", "category": "best-practices", "title": "Responsive images", "passed": true, "scoreDisplayMode": "binary" }),
+      json!({ "id": "paste-preventing-inputs", "category": "best-practices", "title": "Allows pasting", "passed": true, "scoreDisplayMode": "binary" }),
+      json!({ "id": "is-on-https", "category": "best-practices", "title": "Uses HTTPS", "passed": true, "scoreDisplayMode": "binary" }),
+      json!({ "id": "errors-in-console", "category": "best-practices", "title": "No console errors", "passed": true, "scoreDisplayMode": "binary" }),
+      json!({ "id": "structured-data", "category": "seo", "title": "Structured data", "passed": false, "scoreDisplayMode": "informative", "helpUrl": "https://developer.chrome.com/docs/lighthouse/seo/structured-data/" }),
+      json!({ "id": "http-status-code", "category": "seo", "title": "HTTP 200", "passed": true, "scoreDisplayMode": "binary" }),
+      json!({ "id": "is-crawlable", "category": "seo", "title": "Blocked from indexing", "passed": false, "scoreDisplayMode": "binary", "helpUrl": "https://developer.chrome.com/docs/lighthouse/seo/is-crawlable/" }),
+      json!({ "id": "robots-txt", "category": "seo", "title": "Valid robots.txt", "passed": true, "scoreDisplayMode": "not-applicable" }),
+      json!({ "id": "csp-xss", "category": "best-practices", "title": "CSP", "passed": true, "scoreDisplayMode": "informative" }),
+      json!({ "id": "has-hsts", "category": "best-practices", "title": "HSTS", "passed": true, "scoreDisplayMode": "informative" }),
+      json!({ "id": "origin-isolation", "category": "best-practices", "title": "COOP", "passed": true, "scoreDisplayMode": "informative" }),
+      json!({ "id": "clickjacking-mitigation", "category": "best-practices", "title": "XFO/CSP", "passed": false, "scoreDisplayMode": "informative" }),
+      json!({ "id": "trusted-types-xss", "category": "best-practices", "title": "Trusted Types", "passed": false, "scoreDisplayMode": "informative" }),
+    ];
+    assert_eq!(audits.len(), 24);
+    let output = json!({
+      "status": "ok",
+      "value": {
+        "status": 200,
+        "url": "https://example.com/",
+        "accessibility": {
+          "engine": "axe-core/4.12.1",
+          "lighthouseScore": 94,
+          "violations": [],
+          "incomplete": [],
+          "passes": [],
+          "inapplicable": []
+        },
+        "quality": {
+          "audits": audits,
+          "scores": { "seo": 60, "bestPractices": 100, "security": 60 },
+          "summary": { "passed": 14, "failed": 1, "informative": 6, "notApplicable": 3 }
+        }
+      }
+    })
+    .to_string();
+
+    let loaded = read_output(&output, "").unwrap();
+    let found = audit(&config, loaded.accessibility.unwrap(), loaded.quality, loaded.url);
+    assert_eq!(found.lighthouse_score, Some(94));
+
+    let pq = found.page_quality.as_ref().unwrap();
+    assert_eq!(pq.audits.len(), 24);
+    // Weighted official SEO score (60) is preserved instead of unweighted 6/7 = 86%.
+    assert_eq!(
+      (pq.seo, pq.best_practices, pq.security),
+      (Some(60), Some(100), Some(60))
+    );
+    let crawlable = pq.audits.iter().find(|a| a.id == "is-crawlable").unwrap();
+    assert_eq!(crawlable.score_display_mode.as_deref(), Some("binary"));
+    assert_eq!(
+      crawlable.help_url.as_deref(),
+      Some("https://developer.chrome.com/docs/lighthouse/seo/is-crawlable/")
+    );
+    assert_eq!(config.judge(&found).unwrap(), "SEO score 60 under the minimum of 80");
+
+    // Without explicit `scores`, fallback excludes informative + not-applicable audits cleanly.
+    let fallback_output = json!({
+      "status": "ok",
+      "value": {
+        "status": 200,
+        "url": "https://example.com/",
+        "accessibility": { "engine": "axe-core/4.12.1", "violations": [] },
+        "quality": { "audits": audits }
+      }
+    })
+    .to_string();
+    let loaded_fallback = read_output(&fallback_output, "").unwrap();
+    let found_fallback = audit(
+      &config,
+      loaded_fallback.accessibility.unwrap(),
+      loaded_fallback.quality,
+      loaded_fallback.url,
+    );
+    assert_eq!(found_fallback.lighthouse_score, None);
+    let pq_fallback = found_fallback.page_quality.as_ref().unwrap();
+    // 6 of 7 binary SEO audits passed -> 86; 8 of 8 binary BP audits passed -> 100; 3 of 5 security -> 60.
+    assert_eq!(
+      (pq_fallback.seo, pq_fallback.best_practices, pq_fallback.security),
+      (Some(86), Some(100), Some(60))
+    );
+  }
+
+  #[test]
+  fn forwards_include_exclude_and_disable_rules_to_script_options() {
+    let config = config(&json!({
+      "url": "https://example.com/",
+      "include": ["#main", "article"],
+      "exclude": [".cookie-banner"],
+      "disableRules": ["color-contrast"]
+    }));
+    let opts = script_options(&config, Duration::from_secs(30), None, CaptureDirective::default());
+    assert_eq!(opts["include"], json!(["#main", "article"]));
+    assert_eq!(opts["exclude"], json!([".cookie-banner"]));
+    assert_eq!(opts["disableRules"], json!(["color-contrast"]));
+    assert!(SCRIPT.contains("a11yOptions.include"));
+    assert!(SCRIPT.contains("a11yOptions.exclude"));
+    assert!(SCRIPT.contains("a11yOptions.disableRules"));
   }
 }

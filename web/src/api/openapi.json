@@ -2500,7 +2500,7 @@
           "editor"
         ],
         "summary": "Get the script editor's types",
-        "description": "Declarations for `@ferridriver/test`, which scripts import, and for the globals a check's script sees.",
+        "description": "Declarations for `@ferridriver/test`, `ferridriver`, `@cucumber/cucumber`, `playwright-bdd`, and the rest of `ferridriver_types::PACKAGES`, plus the globals a check's script sees.",
         "operationId": "editor_types",
         "responses": {
           "200": {
@@ -5526,6 +5526,78 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Page_MyShift"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "x-ferricheck-internal": true
+      }
+    },
+    "/api/v1/meta": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Get server capabilities and metadata",
+        "description": "Unauthenticated metadata describing this deployment's version, edition, enabled capabilities and whether initial setup is needed.",
+        "operationId": "auth_get_meta",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MetaResponse"
                 }
               }
             }
@@ -58957,6 +59029,15 @@
                 "type": "null"
               }
             ]
+          },
+          "lighthouseScore": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Weighted 0–100 Lighthouse 13.7.0 accessibility category score.",
+            "minimum": 0
           }
         }
       },
@@ -59001,6 +59082,27 @@
               "type": "string"
             },
             "description": "Rule ids whose violations are reported as ignored and never judged."
+          },
+          "include": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "CSS selectors to restrict the audit to; empty audits the whole document."
+          },
+          "exclude": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "CSS selectors of subtrees to leave out of the audit."
+          },
+          "disableRules": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Specific axe-core rule ids disabled before running the audit."
           },
           "maxViolations": {
             "$ref": "#/components/schemas/ImpactLimits",
@@ -61308,6 +61410,33 @@
           "trial_allowance",
           "spend_limit"
         ]
+      },
+      "BootupScriptSummary": {
+        "type": "object",
+        "description": "JavaScript execution and parse/compile time attributed to one script URL.",
+        "required": [
+          "url",
+          "totalMs",
+          "scriptingMs",
+          "scriptParseCompileMs"
+        ],
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "totalMs": {
+            "type": "number",
+            "format": "double"
+          },
+          "scriptingMs": {
+            "type": "number",
+            "format": "double"
+          },
+          "scriptParseCompileMs": {
+            "type": "number",
+            "format": "double"
+          }
+        }
       },
       "Browser": {
         "type": "object",
@@ -70943,6 +71072,58 @@
           }
         }
       },
+      "MetaResponse": {
+        "type": "object",
+        "required": [
+          "version",
+          "edition",
+          "billing",
+          "plans",
+          "signup",
+          "needsSetup",
+          "email",
+          "ai",
+          "phonePaging"
+        ],
+        "properties": {
+          "version": {
+            "type": "string",
+            "description": "Server version (`CARGO_PKG_VERSION`)."
+          },
+          "edition": {
+            "type": "string",
+            "description": "`\"cloud\"` when built with the `cloud` feature and plans are enabled,\notherwise `\"self_hosted\"`."
+          },
+          "billing": {
+            "type": "boolean",
+            "description": "Whether Stripe billing is configured on this server."
+          },
+          "plans": {
+            "type": "boolean",
+            "description": "Whether commercial plan limits are enforced."
+          },
+          "signup": {
+            "type": "string",
+            "description": "Account signup mode: `\"open\"` or `\"invite\"`."
+          },
+          "needsSetup": {
+            "type": "boolean",
+            "description": "True when zero users exist in the database and initial setup is needed."
+          },
+          "email": {
+            "type": "boolean",
+            "description": "Whether outbound SMTP email is configured."
+          },
+          "ai": {
+            "type": "boolean",
+            "description": "Whether a server-wide `ANTHROPIC_API_KEY` is configured."
+          },
+          "phonePaging": {
+            "type": "boolean",
+            "description": "Whether Twilio SMS/voice paging is configured."
+          }
+        }
+      },
       "MeteredUsage": {
         "type": "object",
         "required": [
@@ -72440,6 +72621,20 @@
             "items": {
               "$ref": "#/components/schemas/PageQualityItem"
             }
+          },
+          "scoreDisplayMode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Lighthouse display mode (`binary`, `informative`, `not-applicable`, or `manual`)."
+          },
+          "helpUrl": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Documentation URL explaining how to resolve failures."
           }
         }
       },
@@ -72488,7 +72683,7 @@
       },
       "PageQualityResult": {
         "type": "object",
-        "description": "The page-quality audits and a score per category: the percentage of\nthe category's audits that applied to the page and passed. Lighthouse\nweighs its audits; these are counted equally, so the two scores are\nclose but not the same number.",
+        "description": "The page-quality audits and 0–100 Lighthouse category scores.\n\nPreserves ferridriver's official weighted category scores when present, and\nfalls back to computing unweighted scores over binary audits otherwise.",
         "required": [
           "audits"
         ],
@@ -72507,6 +72702,15 @@
               "null"
             ],
             "format": "int32",
+            "minimum": 0
+          },
+          "security": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Advisory 0–100 score across the five security header checks.",
             "minimum": 0
           },
           "audits": {
@@ -91303,6 +91507,112 @@
             "format": "int32",
             "description": "Saturates at 4 GiB, far past any page.",
             "minimum": 0
+          },
+          "score": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "0–100 Lighthouse Performance score (simulated Lantern primary, observed fallback).",
+            "minimum": 0
+          },
+          "observedScore": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "0–100 Lighthouse Performance score computed from raw observed metrics.",
+            "minimum": 0
+          },
+          "tbtMs": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Total Blocking Time in milliseconds."
+          },
+          "inpMs": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Interaction to Next Paint in milliseconds."
+          },
+          "ttiMs": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Time to Interactive in milliseconds."
+          },
+          "speedIndexMs": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Speed Index in milliseconds."
+          },
+          "simulatedFcpMs": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Lantern simulated First Contentful Paint in milliseconds."
+          },
+          "simulatedLcpMs": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Lantern simulated Largest Contentful Paint in milliseconds."
+          },
+          "simulatedTbtMs": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Lantern simulated Total Blocking Time in milliseconds."
+          },
+          "simulatedTtiMs": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Lantern simulated Time to Interactive in milliseconds."
+          },
+          "longTasksCount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Number of main-thread tasks exceeding 50 ms.",
+            "minimum": 0
+          },
+          "mainThreadMs": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Total main-thread self-time across all work categories in milliseconds."
+          },
+          "bootupScripts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BootupScriptSummary"
+            },
+            "description": "Slowest scripts by JavaScript bootup time (bounded to top 10)."
           }
         }
       },

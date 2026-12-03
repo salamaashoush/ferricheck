@@ -37,6 +37,10 @@ const CONFIG_NAMES: &[&str] = &[
   "ferridriver.config.mts",
   "ferridriver.config.js",
   "ferridriver.config.mjs",
+  "playwright.config.ts",
+  "playwright.config.mts",
+  "playwright.config.js",
+  "playwright.config.mjs",
 ];
 
 #[derive(Debug, clap::Args)]
@@ -1178,5 +1182,23 @@ mod tests {
     let pass = json!({ "stableId": "a", "status": "passed", "final": true, "titlePath": ["a.spec.ts", "flaky"],
                        "durationMs": 2 });
     assert_eq!(result_line(&pass, &mut failed), "  flaky    a.spec.ts › flaky  2 ms");
+  }
+
+  #[test]
+  fn config_file_discovers_playwright_configs() {
+    for name in [
+      "playwright.config.ts",
+      "playwright.config.mts",
+      "playwright.config.js",
+      "playwright.config.mjs",
+    ] {
+      assert!(super::CONFIG_NAMES.contains(&name), "{name} missing from CONFIG_NAMES");
+      let dir = std::env::temp_dir().join(format!("ferricheck-cfg-{}", uuid::Uuid::now_v7()));
+      std::fs::create_dir_all(&dir).unwrap();
+      let path = dir.join(name);
+      std::fs::write(&path, "export default {};\n").unwrap();
+      assert_eq!(super::config_file(&dir, None), Some(path));
+      std::fs::remove_dir_all(&dir).unwrap();
+    }
   }
 }

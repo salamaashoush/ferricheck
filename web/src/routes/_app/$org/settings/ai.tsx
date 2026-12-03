@@ -5,6 +5,7 @@ import { api, unwrap } from "#/api/client";
 import { anthropicKeyQuery, keys, orgQuery } from "#/api/queries";
 import { endsOn } from "#/components/app/billing";
 import { ConfirmDialog } from "#/components/app/dialog";
+import { DocsLink } from "#/components/app/docs-link";
 import { PageHeader } from "#/components/app/page";
 import { SettingsCard } from "#/components/app/settings";
 import { PageSkeleton } from "#/components/app/skeletons";
@@ -97,6 +98,24 @@ function AnthropicKey({ org, hasPlans }: { org: string; hasPlans: boolean }) {
   );
 }
 
+function SelfHostedAiNote() {
+  return (
+    <SettingsCard
+      title="Server-wide AI providers"
+      description={
+        <>
+          On a self-hosted server, you can configure a default server-wide provider using Anthropic or any
+          OpenAI-compatible endpoint (OpenAI, Ollama, OpenRouter, vLLM) via{" "}
+          <code className="font-mono type-meta text-foreground">FERRICHECK_AI_PROVIDER=openai</code> and{" "}
+          <code className="font-mono type-meta text-foreground">FERRICHECK_AI_BASE_URL</code>. Per-organization BYOK
+          Anthropic keys can still be managed above and override the server default for this organization.
+        </>
+      }
+      hint={<DocsLink to="/docs/self-hosting/configuration">Server configuration reference</DocsLink>}
+    />
+  );
+}
+
 function AiSettings() {
   const { org } = Route.useParams();
   const meta = useServerMeta();
@@ -107,6 +126,7 @@ function AiSettings() {
         description="Bring your own Anthropic API key for failure explanations, check authoring, and autonomous incident triage."
       />
       <AnthropicKey org={org} hasPlans={meta.plans} />
+      {!meta.plans && <SelfHostedAiNote />}
     </>
   );
 }

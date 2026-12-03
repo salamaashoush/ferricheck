@@ -3,7 +3,7 @@ import { CodeBlock } from "#/components/app/code-block";
 import { PanelToolbar } from "#/components/app/detail-tabs";
 import { KeyValue } from "#/components/app/key-value";
 import { Panel } from "#/components/app/page";
-import { Insights, Tests, Timings, VitalsStrip } from "#/components/app/run-result";
+import { Insights, Tests, Timings } from "#/components/app/run-result";
 import { AccessibilityAudit, PageQualityScores, auditScope } from "#/components/app/run/accessibility";
 import { Recorded } from "#/components/app/run/browser";
 import { PhaseLegend } from "#/components/app/run/common";
@@ -17,6 +17,7 @@ import {
   contentTypeOf,
 } from "#/components/app/run/http";
 import { ApiSteps, DnsRecords, TcpConversation } from "#/components/app/run/kinds";
+import { PerformanceDiagnostics, hasLighthouseDiagnostics } from "#/components/app/run/performance";
 import type { Run, RunContext } from "#/components/app/run/types";
 import { StatusBadge } from "#/components/app/status";
 import { ms, when } from "#/lib/format";
@@ -156,8 +157,14 @@ export function PartPanel({ part, page, org }: { part: Exclude<Part, "steps">; p
     case "vitals":
       return d.webVitals ? (
         <>
-          <PanelToolbar description="Measured from a Chromium performance trace of the page load." />
-          <VitalsStrip vitals={d.webVitals} />
+          <PanelToolbar
+            description={
+              hasLighthouseDiagnostics(d.webVitals)
+                ? "Measured from a Chromium performance trace and Lighthouse audit of the page load."
+                : "Measured from a Chromium performance trace of the page load."
+            }
+          />
+          <PerformanceDiagnostics vitals={d.webVitals} />
         </>
       ) : null;
     case "insights":

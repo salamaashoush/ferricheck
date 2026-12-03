@@ -43,6 +43,8 @@ pub struct EditorGlobals {
 /// Where the check API's declarations sit among the files.
 const CHECK_API: &str = "node_modules/@ferricheck/check/index.d.ts";
 const SCRIPT_GLOBALS: &str = "node_modules/@ferridriver/test/script.d.ts";
+const FERRIDRIVER_ALIAS: &str = "node_modules/ferridriver/index.d.ts";
+const FERRIDRIVER_REEXPORT: &str = "export * from '@ferridriver/test';\n";
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct TypesFile {
@@ -52,10 +54,9 @@ pub struct TypesFile {
   pub content: &'static str,
 }
 
-static TYPES_JSON: LazyLock<Bytes> = LazyLock::new(|| {
-  let files = ferridriver_types::PACKAGES
+fn editor_types() -> EditorTypes {
+  let mut files = ferridriver_types::PACKAGES
     .iter()
-    .filter(|package| package.name == "@ferridriver/test")
     .flat_map(|package| {
       let dir = format!("node_modules/{}", package.name);
       std::iter::once(TypesFile {
@@ -67,30 +68,41 @@ static TYPES_JSON: LazyLock<Bytes> = LazyLock::new(|| {
         content,
       }))
     })
-    .chain(std::iter::once(TypesFile {
-      path: CHECK_API.to_owned(),
-      content: ferricheck_core::check_api::DECLARATIONS,
-    }))
     .collect::<Vec<_>>();
+  if !files.iter().any(|file| file.path == FERRIDRIVER_ALIAS) {
+    files.push(TypesFile {
+      path: FERRIDRIVER_ALIAS.to_owned(),
+      content: FERRIDRIVER_REEXPORT,
+    });
+  }
+  files.push(TypesFile {
+    path: CHECK_API.to_owned(),
+    content: ferricheck_core::check_api::DECLARATIONS,
+  });
   let script = [SCRIPT_GLOBALS, CHECK_API]
     .into_iter()
     .filter(|path| files.iter().any(|file| file.path == *path))
     .map(str::to_owned)
     .collect();
-  let body = EditorTypes {
+  EditorTypes {
     version: ferridriver_types::VERSION,
     files,
     globals: EditorGlobals {
       test: vec![CHECK_API.to_owned()],
       script,
     },
-  };
+  }
+}
+
+static TYPES_JSON: LazyLock<Bytes> = LazyLock::new(|| {
+  let body = editor_types();
   Bytes::from(serde_json::to_vec(&body).unwrap_or_default())
 });
 
 /// Get the script editor's types.
 ///
-/// Declarations for `@ferridriver/test`, which scripts import, and for the
+/// Declarations for `@ferridriver/test`, `ferridriver`, `@cucumber/cucumber`,
+/// `playwright-bdd`, and the rest of `ferridriver_types::PACKAGES`, plus the
 /// globals a check's script sees.
 #[utoipa::path(
   get,
@@ -216,5 +228,50 @@ mod tests {
     let phone = device("iPhone 15").unwrap();
     assert!(phone.user_agent.contains("iPhone"));
     assert!(phone.is_mobile && phone.has_touch && phone.device_scale_factor >= 2.0);
+  }
+
+  #[test]
+  fn editor_types_exposes_all_ferridriver_packages_including_bdd_and_aliases() {
+    let types = editor_types();
+    let find = |path: &str| {
+      types
+        .files
+        .iter()
+        .find(|file| file.path == path)
+        .map(|file| file.content)
+    };
+
+    for pkg in ferridriver_types::PACKAGES {
+      let index = format!("node_modules/{}/index.d.ts", pkg.name);
+      assert!(find(&index).is_some(), "missing {index}");
+      for (additional, _) in pkg.additional {
+        let extra = format!("node_modules/{}/{additional}", pkg.name);
+        assert!(find(&extra).is_some(), "missing {extra}");
+      }
+    }
+
+    let test_dts = find("node_modules/@ferridriver/test/index.d.ts").unwrap();
+    assert!(test_dts.contains("audit("));
+    assert!(test_dts.contains("totp("));
+    assert!(test_dts.contains("VirtualCredential"));
+    assert!(test_dts.contains("clock:"));
+
+    let cucumber_dts = find("node_modules/@cucumber/cucumber/index.d.ts").unwrap();
+    assert!(cucumber_dts.contains("Given"));
+    assert!(cucumber_dts.contains("World"));
+
+    let pw_bdd_dts = find("node_modules/playwright-bdd/index.d.ts").unwrap();
+    assert!(pw_bdd_dts.contains("createBdd"));
+    assert!(pw_bdd_dts.contains("defineBddConfig"));
+
+    assert!(find("node_modules/cucumber/index.d.ts").is_some());
+    assert!(find("node_modules/ferridriver/index.d.ts").is_some());
+    assert!(find(CHECK_API).is_some());
+    assert_eq!(types.globals.test, [CHECK_API]);
+    assert_eq!(types.globals.script, [SCRIPT_GLOBALS, CHECK_API]);
+
+    // Pre-serialized payload parses back as valid JSON with all files intact.
+    let parsed: serde_json::Value = serde_json::from_slice(&TYPES_JSON).unwrap();
+    assert_eq!(parsed["files"].as_array().unwrap().len(), types.files.len());
   }
 }

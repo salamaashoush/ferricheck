@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use crate::engine::record::{CONTROL_PLANE_LOCATION, RunInput, record_in, record_not_run};
 use crate::events::EventKind;
-use crate::events::{publish_all, wake_location};
+use crate::events::{publish_soon, wake_location};
 use crate::state::AppState;
 use crate::sweep::{Pass, drain};
 
@@ -31,10 +31,21 @@ pub async fn run_scheduler(state: AppState) {
   let mut tick = tokio::time::interval(Duration::from_millis(500));
   tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
   loop {
-    tick.tick().await;
-    // A full batch means more are due right now.
-    if let Err(error) = drain(BATCH, || async { schedule_due(&state).await.map(Pass::moved) }).await {
-      tracing::error!(%error, "scheduling failed");
+    tokio::select! {
+      biased;
+      () = state.shutdown.cancelled() => return,
+      _ = tick.tick() => {},
+    }
+    // A full batch means more are due right now; stop draining between batches on shutdown.
+    loop {
+      match schedule_due(&state).await {
+        Ok(moved) if moved >= BATCH && !state.shutdown.is_cancelled() => {},
+        Ok(_) => break,
+        Err(error) => {
+          tracing::error!(%error, "scheduling failed");
+          break;
+        },
+      }
     }
   }
 }
@@ -116,8 +127,13 @@ pub async fn schedule_due(state: &AppState) -> sqlx::Result<i64> {
 
 pub async fn run_heartbeats(state: AppState) {
   let mut tick = tokio::time::interval(Duration::from_secs(2));
+  tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
   loop {
-    tick.tick().await;
+    tokio::select! {
+      biased;
+      () = state.shutdown.cancelled() => return,
+      _ = tick.tick() => {},
+    }
     if let Err(error) = missed_heartbeats(&state).await {
       tracing::error!(%error, "heartbeat sweep failed");
     }
@@ -293,7 +309,7 @@ async fn call_off_trials(state: &AppState) -> anyhow::Result<Pass> {
     .map(|job| (job.id, job.org_id, job.project_id))
     .chain(unclaimed.into_iter().map(|job| (job.id, job.org_id, job.project_id)))
     .chain(unstarted.into_iter().map(|job| (job.id, job.org_id, job.project_id)));
-  publish_all(
+  publish_soon(
     &mut *tx,
     ended.map(|(id, org, project)| {
       (
@@ -337,10 +353,22 @@ const SESSION_GRACE: i32 = 5 * 60;
 
 pub async fn run_offers(state: AppState) {
   let mut tick = tokio::time::interval(Duration::from_secs(2));
+  tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
   loop {
-    tick.tick().await;
-    if let Err(error) = drain(BATCH, || async { expire_offers(&state).await.map(Pass::moved) }).await {
-      tracing::error!(%error, "offer sweep failed");
+    tokio::select! {
+      biased;
+      () = state.shutdown.cancelled() => return,
+      _ = tick.tick() => {},
+    }
+    loop {
+      match expire_offers(&state).await {
+        Ok(moved) if i64::try_from(moved).unwrap_or(i64::MAX) >= BATCH && !state.shutdown.is_cancelled() => {},
+        Ok(_) => break,
+        Err(error) => {
+          tracing::error!(%error, "offer sweep failed");
+          break;
+        },
+      }
     }
   }
 }
@@ -377,8 +405,13 @@ pub async fn expire_offers(state: &AppState) -> sqlx::Result<usize> {
 
 pub async fn run_reaper(state: AppState) {
   let mut tick = tokio::time::interval(Duration::from_secs(10));
+  tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
   loop {
-    tick.tick().await;
+    tokio::select! {
+      biased;
+      () = state.shutdown.cancelled() => return,
+      _ = tick.tick() => {},
+    }
     if let Err(error) = reap(&state).await {
       tracing::error!(%error, "lease reaper failed");
     }
@@ -691,7 +724,7 @@ async fn settle_unrunnable(state: &AppState) -> anyhow::Result<Pass> {
   )
   .execute(&mut *tx)
   .await?;
-  publish_all(
+  publish_soon(
     &mut *tx,
     stuck.iter().filter(|job| job.kind != "run").map(|job| {
       (

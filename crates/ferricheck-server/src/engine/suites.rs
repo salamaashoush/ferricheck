@@ -23,7 +23,7 @@ use uuid::Uuid;
 use crate::engine::results::{self, NewResult, Place, new_result};
 use crate::error::{ApiError, ApiResult};
 use crate::events::EventKind;
-use crate::events::{publish, wake_location};
+use crate::events::{publish_soon, wake_location};
 use crate::notify::platform::{PlatformAlert, Subject};
 use crate::state::AppState;
 use crate::storage::Storage;
@@ -360,12 +360,14 @@ pub async fn task(state: &AppState, unit: Uuid, runner: Option<Uuid>) -> anyhow:
   )
   .execute(&mut *tx)
   .await?;
-  publish(
+  publish_soon(
     &mut *tx,
-    row.org_id,
-    Some(row.project_id),
-    EventKind::SuiteUpdated,
-    json!({ "suiteRunId": row.suite_run_id, "status": "running" }),
+    [(
+      row.org_id,
+      Some(row.project_id),
+      EventKind::SuiteUpdated,
+      json!({ "suiteRunId": row.suite_run_id, "status": "running" }),
+    )],
   )
   .await?;
   tx.commit().await?;
@@ -606,12 +608,14 @@ pub async fn ingest(state: &AppState, job: UnitJob, mut batch: EventBatch) -> Ap
       let failed: Vec<Uuid> = recorded.results.iter().filter_map(NewResult::failed_for_good).collect();
       stopped = fail_fast(&mut tx, job.run, limit, &failed).await?;
     }
-    publish(
+    publish_soon(
       &mut *tx,
-      job.org,
-      Some(unit.project_id),
-      EventKind::SuiteUpdated,
-      json!({ "suiteRunId": job.run, "results": recorded.results.len() }),
+      [(
+        job.org,
+        Some(unit.project_id),
+        EventKind::SuiteUpdated,
+        json!({ "suiteRunId": job.run, "results": recorded.results.len() }),
+      )],
     )
     .await?;
   }
@@ -973,12 +977,14 @@ async fn settle(conn: &mut PgConnection, run: Uuid) -> sqlx::Result<()> {
   .execute(&mut *conn)
   .await?;
   tell(conn, run, status).await?;
-  publish(
+  publish_soon(
     &mut *conn,
-    row.org_id,
-    Some(row.project_id),
-    EventKind::SuiteUpdated,
-    json!({ "suiteRunId": run, "status": status }),
+    [(
+      row.org_id,
+      Some(row.project_id),
+      EventKind::SuiteUpdated,
+      json!({ "suiteRunId": run, "status": status }),
+    )],
   )
   .await?;
   metrics::counter!("ferricheck_suite_runs_total", "status" => status).increment(1);

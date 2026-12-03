@@ -14,12 +14,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
+use ferricheck_core::ErrorCause;
 use ferricheck_core::protocol::Job;
 use ferricheck_core::suite::{
   AttachedArtifact, EventBatch, ForwardedEvent, Hasher, Listing, ListingOutcome, ListingTask, Manifest, ManifestFile,
   PackDecoder, PackEvent, SuiteTask, UnitOutcome, exit, pack_header, sha256_hex,
 };
-use ferricheck_core::{ErrorCause, SuiteMode};
 use futures::StreamExt as _;
 use parking_lot::Mutex;
 use serde_json::Value;
@@ -604,15 +604,11 @@ fn ferridriver(
     unit.workers.to_string().as_ref(),
   ]);
   if let Some(retries) = task.retries {
-    match task.mode {
-      SuiteMode::Test => {
-        child.args(["--retries", &retries.to_string()]);
-      },
-      // `bdd` takes retries from the environment only.
-      SuiteMode::Bdd => {
-        child.env("FERRIDRIVER_RETRIES", retries.to_string());
-      },
-    }
+    // Both `ferridriver test` and `ferridriver bdd` accept `--retries` natively;
+    // `FERRIDRIVER_RETRIES` is kept as well for older ferridriver builds.
+    let value = retries.to_string();
+    child.args(["--retries", &value]);
+    child.env("FERRIDRIVER_RETRIES", value);
   }
   child.env("FERRIDRIVER_TEST__OUTPUT_DIR", &paths.out);
   if let Some(egress) = &ctx.egress {
@@ -1031,5 +1027,81 @@ mod tests {
       assert_eq!(mode & 0o777, 0o755);
     }
     std::fs::remove_dir_all(dir).unwrap();
+  }
+
+  #[test]
+  fn bdd_passes_retries_flag_natively() {
+    let work = std::env::temp_dir().join(format!("ferricheck-suite-bdd-{}", Uuid::now_v7()));
+    let ctx = crate::exec::Context {
+      policy: crate::exec::Policy { allow_private: true },
+      tls: crate::exec::http::TlsConfigs::new(&[]).unwrap(),
+      proxies: Arc::new(crate::exec::net::Proxies::none()),
+      ferridriver: PathBuf::from("ferridriver"),
+      work_dir: work.clone(),
+      egress: None,
+      sandbox: None,
+      session_switches: Arc::from([]),
+    };
+    let cache = Cache::new(&work);
+    let plane = ControlPlane::new("http://127.0.0.1:8080".parse().unwrap(), "tok", &[]).unwrap();
+    let task = SuiteTask {
+      run_id: Uuid::now_v7(),
+      unit_id: Uuid::now_v7(),
+      delivery: 1,
+      mode: ferricheck_core::SuiteMode::Bdd,
+      manifest: "0".repeat(64),
+      workdir: String::new(),
+      config: None,
+      tests: Vec::new(),
+      workers: 1,
+      retries: Some(2),
+      browser: ferricheck_core::BrowserName::Chromium,
+      timeout_ms: 60_000,
+      skip_web_server: false,
+    };
+    let job = Job {
+      id: Uuid::now_v7(),
+      kind: ferricheck_core::JobKind::Suite,
+      attempt: 0,
+      delivery: 1,
+      task: ferricheck_core::protocol::Task::Suite(Box::new(task.clone())),
+      env: Vec::new(),
+      lease_ms: 60_000,
+      capture: ferricheck_core::capture::CaptureDirective::default(),
+      trace: None,
+      tunnel: None,
+      visual: None,
+      files: Vec::new(),
+    };
+    let secrets = Secrets::default();
+    let stop = CancellationToken::new();
+    let unit = Unit {
+      ctx: &ctx,
+      cache: &cache,
+      plane: &plane,
+      job: &job,
+      task: &task,
+      secrets: &secrets,
+      workers: 1,
+      stop: &stop,
+      sandbox: None,
+    };
+    let paths = Paths {
+      list: work.join("tests.txt"),
+      stream: work.join("stream.jsonl"),
+      out: work.join("out"),
+    };
+    let child = ferridriver(&unit, &ctx, &work, &paths, None);
+    let cmd = child.command().unwrap();
+    let args: Vec<String> = cmd
+      .as_std()
+      .get_args()
+      .map(|a| a.to_string_lossy().into_owned())
+      .collect();
+    assert_eq!(args.first().map(String::as_str), Some("bdd"));
+    assert!(
+      args.windows(2).any(|pair| pair == ["--retries", "2"]),
+      "expected --retries 2 in {args:?}"
+    );
   }
 }

@@ -5,6 +5,7 @@
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::engine::history;
@@ -13,7 +14,6 @@ use crate::events::publish;
 use crate::plans::DataControls;
 use crate::state::AppState;
 use crate::storage::Storage;
-use crate::sweep::{Pass, drain};
 
 /// Rows a delete takes at a time.
 const BATCH: i64 = 1000;
@@ -32,7 +32,11 @@ pub async fn run_maintenance(state: AppState) {
   let mut tick = tokio::time::interval(Duration::from_mins(1));
   tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
   loop {
-    tick.tick().await;
+    tokio::select! {
+      biased;
+      () = state.shutdown.cancelled() => return,
+      _ = tick.tick() => {},
+    }
     match claim_maintenance(&state).await {
       Ok(true) => {
         if let Err(error) = maintain(&state).await {
@@ -130,29 +134,60 @@ async fn sweep_usage(state: &AppState, failed: &mut Vec<&'static str>) {
 }
 
 /// Runs every step, each whatever became of the others, and fails naming
-/// the ones that failed.
+/// the ones that failed. Exits early between steps when shutdown is requested.
 pub async fn maintain(state: &AppState) -> anyhow::Result<()> {
   let failed = &mut Vec::new();
+  let finish = |failed: &Vec<&'static str>| {
+    if failed.is_empty() {
+      Ok(())
+    } else {
+      anyhow::bail!("maintenance steps failed: {}", failed.join(", "))
+    }
+  };
   step(failed, "partitions", ensure_partitions(state).await);
+  if state.shutdown.is_cancelled() {
+    return finish(failed);
+  }
   step(failed, "expired partitions", drop_expired_partitions(state).await);
+  if state.shutdown.is_cancelled() {
+    return finish(failed);
+  }
   step(failed, "run history", history::compact(state, COMPACTION_BUDGET).await);
+  if state.shutdown.is_cancelled() {
+    return finish(failed);
+  }
   step(failed, "organization retention", apply_org_retention(state).await);
+  if state.shutdown.is_cancelled() {
+    return finish(failed);
+  }
   step(failed, "expired artifacts", delete_expired_artifacts(state).await);
+  if state.shutdown.is_cancelled() {
+    return finish(failed);
+  }
   step(failed, "rate limits", crate::limiter::sweep(&state.db).await);
   step(failed, "blobs", sweep_blobs(state).await);
   step(failed, "finished jobs", delete_finished_jobs(state).await);
   step(failed, "browser sessions", delete_ended_sessions(state).await);
+  if state.shutdown.is_cancelled() {
+    return finish(failed);
+  }
   sweep_credentials(state, failed).await;
+  if state.shutdown.is_cancelled() {
+    return finish(failed);
+  }
   sweep_history(state, failed).await;
+  if state.shutdown.is_cancelled() {
+    return finish(failed);
+  }
   sweep_usage(state, failed).await;
+  if state.shutdown.is_cancelled() {
+    return finish(failed);
+  }
+  sweep_growth_tables(state, failed).await;
   step(failed, "idempotency keys", crate::api::idempotency::sweep(state).await);
   step(failed, "authorizations", crate::api::authorize::sweep(state).await);
   sweep_tunnels(state, failed).await;
-  if failed.is_empty() {
-    Ok(())
-  } else {
-    anyhow::bail!("maintenance steps failed: {}", failed.join(", "))
-  }
+  finish(failed)
 }
 
 /// Sign-ins, tokens and challenges past their use, and secrets past
@@ -293,7 +328,7 @@ async fn sweep_history(state: &AppState, failed: &mut Vec<&'static str>) {
   step(
     failed,
     "notifications",
-    in_batches(|| async {
+    in_batches(&state.shutdown, || async {
       sqlx::query!(
         "DELETE FROM notifications WHERE id IN (
            SELECT id FROM notifications WHERE status <> 'pending' AND created_at < now() - interval '30 days'
@@ -328,7 +363,7 @@ async fn sweep_history(state: &AppState, failed: &mut Vec<&'static str>) {
   step(
     failed,
     "sent spans and heartbeats",
-    in_batches(|| async {
+    in_batches(&state.shutdown, || async {
       sqlx::query!(
         "DELETE FROM notifications WHERE id IN (
            SELECT id FROM notifications WHERE event IN ('otlp.span', 'operator.heartbeat') AND status <> 'pending'
@@ -344,7 +379,7 @@ async fn sweep_history(state: &AppState, failed: &mut Vec<&'static str>) {
   step(
     failed,
     "hourly stats",
-    in_batches(|| async {
+    in_batches(&state.shutdown, || async {
       sqlx::query!(
         "DELETE FROM check_stats_hourly WHERE (check_id, hour, location_id) IN (
            SELECT check_id, hour, location_id FROM check_stats_hourly WHERE hour < now() - interval '400 days'
@@ -359,7 +394,7 @@ async fn sweep_history(state: &AppState, failed: &mut Vec<&'static str>) {
   step(
     failed,
     "hourly metrics",
-    in_batches(|| async {
+    in_batches(&state.shutdown, || async {
       sqlx::query!(
         "DELETE FROM check_metrics_hourly WHERE (check_id, name, hour, location_id) IN (
            SELECT check_id, name, hour, location_id FROM check_metrics_hourly WHERE hour < now() - interval '400 days'
@@ -373,19 +408,98 @@ async fn sweep_history(state: &AppState, failed: &mut Vec<&'static str>) {
   );
 }
 
-/// Runs `delete`, which takes at most [`BATCH`] rows, until it takes fewer:
-/// one run per run or per check and hour adds up to millions of rows, which
-/// one statement would hold locked and in its snapshot together.
-async fn in_batches<F, Fut>(mut delete: F) -> sqlx::Result<()>
+/// Batched retention pruning (`LIMIT 1000`, cooperative on shutdown) for
+/// growth tables: status deliveries, closed runner connections, phone pages,
+/// finished agent runs, expired/revoked share links, and expired invitations.
+async fn sweep_growth_tables(state: &AppState, failed: &mut Vec<&'static str>) {
+  // Static SQL with bound batch size (`BATCH = 1000`); no user input.
+  let static_prunes: [(&'static str, &'static str); 5] = [
+    (
+      "status deliveries",
+      "DELETE FROM status_deliveries WHERE id IN (
+         SELECT id FROM status_deliveries
+         WHERE status <> 'pending' AND created_at < now() - interval '30 days'
+         LIMIT $1 FOR UPDATE SKIP LOCKED)",
+    ),
+    (
+      "runner connections",
+      "DELETE FROM runner_connections WHERE id IN (
+         SELECT id FROM runner_connections
+         WHERE disconnected_at < now() - interval '90 days'
+         LIMIT $1 FOR UPDATE SKIP LOCKED)",
+    ),
+    (
+      "phone pages",
+      "DELETE FROM phone_pages WHERE id IN (
+         SELECT id FROM phone_pages
+         WHERE created_at < now() - interval '90 days'
+         LIMIT $1 FOR UPDATE SKIP LOCKED)",
+    ),
+    (
+      "share links",
+      "DELETE FROM share_links WHERE id IN (
+         SELECT id FROM share_links
+         WHERE expires_at < now() - interval '30 days' OR revoked_at < now() - interval '30 days'
+         LIMIT $1 FOR UPDATE SKIP LOCKED)",
+    ),
+    (
+      "invitations",
+      "DELETE FROM invitations WHERE id IN (
+         SELECT id FROM invitations
+         WHERE expires_at < now() - interval '30 days'
+         LIMIT $1 FOR UPDATE SKIP LOCKED)",
+    ),
+  ];
+  for (name, sql) in static_prunes {
+    step(
+      failed,
+      name,
+      in_batches(&state.shutdown, || async {
+        sqlx::query(sql).bind(BATCH).execute(&state.db).await
+      })
+      .await,
+    );
+  }
+  let retention_days = i32::try_from(state.config.retention_days).unwrap_or(i32::MAX);
+  step(
+    failed,
+    "agent runs",
+    in_batches(&state.shutdown, || async {
+      sqlx::query(
+        "DELETE FROM agent_runs WHERE id IN (
+           SELECT id FROM agent_runs
+           WHERE status IN ('succeeded', 'failed', 'stopped', 'cancelled')
+             AND coalesce(finished_at, updated_at) < now() - make_interval(days => $2)
+           LIMIT $1 FOR UPDATE SKIP LOCKED)",
+      )
+      .bind(BATCH)
+      .bind(retention_days)
+      .execute(&state.db)
+      .await
+    })
+    .await,
+  );
+}
+
+/// Runs `delete`, which takes at most [`BATCH`] rows, until it takes fewer or
+/// `cancel` is triggered between batches: one row per run or per check and
+/// hour adds up to millions of rows, which one statement would hold locked
+/// and in its snapshot together.
+async fn in_batches<F, Fut>(cancel: &CancellationToken, mut delete: F) -> sqlx::Result<()>
 where
   F: FnMut() -> Fut,
   Fut: Future<Output = sqlx::Result<sqlx::postgres::PgQueryResult>>,
 {
-  drain(BATCH, || {
-    let deleted = delete();
-    async move { deleted.await.map(|done| Pass::moved(done.rows_affected())) }
-  })
-  .await
+  let batch = u64::try_from(BATCH).unwrap_or(u64::MAX);
+  loop {
+    if cancel.is_cancelled() {
+      return Ok(());
+    }
+    let deleted = delete().await?.rows_affected();
+    if deleted < batch {
+      return Ok(());
+    }
+  }
 }
 
 /// Finished jobs two days on, a batch at a time. A test's evidence belongs
@@ -725,9 +839,16 @@ pub async fn run_purges(state: AppState) {
   let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
   tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
   loop {
-    tick.tick().await;
+    tokio::select! {
+      biased;
+      () = state.shutdown.cancelled() => return,
+      _ = tick.tick() => {},
+    }
     if let Err(error) = purge_deleted_orgs(&state).await {
       tracing::error!(%error, "purging deleted organizations failed");
+    }
+    if state.shutdown.is_cancelled() {
+      return;
     }
     if let Err(error) = purge_deleted_projects(&state).await {
       tracing::error!(%error, "purging deleted projects failed");

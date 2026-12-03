@@ -42,9 +42,12 @@ use crate::crypto::{hash_token, new_token};
 use crate::error::{ApiError, ApiResult};
 use crate::events::EventKind;
 use crate::extract::{Json, Path, Query};
+use crate::limiter::{self, Quota};
 use crate::state::AppState;
 
 pub const SCIM_TOKEN_PREFIX: &str = "fcscim";
+const SCIM_ORG_QUOTA: Quota = Quota::per_minute("scim", 300);
+const SCIM_IP_QUOTA: Quota = Quota::per_minute("scim-ip", 600);
 const USER_SCHEMA: &str = "urn:ietf:params:scim:schemas:core:2.0:User";
 const GROUP_SCHEMA: &str = "urn:ietf:params:scim:schemas:core:2.0:Group";
 const LIST_SCHEMA: &str = "urn:ietf:params:scim:api:messages:2.0:ListResponse";
@@ -207,6 +210,7 @@ pub struct ScimError {
   status: StatusCode,
   scim_type: Option<&'static str>,
   detail: String,
+  retry_after: Option<u64>,
 }
 
 impl ScimError {
@@ -215,6 +219,16 @@ impl ScimError {
       status,
       scim_type,
       detail: detail.into(),
+      retry_after: None,
+    }
+  }
+
+  fn rate_limited(retry_after: u64) -> Self {
+    Self {
+      status: StatusCode::TOO_MANY_REQUESTS,
+      scim_type: None,
+      detail: format!("rate limit exceeded; retry after {retry_after} s"),
+      retry_after: Some(retry_after),
     }
   }
 
@@ -238,6 +252,7 @@ impl From<ApiError> for ScimError {
       },
       ApiError::Unauthenticated => Self::new(StatusCode::UNAUTHORIZED, None, "a valid SCIM token is required"),
       ApiError::Forbidden(detail) => Self::new(StatusCode::FORBIDDEN, None, detail),
+      ApiError::RateLimited(retry_after) => Self::rate_limited(retry_after),
       ApiError::Internal(error) => {
         tracing::error!(error = ?error, "SCIM request failed");
         Self::new(StatusCode::INTERNAL_SERVER_ERROR, None, "internal error")
@@ -266,7 +281,13 @@ impl IntoResponse for ScimError {
     if let Some(scim_type) = self.scim_type {
       body["scimType"] = Value::from(scim_type);
     }
-    respond(self.status, body)
+    let mut response = respond(self.status, body);
+    if let Some(retry_after) = self.retry_after {
+      response
+        .headers_mut()
+        .insert(header::RETRY_AFTER, axum::http::HeaderValue::from(retry_after));
+    }
+    response
   }
 }
 
@@ -289,20 +310,57 @@ impl FromRequestParts<AppState> for Scim {
   type Rejection = ScimError;
 
   async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+    #[derive(sqlx::FromRow)]
+    struct TokenRow {
+      id: Uuid,
+      org_id: Uuid,
+      last_used_at: Option<DateTime<Utc>>,
+      by_owner: bool,
+    }
+
+    let client = Client::of(parts, state);
+    let ip_key = format!("scim-ip:{}", limiter::address(client.ip));
     let unauthenticated = || ScimError::from(ApiError::Unauthenticated);
-    let token = bearer(parts)
-      .filter(|token| token.starts_with(SCIM_TOKEN_PREFIX))
-      .ok_or_else(unauthenticated)?;
-    let row = sqlx::query!(
-      r#"SELECT t.id, t.org_id, t.last_used_at,
-                EXISTS (SELECT 1 FROM memberships m WHERE m.org_id = t.org_id AND m.user_id = t.created_by
-                        AND m.role = 'owner' AND m.suspended_at IS NULL) AS "by_owner!"
-         FROM scim_tokens t WHERE t.token_hash = $1 AND t.revoked_at IS NULL"#,
-      hash_token(token)
+    let Some(token) = bearer(parts).filter(|token| token.starts_with(SCIM_TOKEN_PREFIX)) else {
+      let decision = limiter::take(&state.db, &[(ip_key, SCIM_IP_QUOTA)]).await?;
+      if !decision.allowed {
+        return Err(ScimError::rate_limited(decision.retry_after));
+      }
+      return Err(unauthenticated());
+    };
+    // Static SQL with bound token hash; joins organizations to refuse tokens
+    // belonging to organizations pending deletion (`deletion_requested_at IS NOT NULL`).
+    let row: Option<TokenRow> = sqlx::query_as(
+      "SELECT t.id, t.org_id, t.last_used_at,
+              EXISTS (SELECT 1 FROM memberships m WHERE m.org_id = t.org_id AND m.user_id = t.created_by
+                      AND m.role = 'owner' AND m.suspended_at IS NULL) AS by_owner
+       FROM scim_tokens t
+       JOIN organizations o ON o.id = t.org_id AND o.deletion_requested_at IS NULL
+       WHERE t.token_hash = $1 AND t.revoked_at IS NULL",
     )
+    .bind(hash_token(token))
     .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(unauthenticated)?;
+    .await?;
+    let Some(row) = row else {
+      let decision = limiter::take(&state.db, &[(ip_key, SCIM_IP_QUOTA)]).await?;
+      if !decision.allowed {
+        return Err(ScimError::rate_limited(decision.retry_after));
+      }
+      return Err(unauthenticated());
+    };
+    let buckets = [
+      (format!("scim:{}", row.org_id), SCIM_ORG_QUOTA),
+      (ip_key, SCIM_IP_QUOTA),
+    ];
+    let decision = limiter::take(&state.db, &buckets).await?;
+    let allowed = decision.allowed;
+    let retry_after = decision.retry_after;
+    if let Some(slot) = parts.extensions.get::<limiter::Slot>() {
+      slot.fill(decision);
+    }
+    if !allowed {
+      return Err(ScimError::rate_limited(retry_after));
+    }
     if row
       .last_used_at
       .is_none_or(|at| Utc::now() - at > chrono::Duration::minutes(5))
@@ -319,7 +377,7 @@ impl FromRequestParts<AppState> for Scim {
       org: row.org_id,
       token: row.id,
       by_owner: row.by_owner,
-      client: Client::of(parts, state),
+      client,
     };
     if !crate::network::admits(state, scim.org, scim.client.ip).await? {
       let refusal = crate::network::refuse(

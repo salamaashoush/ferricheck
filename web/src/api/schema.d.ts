@@ -509,7 +509,7 @@ export interface paths {
         };
         /**
          * Get the script editor's types
-         * @description Declarations for `@ferridriver/test`, which scripts import, and for the globals a check's script sees.
+         * @description Declarations for `@ferridriver/test`, `ferridriver`, `@cucumber/cucumber`, `playwright-bdd`, and the rest of `ferridriver_types::PACKAGES`, plus the globals a check's script sees.
          */
         get: operations["editor_types"];
         put?: never;
@@ -1045,6 +1045,26 @@ export interface paths {
          * @description The caller's own shifts over the next 30 days, in every organization whose allowlist admits the address asking.
          */
         get: operations["auth_my_shifts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/meta": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get server capabilities and metadata
+         * @description Unauthenticated metadata describing this deployment's version, edition, enabled capabilities and whether initial setup is needed.
+         */
+        get: operations["auth_get_meta"];
         put?: never;
         post?: never;
         delete?: never;
@@ -7198,6 +7218,11 @@ export interface components {
             ignored?: string[];
             needsReview?: components["schemas"]["AccessibilityReview"][];
             pageQuality?: components["schemas"]["PageQualityResult"] | null;
+            /**
+             * Format: int32
+             * @description Weighted 0–100 Lighthouse 13.7.0 accessibility category score.
+             */
+            lighthouseScore?: number | null;
         };
         /** @description Loads a page in Chromium and audits it with axe-core. */
         AccessibilityConfig: {
@@ -7212,6 +7237,12 @@ export interface components {
             tags?: string[];
             /** @description Rule ids whose violations are reported as ignored and never judged. */
             ignoreRules?: string[];
+            /** @description CSS selectors to restrict the audit to; empty audits the whole document. */
+            include?: string[];
+            /** @description CSS selectors of subtrees to leave out of the audit. */
+            exclude?: string[];
+            /** @description Specific axe-core rule ids disabled before running the audit. */
+            disableRules?: string[];
             /** @description Defaults to no critical and no serious violations. */
             maxViolations?: components["schemas"]["ImpactLimits"];
             pageQuality?: components["schemas"]["PageQualityMinimums"] | null;
@@ -8108,6 +8139,16 @@ export interface components {
          * @enum {string}
          */
         BlockReason: "allowance" | "trial_allowance" | "spend_limit";
+        /** @description JavaScript execution and parse/compile time attributed to one script URL. */
+        BootupScriptSummary: {
+            url: string;
+            /** Format: double */
+            totalMs: number;
+            /** Format: double */
+            scriptingMs: number;
+            /** Format: double */
+            scriptParseCompileMs: number;
+        };
         Browser: {
             /** Format: uuid */
             id: string;
@@ -11688,6 +11729,29 @@ export interface components {
             /** @description It replaces a baseline the default branch had. */
             replaces: boolean;
         };
+        MetaResponse: {
+            /** @description Server version (`CARGO_PKG_VERSION`). */
+            version: string;
+            /**
+             * @description `"cloud"` when built with the `cloud` feature and plans are enabled,
+             *     otherwise `"self_hosted"`.
+             */
+            edition: string;
+            /** @description Whether Stripe billing is configured on this server. */
+            billing: boolean;
+            /** @description Whether commercial plan limits are enforced. */
+            plans: boolean;
+            /** @description Account signup mode: `"open"` or `"invite"`. */
+            signup: string;
+            /** @description True when zero users exist in the database and initial setup is needed. */
+            needsSetup: boolean;
+            /** @description Whether outbound SMTP email is configured. */
+            email: boolean;
+            /** @description Whether a server-wide `ANTHROPIC_API_KEY` is configured. */
+            ai: boolean;
+            /** @description Whether Twilio SMS/voice paging is configured. */
+            phonePaging: boolean;
+        };
         MeteredUsage: {
             /** Format: date */
             from: string;
@@ -12229,6 +12293,10 @@ export interface components {
             /** Format: int32 */
             itemCount: number;
             items?: components["schemas"]["PageQualityItem"][];
+            /** @description Lighthouse display mode (`binary`, `informative`, `not-applicable`, or `manual`). */
+            scoreDisplayMode?: string | null;
+            /** @description Documentation URL explaining how to resolve failures. */
+            helpUrl?: string | null;
         };
         /** @description One element a page-quality audit objected to. */
         PageQualityItem: {
@@ -12252,16 +12320,21 @@ export interface components {
             bestPractices?: number | null;
         };
         /**
-         * @description The page-quality audits and a score per category: the percentage of
-         *     the category's audits that applied to the page and passed. Lighthouse
-         *     weighs its audits; these are counted equally, so the two scores are
-         *     close but not the same number.
+         * @description The page-quality audits and 0–100 Lighthouse category scores.
+         *
+         *     Preserves ferridriver's official weighted category scores when present, and
+         *     falls back to computing unweighted scores over binary audits otherwise.
          */
         PageQualityResult: {
             /** Format: int32 */
             seo?: number | null;
             /** Format: int32 */
             bestPractices?: number | null;
+            /**
+             * Format: int32
+             * @description Advisory 0–100 score across the five security header checks.
+             */
+            security?: number | null;
             audits: components["schemas"]["PageQualityAudit"][];
         };
         /** @description One of the browser's tabs, as the live view lists them. */
@@ -19240,6 +19313,68 @@ export interface components {
              * @description Saturates at 4 GiB, far past any page.
              */
             transferBytes: number;
+            /**
+             * Format: int32
+             * @description 0–100 Lighthouse Performance score (simulated Lantern primary, observed fallback).
+             */
+            score?: number | null;
+            /**
+             * Format: int32
+             * @description 0–100 Lighthouse Performance score computed from raw observed metrics.
+             */
+            observedScore?: number | null;
+            /**
+             * Format: double
+             * @description Total Blocking Time in milliseconds.
+             */
+            tbtMs?: number | null;
+            /**
+             * Format: double
+             * @description Interaction to Next Paint in milliseconds.
+             */
+            inpMs?: number | null;
+            /**
+             * Format: double
+             * @description Time to Interactive in milliseconds.
+             */
+            ttiMs?: number | null;
+            /**
+             * Format: double
+             * @description Speed Index in milliseconds.
+             */
+            speedIndexMs?: number | null;
+            /**
+             * Format: double
+             * @description Lantern simulated First Contentful Paint in milliseconds.
+             */
+            simulatedFcpMs?: number | null;
+            /**
+             * Format: double
+             * @description Lantern simulated Largest Contentful Paint in milliseconds.
+             */
+            simulatedLcpMs?: number | null;
+            /**
+             * Format: double
+             * @description Lantern simulated Total Blocking Time in milliseconds.
+             */
+            simulatedTbtMs?: number | null;
+            /**
+             * Format: double
+             * @description Lantern simulated Time to Interactive in milliseconds.
+             */
+            simulatedTtiMs?: number | null;
+            /**
+             * Format: int32
+             * @description Number of main-thread tasks exceeding 50 ms.
+             */
+            longTasksCount?: number | null;
+            /**
+             * Format: double
+             * @description Total main-thread self-time across all work categories in milliseconds.
+             */
+            mainThreadMs?: number | null;
+            /** @description Slowest scripts by JavaScript bootup time (bounded to top 10). */
+            bootupScripts?: components["schemas"]["BootupScriptSummary"][];
         };
         /**
          * @description The events a webhook can subscribe to beyond the incidents its routes
@@ -24040,6 +24175,70 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Page_MyShift"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    auth_get_meta: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MetaResponse"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */

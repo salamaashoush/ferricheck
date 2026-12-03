@@ -5,13 +5,20 @@
 use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
+use ferricheck_core::capture::CaptureDirective;
+use ferricheck_core::protocol::{CheckSpec, EnvVar, RunDetail, Task};
+use ferricheck_core::{CheckConfig, RunStatus};
+use ferricheck_runner::exec::browser::{Extras, RunFacts};
+use ferricheck_runner::exec::{Context as RunnerContext, Outcome as RunnerOutcome, Policy, STOP, execute, http, net};
+use ferricheck_runner::secrets::Secrets;
 use reqwest::Method;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
-use crate::deploy::{Declaration, Declared, read};
+use crate::deploy::{Declaration, Declared, read, read_local};
 use crate::output::{Failure, Output};
 use crate::projects::{self, ProjectArg};
 use crate::remote::{Idempotency, Remote};
@@ -26,6 +33,13 @@ pub struct TestArgs {
   /// The declaration `deploy` takes.
   #[arg(short, long, default_value = "ferricheck.toml")]
   file: PathBuf,
+  /// Run checks locally through the embedded runner without connecting to a
+  /// control plane, API key or login.
+  #[arg(long)]
+  local: bool,
+  /// Print machine-readable JSON results (shorthand for `--reporter json`).
+  #[arg(long)]
+  json: bool,
   /// Only checks carrying this tag; repeat it to require several.
   #[arg(long = "tag", value_name = "TAG")]
   tags: Vec<String>,
@@ -53,6 +67,10 @@ pub struct TestArgs {
   /// How long to wait for every test before giving up.
   #[arg(long, value_name = "SECONDS", default_value_t = 600)]
   timeout: u64,
+  /// The `ferridriver` binary for local browser, performance and
+  /// accessibility checks (`--local`).
+  #[arg(long, env = "FERRICHECK_FERRIDRIVER", default_value = "ferridriver")]
+  ferridriver: PathBuf,
   #[command(flatten)]
   remote: Remote,
   #[command(flatten)]
@@ -98,6 +116,12 @@ struct Outcome {
   error: Option<String>,
   /// Assertions that did not hold, in words.
   failed_assertions: Vec<String>,
+  /// Evaluated assertions, when reported by the runner.
+  assertions: Option<Value>,
+  /// Web vitals captured by a performance check, when present.
+  web_vitals: Option<Value>,
+  /// Short machine- and human-readable summary of the run.
+  summary: Option<String>,
 }
 
 impl Outcome {
@@ -107,6 +131,9 @@ impl Outcome {
       duration_ms: None,
       error: Some(error),
       failed_assertions: Vec::new(),
+      assertions: None,
+      web_vitals: None,
+      summary: None,
     }
   }
 
@@ -121,9 +148,18 @@ impl Outcome {
 
 const SKIPPED: &str = "skipped";
 
+const fn effective_reporter(args: &TestArgs) -> Reporter {
+  if args.json { Reporter::Json } else { args.reporter }
+}
+
 pub async fn run(args: TestArgs, out: Output) -> anyhow::Result<Value> {
-  let declaration = read(&args.file)?;
-  args.project.agrees(&args.file, &declaration.project)?;
+  let declaration = if args.local {
+    read_local(&args.file)?
+  } else {
+    let declaration = read(&args.file)?;
+    args.project.agrees(&args.file, &declaration.project)?;
+    declaration
+  };
   let selected: Vec<&Declared> = declaration
     .checks
     .iter()
@@ -133,13 +169,19 @@ pub async fn run(args: TestArgs, out: Output) -> anyhow::Result<Value> {
     bail!("no check in {} matches", args.file.display());
   }
   let started = Instant::now();
-  let mut tests = queue(&args, out, &declaration, &selected).await?;
-  wait(&args, &declaration.project, out, &mut tests).await?;
+  let tests = if args.local {
+    run_local(&args, out, &declaration, &selected).await?
+  } else {
+    let mut tests = queue(&args, out, &declaration, &selected).await?;
+    wait(&args, &declaration.project, out, &mut tests).await?;
+    tests
+  };
 
   let elapsed = started.elapsed();
+  let reporter = effective_reporter(&args);
   let report = to_json(&tests);
   if out.human() {
-    match args.reporter {
+    match reporter {
       Reporter::Human => {},
       Reporter::Json => crate::output::print(format_args!("{}\n", serde_json::to_string_pretty(&report)?)),
       Reporter::Junit => crate::output::print(junit(&declaration.project, &tests, elapsed)),
@@ -157,7 +199,7 @@ pub async fn run(args: TestArgs, out: Output) -> anyhow::Result<Value> {
     let message = format!("{failed} of {total} {} failed", plural(total, "test"));
     return Err(Failure::new("tests_failed", message).with_data(report).into());
   }
-  if args.reporter == Reporter::Human {
+  if reporter == Reporter::Human {
     let skipped = count(|o| o.status == SKIPPED);
     let note = if skipped > 0 {
       format!(", {skipped} skipped")
@@ -174,9 +216,265 @@ pub async fn run(args: TestArgs, out: Output) -> anyhow::Result<Value> {
 }
 
 fn show(args: &TestArgs, out: Output, test: &Test) {
-  if args.reporter == Reporter::Human && test.outcome.is_some() {
+  if effective_reporter(args) == Reporter::Human && test.outcome.is_some() {
     out.line(line(test));
   }
+}
+
+/// Runs each selected check directly through `ferricheck-runner` on this
+/// machine, without contacting a control plane.
+async fn run_local(
+  args: &TestArgs,
+  out: Output,
+  declaration: &Declaration,
+  selected: &[&Declared],
+) -> anyhow::Result<Vec<Test>> {
+  let work_dir = std::env::temp_dir().join(format!("ferricheck-local-{}", uuid::Uuid::now_v7()));
+  tokio::fs::create_dir_all(&work_dir)
+    .await
+    .with_context(|| format!("creating {}", work_dir.display()))?;
+  let ctx = RunnerContext {
+    policy: Policy { allow_private: true },
+    tls: http::TlsConfigs::new(&[])?,
+    proxies: Arc::new(net::Proxies::from_env()),
+    ferridriver: args.ferridriver.clone(),
+    work_dir: work_dir.clone(),
+    egress: None,
+    sandbox: None,
+    session_switches: Arc::from([]),
+  };
+  let environment = args.environment.as_deref().or(declaration.environment.as_deref());
+  let from_file = declaration.variables_for(environment);
+  let deadline = tokio::time::Instant::now() + Duration::from_secs(args.timeout);
+  let stop = crate::on_signal();
+  let mut tests = Vec::with_capacity(selected.len());
+
+  for declared in selected {
+    let test = run_one_local(args, &ctx, &from_file, declared, deadline, &stop).await;
+    show(args, out, &test);
+    tests.push(test);
+  }
+  let _ = tokio::fs::remove_dir_all(&work_dir).await;
+  Ok(tests)
+}
+
+async fn run_one_local(
+  args: &TestArgs,
+  ctx: &RunnerContext,
+  from_file: &Map<String, Value>,
+  declared: &Declared,
+  deadline: tokio::time::Instant,
+  stop: &tokio_util::sync::CancellationToken,
+) -> Test {
+  let check = &declared.check;
+  let field = |name: &str| check[name].as_str().unwrap_or_default().to_owned();
+  let key = {
+    let key = field("key");
+    if key.is_empty() { field("name") } else { key }
+  };
+  let mut test = Test {
+    key,
+    name: field("name"),
+    kind: field("kind"),
+    location: "local".to_owned(),
+    job: None,
+    outcome: None,
+  };
+  if test.kind == "heartbeat" {
+    test.outcome = Some(Outcome::not_run(
+      SKIPPED,
+      "heartbeat checks are tested by pinging them".to_owned(),
+    ));
+    return test;
+  }
+  if stop.is_cancelled() {
+    test.outcome = Some(Outcome::not_run("cancelled", "interrupted".to_owned()));
+    return test;
+  }
+  let now = tokio::time::Instant::now();
+  if now >= deadline {
+    test.outcome = Some(Outcome::not_run(
+      "timed_out",
+      format!("no result within {} seconds", args.timeout),
+    ));
+    return test;
+  }
+  let config = match parse_local_config(check) {
+    Ok(config) => config,
+    Err(error) => {
+      test.outcome = Some(Outcome::not_run("error", format!("{error:#}")));
+      return test;
+    },
+  };
+  let secrets = build_local_secrets(from_file, check, &args.env);
+  let default_timeout = if config.kind().uses_browser() { 60_000 } else { 10_000 };
+  let timeout_ms = check["timeoutMs"]
+    .as_u64()
+    .and_then(|ms| u32::try_from(ms).ok())
+    .unwrap_or(default_timeout)
+    .clamp(1_000, 300_000);
+  let degraded_ms = check["degradedMs"].as_u64().and_then(|ms| u32::try_from(ms).ok());
+  let task = Task::Check {
+    spec: Box::new(CheckSpec {
+      check_id: None,
+      config,
+      timeout_ms,
+      degraded_ms,
+    }),
+  };
+  let job = uuid::Uuid::now_v7();
+  let extras = Extras {
+    run: RunFacts {
+      check_id: None,
+      attempt: 0,
+      trial: true,
+    },
+    capture: CaptureDirective::default(),
+    visual: None,
+    live: None,
+    trace: None,
+    files: &[],
+  };
+  let remaining = deadline.saturating_duration_since(now);
+  let executed = tokio::time::timeout(
+    remaining,
+    STOP.scope(stop.clone(), execute(&task, &secrets, ctx, job, extras)),
+  )
+  .await;
+  test.outcome = Some(match executed {
+    Ok(outcome) => local_outcome(&outcome, degraded_ms),
+    Err(_) => Outcome::not_run("timed_out", format!("no result within {} seconds", args.timeout)),
+  });
+  test
+}
+
+fn parse_local_config(check: &Value) -> anyhow::Result<CheckConfig> {
+  let mut config: CheckConfig = serde_json::from_value(json!({
+    "kind": check["kind"],
+    "config": check["config"],
+  }))
+  .context("reading check configuration")?;
+  config.validate().map_err(anyhow::Error::msg)?;
+  Ok(config)
+}
+
+fn build_local_secrets(from_file: &Map<String, Value>, check: &Value, env: &[(String, String)]) -> Secrets {
+  let mut merged: BTreeMap<String, (String, bool)> = BTreeMap::new();
+  let mut insert_plain = |map: &Map<String, Value>| {
+    for (name, value) in map {
+      let text = match value {
+        Value::String(s) => s.clone(),
+        Value::Null => continue,
+        other => other.to_string(),
+      };
+      merged.insert(name.clone(), (text, false));
+    }
+  };
+  insert_plain(from_file);
+  if let Some(own) = check["variables"].as_object() {
+    insert_plain(own);
+  }
+  for (name, value) in env {
+    merged.insert(name.clone(), (value.clone(), true));
+  }
+  let vars = merged
+    .into_iter()
+    .map(|(name, (value, secret))| EnvVar { name, value, secret })
+    .collect();
+  Secrets::new(vars)
+}
+
+fn local_outcome(outcome: &RunnerOutcome, degraded_ms: Option<u32>) -> Outcome {
+  let status = match outcome.status {
+    RunStatus::Passed if degraded_ms.is_some_and(|limit| outcome.duration_ms > limit) => "degraded",
+    other => other.as_str(),
+  };
+  let assertions = (!outcome.detail.assertions.is_empty())
+    .then(|| serde_json::to_value(&outcome.detail.assertions).ok())
+    .flatten();
+  let failed_assertions = assertions
+    .as_ref()
+    .and_then(Value::as_array)
+    .into_iter()
+    .flatten()
+    .filter(|a| a["passed"] == false)
+    .map(describe_assertion)
+    .collect();
+  let web_vitals = outcome
+    .detail
+    .web_vitals
+    .as_ref()
+    .and_then(|vitals| serde_json::to_value(vitals).ok());
+  let mut error = outcome.error.clone();
+  if let (Some(text), Some(line)) = (&mut error, outcome.detail.verdict.as_ref().and_then(|v| v.line)) {
+    let _ = write!(text, " (line {line})");
+  }
+  Outcome {
+    status: status.to_owned(),
+    duration_ms: Some(u64::from(outcome.duration_ms)),
+    error,
+    failed_assertions,
+    assertions,
+    web_vitals,
+    summary: summarize_detail(&outcome.detail),
+  }
+}
+
+fn summarize_detail(detail: &RunDetail) -> Option<String> {
+  if let Some(verdict) = &detail.verdict {
+    return Some(verdict.summary.clone());
+  }
+  if let Some(response) = &detail.response {
+    let total = detail.assertions.len();
+    let passed = detail.assertions.iter().filter(|a| a.passed).count();
+    return Some(if total > 0 {
+      format!("HTTP {} ({passed}/{total} assertions passed)", response.status)
+    } else {
+      format!("HTTP {}", response.status)
+    });
+  }
+  if !detail.api_steps.is_empty() {
+    let total = detail.api_steps.len();
+    let passed = detail
+      .api_steps
+      .iter()
+      .filter(|step| step.status == RunStatus::Passed)
+      .count();
+    return Some(format!("{passed}/{total} steps passed"));
+  }
+  if !detail.tests.is_empty() {
+    let total = detail.tests.len();
+    let passed = detail.tests.iter().filter(|t| t.status == "passed").count();
+    return Some(format!("{passed}/{total} browser tests passed"));
+  }
+  if let Some(vitals) = &detail.web_vitals {
+    let mut parts = Vec::new();
+    if let Some(lcp) = vitals.lcp_ms {
+      parts.push(format!("LCP {lcp:.0} ms"));
+    }
+    if let Some(fcp) = vitals.fcp_ms {
+      parts.push(format!("FCP {fcp:.0} ms"));
+    }
+    if let Some(cls) = vitals.cls {
+      parts.push(format!("CLS {cls:.3}"));
+    }
+    if !parts.is_empty() {
+      return Some(parts.join(", "));
+    }
+  }
+  if let Some(audit) = &detail.accessibility {
+    return Some(format!("{} accessibility violation(s)", audit.violations.len()));
+  }
+  if let Some(dns) = &detail.dns {
+    return Some(format!("{} DNS record(s)", dns.records.len()));
+  }
+  if let Some(tcp) = &detail.tcp {
+    return Some(format!("TCP connected to {}", tcp.address));
+  }
+  detail
+    .certificate
+    .as_ref()
+    .map(|cert| format!("TLS {} ({})", cert.subject, cert.protocol))
 }
 
 /// Queues a test of each selected check at each of its locations, or at
@@ -437,12 +735,21 @@ fn settled(view: &Value) -> Option<Outcome> {
   if let (Some(text), Some(line)) = (&mut error, report["detail"]["verdict"]["line"].as_u64()) {
     let _ = write!(text, " (line {line})");
   }
+  let assertions = report["detail"]["assertions"]
+    .as_array()
+    .filter(|list| !list.is_empty())
+    .map(|_| report["detail"]["assertions"].clone());
+  let web_vitals = (!report["detail"]["webVitals"].is_null()).then(|| report["detail"]["webVitals"].clone());
+  let summary = report["detail"]["verdict"]["summary"].as_str().map(str::to_owned);
   Some(Outcome {
     status: status.to_owned(),
     // A job that never ran carries a placeholder report with no real time.
     duration_ms: report["durationMs"].as_u64().filter(|_| view["status"] == "done"),
     error,
     failed_assertions,
+    assertions,
+    web_vitals,
+    summary,
   })
 }
 
@@ -510,7 +817,7 @@ fn to_json(tests: &[Test]) -> Value {
         .outcome
         .clone()
         .unwrap_or_else(|| Outcome::not_run("timed_out", String::new()));
-      json!({
+      let mut item = json!({
         "key": test.key,
         "name": test.name,
         "kind": test.kind,
@@ -520,7 +827,19 @@ fn to_json(tests: &[Test]) -> Value {
         "error": outcome.error,
         "failedAssertions": outcome.failed_assertions,
         "jobId": test.job,
-      })
+      });
+      if let Some(obj) = item.as_object_mut() {
+        if let Some(assertions) = outcome.assertions {
+          obj.insert("assertions".to_owned(), assertions);
+        }
+        if let Some(web_vitals) = outcome.web_vitals {
+          obj.insert("webVitals".to_owned(), web_vitals);
+        }
+        if let Some(summary) = outcome.summary {
+          obj.insert("summary".to_owned(), Value::String(summary));
+        }
+      }
+      item
     })
     .collect();
   let count = |wanted: fn(&Outcome) -> bool| {
@@ -682,6 +1001,9 @@ mod tests {
         duration_ms: Some(1500),
         error: error.map(str::to_owned),
         failed_assertions: Vec::new(),
+        assertions: None,
+        web_vitals: None,
+        summary: None,
       }),
     };
     let report = junit(
@@ -711,5 +1033,156 @@ mod tests {
   fn env_values_come_from_the_flag_or_the_environment() {
     assert_eq!(env_pair("A=b=c").unwrap(), ("A".to_owned(), "b=c".to_owned()));
     assert!(env_pair("FERRICHECK_TEST_SURELY_UNSET").is_err());
+  }
+
+  #[test]
+  fn parses_local_and_json_flags() {
+    use clap::Parser as _;
+    let cli = crate::Cli::try_parse_from([
+      "ferricheck",
+      "test",
+      "--local",
+      "--json",
+      "--check",
+      "health",
+      "--env",
+      "TOKEN=secret123",
+    ])
+    .unwrap();
+    let crate::Command::Test(args) = cli.command else {
+      panic!("expected Test command");
+    };
+    assert!(args.local);
+    assert!(args.json);
+    assert_eq!(effective_reporter(&args), Reporter::Json);
+    assert_eq!(args.checks, ["health"]);
+    assert_eq!(args.env, [("TOKEN".to_owned(), "secret123".to_owned())]);
+  }
+
+  async fn spawn_local_test_server() -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
+    use axum::Router;
+    use axum::http::{HeaderMap, StatusCode};
+    use axum::routing::get;
+
+    let app = Router::new()
+      .route(
+        "/ok",
+        get(|headers: HeaderMap| async move {
+          let token = headers.get("x-token").and_then(|v| v.to_str().ok()).unwrap_or_default();
+          if token == "s3cr3t-local" {
+            (StatusCode::OK, r#"{"ok":true}"#)
+          } else {
+            (StatusCode::UNAUTHORIZED, r#"{"ok":false}"#)
+          }
+        }),
+      )
+      .route("/fail", get(|| async { (StatusCode::SERVICE_UNAVAILABLE, "down") }));
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let handle = tokio::spawn(async move {
+      let _ = axum::serve(listener, app).await;
+    });
+    (addr, handle)
+  }
+
+  #[tokio::test]
+  async fn local_mode_executes_http_checks_against_loopback() {
+    use clap::Parser as _;
+    use ferricheck_cli_common::output::Format;
+
+    let (addr, server) = spawn_local_test_server().await;
+    let dir = std::env::temp_dir().join(format!("ferricheck-local-test-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("ferricheck.toml");
+    std::fs::write(
+      &file,
+      format!(
+        r#"
+[variables]
+BASE_URL = "http://{addr}"
+
+[[check]]
+key = "health"
+name = "Local health"
+kind = "http"
+tags = ["smoke"]
+[check.config]
+url = "{{{{BASE_URL}}}}/ok"
+headers = [{{ name = "x-token", value = "{{{{API_TOKEN}}}}" }}]
+assertions = [
+  {{ source = "status_code", comparison = "equals", target = "200" }},
+  {{ source = "json_body", property = "$.ok", comparison = "equals", target = "true" }},
+]
+
+[[check]]
+key = "broken"
+name = "Broken endpoint"
+kind = "http"
+[check.config]
+url = "{{{{BASE_URL}}}}/fail"
+assertions = [
+  {{ source = "status_code", comparison = "equals", target = "200" }},
+]
+"#
+      ),
+    )
+    .unwrap();
+
+    let parse = |argv: &[&str]| {
+      let cli = crate::Cli::try_parse_from(argv).unwrap();
+      let crate::Command::Test(args) = cli.command else {
+        panic!("expected Test command");
+      };
+      args
+    };
+
+    let report = run(
+      parse(&[
+        "ferricheck",
+        "test",
+        "--local",
+        "--file",
+        file.to_str().unwrap(),
+        "--check",
+        "health",
+        "--env",
+        "API_TOKEN=s3cr3t-local",
+      ]),
+      Output::new(Format::Json),
+    )
+    .await
+    .unwrap();
+    assert_eq!(report["passed"], 1);
+    assert_eq!(report["failed"], 0);
+    assert_eq!(report["results"][0]["key"], "health");
+    assert_eq!(report["results"][0]["status"], "passed");
+    assert_eq!(report["results"][0]["location"], "local");
+    assert!(report["results"][0]["assertions"].is_array());
+    assert!(report["results"][0]["summary"].as_str().unwrap().contains("HTTP 200"));
+    assert!(!report.to_string().contains("s3cr3t-local"));
+
+    let err = run(
+      parse(&[
+        "ferricheck",
+        "test",
+        "--local",
+        "--file",
+        file.to_str().unwrap(),
+        "--check",
+        "broken",
+      ]),
+      Output::new(Format::Json),
+    )
+    .await
+    .unwrap_err();
+    let failure = err.downcast_ref::<Failure>().unwrap();
+    assert_eq!(failure.code, "tests_failed");
+    assert_eq!(failure.exit, 1);
+    assert_eq!(failure.data.as_ref().unwrap()["failed"], 1);
+    assert_eq!(failure.data.as_ref().unwrap()["results"][0]["status"], "failed");
+
+    server.abort();
+    std::fs::remove_dir_all(&dir).unwrap();
   }
 }
