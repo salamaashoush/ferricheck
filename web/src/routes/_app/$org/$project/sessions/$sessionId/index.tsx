@@ -1,4 +1,4 @@
-import { Link, createFileRoute } from "@tanstack/react-router";
+import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { Code2, Save } from "lucide-react";
 import { useEffect, useRef } from "react";
@@ -23,7 +23,26 @@ function LiveOrReplay() {
   const me = useQuery(meQuery).data?.user.id;
   const live = useLive();
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const asked = useRef(false);
+  const open = isOpen(session);
+  const wasRecordingOpen = useRef(open && session.recorder);
+  // When a live recording finishes with recorded steps, land straight on the
+  // Steps & Codegen tab instead of stranding the user on the video replay tab.
+  useEffect(() => {
+    if (open && session.recorder) {
+      wasRecordingOpen.current = true;
+      return;
+    }
+    if (wasRecordingOpen.current && !open && session.recorder && session.recording?.spec) {
+      wasRecordingOpen.current = false;
+      void navigate({
+        to: "/$org/$project/sessions/$sessionId/steps",
+        params: { org, project, sessionId },
+        replace: true,
+      });
+    }
+  }, [open, session.recorder, session.recording?.spec, navigate, org, project, sessionId]);
   // Whoever records a journey drives it: control goes to them as the
   // recording comes up, unless someone already holds it.
   const record = session.recorder && session.status === "live" && !session.driver && may(session, "drive") && me;
@@ -36,15 +55,16 @@ function LiveOrReplay() {
       }),
     ).then(() => queryClient.invalidateQueries({ queryKey: keys.sessions(org) }));
   }, [record, org, project, sessionId, queryClient]);
-  if (!isOpen(session)) {
+  if (!open) {
     const recordedSpec = session.recording?.spec;
     const recordedSteps = Array.isArray(session.recording?.actions) ? session.recording.actions.length : 0;
+    const stepLabel = recordedSteps === 1 ? "1 step recorded" : `${recordedSteps} steps recorded`;
     return (
       <div className="flex flex-col gap-4">
         {session.recorder && recordedSpec && (
           <InlineAlert
             tone="info"
-            title={`${recordedSteps > 0 ? `${recordedSteps} steps recorded` : "Recording saved"} — codegen is ready`}
+            title={`${recordedSteps > 0 ? stepLabel : "Recording saved"} — codegen is ready`}
             action={
               <div className="flex flex-wrap items-center gap-2">
                 <Button size="sm" variant="outline" asChild>
