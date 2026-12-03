@@ -86,6 +86,15 @@ function AdminView({ org, name }: { org: string; name: string }) {
         id="agents"
         title="Agents"
         description="Everyone's, with who authorized each. Disconnecting one stops its tokens at once."
+        collapsible
+        summary={
+          agents.length === 0
+            ? ["None connected"]
+            : [
+                `${agents.length} ${agents.length === 1 ? "agent" : "agents"}`,
+                `${people} ${people === 1 ? "person" : "people"}`,
+              ]
+        }
         headerActions={
           agents.length > 0 ? (
             <Button size="sm" onClick={connect}>
@@ -130,6 +139,8 @@ function Allowed({ org, name, policy }: { org: string; name: string; policy: Pol
       id="allowed"
       title="Allow agents"
       description={`Whether people in ${name} may connect agents. Turning it off stops every connected agent at once; turning it on again lets them work.`}
+      collapsible
+      summary={[policy.allowed ? "Allowed" : "Off"]}
     >
       <Field orientation="horizontal" className="justify-between">
         <div className="flex flex-col gap-1">
@@ -162,6 +173,16 @@ function ScopeLimit({ org, policy }: { org: string; policy: Policy }) {
       id="scopes"
       title="Scope limit"
       description="The most an agent may hold here. A lower limit narrows every connected agent at once, and the consent screen offers no more."
+      collapsible
+      summary={
+        draft.limit === "role"
+          ? ["Each person's role"]
+          : [
+              draft.scopes.length === 0
+                ? "No scopes"
+                : `${draft.scopes.length} ${draft.scopes.length === 1 ? "scope" : "scopes"}`,
+            ]
+      }
       hint={
         policy.allowed ? "Writing a resource includes reading it." : "Agents are off; this applies once they are on."
       }
@@ -247,6 +268,16 @@ function Clients({ org, policy, known }: { org: string; policy: Policy; known: K
       id="clients"
       title="Clients"
       description="Which applications may connect. A client taken off the list stops working at once."
+      collapsible
+      summary={
+        draft.limit === "any"
+          ? ["Any client"]
+          : [
+              draft.chosen.length === 0
+                ? "No clients"
+                : `${draft.chosen.length} ${draft.chosen.length === 1 ? "client" : "clients"}`,
+            ]
+      }
       hint={
         policy.allowed
           ? "A host covers every client whose metadata document it serves."

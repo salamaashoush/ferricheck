@@ -1,11 +1,15 @@
+import { ChevronDown } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { cn } from "cn";
 import { errorMessage } from "#/api/client";
+import { renderSummary } from "#/components/app/form";
+import type { CollapsibleSummary } from "#/components/app/form";
 import { LeaveGuard } from "#/components/app/form-page";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { Page } from "#/components/app/page";
 import { Button } from "#/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "#/components/ui/collapsible";
 import { Spinner } from "#/components/ui/spinner";
 
 type Registry = { set: (id: string, dirty: boolean) => void };
@@ -98,6 +102,8 @@ export type SettingsSave = {
   onSave: () => unknown;
   /** Defaults to "Save". */
   label?: string;
+  /** Optional save error; auto-expands a collapsed card and shows inline. */
+  error?: unknown;
 };
 
 /**
@@ -120,6 +126,9 @@ export function SettingsCard({
   id,
   headerActions,
   list,
+  collapsible = false,
+  defaultOpen = true,
+  summary,
   children,
 }: {
   title: ReactNode;
@@ -132,7 +141,7 @@ export function SettingsCard({
   errorTitle?: string;
   /** Footer actions besides Save, or instead of it. */
   actions?: ReactNode;
-  /** `danger` for an action that destroys data. */
+  /** `danger` for an action that destroys data; never collapsible. */
   tone?: "danger";
   /** Shows the values but disables every control, for people who cannot change them. */
   readOnly?: boolean;
@@ -141,18 +150,137 @@ export function SettingsCard({
   headerActions?: ReactNode;
   /** A table or list filling the card's width under the header; give a DataTable `bare`. */
   list?: ReactNode;
+  /** Allows collapsing the card to its header and optional summary. Ignored when `tone="danger"`. */
+  collapsible?: boolean;
+  /** Initial open state when collapsible. Defaults to `true`. */
+  defaultOpen?: boolean;
+  /** Summary chips or muted line shown under the title while collapsed. */
+  summary?: CollapsibleSummary;
   children?: ReactNode;
 }) {
   const registry = useContext(DirtyCards);
   const key = useId();
   const titleId = `${key}-title`;
+  const summaryId = `${key}-summary`;
   const dirty = Boolean(save?.dirty) && !readOnly;
   useEffect(() => {
     registry?.set(key, dirty);
     return () => registry?.set(key, false);
   }, [registry, key, dirty]);
 
-  const body = (
+  const canCollapse = Boolean(collapsible) && tone !== "danger";
+  const cardError = error ?? save?.error;
+  const hasError = Boolean(cardError);
+
+  const [open, setOpen] = useState(defaultOpen);
+  const isOpen = canCollapse ? open : true;
+
+  const [prevHasError, setPrevHasError] = useState(hasError);
+  if (hasError !== prevHasError) {
+    setPrevHasError(hasError);
+    if (canCollapse && hasError) setOpen(true);
+  }
+
+  useEffect(() => {
+    if (!canCollapse || !id) return;
+    const expandIfTargeted = () => {
+      if (window.location.hash === `#${id}`) setOpen(true);
+    };
+    expandIfTargeted();
+    window.addEventListener("hashchange", expandIfTargeted);
+    return () => window.removeEventListener("hashchange", expandIfTargeted);
+  }, [canCollapse, id]);
+
+  const footer = (hint || save || actions) && (
+    <div
+      className={cn(
+        "flex min-h-14 flex-wrap items-center justify-end gap-x-4 gap-y-2 border-t bg-sunken px-6 py-3",
+        tone === "danger" && "border-bad/30 bg-bad-subtle",
+      )}
+    >
+      {hint && <div className="mr-auto min-w-0 text-muted-foreground">{hint}</div>}
+      {(actions || (save && !readOnly)) && (
+        <div className="flex flex-wrap items-center gap-2">
+          {actions}
+          {save && !readOnly && (
+            <Button
+              type="submit"
+              size="sm"
+              disabled={!save.dirty || save.pending}
+              aria-busy={save.pending || undefined}
+            >
+              {save.pending && <Spinner />}
+              {save.label ?? "Save"}
+            </Button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
+  const renderedSummary = canCollapse ? renderSummary(summary) : null;
+
+  const body = canCollapse ? (
+    <Collapsible open={isOpen} onOpenChange={setOpen}>
+      <div className="relative flex items-center justify-between gap-4 px-6 py-4 transition-colors duration-(--duration-fast) hover:bg-muted/50">
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+            <h2 id={titleId} className="type-card-title">
+              <CollapsibleTrigger
+                type="button"
+                aria-describedby={!isOpen && renderedSummary ? summaryId : undefined}
+                className="text-left focus-visible:outline-none after:absolute after:inset-0 after:cursor-pointer focus-visible:after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset"
+              >
+                {title}
+              </CollapsibleTrigger>
+            </h2>
+            {hasError && !isOpen && (
+              <span className="inline-flex items-center gap-1.5 rounded-sm bg-bad-subtle px-1.5 py-0.5 type-label text-bad-foreground">
+                <span aria-hidden className="size-1.5 rounded-full bg-bad" />
+                Needs attention
+              </span>
+            )}
+          </div>
+          {isOpen && description && <div className="max-w-[72ch] type-prose text-muted-foreground">{description}</div>}
+          {!isOpen && renderedSummary && (
+            <div id={summaryId} className="min-w-0">
+              {renderedSummary}
+            </div>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-3">
+          {headerActions && (
+            <div className="relative z-10 flex shrink-0 flex-wrap items-center gap-2">{headerActions}</div>
+          )}
+          <ChevronDown
+            aria-hidden
+            className={cn(
+              "size-4 shrink-0 text-faint transition-transform duration-(--duration-base) ease-(--ease-standard) motion-reduce:transition-none",
+              isOpen && "rotate-180",
+            )}
+          />
+        </div>
+      </div>
+      <CollapsibleContent forceMount className="data-[state=closed]:hidden">
+        {(cardError || children) && (
+          <div className="flex flex-col gap-5 border-t px-6 py-5">
+            {cardError ? (
+              <InlineAlert tone="bad" title={errorTitle}>
+                {errorMessage(cardError)}
+              </InlineAlert>
+            ) : null}
+            {children && (
+              <fieldset disabled={readOnly || save?.pending} className="flex min-w-0 flex-col gap-5">
+                {children}
+              </fieldset>
+            )}
+          </div>
+        )}
+        {list && <div className="border-t">{list}</div>}
+        {footer}
+      </CollapsibleContent>
+    </Collapsible>
+  ) : (
     <>
       <div className="flex flex-col gap-5 p-6">
         <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
@@ -164,9 +292,9 @@ export function SettingsCard({
           </div>
           {headerActions && <div className="flex shrink-0 flex-wrap items-center gap-2">{headerActions}</div>}
         </div>
-        {error ? (
+        {cardError ? (
           <InlineAlert tone="bad" title={errorTitle}>
-            {errorMessage(error)}
+            {errorMessage(cardError)}
           </InlineAlert>
         ) : null}
         {children && (
@@ -176,36 +304,14 @@ export function SettingsCard({
         )}
       </div>
       {list && <div className="border-t">{list}</div>}
-      {(hint || save || actions) && (
-        <div
-          className={cn(
-            "flex min-h-14 flex-wrap items-center justify-end gap-x-4 gap-y-2 border-t bg-sunken px-6 py-3",
-            tone === "danger" && "border-bad/30 bg-bad-subtle",
-          )}
-        >
-          {hint && <div className="mr-auto min-w-0 text-muted-foreground">{hint}</div>}
-          {(actions || (save && !readOnly)) && (
-            <div className="flex flex-wrap items-center gap-2">
-              {actions}
-              {save && !readOnly && (
-                <Button
-                  type="submit"
-                  size="sm"
-                  disabled={!save.dirty || save.pending}
-                  aria-busy={save.pending || undefined}
-                >
-                  {save.pending && <Spinner />}
-                  {save.label ?? "Save"}
-                </Button>
-              )}
-            </div>
-          )}
-        </div>
-      )}
+      {footer}
     </>
   );
 
-  const frame = cn("mt-6 overflow-clip rounded-lg border bg-card first:mt-0", tone === "danger" && "border-bad/40");
+  const frame = cn(
+    "mt-6 scroll-mt-20 overflow-clip rounded-lg border bg-card first:mt-0",
+    (tone === "danger" || (hasError && !isOpen)) && "border-bad/40",
+  );
 
   if (!save) {
     return (

@@ -14,6 +14,7 @@ import {
   clearServerErrors,
   placeError,
   retireServerError,
+  sectionErrorCount,
   showServerError,
   useAppForm,
   withForm,
@@ -458,6 +459,39 @@ export function MaintenanceForm({
     },
   });
   const dirty = useStore(form.store, (state) => state.isDirty);
+  const values = useStore(form.store, (state) => state.values);
+  const fieldMeta = useStore(form.store, (state) => state.fieldMeta);
+  const submissionAttempts = useStore(form.store, (state) => state.submissionAttempts);
+  const recurrenceLabel =
+    values.recurrence === "daily"
+      ? "Daily"
+      : values.recurrence === "weekly"
+        ? values.startsAt
+          ? `Weekly on ${weekday(values.startsAt)}`
+          : "Weekly"
+        : "One-time";
+  const timeRange =
+    values.startsAt.length >= 16 && values.endsAt.length >= 16
+      ? `${clockOf(values.startsAt)}–${clockOf(values.endsAt)}`
+      : false;
+  const scopeTags = tagList(values.tags);
+  const scopeSummary =
+    values.scope === "all"
+      ? ["Every check"]
+      : scopeTags.length === 0 && (project === null || values.checkIds.length === 0)
+        ? ["No checks selected"]
+        : [
+            scopeTags.length > 0
+              ? scopeTags.length === 1
+                ? `Tag: ${scopeTags[0]}`
+                : `${scopeTags.length} tags`
+              : false,
+            project !== null && values.checkIds.length > 0
+              ? values.checkIds.length === 1
+                ? "1 check"
+                : `${values.checkIds.length} checks`
+              : false,
+          ];
   const alert = error && (
     <InlineAlert tone="bad" title={window ? "Not saved" : "Not scheduled"}>
       {error}
@@ -488,10 +522,26 @@ export function MaintenanceForm({
           <ManagedByDeploy deployKey={window.key} what="window" />
         </div>
       )}
-      <FormSection title="Window" description="When the work happens, in the time zone it happens in.">
+      <FormSection
+        title="Window"
+        description="When the work happens, in the time zone it happens in."
+        collapsible
+        defaultOpen={true}
+        summary={[values.name.trim() || "Unnamed", recurrenceLabel, timeRange, values.timezone]}
+        invalid={sectionErrorCount(fieldMeta, ["name", "startsAt", "endsAt", "timezone", "recurrence"])}
+        expandSignal={submissionAttempts}
+      >
         <WhenFields form={form} />
       </FormSection>
-      <FormSection title="Checks" description="Which checks keep running without alerting anyone.">
+      <FormSection
+        title="Checks"
+        description="Which checks keep running without alerting anyone."
+        collapsible
+        defaultOpen={true}
+        summary={scopeSummary}
+        invalid={sectionErrorCount(fieldMeta, ["scope", "tags", "checkIds"])}
+        expandSignal={submissionAttempts}
+      >
         <ScopeFields form={form} org={org} project={project} />
       </FormSection>
       {alert && <div className="mt-6">{alert}</div>}

@@ -2,7 +2,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { Plus, ShieldCheck, Trash2, X } from "lucide-react";
-import { api, unwrap } from "#/api/client";
+import { ApiError, api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { keys, trustPoliciesQuery } from "#/api/queries";
 import { ConfirmDialog } from "#/components/app/dialog";
@@ -254,6 +254,7 @@ export function PolicyForm({
 }) {
   const navigate = useNavigate();
   const [draft, setDraft] = useState<Draft>(initial);
+  const [submitCount, setSubmitCount] = useState(0);
   const saved = useRef(false);
   const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
   const back = () => navigate({ to: "/$org/$project/settings/ci", params: { org, project } });
@@ -298,12 +299,20 @@ export function PolicyForm({
   );
   const scopes = SCOPE_GROUPS.flatMap((group) => group.scopes).filter((scope) => grantable.includes(scope.value));
   const claims = `claims-${policy?.id ?? "new"}`;
+  const errorField = save.error instanceof ApiError ? save.error.field : undefined;
+  const fieldMatches = (prefixes: readonly string[]) =>
+    Boolean(
+      errorField &&
+      prefixes.some((f) => errorField === f || errorField.startsWith(`${f}.`) || errorField.startsWith(`${f}[`)),
+    );
+  const filledConditions = draft.conditions.filter((c) => c.claim.trim() && c.value.trim()).length;
   return (
     <form
       method="post"
       aria-label={policy ? `Edit ${policy.name}` : "New trust policy"}
       onSubmit={(event) => {
         event.preventDefault();
+        setSubmitCount((n) => n + 1);
         save.mutate(undefined);
       }}
     >
@@ -311,6 +320,11 @@ export function PolicyForm({
       <FormSection
         title="Identity"
         description="A token is admitted when it comes from the issuer, carries the audience, and meets every condition."
+        collapsible
+        defaultOpen={true}
+        summary={[draft.name.trim() || "Unnamed", providerLabel(draft.provider), draft.enabled ? "On" : "Off"]}
+        invalid={fieldMatches(["name", "provider", "issuer", "audience", "enabled"])}
+        expandSignal={submitCount}
       >
         <div className="grid gap-4 sm:grid-cols-2">
           <Field>
@@ -392,6 +406,20 @@ export function PolicyForm({
       <FormSection
         title="Conditions"
         description="Claims the token must carry. One condition must pin whose pipeline it is, such as the repository."
+        collapsible
+        defaultOpen={true}
+        summary={[
+          draft.conditions.length === 0
+            ? "No conditions"
+            : draft.conditions.length === 1
+              ? "1 condition"
+              : `${draft.conditions.length} conditions`,
+          filledConditions < draft.conditions.length
+            ? `${draft.conditions.length - filledConditions} incomplete`
+            : false,
+        ]}
+        invalid={fieldMatches(["conditions"])}
+        expandSignal={submitCount}
       >
         <FieldSet>
           <FieldLegend variant="label" className="sr-only">
@@ -461,6 +489,24 @@ export function PolicyForm({
       <FormSection
         title="Access"
         description="What an exchanged token may do in this project, and which secrets reach it."
+        collapsible
+        defaultOpen={true}
+        summary={[
+          draft.scopes.length === 0
+            ? "No scopes"
+            : draft.scopes.length === 1
+              ? "1 scope"
+              : `${draft.scopes.length} scopes`,
+          environments.length > 0
+            ? draft.environmentIds.length === 0
+              ? "No environments"
+              : draft.environmentIds.length === 1
+                ? "1 environment"
+                : `${draft.environmentIds.length} environments`
+            : false,
+        ]}
+        invalid={fieldMatches(["scopes", "environmentIds", "environment_ids"])}
+        expandSignal={submitCount}
       >
         <FieldSet>
           <FieldLegend variant="label">Scopes</FieldLegend>

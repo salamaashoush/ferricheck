@@ -49,11 +49,14 @@ function SettingsTab() {
 function Allowlist({ org, tunnel, readOnly }: { org: string; tunnel: Tunnel; readOnly: boolean }) {
   const { draft, setDraft, dirty, commit } = useDraft(tunnel.allowlist.join("\n"));
   const save = useTunnelPatch(org, tunnel, "Allowlist saved");
+  const rulesCount = allowlistOf(draft).length;
   return (
     <SettingsCard
       id="allowlist"
       title="Allowed hosts and ports"
       description="What jobs may reach through the tunnel; anything else is refused before it leaves ferricheck. Connected agents learn a change at once."
+      collapsible
+      summary={[rulesCount === 0 ? "No rules" : `${rulesCount} ${rulesCount === 1 ? "rule" : "rules"}`]}
       hint={readOnly ? READ_ONLY : "Saved entries show as ferricheck reads them. An empty allowlist reaches nothing."}
       readOnly={readOnly}
       save={{
@@ -101,6 +104,8 @@ function OfflineAlert({ org, tunnel, readOnly }: { org: string; tunnel: Tunnel; 
       id="alert"
       title="Offline alert"
       description="Tells someone when checks through the tunnel stop being judged: no agent connected for this long, or none ever once checks use it. A tunnel no check uses never alerts."
+      collapsible
+      summary={[draft.alerting ? `After ${draft.minutes} min` : "Off"]}
       hint={
         readOnly ? READ_ONLY : "Alerts go to the channels chosen under Observability, or to owners and admins by email."
       }
@@ -161,6 +166,8 @@ function Description({ org, tunnel, readOnly }: { org: string; tunnel: Tunnel; r
       id="description"
       title="Description"
       description="Shown under the tunnel's name: which network it reaches and who runs its agents."
+      collapsible
+      summary={[draft.trim() ? "Set" : "None"]}
       hint={readOnly ? READ_ONLY : undefined}
       readOnly={readOnly}
       save={{

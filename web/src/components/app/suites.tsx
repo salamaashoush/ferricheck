@@ -11,6 +11,7 @@ import type { Suite, SuiteAttempt, SuiteRunSummary } from "#/api/queries";
 import { CodeBlock } from "#/components/app/code-block";
 import { DataTable, LoadMore, Truncate, aboveRowLink, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
+import { Disclosure } from "#/components/app/disclosure";
 import { Panel } from "#/components/app/page";
 import { VideoPlayer } from "#/components/app/run/video-player";
 import { DOT, StatusBadge, StatusDot, TEXT, statusLabel } from "#/components/app/status";
@@ -18,7 +19,6 @@ import { Elapsed, Timestamp } from "#/components/app/time";
 import { Badge } from "#/components/ui/badge";
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from "#/components/ui/chart";
 import type { ChartConfig } from "#/components/ui/chart";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "#/components/ui/collapsible";
 import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
 import { calendarDay, count, ms, percent } from "#/lib/format";
 import { suiteRunName } from "#/lib/suites";
@@ -311,7 +311,6 @@ function AttemptDetail({
   resultId: string;
 }) {
   const detail = useQuery(suiteResultDetailQuery(org, project, runId, resultId));
-  const [stackOpen, setStackOpen] = useState(false);
 
   if (detail.isPending) {
     return <p className="type-meta text-faint">Loading steps…</p>;
@@ -338,15 +337,9 @@ function AttemptDetail({
         </div>
       )}
       {errorStack && (
-        <Collapsible open={stackOpen} onOpenChange={setStackOpen}>
-          <CollapsibleTrigger className="inline-flex items-center gap-1.5 type-meta font-medium text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
-            {stackOpen ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
-            Error stack trace
-          </CollapsibleTrigger>
-          <CollapsibleContent className="mt-2">
-            <CodeBlock code={errorStack} wrap label="Copy stack trace" />
-          </CollapsibleContent>
-        </Collapsible>
+        <Disclosure label="Error stack trace">
+          <CodeBlock code={errorStack} wrap label="Copy stack trace" />
+        </Disclosure>
       )}
     </div>
   );

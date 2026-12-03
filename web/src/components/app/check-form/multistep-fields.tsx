@@ -1,7 +1,10 @@
+import { useStore } from "@tanstack/react-form";
+import { useState } from "react";
+import { cn } from "cn";
 import { KeyedRows } from "#/components/app/keyed-rows";
 import { ArrowDown, ArrowUp, ChevronDown, Plus, Trash2 } from "lucide-react";
 import { CodeEditor } from "#/components/app/code/code-editor";
-import { withForm } from "#/components/app/form";
+import { sectionErrorCount, withForm } from "#/components/app/form";
 import { TlsFields } from "#/components/app/tls-fields";
 import { AssertionRows } from "#/components/app/check-form/http-fields";
 import { Errors, HeaderRows } from "#/components/app/check-form/shared";
@@ -114,6 +117,8 @@ function StepEditor({
   count,
   variables,
   secrets,
+  invalid = false,
+  expandSignal,
   onChange,
   onMove,
   onRemove,
@@ -124,14 +129,29 @@ function StepEditor({
   variables: readonly string[];
   /** The names in `variables` redacted from results: secrets and earlier steps' values. */
   secrets: readonly string[];
+  invalid?: boolean;
+  expandSignal?: number;
   onChange: (step: StepValues) => void;
   onMove: (to: number) => void;
   onRemove: () => void;
 }) {
+  const [open, setOpen] = useState(true);
+  const [wasInvalid, setWasInvalid] = useState(invalid);
+  const [prevSignal, setPrevSignal] = useState(expandSignal);
+  if (invalid !== wasInvalid || expandSignal !== prevSignal) {
+    const shouldExpand = invalid && (!wasInvalid || expandSignal !== prevSignal);
+    setWasInvalid(invalid);
+    setPrevSignal(expandSignal);
+    if (shouldExpand) setOpen(true);
+  }
   const set = (patch: Partial<StepValues>) => onChange({ ...step, ...patch });
   const contentType = step.headers.find((h) => h.name.trim().toLowerCase() === "content-type")?.value;
   return (
-    <Collapsible defaultOpen className="rounded-md border bg-card">
+    <Collapsible
+      open={open}
+      onOpenChange={setOpen}
+      className={cn("rounded-md border bg-card", invalid && !open && "border-bad/40")}
+    >
       <div className="flex items-center gap-2 px-3 py-2">
         <span className="w-5 text-faint tabular-nums">{index + 1}</span>
         <Input
@@ -182,12 +202,12 @@ function StepEditor({
               aria-label={`Show step ${index + 1}`}
               className="group"
             >
-              <ChevronDown className="transition-transform group-data-[state=open]:rotate-180" />
+              <ChevronDown className="transition-transform duration-(--duration-base) ease-(--ease-standard) group-data-[state=open]:rotate-180 motion-reduce:transition-none" />
             </Button>
           </CollapsibleTrigger>
         </div>
       </div>
-      <CollapsibleContent className="flex flex-col gap-3 border-t px-3 py-3">
+      <CollapsibleContent forceMount className="flex flex-col gap-3 border-t px-3 py-3 data-[state=closed]:hidden">
         <div className="flex gap-2">
           <Select value={step.method} onValueChange={(method) => set({ method })}>
             <SelectTrigger aria-label={`Step ${index + 1} method`} className="w-28">
@@ -256,6 +276,8 @@ export const MultistepFields = withForm({
   defaultValues: defaults([]),
   props: { variables: [] as readonly string[], secretNames: [] as readonly string[] },
   render: function MultistepFields({ form, variables, secretNames }) {
+    const fieldMeta = useStore(form.store, (state) => state.fieldMeta);
+    const submissionAttempts = useStore(form.store, (state) => state.submissionAttempts);
     return (
       <div className="flex flex-col gap-6">
         <form.Field name="multistep.steps">
@@ -281,6 +303,9 @@ export const MultistepFields = withForm({
                       .filter((e) => e.secret !== false)
                       .map((e) => e.name)
                       .filter(Boolean);
+                    const stepInvalid =
+                      field.state.meta.errors.length > 0 ||
+                      sectionErrorCount(fieldMeta, [`multistep.steps[${index}]`, `multistep.steps.${index}`]) > 0;
                     return (
                       <StepEditor
                         step={step}
@@ -288,6 +313,8 @@ export const MultistepFields = withForm({
                         count={steps.length}
                         variables={[...variables, ...extracted]}
                         secrets={[...secretNames, ...secretExtracted]}
+                        invalid={stepInvalid}
+                        expandSignal={submissionAttempts}
                         onChange={(next) => field.handleChange(steps.map((s, i) => (i === index ? next : s)))}
                         onMove={(to) => move(index, to)}
                         onRemove={() => field.handleChange(steps.filter((_, i) => i !== index))}

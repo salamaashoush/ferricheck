@@ -9,7 +9,14 @@ import type { Schemas } from "#/api/client";
 import { channelsQuery, keys, membersQuery, schedulesQuery } from "#/api/queries";
 import { Errors } from "#/components/app/check-form/shared";
 import { ActionBar, LeaveGuard } from "#/components/app/form-page";
-import { FormSection, clearServerErrors, placeError, retireServerError, useAppForm } from "#/components/app/form";
+import {
+  FormSection,
+  clearServerErrors,
+  placeError,
+  retireServerError,
+  sectionErrorCount,
+  useAppForm,
+} from "#/components/app/form";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { StatusDot } from "#/components/app/status";
 import { Button } from "#/components/ui/button";
@@ -253,7 +260,12 @@ export function PolicyForm({
     },
   });
   const dirty = useStore(form.store, (state) => state.isDirty);
-  const repeat = useStore(form.store, (state) => state.values.repeat);
+  const values = useStore(form.store, (state) => state.values);
+  const fieldMeta = useStore(form.store, (state) => state.fieldMeta);
+  const submissionAttempts = useStore(form.store, (state) => state.submissionAttempts);
+  const repeat = values.repeat;
+  const totalTargets = values.steps.reduce((sum, step) => sum + step.targets.length, 0);
+  const ackLabel = ACK_TIMEOUTS.find((option) => option.value === values.ackTimeout)?.label ?? "Never";
   const submit = (label: ReactNode) => (
     <form.Subscribe selector={(state) => state.isSubmitting}>
       {(submitting) => (
@@ -274,7 +286,15 @@ export function PolicyForm({
         void form.handleSubmit();
       }}
     >
-      <FormSection title="Details" description="A name people recognise when a route sends to it.">
+      <FormSection
+        title="Details"
+        description="A name people recognise when a route sends to it."
+        collapsible
+        defaultOpen={true}
+        summary={[values.name.trim() || "Unnamed"]}
+        invalid={sectionErrorCount(fieldMeta, ["name"])}
+        expandSignal={submissionAttempts}
+      >
         <form.AppField name="name">
           {(field) => <field.TextField label="Name" placeholder="Payments on call" />}
         </form.AppField>
@@ -282,6 +302,14 @@ export function PolicyForm({
       <FormSection
         title="Steps"
         description="Each step pages whom it names, waiting its minutes after the step before. Acknowledging stops the rest."
+        collapsible
+        defaultOpen={true}
+        summary={[
+          values.steps.length === 1 ? "1 step" : `${values.steps.length} steps`,
+          totalTargets === 0 ? "No targets" : totalTargets === 1 ? "1 target" : `${totalTargets} targets`,
+        ]}
+        invalid={sectionErrorCount(fieldMeta, ["steps"])}
+        expandSignal={submissionAttempts}
       >
         <form.Field name="steps" mode="array">
           {(steps) => (
@@ -366,6 +394,18 @@ export function PolicyForm({
       <FormSection
         title="Repeat"
         description="While nobody acknowledges, start again from the first step, up to nine times."
+        collapsible
+        defaultOpen={true}
+        summary={
+          repeat === "0"
+            ? ["Does not repeat"]
+            : [
+                repeat === "1" ? "Repeats once" : `Repeats ${repeat} times`,
+                values.repeatAfterMinutes != null ? `Every ${values.repeatAfterMinutes} min` : false,
+              ]
+        }
+        invalid={sectionErrorCount(fieldMeta, ["repeat", "repeatAfterMinutes"])}
+        expandSignal={submissionAttempts}
       >
         <div className="grid gap-5 @xl:grid-cols-2">
           <form.Field name="repeat">
@@ -405,6 +445,11 @@ export function PolicyForm({
       <FormSection
         title="Acknowledgement"
         description="An acknowledged incident still open this long is open again, and paged from the first step."
+        collapsible
+        defaultOpen={true}
+        summary={[ackLabel]}
+        invalid={sectionErrorCount(fieldMeta, ["ackTimeout"])}
+        expandSignal={submissionAttempts}
       >
         <form.Field name="ackTimeout">
           {(field) => (

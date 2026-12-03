@@ -13,7 +13,7 @@ import type {
 } from "#/api/queries";
 import { endsOn } from "#/components/app/billing";
 import { ConfirmDialog } from "#/components/app/dialog";
-import { Disclosure } from "#/components/app/disclosure";
+import { OptionGroup } from "#/components/app/form";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { RadioCards } from "#/components/app/radio-cards";
 import type { RadioCardOption } from "#/components/app/radio-cards";
@@ -745,6 +745,12 @@ function AiProviderEditor({ org, stored, hasPlans }: { org: string; stored: OrgA
       : draft.awsRegion || DEFAULT_BEDROCK_REGION;
 
   const hasAdvancedModels = Boolean(draft.agentModel.trim() || draft.triageModel.trim());
+  const advancedSummary = (() => {
+    const parts: string[] = [];
+    if (draft.agentModel.trim()) parts.push(`Agent: ${draft.agentModel.trim()}`);
+    if (draft.triageModel.trim()) parts.push(`Triage: ${draft.triageModel.trim()}`);
+    return parts.length > 0 ? parts.join(" · ") : "Using default model";
+  })();
 
   const modelPlaceholder =
     draft.provider === "anthropic"
@@ -1138,39 +1144,48 @@ function AiProviderEditor({ org, stored, hasPlans }: { org: string; stored: OrgA
         )}
       </Field>
 
-      <Disclosure label="Advanced model overrides" defaultOpen={hasAdvancedModels}>
-        <div className="mt-2 flex flex-col gap-4 rounded-lg border bg-sunken/40 p-4">
-          <Field>
-            <FieldLabel htmlFor={`${idPrefix}-agent-model`}>Agent model (optional)</FieldLabel>
-            <Input
-              id={`${idPrefix}-agent-model`}
-              autoComplete="off"
-              spellCheck={false}
-              placeholder={agentModelPlaceholder}
-              className="max-w-lg font-mono"
-              value={draft.agentModel}
-              onChange={(event) => updateFields({ agentModel: event.target.value })}
-            />
-            <FieldDescription>
-              Model used for multi-step check authoring and incident investigation agent runs.
-            </FieldDescription>
-          </Field>
+      <OptionGroup
+        title="Advanced model overrides"
+        defaultOpen={hasAdvancedModels}
+        summary={advancedSummary}
+        invalid={
+          save.error instanceof ApiError &&
+          (save.error.field === "agentModel" ||
+            save.error.field === "triageModel" ||
+            save.error.field === "agent_model" ||
+            save.error.field === "triage_model")
+        }
+      >
+        <Field>
+          <FieldLabel htmlFor={`${idPrefix}-agent-model`}>Agent model (optional)</FieldLabel>
+          <Input
+            id={`${idPrefix}-agent-model`}
+            autoComplete="off"
+            spellCheck={false}
+            placeholder={agentModelPlaceholder}
+            className="max-w-lg font-mono"
+            value={draft.agentModel}
+            onChange={(event) => updateFields({ agentModel: event.target.value })}
+          />
+          <FieldDescription>
+            Model used for multi-step check authoring and incident investigation agent runs.
+          </FieldDescription>
+        </Field>
 
-          <Field>
-            <FieldLabel htmlFor={`${idPrefix}-triage-model`}>Triage model (optional)</FieldLabel>
-            <Input
-              id={`${idPrefix}-triage-model`}
-              autoComplete="off"
-              spellCheck={false}
-              placeholder={triageModelPlaceholder}
-              className="max-w-lg font-mono"
-              value={draft.triageModel}
-              onChange={(event) => updateFields({ triageModel: event.target.value })}
-            />
-            <FieldDescription>Faster, lower-cost model used for automated failure triage.</FieldDescription>
-          </Field>
-        </div>
-      </Disclosure>
+        <Field>
+          <FieldLabel htmlFor={`${idPrefix}-triage-model`}>Triage model (optional)</FieldLabel>
+          <Input
+            id={`${idPrefix}-triage-model`}
+            autoComplete="off"
+            spellCheck={false}
+            placeholder={triageModelPlaceholder}
+            className="max-w-lg font-mono"
+            value={draft.triageModel}
+            onChange={(event) => updateFields({ triageModel: event.target.value })}
+          />
+          <FieldDescription>Faster, lower-cost model used for automated failure triage.</FieldDescription>
+        </Field>
+      </OptionGroup>
 
       {testResult && (
         <InlineAlert

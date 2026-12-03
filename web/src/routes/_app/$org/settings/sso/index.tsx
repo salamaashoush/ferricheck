@@ -88,6 +88,16 @@ function Provider() {
       id="provider"
       title="Identity provider"
       description="Any OpenID Connect provider: Okta, Microsoft Entra ID, Google Workspace and others."
+      collapsible
+      summary={
+        connection
+          ? [
+              connection.enabled ? "Enabled" : "Off",
+              connection.protocol === "saml" ? "SAML" : "OIDC",
+              connection.requireSso && "SSO required",
+            ]
+          : ["Not configured"]
+      }
       headerActions={
         <Button size="sm" variant={connection ? "outline" : "default"} asChild>
           <Link to="/$org/settings/sso/provider" params={{ org }}>
@@ -212,12 +222,22 @@ function Domains() {
     { success: "Domain removed", invalidates, inline: true },
   );
   const pending = domains.filter((d) => !d.verifiedAt);
+  const verifiedCount = domains.length - pending.length;
   return (
     <>
       <SettingsCard
         id="domains"
         title="Domains"
         description="Prove your email domains with a DNS record. Only verified domains route sign-in to your provider or accept provisioned people."
+        collapsible
+        summary={
+          domains.length === 0
+            ? ["No domains"]
+            : [
+                `${domains.length} ${domains.length === 1 ? "domain" : "domains"}`,
+                pending.length > 0 ? `${pending.length} pending` : `${verifiedCount} verified`,
+              ]
+        }
         headerActions={
           <Button size="sm" onClick={() => setAdding(true)}>
             <Plus /> Add domain
@@ -292,6 +312,8 @@ function Domains() {
           key={d.id}
           title={`Publish a TXT record for ${d.domain}`}
           description="Then press Verify. DNS changes can take a few minutes to show."
+          collapsible
+          summary={["Waiting for DNS"]}
         >
           <div className="grid gap-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
             <div className="flex min-w-0 flex-col gap-1">
@@ -404,6 +426,12 @@ function GroupRoles() {
         id="groups"
         title="Group roles"
         description="Your provider's groups decide each member's organization role: the highest any of their groups grants; else guest, when one of their groups is a member of a project; else the default role. Changes apply at each member's next sign-in or provisioning update; owners are left alone."
+        collapsible
+        summary={[
+          mappings.length === 0
+            ? "No mappings"
+            : `${mappings.length} ${mappings.length === 1 ? "mapping" : "mappings"}`,
+        ]}
         headerActions={
           <Button size="sm" onClick={() => setAdding(true)}>
             <Plus /> Map group
@@ -547,6 +575,8 @@ function Provisioning() {
         id="scim"
         title="Provisioning (SCIM)"
         description="Your provider adds, suspends and removes members and keeps groups in sync. Suspending or removing someone ends their sessions and revokes the API keys they made here."
+        collapsible
+        summary={[tokens.length === 0 ? "No tokens" : `${tokens.length} ${tokens.length === 1 ? "token" : "tokens"}`]}
         headerActions={
           <Button size="sm" onClick={() => setCreating(true)}>
             <Plus /> Create token

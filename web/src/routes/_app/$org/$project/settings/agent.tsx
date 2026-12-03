@@ -78,6 +78,8 @@ function IncidentsCard({ org, project, settings, admin }: CardProps) {
     <SettingsCard
       title="Incidents"
       description="The agent investigates each incident as it opens: it reads the failing runs, retries the check, compares what changed and posts its findings on the timeline. It never starts while the check is muted or in maintenance."
+      collapsible
+      summary={[draft ? "Auto-investigate on" : "Off"]}
       hint={admin ? undefined : READ_ONLY}
       readOnly={!admin}
       save={{
@@ -103,6 +105,8 @@ function AutonomyCard({ org, project, settings, admin }: CardProps) {
     <SettingsCard
       title="Autonomy"
       description="What the incident agent does on its own. Anything beyond it waits as a proposal for a person to approve. Deleting checks and anything a customer reads always wait below Full."
+      collapsible
+      summary={[AUTONOMY[draft].label]}
       hint={admin ? undefined : READ_ONLY}
       readOnly={!admin}
       save={{
@@ -141,6 +145,11 @@ function BudgetsCard({ org, project, settings, admin }: CardProps) {
     <SettingsCard
       title="Budgets"
       description="What one run may use before it stops. A run that reaches one stops and says which."
+      collapsible
+      summary={[
+        `Author: ${draft.authorBudget.turns} turns · $${(draft.authorBudget.cents / 100).toFixed(2)}`,
+        `Incident: ${draft.incidentBudget.turns} turns · $${(draft.incidentBudget.cents / 100).toFixed(2)}`,
+      ]}
       hint={
         admin
           ? `The plan allows at most ${ceiling.turns} turns, ${ceiling.minutes} minutes and $${(ceiling.cents / 100).toFixed(2)} a run.`

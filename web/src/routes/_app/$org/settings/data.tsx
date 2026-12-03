@@ -125,6 +125,12 @@ function Retention({ org, settings, admin }: { org: string; settings: Settings; 
           ? "Anything older is deleted every hour. Blank keeps the plan's maximum."
           : "Anything older is deleted every hour. Blank keeps the server limit."
       }
+      collapsible
+      summary={[
+        `Runs ${draft.runRetentionDays ?? limitOf.runRetentionDays}d`,
+        `Artifacts ${draft.artifactRetentionDays ?? limitOf.artifactRetentionDays}d`,
+        `Audit ${draft.auditRetentionDays ?? limitOf.auditRetentionDays}d`,
+      ]}
       hint={admin ? undefined : READ_ONLY}
       readOnly={!admin}
       save={{ dirty, pending: save.isPending, onSave: () => save.mutate(draft) }}
@@ -164,10 +170,17 @@ function CaptureLimits({ org, settings, admin }: { org: string; settings: Settin
   const { controls, plan } = settings;
   const { draft, update, dirty, commit } = useDraft(captureOf(controls));
   const save = useSaveControls<Capture>(org, controls, "Capture limits saved", (saved) => commit(captureOf(saved)));
+  const labelOf = (value: Allowance | null, max: Allowance) =>
+    ALLOWANCES.find((a) => a.value === (value ?? max))?.label ?? value ?? max;
   return (
     <SettingsCard
       title="Capture"
       description="The most any check may keep, tests included. Checks asking for more are refused when saved, and held to it when they run."
+      collapsible
+      summary={[
+        `Traces: ${labelOf(draft.traceCapture, plan.trace)}`,
+        `Video: ${labelOf(draft.videoCapture, plan.video)}`,
+      ]}
       hint={admin ? undefined : READ_ONLY}
       readOnly={!admin}
       save={{ dirty, pending: save.isPending, onSave: () => save.mutate(draft) }}
@@ -230,6 +243,8 @@ function SessionReplays({ org, settings, admin }: { org: string; settings: Setti
     <SettingsCard
       title="Browser sessions"
       description="A session's replay is its frames, the pages it visited, its console and its network, without bodies, kept as long as the session (30 days)."
+      collapsible
+      summary={[keeping ? "Replays on" : "Replays off"]}
       hint={admin ? undefined : READ_ONLY}
       readOnly={!admin}
     >
@@ -260,6 +275,8 @@ function Encryption({ org }: { org: string }) {
     <SettingsCard
       title="Encryption"
       description="Secret variables, browser files, channel settings and other credentials are encrypted with a key of this organization's own. Rotate it if you think it may have leaked."
+      collapsible
+      summary={[data.rotation ? "Rotating key" : data.keyCreatedAt ? "Active key" : "No key yet"]}
       hint={
         data.rotation
           ? `Moving ${plural(data.rotation.valuesLeft, "value")} to the new key.`
@@ -315,6 +332,8 @@ function Data() {
       <SettingsCard
         title="Export"
         description="Everything the organization holds, as JSON Lines: checks and their history, alerting, incidents, status pages, members, keys, runs and the audit log. Secret values, tokens and channel credentials stay out."
+        collapsible
+        summary={["JSON Lines"]}
         hint={admin ? undefined : "Only owners and admins can download it."}
         actions={
           admin && (

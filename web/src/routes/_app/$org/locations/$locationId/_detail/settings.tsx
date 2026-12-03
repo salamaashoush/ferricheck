@@ -35,6 +35,8 @@ function General({ org, location, readOnly }: { org: string; location: Location;
       id="general"
       title="Name and region"
       description="How the location reads on every page, in the check form and in alerts."
+      collapsible
+      summary={[draft.name.trim() || location.name, draft.region.trim() || false]}
       hint={readOnly ? READ_ONLY : "Use 60 characters at most for the name."}
       readOnly={readOnly}
       save={{
@@ -115,11 +117,18 @@ function Projects({ org, location, readOnly }: { org: string; location: Location
   const leftOut = projects.filter((project) => !draft.chosen.includes(project.id) && (here.get(project.id) ?? 0) > 0);
   const toggle = (id: string, on: boolean) =>
     update({ chosen: on ? [...draft.chosen, id].sort() : draft.chosen.filter((chosen) => chosen !== id) });
+  const projectCount = draft.chosen.length + location.grant.hiddenProjects;
   return (
     <SettingsCard
       id="projects"
       title="Projects"
       description="Whose checks, tests, suites and sessions run here. A location inside a production network can be kept to the projects that belong there; the others do not list it, and its runners never take their work."
+      collapsible
+      summary={
+        draft.all === "every"
+          ? ["Every project"]
+          : [projectCount === 0 ? "No projects" : plural(projectCount, "project")]
+      }
       hint={readOnly ? READ_ONLY : "Leaving out a project is refused while its checks run here."}
       readOnly={readOnly}
       save={{
@@ -214,6 +223,8 @@ function Isolation({ org, location, readOnly }: { org: string; location: Locatio
       id="isolation"
       title="Isolation"
       description="Suites, sessions and browser checks run code your team wrote. On runners you trust they run as processes; required sandboxes give each job a fresh container with no network but its proxy."
+      collapsible
+      summary={[sandboxed ? "Sandboxes required" : "Process isolation"]}
       hint={readOnly ? READ_ONLY : undefined}
       readOnly={readOnly}
     >
@@ -249,6 +260,8 @@ function Concurrency({ org, location, readOnly }: { org: string; location: Locat
       id="concurrency"
       title="Concurrency"
       description="The most jobs the location's runners hold at once, for targets that cannot take more. Work past it waits in the queue."
+      collapsible
+      summary={[draft.capped ? `${draft.cap} concurrent` : "Unlimited"]}
       hint={
         readOnly
           ? READ_ONLY
@@ -306,6 +319,8 @@ function OfflineAlert({ org, location, readOnly }: { org: string; location: Loca
       id="alert"
       title="Offline alert"
       description="Tells someone when the location stops running checks: no runner online for this long, or none ever connected once checks run here."
+      collapsible
+      summary={[draft.alerting ? `After ${draft.minutes} min` : "Off"]}
       hint={
         readOnly ? READ_ONLY : "Alerts go to the channels chosen under Observability, or to owners and admins by email."
       }
@@ -369,11 +384,15 @@ function Tls({ org, location, readOnly }: { org: string; location: Location; rea
   const secretNames = (secrets.data?.pages ?? []).flatMap((page) => page.items).map((s) => s.name);
   const { draft, setDraft, dirty, commit } = useDraft(tlsOf(location));
   const save = useLocationPatch(org, location, "TLS defaults saved");
+  const hasCa = Boolean(draft.caBundle.trim());
+  const hasClient = Boolean(draft.clientCert.trim() || draft.clientKey.trim());
   return (
     <SettingsCard
       id="tls"
       title="TLS defaults"
       description="What checks here use when they set none of their own: the CA your company signs internal services with, and a client certificate for services that ask for one."
+      collapsible
+      summary={hasCa || hasClient ? [hasCa && "Custom CA", hasClient && "Client certificate"] : ["System defaults"]}
       hint={
         readOnly ? READ_ONLY : "Usually secret references, so the material travels only inside the jobs that use it."
       }

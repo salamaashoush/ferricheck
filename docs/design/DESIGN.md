@@ -1389,9 +1389,11 @@ carry no asterisk. In TanStack forms, `form.AppField` with `TextField`,
 - Props: `title`, `description`, children (controls, padded), `list`
   (a table or list filling the width under the header), `headerActions`
   (beside the title), `hint` (footer start), `save` (`{ dirty, pending,
-  onSave, label? }`), `actions` (footer end, besides or instead of Save),
-  `error` and `errorTitle` (a failed save, shown at the top of the body),
-  `readOnly`, `tone="danger"`, `id`.
+  onSave, label?, error? }`), `actions` (footer end, besides or instead of
+  Save), `error` and `errorTitle` (a failed save, shown at the top of the
+  body), `readOnly`, `tone="danger"`, `id`, plus opt-in `collapsible`,
+  `defaultOpen` (defaults to `true`) and `summary` (see "Collapsible
+  sections").
 - Frame: `rounded-lg` border on `card`; body 24px padding; title
   `type-card-title`; description `type-prose` `muted-foreground`, at most
   72 characters wide; 20px to the controls.
@@ -1406,6 +1408,70 @@ carry no asterisk. In TanStack forms, `form.AppField` with `TextField`,
   and `commit`: an untouched draft follows the saved value when it
   refetches; `commit(serverValue)` after a save, so a value the server
   normalised does not read as unsaved.
+
+### Collapsible sections
+
+Four primitives handle progressive disclosure across the app, chosen by
+hierarchy and whether they hold form controls:
+
+- **`FormSection` (`collapsible`, `form.tsx`)**: a top-level card section
+  in a full-page form (`type-heading` title, `px-6 py-4` header with
+  `hover:bg-muted/50`, `ChevronDown` rotating 180°, `border-t` above the
+  fields and footer). Opt-in via `collapsible`, `defaultOpen` (defaults to
+  `true`), `open`/`onOpenChange`, `summary` (`CollapsibleSummary`: an array
+  of strings rendered as quiet `sunken` chips or a single truncated
+  `type-meta` line, shown only while collapsed in place of `description`),
+  `invalid` (`boolean | number`, counted with `sectionErrorCount`), and
+  `expandSignal`. Destructive sections (`tone="bad"`) never collapse.
+- **`SettingsCard` (`collapsible`, `settings.tsx`)**: an independent card
+  on a settings or detail page (`type-card-title` title with the same
+  header bar, summary slot, chevron and `border-t` divider). Keeps
+  `<form>` or `<section>` as its outer element and `<fieldset>` disabled
+  state intact; `headerActions` sits outside the trigger (`relative z-10`)
+  so header buttons never toggle collapse. Danger cards (`tone="danger"`)
+  never collapse.
+- **`OptionGroup` (`form.tsx`)**: a nested secondary group *inside* a card
+  or dialog (`rounded-md border`, `px-3 py-2.5` header, `type-label`
+  heading, `defaultOpen={false}`). Its `summary` stays visible in the
+  header even while open so chosen options remain readable at a glance.
+  Accepts `invalid` (`boolean | number`) and `expandSignal` with the same
+  collapsed error affordance as card sections.
+- **`Disclosure` (`disclosure.tsx`)**: a borderless inline toggle
+  (`ChevronRight` turning 90°, `type-meta` label) for read-only secondary
+  detail (raw errors, test console and network logs, nested docs schemas),
+  never for form fields.
+
+Shared rules for every collapsible form container (`FormSection`,
+`SettingsCard`, `OptionGroup`):
+
+- **DOM persistence (`forceMount`) and hydration.** `CollapsibleContent`
+  always mounts with `forceMount` and hides closed content with
+  `data-[state=closed]:hidden`. Hidden inputs stay in the DOM so TanStack
+  Form, native form submission, `showServerError` and `LeaveGuard` behave
+  identically open or closed. Initial open state never reads
+  `localStorage` during render, keeping SSR hydration deterministic.
+- **Error auto-expand and collapsed badge.** When `invalid` transitions
+  from valid to invalid (or `error` / `save?.error` becomes truthy on
+  `SettingsCard`), or when `expandSignal` changes while still invalid
+  (such as a repeated submit), the section expands automatically in the
+  render phase (notifying controlled parents via `onOpenChange` outside
+  render). A person may still collapse an invalid section manually; while
+  collapsed with errors the card carries a `border-bad/40` frame and a
+  compact `"Needs attention"` (or `"{n} errors"`) pill beside the title.
+- **Anchor navigation.** Navigating to `#id` (via `SectionIndex` or initial
+  URL hash, checked inside `useEffect` and on `hashchange`) expands the
+  matching collapsible card automatically.
+- **Accessibility (W3C APG).** The outer `<section>` or `<form>` keeps `id`
+  and `aria-labelledby={titleId}`. The heading (`<h2>`) wraps
+  `<CollapsibleTrigger type="button">` so the button's accessible name is
+  the heading text alone, with no block elements inside `<button>`. The
+  full header bar is clickable via an `after:absolute after:inset-0`
+  pseudo-element on the trigger; keyboard focus draws an inset ring
+  (`focus-visible:after:ring-2 focus-visible:after:ring-ring
+  focus-visible:after:ring-inset`, and `ring-inset` on `OptionGroup`) so
+  `overflow-clip` never clips focus. While collapsed with a summary, the
+  trigger links to it with `aria-describedby`. Chevron rotation uses
+  `--duration-base`, `--ease-standard` and `motion-reduce:transition-none`.
 
 ### Modal
 

@@ -975,6 +975,49 @@ function DesignReferencePage() {
           </ActionBar>
         </Block>
 
+        <Block
+          title="Collapsible form sections"
+          note="Opt-in collapse with summary chips while closed; sections with validation errors auto-expand and carry a badge when collapsed."
+        >
+          <FormSection
+            collapsible
+            defaultOpen
+            title="Request"
+            description="Target address and method for each run."
+            summary={["GET", "https://api.acme.com/health", "10 s timeout"]}
+          >
+            <Field>
+              <FieldLabel htmlFor="d-req-url">URL</FieldLabel>
+              <Input id="d-req-url" defaultValue="https://api.acme.com/health" />
+            </Field>
+          </FormSection>
+          <FormSection
+            collapsible
+            defaultOpen={false}
+            title="Schedule"
+            description="How often the check runs and from which locations."
+            summary={["Every 1 min", "Frankfurt, Virginia", "2 retries"]}
+          >
+            <Field>
+              <FieldLabel htmlFor="d-sched-interval">Interval</FieldLabel>
+              <Input id="d-sched-interval" defaultValue="Every 1 min" />
+            </Field>
+          </FormSection>
+          <FormSection
+            collapsible
+            defaultOpen={false}
+            invalid={2}
+            title="Assertions"
+            description="Conditions every response must satisfy."
+            summary={["Status < 400", "Body contains ok"]}
+          >
+            <Field>
+              <FieldLabel htmlFor="d-assert-status">Expected status</FieldLabel>
+              <Input id="d-assert-status" defaultValue="200" aria-invalid />
+            </Field>
+          </FormSection>
+        </Block>
+
         <Block title="Type">
           <Panel className="flex flex-col gap-3 p-4">
             {TYPE.map(([cls, sample]) => (

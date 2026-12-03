@@ -1,5 +1,6 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useStore } from "@tanstack/react-form";
 import { Bot, Laptop, Monitor, MonitorPlay, Plug, Plus, Smartphone, Tablet, Trash2, Video } from "lucide-react";
 import { cn } from "cn";
 import { z } from "zod";
@@ -18,7 +19,7 @@ import { DevicePicker } from "#/components/app/check-form/browser-fields";
 import { CodeBlock } from "#/components/app/code-block";
 import { FormDialog } from "#/components/app/dialog";
 import { Disclosure } from "#/components/app/disclosure";
-import { useAppForm } from "#/components/app/form";
+import { OptionGroup, sectionErrorCount, useAppForm } from "#/components/app/form";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { BrowserCapabilityBadges, browserInfo } from "#/components/app/locations";
 import { RadioCards } from "#/components/app/radio-cards";
@@ -409,6 +410,35 @@ export function NewSessionDialog({
     },
   });
   const presets = PRESETS.filter((p) => p.value !== "recording" || canRecord);
+  const values = useStore(form.store, (state) => state.values);
+  const fieldMeta = useStore(form.store, (state) => state.fieldMeta);
+  const submissionAttempts = useStore(form.store, (state) => state.submissionAttempts);
+  const envParts: string[] = [];
+  if (values.colorScheme) envParts.push(values.colorScheme === "dark" ? "Dark mode" : "Light mode");
+  if (values.geolocationPreset === CUSTOM) {
+    envParts.push("Custom location");
+  } else if (values.geolocationPreset) {
+    const geo = GEOLOCATION_PRESETS.find((g) => g.id === values.geolocationPreset);
+    envParts.push(geo ? geo.label : values.geolocationPreset);
+  }
+  if (values.locale) envParts.push(values.locale);
+  if (values.timezone) envParts.push(values.timezone);
+  const envSummary = envParts.length > 0 ? envParts.join(" · ") : "Browser defaults";
+  const activeHeaders = values.extraHeaders.filter((h) => h.name.trim().length > 0).length;
+  const headersSummary = activeHeaders === 0 ? "None" : activeHeaders === 1 ? "1 header" : `${activeHeaders} headers`;
+  const moreParts: string[] = [];
+  if (values.profile.trim()) {
+    moreParts.push(
+      values.profileReadOnly ? `Profile: ${values.profile.trim()} (read-only)` : `Profile: ${values.profile.trim()}`,
+    );
+  }
+  if (values.proxyServer.trim()) moreParts.push("Proxy");
+  if (values.maxSeconds) {
+    const limitLabel = LIMITS.find((l) => l.value === values.maxSeconds)?.label ?? `${values.maxSeconds}s`;
+    moreParts.push(limitLabel);
+  }
+  if (values.device) moreParts.push(values.device);
+  const moreSummary = moreParts.length > 0 ? moreParts.join(" · ") : "Defaults";
   return (
     <FormDialog
       open={open}
@@ -654,7 +684,19 @@ export function NewSessionDialog({
             )}
           </form.Field>
         )}
-        <Disclosure label="Environment & Emulation">
+        <OptionGroup
+          title="Environment & Emulation"
+          summary={envSummary}
+          invalid={sectionErrorCount(fieldMeta, [
+            "colorScheme",
+            "geolocationPreset",
+            "geolocationLat",
+            "geolocationLng",
+            "locale",
+            "timezone",
+          ])}
+          expandSignal={submissionAttempts}
+        >
           <div className="grid gap-4 sm:grid-cols-2">
             <form.Field name="colorScheme">
               {(field) => (
@@ -779,13 +821,30 @@ export function NewSessionDialog({
               )}
             </form.Field>
           </div>
-        </Disclosure>
-        <Disclosure label="Custom Headers & WAF Allowlist">
+        </OptionGroup>
+        <OptionGroup
+          title="Custom Headers & WAF Allowlist"
+          summary={headersSummary}
+          invalid={sectionErrorCount(fieldMeta, ["extraHeaders"])}
+          expandSignal={submissionAttempts}
+        >
           <form.Field name="extraHeaders">
             {(field) => <ExtraHeadersEditor headers={field.state.value} onChange={field.handleChange} />}
           </form.Field>
-        </Disclosure>
-        <Disclosure label="More options">
+        </OptionGroup>
+        <OptionGroup
+          title="More options"
+          summary={moreSummary}
+          invalid={sectionErrorCount(fieldMeta, [
+            "profile",
+            "profileReadOnly",
+            "proxyServer",
+            "proxyCredentials",
+            "maxSeconds",
+            "device",
+          ])}
+          expandSignal={submissionAttempts}
+        >
           <div className="grid gap-4 sm:grid-cols-2">
             <form.AppField name="profile">
               {(field) => (
@@ -884,7 +943,7 @@ export function NewSessionDialog({
               )}
             </form.Field>
           </div>
-        </Disclosure>
+        </OptionGroup>
       </FieldGroup>
     </FormDialog>
   );
