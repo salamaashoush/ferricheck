@@ -24,6 +24,7 @@
 mod container;
 pub mod pod;
 pub mod spec;
+pub mod standby;
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -38,6 +39,9 @@ use uuid::Uuid;
 
 pub use container::Container;
 pub use spec::{Limits, Mount};
+pub use standby::{
+  RuntimeStandbySandbox, StandbyConfig, StandbyLease, StandbyPool, StandbySandbox, StandbySpawner, StandbyStats,
+};
 
 /// The container runtime whose command line makes the sandboxes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -117,6 +121,9 @@ pub struct SandboxConfig {
   /// directory is writable from both sides; never root.
   #[arg(long = "sandbox-user", env = "FERRICHECK_SANDBOX_USER")]
   pub user: Option<String>,
+
+  #[command(flatten)]
+  pub standby: StandbyConfig,
 }
 
 /// Where and how job pods are made, for `--sandbox kubernetes`. The Helm
@@ -171,6 +178,7 @@ impl Default for SandboxConfig {
         network_policy: "ferricheck-sandbox-jobs".to_owned(),
         ..KubernetesConfig::default()
       },
+      standby: StandbyConfig::default(),
     }
   }
 }
@@ -267,6 +275,7 @@ impl Cli {
 const OWNER_LABEL: &str = "ferricheck.sandbox";
 const NO_PROXY_PORT: u16 = 9;
 const JOB_LABEL: &str = "ferricheck.job";
+const STANDBY_LABEL: &str = "ferricheck.standby";
 
 /// What every sandbox of this runner is made with.
 #[derive(Debug)]
@@ -491,6 +500,39 @@ impl Runtime {
   pub fn image(&self) -> &str {
     &self.image
   }
+
+  /// Starts one empty single-use standby container with zero tenant files,
+  /// zero secrets, and no egress attached.
+  pub(crate) async fn start_standby(&self, work_dir: &Path, idle_ttl: Duration) -> anyhow::Result<Arc<Container>> {
+    let name = standby_container_name();
+    let deadline = idle_ttl + self.grace;
+    let limits = self.limits;
+    let labels = [(OWNER_LABEL, self.owner.clone()), (STANDBY_LABEL, "true".to_owned())];
+    let mounts = [Mount {
+      path: work_dir.to_path_buf(),
+      writable: true,
+    }];
+    let launch = self
+      .launch(&name, &mounts, NO_PROXY_PORT, deadline, limits, &labels)
+      .map_err(|error| anyhow::anyhow!("{error}"))?;
+    let container = Container::start(
+      &self.backend,
+      container::Start {
+        name,
+        launch,
+        egress: None,
+        deadline,
+        disk: Some((work_dir.to_path_buf(), limits.disk_mb)),
+      },
+    )
+    .await?;
+    tracing::debug!(
+      container = container.name(),
+      startup_ms = container.startup().as_millis(),
+      "standby sandbox started"
+    );
+    Ok(container)
+  }
 }
 
 /// Where job pods are made, from the runner's settings.
@@ -559,6 +601,11 @@ fn container_name(job: Uuid) -> String {
   let bytes = *Uuid::new_v4().as_bytes();
   let suffix = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
   format!("ferricheck-job-{}-{suffix:08x}", job.simple())
+}
+
+/// A unique DNS-1123 container/pod name for an empty standby sandbox.
+fn standby_container_name() -> String {
+  format!("ferricheck-standby-{}", Uuid::new_v4().simple())
 }
 
 impl Plan {
@@ -663,6 +710,21 @@ mod tests {
     assert!(second.starts_with(&prefix), "{second}");
     assert_eq!(first.len(), 56);
     assert!(first.len() <= 63);
+    assert!(
+      first
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'),
+      "{first}"
+    );
+    assert_ne!(first, second);
+  }
+
+  #[test]
+  fn standby_container_names_are_valid_dns_labels_and_unique() {
+    let first = standby_container_name();
+    let second = standby_container_name();
+    assert!(first.starts_with("ferricheck-standby-"), "{first}");
+    assert!(first.len() <= 63, "len={}", first.len());
     assert!(
       first
         .chars()
