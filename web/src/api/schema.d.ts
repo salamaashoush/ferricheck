@@ -11374,6 +11374,26 @@ export interface components {
             /** @description `pass`, `informative` or `fail`. */
             severity: string;
             description: string;
+            /**
+             * Format: double
+             * @description Highest quantified latency savings across FCP/LCP or wasted time, in milliseconds.
+             */
+            estimatedSavingsMs?: number | null;
+            /**
+             * Format: double
+             * @description Quantified First Contentful Paint savings from Lantern simulation, in milliseconds.
+             */
+            estimatedSavingsFcpMs?: number | null;
+            /**
+             * Format: double
+             * @description Quantified Largest Contentful Paint savings from Lantern simulation, in milliseconds.
+             */
+            estimatedSavingsLcpMs?: number | null;
+            /**
+             * Format: int64
+             * @description Quantified network transfer savings in bytes.
+             */
+            estimatedSavingsBytes?: number | null;
         };
         Invitation: {
             /** Format: uuid */
@@ -12939,14 +12959,19 @@ export interface components {
             detail?: string;
         };
         /**
-         * @description The lowest page-quality scores a run may have, each a percentage of the
-         *     category's audits that passed. One left out is reported, not judged.
+         * @description The lowest page-quality scores a run may have (0–100 per Lighthouse category
+         *     and the advisory security header score). One left out is reported, not judged.
          */
         PageQualityMinimums: {
             /** Format: int32 */
             seo?: number | null;
             /** Format: int32 */
             bestPractices?: number | null;
+            /**
+             * Format: int32
+             * @description Minimum advisory 0–100 score across the five Trust-and-Safety security header audits.
+             */
+            security?: number | null;
         };
         /**
          * @description The page-quality audits and 0–100 Lighthouse category scores.

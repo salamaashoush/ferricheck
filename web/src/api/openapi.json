@@ -72246,6 +72246,39 @@
           },
           "description": {
             "type": "string"
+          },
+          "estimatedSavingsMs": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Highest quantified latency savings across FCP/LCP or wasted time, in milliseconds."
+          },
+          "estimatedSavingsFcpMs": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Quantified First Contentful Paint savings from Lantern simulation, in milliseconds."
+          },
+          "estimatedSavingsLcpMs": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Quantified Largest Contentful Paint savings from Lantern simulation, in milliseconds."
+          },
+          "estimatedSavingsBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Quantified network transfer savings in bytes.",
+            "minimum": 0
           }
         }
       },
@@ -76253,7 +76286,7 @@
       },
       "PageQualityMinimums": {
         "type": "object",
-        "description": "The lowest page-quality scores a run may have, each a percentage of the\ncategory's audits that passed. One left out is reported, not judged.",
+        "description": "The lowest page-quality scores a run may have (0–100 per Lighthouse category\nand the advisory security header score). One left out is reported, not judged.",
         "properties": {
           "seo": {
             "type": [
@@ -76269,6 +76302,15 @@
               "null"
             ],
             "format": "int32",
+            "minimum": 0
+          },
+          "security": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Minimum advisory 0–100 score across the five Trust-and-Safety security header audits.",
             "minimum": 0
           }
         }

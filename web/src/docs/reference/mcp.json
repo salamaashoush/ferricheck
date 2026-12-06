@@ -2965,9 +2965,18 @@
           "type": "string"
         },
         "PageQualityMinimums": {
-          "description": "The lowest page-quality scores a run may have, each a percentage of the\ncategory's audits that passed. One left out is reported, not judged.",
+          "description": "The lowest page-quality scores a run may have (0–100 per Lighthouse category\nand the advisory security header score). One left out is reported, not judged.",
           "properties": {
             "bestPractices": {
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "security": {
+              "description": "Minimum advisory 0–100 score across the five Trust-and-Safety security header audits.",
               "format": "int32",
               "minimum": 0,
               "type": [
@@ -4354,9 +4363,18 @@
           "type": "string"
         },
         "PageQualityMinimums": {
-          "description": "The lowest page-quality scores a run may have, each a percentage of the\ncategory's audits that passed. One left out is reported, not judged.",
+          "description": "The lowest page-quality scores a run may have (0–100 per Lighthouse category\nand the advisory security header score). One left out is reported, not judged.",
           "properties": {
             "bestPractices": {
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "security": {
+              "description": "Minimum advisory 0–100 score across the five Trust-and-Safety security header audits.",
               "format": "int32",
               "minimum": 0,
               "type": [
@@ -8586,9 +8604,18 @@
           "type": "string"
         },
         "PageQualityMinimums": {
-          "description": "The lowest page-quality scores a run may have, each a percentage of the\ncategory's audits that passed. One left out is reported, not judged.",
+          "description": "The lowest page-quality scores a run may have (0–100 per Lighthouse category\nand the advisory security header score). One left out is reported, not judged.",
           "properties": {
             "bestPractices": {
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "security": {
+              "description": "Minimum advisory 0–100 score across the five Trust-and-Safety security header audits.",
               "format": "int32",
               "minimum": 0,
               "type": [
@@ -13014,9 +13041,18 @@
           "type": "string"
         },
         "PageQualityMinimums": {
-          "description": "The lowest page-quality scores a run may have, each a percentage of the\ncategory's audits that passed. One left out is reported, not judged.",
+          "description": "The lowest page-quality scores a run may have (0–100 per Lighthouse category\nand the advisory security header score). One left out is reported, not judged.",
           "properties": {
             "bestPractices": {
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "security": {
+              "description": "Minimum advisory 0–100 score across the five Trust-and-Safety security header audits.",
               "format": "int32",
               "minimum": 0,
               "type": [
@@ -15496,6 +15532,39 @@
           "properties": {
             "description": {
               "type": "string"
+            },
+            "estimatedSavingsBytes": {
+              "description": "Quantified network transfer savings in bytes.",
+              "format": "int64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "estimatedSavingsFcpMs": {
+              "description": "Quantified First Contentful Paint savings from Lantern simulation, in milliseconds.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "estimatedSavingsLcpMs": {
+              "description": "Quantified Largest Contentful Paint savings from Lantern simulation, in milliseconds.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "estimatedSavingsMs": {
+              "description": "Highest quantified latency savings across FCP/LCP or wasted time, in milliseconds.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
             },
             "key": {
               "type": "string"
@@ -18452,6 +18521,39 @@
           "properties": {
             "description": {
               "type": "string"
+            },
+            "estimatedSavingsBytes": {
+              "description": "Quantified network transfer savings in bytes.",
+              "format": "int64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "estimatedSavingsFcpMs": {
+              "description": "Quantified First Contentful Paint savings from Lantern simulation, in milliseconds.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "estimatedSavingsLcpMs": {
+              "description": "Quantified Largest Contentful Paint savings from Lantern simulation, in milliseconds.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "estimatedSavingsMs": {
+              "description": "Highest quantified latency savings across FCP/LCP or wasted time, in milliseconds.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
             },
             "key": {
               "type": "string"
@@ -36459,9 +36561,18 @@
           "type": "string"
         },
         "PageQualityMinimums": {
-          "description": "The lowest page-quality scores a run may have, each a percentage of the\ncategory's audits that passed. One left out is reported, not judged.",
+          "description": "The lowest page-quality scores a run may have (0–100 per Lighthouse category\nand the advisory security header score). One left out is reported, not judged.",
           "properties": {
             "bestPractices": {
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "security": {
+              "description": "Minimum advisory 0–100 score across the five Trust-and-Safety security header audits.",
               "format": "int32",
               "minimum": 0,
               "type": [
@@ -38736,9 +38847,18 @@
           "type": "string"
         },
         "PageQualityMinimums": {
-          "description": "The lowest page-quality scores a run may have, each a percentage of the\ncategory's audits that passed. One left out is reported, not judged.",
+          "description": "The lowest page-quality scores a run may have (0–100 per Lighthouse category\nand the advisory security header score). One left out is reported, not judged.",
           "properties": {
             "bestPractices": {
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "security": {
+              "description": "Minimum advisory 0–100 score across the five Trust-and-Safety security header audits.",
               "format": "int32",
               "minimum": 0,
               "type": [
@@ -41054,6 +41174,39 @@
           "properties": {
             "description": {
               "type": "string"
+            },
+            "estimatedSavingsBytes": {
+              "description": "Quantified network transfer savings in bytes.",
+              "format": "int64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "estimatedSavingsFcpMs": {
+              "description": "Quantified First Contentful Paint savings from Lantern simulation, in milliseconds.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "estimatedSavingsLcpMs": {
+              "description": "Quantified Largest Contentful Paint savings from Lantern simulation, in milliseconds.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "estimatedSavingsMs": {
+              "description": "Highest quantified latency savings across FCP/LCP or wasted time, in milliseconds.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
             },
             "key": {
               "type": "string"
