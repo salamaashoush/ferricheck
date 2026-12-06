@@ -43,6 +43,12 @@ export function checkTarget(check: Check): string {
       return `${check.config.url.replace(/^https?:\/\//, "")}, ${check.config.preset ?? "mobile"}`;
     case "heap":
       return `${check.config.url.replace(/^https?:\/\//, "")}, ${check.config.iterations ?? 5} iterations`;
+    case "mcp":
+      return check.config.url.replace(/^https?:\/\//, "");
+    case "llm":
+      return `${check.config.model || check.config.providerFormat || "llm"}, ${check.config.url.replace(/^https?:\/\//, "")}`;
+    case "webmcp":
+      return check.config.url.replace(/^https?:\/\//, "");
     case "multistep": {
       const steps = check.config.steps;
       const first = steps[0]?.url.replace(/^https?:\/\//, "") ?? "";

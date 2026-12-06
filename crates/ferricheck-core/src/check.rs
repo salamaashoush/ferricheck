@@ -21,6 +21,9 @@ pub enum CheckConfig {
   Accessibility(crate::accessibility::AccessibilityConfig),
   Audit(crate::audit::AuditConfig),
   Heap(crate::heap::HeapConfig),
+  Mcp(crate::mcp_check::McpCheckConfig),
+  Llm(crate::llm_check::LlmCheckConfig),
+  Webmcp(crate::webmcp_check::WebmcpCheckConfig),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1028,7 +1031,7 @@ const SSL_SOURCES: &[Source] = &[
 
 /// Validates assertions that may only read from `allowed`, reporting the
 /// first bad one under `field`.
-fn check_assertions(assertions: &[Assertion], allowed: &[Source], field: &str) -> Result<(), ConfigError> {
+pub(crate) fn check_assertions(assertions: &[Assertion], allowed: &[Source], field: &str) -> Result<(), ConfigError> {
   for (index, assertion) in assertions.iter().enumerate() {
     if !allowed.contains(&assertion.source) {
       return Err(ConfigError::Invalid {
@@ -1121,6 +1124,9 @@ impl CheckConfig {
       Self::Accessibility(_) => CheckKind::Accessibility,
       Self::Audit(_) => CheckKind::Audit,
       Self::Heap(_) => CheckKind::Heap,
+      Self::Mcp(_) => CheckKind::Mcp,
+      Self::Llm(_) => CheckKind::Llm,
+      Self::Webmcp(_) => CheckKind::Webmcp,
     }
   }
 
@@ -1134,7 +1140,15 @@ impl CheckConfig {
       Self::Accessibility(config) => Some(crate::capture::CapturePolicy::trace_only(config.capture.trace)),
       Self::Audit(config) => Some(crate::capture::CapturePolicy::trace_only(config.capture.trace)),
       Self::Heap(config) => Some(crate::capture::CapturePolicy::trace_only(config.capture.trace)),
-      Self::Http(_) | Self::Tcp(_) | Self::Heartbeat(_) | Self::Dns(_) | Self::Ssl(_) | Self::Multistep(_) => None,
+      Self::Webmcp(config) => Some(crate::capture::CapturePolicy::trace_only(config.capture.trace)),
+      Self::Http(_)
+      | Self::Tcp(_)
+      | Self::Heartbeat(_)
+      | Self::Dns(_)
+      | Self::Ssl(_)
+      | Self::Multistep(_)
+      | Self::Mcp(_)
+      | Self::Llm(_) => None,
     }
   }
 
@@ -1156,6 +1170,9 @@ impl CheckConfig {
       CheckKind::Accessibility => Self::Accessibility(serde_json::from_value(config).map_err(shape)?),
       CheckKind::Audit => Self::Audit(serde_json::from_value(config).map_err(shape)?),
       CheckKind::Heap => Self::Heap(serde_json::from_value(config).map_err(shape)?),
+      CheckKind::Mcp => Self::Mcp(serde_json::from_value(config).map_err(shape)?),
+      CheckKind::Llm => Self::Llm(serde_json::from_value(config).map_err(shape)?),
+      CheckKind::Webmcp => Self::Webmcp(serde_json::from_value(config).map_err(shape)?),
     })
   }
 
@@ -1174,6 +1191,9 @@ impl CheckConfig {
       Self::Accessibility(config) => serde_json::to_value(config),
       Self::Audit(config) => serde_json::to_value(config),
       Self::Heap(config) => serde_json::to_value(config),
+      Self::Mcp(config) => serde_json::to_value(config),
+      Self::Llm(config) => serde_json::to_value(config),
+      Self::Webmcp(config) => serde_json::to_value(config),
     };
     value.unwrap_or(serde_json::Value::Null)
   }
@@ -1207,38 +1227,7 @@ impl CheckConfig {
         check_assertions(&config.assertions, SSL_SOURCES, "config.assertions")?;
         config.tls.validate("config.tls")?;
       },
-      Self::Multistep(config) => {
-        if config.steps.is_empty() || config.steps.len() > MAX_STEPS {
-          return Err(ConfigError::Invalid {
-            field: "config.steps".to_owned(),
-            message: format!("between 1 and {MAX_STEPS} steps"),
-          });
-        }
-        config.tls.validate("config.tls")?;
-        let mut names = std::collections::BTreeSet::new();
-        for (index, step) in config.steps.iter_mut().enumerate() {
-          let prefix = format!("config.steps.{index}");
-          validate_request(&mut step.request, &prefix)?;
-          for extract in &step.extract {
-            let bad = !is_identifier(&extract.name)
-              || !matches!(
-                extract.source,
-                Source::JsonBody | Source::Header | Source::StatusCode | Source::Body
-              )
-              || (matches!(extract.source, Source::JsonBody | Source::Header)
-                && extract.property.as_deref().is_none_or(str::is_empty));
-            if bad || !names.insert(extract.name.clone()) {
-              return Err(ConfigError::Invalid {
-                field: format!("{prefix}.extract"),
-                message: format!(
-                  "{} must be a new name like TOKEN, taken from a JSON path, a header, the body or the status",
-                  extract.name
-                ),
-              });
-            }
-          }
-        }
-      },
+      Self::Multistep(config) => validate_multistep(config)?,
       Self::Tcp(config) => config.validate()?,
       Self::Browser(config) => {
         if config.script.trim().is_empty() {
@@ -1274,6 +1263,9 @@ impl CheckConfig {
       Self::Accessibility(config) => config.validate()?,
       Self::Audit(config) => config.validate()?,
       Self::Heap(config) => config.validate()?,
+      Self::Mcp(config) => config.validate()?,
+      Self::Llm(config) => config.validate()?,
+      Self::Webmcp(config) => config.validate()?,
       Self::Heartbeat(config) => {
         if !(30..=31 * 24 * 3600).contains(&config.period_seconds) {
           return Err(ConfigError::Period);
@@ -1282,6 +1274,41 @@ impl CheckConfig {
     }
     Ok(())
   }
+}
+
+/// Host names, optionally led by `*.`, lowercased and without duplicates.
+fn validate_multistep(config: &mut MultistepConfig) -> Result<(), ConfigError> {
+  if config.steps.is_empty() || config.steps.len() > MAX_STEPS {
+    return Err(ConfigError::Invalid {
+      field: "config.steps".to_owned(),
+      message: format!("between 1 and {MAX_STEPS} steps"),
+    });
+  }
+  config.tls.validate("config.tls")?;
+  let mut names = std::collections::BTreeSet::new();
+  for (index, step) in config.steps.iter_mut().enumerate() {
+    let prefix = format!("config.steps.{index}");
+    validate_request(&mut step.request, &prefix)?;
+    for extract in &step.extract {
+      let bad = !is_identifier(&extract.name)
+        || !matches!(
+          extract.source,
+          Source::JsonBody | Source::Header | Source::StatusCode | Source::Body
+        )
+        || (matches!(extract.source, Source::JsonBody | Source::Header)
+          && extract.property.as_deref().is_none_or(str::is_empty));
+      if bad || !names.insert(extract.name.clone()) {
+        return Err(ConfigError::Invalid {
+          field: format!("{prefix}.extract"),
+          message: format!(
+            "{} must be a new name like TOKEN, taken from a JSON path, a header, the body or the status",
+            extract.name
+          ),
+        });
+      }
+    }
+  }
+  Ok(())
 }
 
 /// Host names, optionally led by `*.`, lowercased and without duplicates.
@@ -1316,13 +1343,16 @@ impl CheckConfig {
       Self::Ssl(config) => Some(&mut config.tls),
       Self::Multistep(config) => Some(&mut config.tls),
       Self::Browser(config) => Some(&mut config.tls),
+      Self::Mcp(config) => Some(&mut config.tls),
+      Self::Llm(config) => Some(&mut config.tls),
       Self::Tcp(_)
       | Self::Performance(_)
       | Self::Heartbeat(_)
       | Self::Dns(_)
       | Self::Accessibility(_)
       | Self::Audit(_)
-      | Self::Heap(_) => None,
+      | Self::Heap(_)
+      | Self::Webmcp(_) => None,
     }
   }
 
@@ -1349,6 +1379,7 @@ impl CheckConfig {
     let text = match self {
       Self::Browser(config) => serde_json::to_string(&(&config.context, &config.tls)),
       Self::Heap(config) => serde_json::to_string(&config.url),
+      Self::Webmcp(config) => serde_json::to_string(&(&config.url, &config.tool_calls)),
       _ => serde_json::to_string(&self.body()),
     }
     .unwrap_or_default();
@@ -1372,6 +1403,11 @@ impl CheckConfig {
         collect_env_references(setup, &mut names);
       }
       collect_env_references(&config.action_script, &mut names);
+    }
+    if let Self::Webmcp(config) = self
+      && let Some(setup) = &config.setup_script
+    {
+      collect_env_references(setup, &mut names);
     }
     names
   }

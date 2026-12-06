@@ -562,15 +562,20 @@ impl Limits {
   #[must_use]
   pub const fn min_interval(&self, kind: CheckKind) -> u32 {
     match kind {
-      CheckKind::Browser | CheckKind::Performance | CheckKind::Accessibility | CheckKind::Audit | CheckKind::Heap => {
-        self.min_browser_interval_seconds
-      },
+      CheckKind::Browser
+      | CheckKind::Performance
+      | CheckKind::Accessibility
+      | CheckKind::Audit
+      | CheckKind::Heap
+      | CheckKind::Webmcp => self.min_browser_interval_seconds,
       CheckKind::Http
       | CheckKind::Tcp
       | CheckKind::Heartbeat
       | CheckKind::Dns
       | CheckKind::Ssl
-      | CheckKind::Multistep => self.min_interval_seconds,
+      | CheckKind::Multistep
+      | CheckKind::Mcp
+      | CheckKind::Llm => self.min_interval_seconds,
     }
   }
 }

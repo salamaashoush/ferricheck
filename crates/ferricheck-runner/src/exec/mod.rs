@@ -10,6 +10,8 @@ pub mod files;
 pub mod heap;
 pub mod http;
 pub mod live;
+pub mod llm;
+pub mod mcp;
 pub mod multistep;
 pub mod net;
 pub mod perf;
@@ -20,6 +22,7 @@ pub mod tcp;
 #[cfg(test)]
 pub(crate) mod testing;
 pub mod visual;
+pub mod webmcp;
 
 use std::net::IpAddr;
 use std::path::PathBuf;
@@ -221,6 +224,9 @@ pub async fn execute(
         CheckConfig::Accessibility(config) => accessibility::run(config, secrets, timeout, ctx, job, capture).await,
         CheckConfig::Audit(config) => audit::run(config, secrets, timeout, ctx, job, capture).await,
         CheckConfig::Heap(config) => heap::run(config, secrets, timeout, ctx, job, capture).await,
+        CheckConfig::Mcp(config) => mcp::run(config, secrets, timeout, ctx).await,
+        CheckConfig::Llm(config) => llm::run(config, secrets, timeout, ctx).await,
+        CheckConfig::Webmcp(config) => webmcp::run(config, secrets, timeout, ctx, job, capture).await,
         // Only a tunnel sets an egress proxy on a DNS check, which asks
         // the runner's own resolver and cannot go through one.
         CheckConfig::Dns(_) if ctx.egress.is_some() => Outcome::error(

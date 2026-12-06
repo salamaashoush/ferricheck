@@ -694,6 +694,15 @@ pub struct RunDetail {
   /// V8 heap memory-leak regression checks.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub heap: Option<HeapSummary>,
+  /// Streamable-HTTP MCP server synthetic checks.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub mcp: Option<McpCheckSummary>,
+  /// Streaming LLM / AI endpoint synthetic checks.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub llm: Option<LlmCheckSummary>,
+  /// `WebMCP` site contract checks.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub webmcp: Option<WebmcpCheckSummary>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -1012,6 +1021,150 @@ pub struct HeapSummary {
   pub top_growing_classes: Vec<GrowingClassSummary>,
 }
 
+/// Result of one `tools/call` invocation in an MCP check.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct McpToolCallResult {
+  pub name: String,
+  pub duration_ms: u32,
+  #[serde(default)]
+  pub is_error: bool,
+  pub passed: bool,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub error: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub output_preview: Option<String>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub assertions: Vec<AssertionResult>,
+}
+
+/// Bounded summary stored in [`RunDetail::mcp`] for Streamable-HTTP MCP checks.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct McpCheckSummary {
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub server_name: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub server_version: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub protocol_version: Option<String>,
+  pub tool_count: u32,
+  #[serde(default, skip_serializing_if = "String::is_empty")]
+  pub schema_sha256: String,
+  #[serde(default)]
+  pub schema_drifted: bool,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub missing_tools: Vec<String>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub unexpected_tools: Vec<String>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub call_results: Vec<McpToolCallResult>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub oauth_discovered: Option<bool>,
+}
+
+/// Bounded summary stored in [`RunDetail::llm`] for streaming LLM checks.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct LlmCheckSummary {
+  pub status: u16,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub ttft_ms: Option<u32>,
+  pub total_ms: u32,
+  pub output_tokens: u32,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub tokens_per_sec: Option<f64>,
+  #[serde(default)]
+  pub stalled: bool,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub schema_valid: Option<bool>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub finish_reason: Option<String>,
+  #[serde(default, skip_serializing_if = "String::is_empty")]
+  pub response_preview: String,
+}
+
+/// One `WebMCP` tool discovered on a page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct DiscoveredWebmcpTool {
+  pub name: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub description: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub read_only: Option<bool>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub consequential: Option<bool>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub input_schema_sha256: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub frame_url: Option<String>,
+}
+
+/// Annotation invariant violation on a discovered `WebMCP` tool.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct WebmcpAnnotationMismatch {
+  pub tool: String,
+  pub field: String,
+  pub expected: bool,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub actual: Option<bool>,
+}
+
+/// Input schema SHA-256 drift detected on a discovered `WebMCP` tool.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct WebmcpSchemaDrift {
+  pub tool: String,
+  pub expected_sha256: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub actual_sha256: Option<String>,
+}
+
+/// Result of one optional `WebMCP` tool invocation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct WebmcpCallResult {
+  pub name: String,
+  pub duration_ms: u32,
+  #[serde(default)]
+  pub is_error: bool,
+  pub passed: bool,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub error: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub output_preview: Option<String>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub assertions: Vec<AssertionResult>,
+}
+
+/// Bounded summary stored in [`RunDetail::webmcp`] for `WebMCP` site contract checks.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct WebmcpCheckSummary {
+  #[serde(default, skip_serializing_if = "String::is_empty")]
+  pub url: String,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub discovered_tools: Vec<DiscoveredWebmcpTool>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub missing_tools: Vec<String>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub annotation_mismatches: Vec<WebmcpAnnotationMismatch>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub schema_drifts: Vec<WebmcpSchemaDrift>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub call_results: Vec<WebmcpCallResult>,
+}
+
 impl Artifact {
   /// The kind, inferred from the content type for runs recorded before
   /// artifacts carried one.
@@ -1271,6 +1424,66 @@ mod tests {
     let wire = serde_json::to_value(&detail).unwrap();
     assert_eq!(wire["audit"]["scores"]["performance"], 95);
     assert_eq!(wire["heap"]["growthBytes"], 100_000);
+    let back: RunDetail = serde_json::from_value(wire).unwrap();
+    assert_eq!(back, detail);
+  }
+
+  #[test]
+  fn run_detail_ai_era_summaries_are_optional_and_round_trip() {
+    let empty: RunDetail = serde_json::from_value(serde_json::json!({})).unwrap();
+    assert_eq!(empty.mcp, None);
+    assert_eq!(empty.llm, None);
+    assert_eq!(empty.webmcp, None);
+    let empty_wire = serde_json::to_value(&empty).unwrap();
+    assert!(empty_wire.get("mcp").is_none());
+    assert!(empty_wire.get("llm").is_none());
+    assert!(empty_wire.get("webmcp").is_none());
+
+    let detail = RunDetail {
+      mcp: Some(McpCheckSummary {
+        server_name: Some("demo-mcp".into()),
+        server_version: Some("0.1.0".into()),
+        protocol_version: Some("2025-03-26".into()),
+        tool_count: 2,
+        schema_sha256: "a".repeat(64),
+        schema_drifted: false,
+        missing_tools: vec![],
+        unexpected_tools: vec![],
+        call_results: vec![],
+        oauth_discovered: Some(true),
+      }),
+      llm: Some(LlmCheckSummary {
+        status: 200,
+        ttft_ms: Some(180),
+        total_ms: 920,
+        output_tokens: 32,
+        tokens_per_sec: Some(43.2),
+        stalled: false,
+        schema_valid: Some(true),
+        finish_reason: Some("stop".into()),
+        response_preview: r#"{"ok":true}"#.into(),
+      }),
+      webmcp: Some(WebmcpCheckSummary {
+        url: "https://example.com/".into(),
+        discovered_tools: vec![DiscoveredWebmcpTool {
+          name: "search".into(),
+          description: Some("Search".into()),
+          read_only: Some(true),
+          consequential: Some(false),
+          input_schema_sha256: Some("b".repeat(64)),
+          frame_url: Some("https://example.com/".into()),
+        }],
+        missing_tools: vec![],
+        annotation_mismatches: vec![],
+        schema_drifts: vec![],
+        call_results: vec![],
+      }),
+      ..RunDetail::default()
+    };
+    let wire = serde_json::to_value(&detail).unwrap();
+    assert_eq!(wire["mcp"]["toolCount"], 2);
+    assert_eq!(wire["llm"]["ttftMs"], 180);
+    assert_eq!(wire["webmcp"]["discoveredTools"][0]["readOnly"], true);
     let back: RunDetail = serde_json::from_value(wire).unwrap();
     assert_eq!(back, detail);
   }

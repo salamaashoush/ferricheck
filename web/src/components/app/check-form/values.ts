@@ -189,6 +189,9 @@ export type CheckValues = {
   accessibility: AccessibilityValues;
   audit: Schemas["AuditConfig"];
   heap: Schemas["HeapConfig"];
+  mcp: Schemas["McpCheckConfig"];
+  llm: Schemas["LlmCheckConfig"];
+  webmcp: Schemas["WebmcpCheckConfig"];
 };
 
 export type StepValues = {
@@ -725,6 +728,22 @@ function baseDefaults(locations: string[]): CheckValues {
       budgets: {},
       capture: TRACE_ONLY,
     },
+    mcp: {
+      url: "https://",
+    },
+    llm: {
+      url: "https://",
+      providerFormat: "openai_chat",
+      model: "gpt-4o-mini",
+      prompt: "Reply with ok.",
+      stream: true,
+      streamStallMs: 15000,
+    },
+    webmcp: {
+      url: "https://",
+      allFrames: true,
+      capture: TRACE_ONLY,
+    },
   };
 }
 
@@ -902,6 +921,9 @@ export function fromCheck(check: Schemas["Check"]): CheckValues {
     };
   if (check.kind === "audit") values.audit = check.config;
   if (check.kind === "heap") values.heap = check.config;
+  if (check.kind === "mcp") values.mcp = check.config;
+  if (check.kind === "llm") values.llm = check.config;
+  if (check.kind === "webmcp") values.webmcp = check.config;
   return values;
 }
 
@@ -1063,6 +1085,12 @@ export function configOf(values: CheckValues): Schemas["CheckConfig"] {
       return { kind: "audit", config: values.audit };
     case "heap":
       return { kind: "heap", config: values.heap };
+    case "mcp":
+      return { kind: "mcp", config: values.mcp };
+    case "llm":
+      return { kind: "llm", config: values.llm };
+    case "webmcp":
+      return { kind: "webmcp", config: values.webmcp };
     case "multistep":
       return {
         kind: "multistep",

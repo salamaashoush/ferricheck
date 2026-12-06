@@ -33,6 +33,9 @@ const KINDS = [
   "accessibility",
   "audit",
   "heap",
+  "mcp",
+  "llm",
+  "webmcp",
   "tcp",
   "dns",
   "ssl",
@@ -56,7 +59,7 @@ export const Route = createFileRoute("/_app/$org/$project/checks/new")({
   component: NewCheck,
 });
 
-const SLOW = new Set<CheckKind>(["browser", "performance", "accessibility", "audit", "heap"]);
+const SLOW = new Set<CheckKind>(["browser", "performance", "accessibility", "audit", "heap", "webmcp"]);
 
 function NewCheck() {
   const { org, project } = Route.useParams();

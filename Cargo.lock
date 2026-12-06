@@ -1793,6 +1793,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "jsonschema",
  "nix",
  "parking_lot 0.13.0",
  "rcgen",

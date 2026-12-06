@@ -137,6 +137,9 @@ text_enum!(CheckKind {
   Accessibility = "accessibility",
   Audit = "audit",
   Heap = "heap",
+  Mcp = "mcp",
+  Llm = "llm",
+  Webmcp = "webmcp",
 });
 
 impl CheckKind {
@@ -151,7 +154,7 @@ impl CheckKind {
   pub const fn uses_browser(self) -> bool {
     matches!(
       self,
-      Self::Browser | Self::Performance | Self::Accessibility | Self::Audit | Self::Heap
+      Self::Browser | Self::Performance | Self::Accessibility | Self::Audit | Self::Heap | Self::Webmcp
     )
   }
 }
@@ -307,6 +310,12 @@ mod tests {
     assert!(CheckKind::Audit.needs_runner());
     assert!(CheckKind::Heap.uses_browser());
     assert!(CheckKind::Heap.needs_runner());
+    assert!(!CheckKind::Mcp.uses_browser());
+    assert!(CheckKind::Mcp.needs_runner());
+    assert!(!CheckKind::Llm.uses_browser());
+    assert!(CheckKind::Llm.needs_runner());
+    assert!(CheckKind::Webmcp.uses_browser());
+    assert!(CheckKind::Webmcp.needs_runner());
     assert!("nope".parse::<RunStatus>().is_err());
   }
 }

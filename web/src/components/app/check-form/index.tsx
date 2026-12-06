@@ -84,6 +84,18 @@ const TARGET: Record<CheckKind, { title: string; description: string }> = {
     title: "Heap leak",
     description: "Run an interaction loop and detect V8 retained memory or detached DOM leaks against budgets.",
   },
+  mcp: {
+    title: "MCP server",
+    description: "Verify Streamable-HTTP MCP handshakes, RFC 9728 OAuth discovery, tool schema drift, and tool calls.",
+  },
+  llm: {
+    title: "LLM endpoint",
+    description: "Measure streaming TTFT, tokens/sec, stall detection, JSON Schema validity, and output assertions.",
+  },
+  webmcp: {
+    title: "WebMCP site",
+    description: "Verify WebMCP tools, readOnly/consequential annotations, and input schema contracts in Chromium.",
+  },
 };
 
 const NO_ENVIRONMENT = "none";
@@ -142,6 +154,9 @@ const TARGET_FIELDS: Record<CheckKind, readonly string[]> = {
   heartbeat: ["heartbeat"],
   audit: ["audit"],
   heap: ["heap"],
+  mcp: ["mcp"],
+  llm: ["llm"],
+  webmcp: ["webmcp"],
 };
 
 const SCHEDULE_FIELDS = [

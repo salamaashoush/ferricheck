@@ -12,6 +12,8 @@ pub mod check_api;
 pub mod compare;
 pub mod detail;
 pub mod heap;
+pub mod llm_check;
+pub mod mcp_check;
 pub mod mobile;
 pub mod model;
 pub mod mux;
@@ -31,6 +33,7 @@ pub mod tool_doc;
 pub mod trace;
 pub mod tunnel;
 pub mod visual;
+pub mod webmcp_check;
 
 pub use accessibility::AccessibilityConfig;
 pub use assertion::{Assertion, AssertionResult, Comparison, Source};
@@ -41,6 +44,8 @@ pub use check::{
   NetworkPreset, PerformanceConfig, RecordType, ScriptStyle, SslConfig, TcpConfig, Viewport,
 };
 pub use heap::{HeapBudgets, HeapConfig};
+pub use llm_check::{LlmCheckConfig, LlmProviderFormat};
+pub use mcp_check::{McpCheckConfig, McpToolCallCheck};
 pub use model::{
   ChannelKind, CheckKind, DefaultAccess, ErrorCause, IncidentStatus, Isolation, JobKind, ProjectRole, Resource,
   RetryBackoff, Role, RunStatus, RunStrategy, SessionKind, Severity, SuiteMode, Trigger,
@@ -49,3 +54,4 @@ pub use policy::RunPolicy;
 pub use session::{ActiveDisplay, SessionDisplay};
 pub use tls::TlsOptions;
 pub use trace::TraceContext;
+pub use webmcp_check::{ExpectedWebmcpTool, WebmcpCallAssertion, WebmcpCheckConfig};

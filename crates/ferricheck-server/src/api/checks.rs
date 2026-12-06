@@ -1133,6 +1133,30 @@ fn secret_field(config: &CheckConfig, name: &str) -> String {
     CheckConfig::Heap(heap) if placeholder(&heap.url) => "config.url",
     CheckConfig::Heap(heap) if heap.setup_script.as_deref().is_some_and(|s| s.contains(name)) => "config.setupScript",
     CheckConfig::Heap(_) => "config.actionScript",
+    CheckConfig::Mcp(mcp) if placeholder(&mcp.url) => "config.url",
+    CheckConfig::Mcp(mcp)
+      if mcp
+        .headers
+        .iter()
+        .any(|h| placeholder(&h.value) || placeholder(&h.name)) =>
+    {
+      "config.headers"
+    },
+    CheckConfig::Llm(llm) if placeholder(&llm.url) => "config.url",
+    CheckConfig::Llm(llm)
+      if llm
+        .headers
+        .iter()
+        .any(|h| placeholder(&h.value) || placeholder(&h.name)) =>
+    {
+      "config.headers"
+    },
+    CheckConfig::Llm(_) => "config.prompt",
+    CheckConfig::Webmcp(webmcp) if placeholder(&webmcp.url) => "config.url",
+    CheckConfig::Webmcp(webmcp) if webmcp.setup_script.as_deref().is_some_and(|s| s.contains(name)) => {
+      "config.setupScript"
+    },
+    CheckConfig::Mcp(_) | CheckConfig::Webmcp(_) => "config.toolCalls",
     CheckConfig::Tcp(tcp) if tcp.send.as_deref().is_some_and(placeholder) => "config.send",
     CheckConfig::Tcp(_) | CheckConfig::Ssl(_) => "config.host",
     CheckConfig::Dns(_) => "config.name",

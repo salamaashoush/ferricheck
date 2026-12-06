@@ -1,5 +1,6 @@
 import {
   Accessibility,
+  Bot,
   ClipboardCheck,
   Cpu,
   Gauge,
@@ -8,7 +9,9 @@ import {
   ListOrdered,
   MonitorPlay,
   Network,
+  Server,
   ShieldCheck,
+  Sparkles,
   Waypoints,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -264,6 +267,9 @@ const KIND: Record<CheckKind, { icon: LucideIcon; label: string }> = {
   accessibility: { icon: Accessibility, label: "Accessibility" },
   audit: { icon: ClipboardCheck, label: "Lighthouse audit" },
   heap: { icon: Cpu, label: "Heap leak" },
+  mcp: { icon: Server, label: "MCP server" },
+  llm: { icon: Sparkles, label: "LLM endpoint" },
+  webmcp: { icon: Bot, label: "WebMCP site" },
 };
 
 export function KindIcon({ kind, className }: { kind: CheckKind; className?: string }) {
