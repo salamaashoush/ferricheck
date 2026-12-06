@@ -63402,7 +63402,11 @@
           "detail",
           "error_context",
           "log",
-          "har"
+          "har",
+          "audit_json",
+          "audit_html",
+          "heap_report",
+          "heap_snapshot"
         ]
       },
       "AskInput": {
@@ -63526,6 +63530,190 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "AuditBudgets": {
+        "type": "object",
+        "description": "Thresholds that fail a unified audit check when breached.",
+        "properties": {
+          "performance": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Minimum 0–100 Lighthouse Performance score.",
+            "minimum": 0
+          },
+          "accessibility": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Minimum 0–100 Lighthouse Accessibility score.",
+            "minimum": 0
+          },
+          "bestPractices": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Minimum 0–100 Lighthouse Best Practices score.",
+            "minimum": 0
+          },
+          "seo": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Minimum 0–100 Lighthouse SEO score.",
+            "minimum": 0
+          },
+          "security": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Minimum 0–100 advisory Security headers score.",
+            "minimum": 0
+          },
+          "lcpMs": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Maximum Largest Contentful Paint in milliseconds."
+          },
+          "fcpMs": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Maximum First Contentful Paint in milliseconds."
+          },
+          "cls": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Maximum Cumulative Layout Shift (unitless)."
+          },
+          "tbtMs": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Maximum Total Blocking Time in milliseconds."
+          },
+          "maxCriticalA11y": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Maximum number of critical accessibility violations.",
+            "minimum": 0
+          },
+          "maxSeriousA11y": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Maximum number of serious accessibility violations.",
+            "minimum": 0
+          },
+          "requireSecurityHeaders": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Security-header audit IDs (e.g. `csp-xss`, `has-hsts`) or header names\n(e.g. `content-security-policy`, `strict-transport-security`) that must\npass regardless of aggregate security score."
+          }
+        }
+      },
+      "AuditCategory": {
+        "type": "string",
+        "description": "Top-level category evaluated by a unified audit check.",
+        "enum": [
+          "performance",
+          "accessibility",
+          "best_practices",
+          "seo",
+          "security"
+        ]
+      },
+      "AuditConfig": {
+        "type": "object",
+        "description": "Loads a page in Chromium and runs a unified Lighthouse + security-header audit.",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Target HTTP(S) URL; may reference variables/secrets as `{{NAME}}`."
+          },
+          "preset": {
+            "$ref": "#/components/schemas/Device",
+            "description": "Lighthouse scoring and throttling preset (`mobile` or `desktop`)."
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AuditCategory"
+            },
+            "description": "Categories to evaluate; empty evaluates all five."
+          },
+          "includeCoverage": {
+            "type": "boolean",
+            "description": "Collect V8 JS and Blink CSS coverage for unused-code insights."
+          },
+          "includeSelectorStats": {
+            "type": "boolean",
+            "description": "Collect Blink CSS selector stats for slow-selector insights."
+          },
+          "budgets": {
+            "$ref": "#/components/schemas/AuditBudgets",
+            "description": "Budgets evaluated deterministically against the run's [`AuditSummary`]."
+          },
+          "viewport": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Viewport",
+                "description": "Optional viewport override."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "device": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional device name from Playwright's device registry."
+          },
+          "extraHeaders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Header"
+            },
+            "description": "Optional extra HTTP headers (may contain `{{NAME}}` placeholders)."
+          },
+          "capture": {
+            "$ref": "#/components/schemas/CapturePolicy",
+            "description": "Artifact retention policy."
           }
         }
       },
@@ -63724,6 +63912,192 @@
           "createdAt": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "AuditFailureSummary": {
+        "type": "object",
+        "description": "One failing audit item retained in [`AuditSummary::top_failures`].",
+        "required": [
+          "id",
+          "category",
+          "title"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "category": {
+            "$ref": "#/components/schemas/AuditCategory"
+          },
+          "title": {
+            "type": "string"
+          },
+          "explanation": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "itemCount": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "helpUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "AuditScores": {
+        "type": "object",
+        "description": "0–100 Lighthouse category scores and advisory security-header score.",
+        "properties": {
+          "performance": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "accessibility": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "bestPractices": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "seo": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "security": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "AuditSummary": {
+        "type": "object",
+        "description": "Bounded summary stored in [`RunDetail::audit`] for unified Lighthouse + security checks.",
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "preset": {
+            "$ref": "#/components/schemas/Device"
+          },
+          "scores": {
+            "$ref": "#/components/schemas/AuditScores"
+          },
+          "vitals": {
+            "$ref": "#/components/schemas/AuditVitals"
+          },
+          "securityHeaders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SecurityHeaderVerdict"
+            }
+          },
+          "topFailures": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AuditFailureSummary"
+            }
+          },
+          "a11yCounts": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ImpactCounts"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "totalA11yViolations": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "AuditVitals": {
+        "type": "object",
+        "description": "Core Web Vitals measured during a unified audit run.",
+        "properties": {
+          "lcpMs": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "fcpMs": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "cls": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "tbtMs": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "ttfbMs": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "speedIndexMs": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "ttiMs": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
           }
         }
       },
@@ -66970,6 +67344,42 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "required": [
+              "config",
+              "kind"
+            ],
+            "properties": {
+              "config": {
+                "$ref": "#/components/schemas/AuditConfig"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "audit"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "config",
+              "kind"
+            ],
+            "properties": {
+              "config": {
+                "$ref": "#/components/schemas/HeapConfig"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "heap"
+                ]
+              }
+            }
           }
         ]
       },
@@ -67169,7 +67579,9 @@
           "dns",
           "ssl",
           "multistep",
-          "accessibility"
+          "accessibility",
+          "audit",
+          "heap"
         ]
       },
       "CheckMove": {
@@ -71058,6 +71470,45 @@
           }
         }
       },
+      "GrowingClassSummary": {
+        "type": "object",
+        "description": "One growing V8 heap class with sample retaining path and dominator chain.",
+        "required": [
+          "name",
+          "countDelta",
+          "sizeDeltaBytes"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "countDelta": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "sizeDeltaBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "addedCount": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "sampleRetainingPath": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dominators": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "HarNotFound": {
         "type": "string",
         "description": "What a replayed archive does with a request it holds no response for.",
@@ -71131,6 +71582,159 @@
           "untested",
           "off"
         ]
+      },
+      "HeapBudgets": {
+        "type": "object",
+        "description": "Thresholds that fail a V8 heap regression check when breached.",
+        "properties": {
+          "maxRetainedGrowthBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Maximum acceptable net heap growth (`final_bytes - baseline_bytes`) in bytes.",
+            "minimum": 0
+          },
+          "maxDetachedDomNodes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Maximum acceptable number of detached DOM nodes in the final snapshot.",
+            "minimum": 0
+          },
+          "maxDuplicateStringBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Maximum acceptable total bytes held by duplicate strings in the final snapshot.",
+            "minimum": 0
+          },
+          "forbiddenGrowingClasses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Class names that must not show net positive growth across iterations."
+          }
+        }
+      },
+      "HeapConfig": {
+        "type": "object",
+        "description": "Loads a page in Chromium and checks for V8 heap leaks across repeated actions.",
+        "required": [
+          "url",
+          "actionScript"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Target HTTP(S) URL loaded before setup and baseline snapshot."
+          },
+          "setupScript": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional one-time async JavaScript snippet run before the baseline snapshot\n(`page`, `context`, and `browser` are in scope)."
+          },
+          "actionScript": {
+            "type": "string",
+            "description": "Async JavaScript snippet repeated `iterations` times between baseline and\nfinal snapshots (`page`, `context`, `browser`, and `iteration` are in scope)."
+          },
+          "iterations": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Number of action iterations between baseline and final snapshots (`1..=50`, default `5`).",
+            "minimum": 0
+          },
+          "budgets": {
+            "$ref": "#/components/schemas/HeapBudgets",
+            "description": "Leak thresholds that fail the check when breached."
+          },
+          "viewport": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Viewport",
+                "description": "Optional viewport override."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "device": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional device name from Playwright's device registry."
+          },
+          "capture": {
+            "$ref": "#/components/schemas/CapturePolicy",
+            "description": "Artifact retention policy."
+          }
+        }
+      },
+      "HeapSummary": {
+        "type": "object",
+        "description": "Bounded summary stored in [`RunDetail::heap`] for V8 heap regression checks.",
+        "required": [
+          "baselineBytes",
+          "finalBytes",
+          "growthBytes",
+          "detachedDomCount",
+          "duplicateStringBytes"
+        ],
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "iterations": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "baselineBytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "finalBytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "growthBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "detachedDomCount": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "detachedDomBytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "duplicateStringBytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "topGrowingClasses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GrowingClassSummary"
+            }
+          }
+        }
       },
       "HeartbeatConfig": {
         "type": "object",
@@ -87430,6 +88034,28 @@
               "$ref": "#/components/schemas/ScriptNote"
             },
             "description": "Browser checks: what the script recorded with `check.note`."
+          },
+          "audit": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AuditSummary",
+                "description": "Unified Lighthouse and security-header audit checks."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "heap": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HeapSummary",
+                "description": "V8 heap memory-leak regression checks."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -88889,6 +89515,38 @@
               "type": "string"
             },
             "description": "The projects whose secrets may read from it, by slug or id; none\nleaves it to the organization's own secrets."
+          }
+        }
+      },
+      "SecurityHeaderVerdict": {
+        "type": "object",
+        "description": "Verdict for one Lighthouse Trust-and-Safety security-header audit.",
+        "required": [
+          "id",
+          "header",
+          "title",
+          "passed"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Lighthouse audit ID (e.g. `csp-xss`, `has-hsts`)."
+          },
+          "header": {
+            "type": "string",
+            "description": "Canonical HTTP header name (e.g. `Content-Security-Policy`)."
+          },
+          "title": {
+            "type": "string"
+          },
+          "passed": {
+            "type": "boolean"
+          },
+          "explanation": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },

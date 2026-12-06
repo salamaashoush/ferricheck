@@ -1,5 +1,7 @@
 import {
   Accessibility,
+  ClipboardCheck,
+  Cpu,
   Gauge,
   Globe,
   Heart,
@@ -260,6 +262,8 @@ const KIND: Record<CheckKind, { icon: LucideIcon; label: string }> = {
   ssl: { icon: ShieldCheck, label: "SSL certificate" },
   multistep: { icon: ListOrdered, label: "Multistep API" },
   accessibility: { icon: Accessibility, label: "Accessibility" },
+  audit: { icon: ClipboardCheck, label: "Lighthouse audit" },
+  heap: { icon: Cpu, label: "Heap leak" },
 };
 
 export function KindIcon({ kind, className }: { kind: CheckKind; className?: string }) {

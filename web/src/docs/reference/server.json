@@ -1191,6 +1191,32 @@
           "values": []
         },
         {
+          "default": "0",
+          "env": "FERRICHECK_SANDBOX_WARM_STANDBY",
+          "help": "Number of pre-booted empty sandbox containers kept ready for single-use handoff. `0` disables pre-warming (default cold-start behavior).",
+          "long": "sandbox-warm-standby",
+          "name": "--sandbox-warm-standby",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "WARM_STANDBY",
+          "values": []
+        },
+        {
+          "default": "300",
+          "env": "FERRICHECK_SANDBOX_STANDBY_TTL_SECS",
+          "help": "Maximum seconds an unclaimed empty standby container may wait before the idle TTL reaper destroys and replaces it.",
+          "long": "sandbox-standby-ttl-secs",
+          "name": "--sandbox-standby-ttl-secs",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "IDLE_TTL_SECS",
+          "values": []
+        },
+        {
           "default": null,
           "env": "FERRICHECK_SESSION_BROWSER_ARGS",
           "help": "Chromium switches every browser session's browser starts with, comma-separated: `--site-per-process` runs each site in a process of its own, as desktop Chrome does. No other switch is accepted, so none can undo the browser's containment; any other stops the runner at start. A draft's look at a page is a session and gets them; browser checks and suites do not.",

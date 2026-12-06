@@ -418,6 +418,32 @@
           "short": null,
           "value": "USER",
           "values": []
+        },
+        {
+          "default": "0",
+          "env": "FERRICHECK_SANDBOX_WARM_STANDBY",
+          "help": "Number of pre-booted empty sandbox containers kept ready for single-use handoff. `0` disables pre-warming (default cold-start behavior).",
+          "long": "sandbox-warm-standby",
+          "name": "--sandbox-warm-standby",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "WARM_STANDBY",
+          "values": []
+        },
+        {
+          "default": "300",
+          "env": "FERRICHECK_SANDBOX_STANDBY_TTL_SECS",
+          "help": "Maximum seconds an unclaimed empty standby container may wait before the idle TTL reaper destroys and replaces it.",
+          "long": "sandbox-standby-ttl-secs",
+          "name": "--sandbox-standby-ttl-secs",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "IDLE_TTL_SECS",
+          "values": []
         }
       ],
       "examples": [],

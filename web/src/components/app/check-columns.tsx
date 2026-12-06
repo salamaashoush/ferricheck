@@ -39,6 +39,10 @@ export function checkTarget(check: Check): string {
       return `${check.config.host}${check.config.port && check.config.port !== 443 ? `:${check.config.port}` : ""}`;
     case "accessibility":
       return `${check.config.url.replace(/^https?:\/\//, "")}, ${check.config.device ?? "desktop"}`;
+    case "audit":
+      return `${check.config.url.replace(/^https?:\/\//, "")}, ${check.config.preset ?? "mobile"}`;
+    case "heap":
+      return `${check.config.url.replace(/^https?:\/\//, "")}, ${check.config.iterations ?? 5} iterations`;
     case "multistep": {
       const steps = check.config.steps;
       const first = steps[0]?.url.replace(/^https?:\/\//, "") ?? "";

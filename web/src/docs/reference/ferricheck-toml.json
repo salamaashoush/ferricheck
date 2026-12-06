@@ -133,6 +133,190 @@
       ],
       "type": "object"
     },
+    "AuditBudgets": {
+      "description": "Thresholds that fail a unified audit check when breached.",
+      "properties": {
+        "accessibility": {
+          "description": "Minimum 0–100 Lighthouse Accessibility score.",
+          "format": "int32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "bestPractices": {
+          "description": "Minimum 0–100 Lighthouse Best Practices score.",
+          "format": "int32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cls": {
+          "description": "Maximum Cumulative Layout Shift (unitless).",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "fcpMs": {
+          "description": "Maximum First Contentful Paint in milliseconds.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "lcpMs": {
+          "description": "Maximum Largest Contentful Paint in milliseconds.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "maxCriticalA11y": {
+          "description": "Maximum number of critical accessibility violations.",
+          "format": "int32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "maxSeriousA11y": {
+          "description": "Maximum number of serious accessibility violations.",
+          "format": "int32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "performance": {
+          "description": "Minimum 0–100 Lighthouse Performance score.",
+          "format": "int32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "requireSecurityHeaders": {
+          "description": "Security-header audit IDs (e.g. `csp-xss`, `has-hsts`) or header names\n(e.g. `content-security-policy`, `strict-transport-security`) that must\npass regardless of aggregate security score.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "security": {
+          "description": "Minimum 0–100 advisory Security headers score.",
+          "format": "int32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "seo": {
+          "description": "Minimum 0–100 Lighthouse SEO score.",
+          "format": "int32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "tbtMs": {
+          "description": "Maximum Total Blocking Time in milliseconds.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "AuditCategory": {
+      "description": "Top-level category evaluated by a unified audit check.",
+      "enum": [
+        "performance",
+        "accessibility",
+        "best_practices",
+        "seo",
+        "security"
+      ],
+      "type": "string"
+    },
+    "AuditConfig": {
+      "description": "Loads a page in Chromium and runs a unified Lighthouse + security-header audit.",
+      "properties": {
+        "budgets": {
+          "$ref": "#/$defs/AuditBudgets",
+          "description": "Budgets evaluated deterministically against the run's [`AuditSummary`]."
+        },
+        "capture": {
+          "$ref": "#/$defs/CapturePolicy",
+          "description": "Artifact retention policy."
+        },
+        "categories": {
+          "description": "Categories to evaluate; empty evaluates all five.",
+          "items": {
+            "$ref": "#/$defs/AuditCategory"
+          },
+          "type": "array"
+        },
+        "device": {
+          "description": "Optional device name from Playwright's device registry.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "extraHeaders": {
+          "description": "Optional extra HTTP headers (may contain `{{NAME}}` placeholders).",
+          "items": {
+            "$ref": "#/$defs/Header"
+          },
+          "type": "array"
+        },
+        "includeCoverage": {
+          "description": "Collect V8 JS and Blink CSS coverage for unused-code insights.",
+          "type": "boolean"
+        },
+        "includeSelectorStats": {
+          "description": "Collect Blink CSS selector stats for slow-selector insights.",
+          "type": "boolean"
+        },
+        "preset": {
+          "$ref": "#/$defs/Device",
+          "description": "Lighthouse scoring and throttling preset (`mobile` or `desktop`)."
+        },
+        "url": {
+          "description": "Target HTTP(S) URL; may reference variables/secrets as `{{NAME}}`.",
+          "type": "string"
+        },
+        "viewport": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Viewport",
+              "description": "Optional viewport override."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "type": "object"
+    },
     "BrowserConfig": {
       "properties": {
         "browser": {
@@ -569,6 +753,42 @@
             "kind"
           ],
           "type": "object"
+        },
+        {
+          "properties": {
+            "config": {
+              "$ref": "#/$defs/AuditConfig"
+            },
+            "kind": {
+              "enum": [
+                "audit"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "config",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "config": {
+              "$ref": "#/$defs/HeapConfig"
+            },
+            "kind": {
+              "enum": [
+                "heap"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "config",
+            "kind"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -995,6 +1215,103 @@
       "required": [
         "name",
         "value"
+      ],
+      "type": "object"
+    },
+    "HeapBudgets": {
+      "description": "Thresholds that fail a V8 heap regression check when breached.",
+      "properties": {
+        "forbiddenGrowingClasses": {
+          "description": "Class names that must not show net positive growth across iterations.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "maxDetachedDomNodes": {
+          "description": "Maximum acceptable number of detached DOM nodes in the final snapshot.",
+          "format": "int32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "maxDuplicateStringBytes": {
+          "description": "Maximum acceptable total bytes held by duplicate strings in the final snapshot.",
+          "format": "int64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "maxRetainedGrowthBytes": {
+          "description": "Maximum acceptable net heap growth (`final_bytes - baseline_bytes`) in bytes.",
+          "format": "int64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "HeapConfig": {
+      "description": "Loads a page in Chromium and checks for V8 heap leaks across repeated actions.",
+      "properties": {
+        "actionScript": {
+          "description": "Async JavaScript snippet repeated `iterations` times between baseline and\nfinal snapshots (`page`, `context`, `browser`, and `iteration` are in scope).",
+          "type": "string"
+        },
+        "budgets": {
+          "$ref": "#/$defs/HeapBudgets",
+          "description": "Leak thresholds that fail the check when breached."
+        },
+        "capture": {
+          "$ref": "#/$defs/CapturePolicy",
+          "description": "Artifact retention policy."
+        },
+        "device": {
+          "description": "Optional device name from Playwright's device registry.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "iterations": {
+          "description": "Number of action iterations between baseline and final snapshots (`1..=50`, default `5`).",
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "setupScript": {
+          "description": "Optional one-time async JavaScript snippet run before the baseline snapshot\n(`page`, `context`, and `browser` are in scope).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "description": "Target HTTP(S) URL loaded before setup and baseline snapshot.",
+          "type": "string"
+        },
+        "viewport": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Viewport",
+              "description": "Optional viewport override."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "url",
+        "actionScript"
       ],
       "type": "object"
     },

@@ -15,6 +15,8 @@ const SUMMARY: Record<CheckKind, string> = {
   browser: "Run a Playwright journey in a real browser.",
   performance: "Measure Core Web Vitals against budgets.",
   accessibility: "Audit a page against WCAG with axe-core.",
+  audit: "Run Lighthouse performance, SEO, a11y, and security audits.",
+  heap: "Detect V8 heap growth and detached DOM memory leaks.",
   tcp: "Connect to a port and check the reply.",
   dns: "Resolve a name and check its records.",
   ssl: "Check a certificate's expiry and issuer.",

@@ -8241,7 +8241,7 @@ export interface components {
             expiresAt?: string | null;
         };
         /** @enum {string} */
-        ArtifactKind: "trace" | "video" | "screenshot" | "perf_trace" | "detail" | "error_context" | "log" | "har";
+        ArtifactKind: "trace" | "video" | "screenshot" | "perf_trace" | "detail" | "error_context" | "log" | "har" | "audit_json" | "audit_html" | "heap_report" | "heap_snapshot";
         AskInput: {
             /** @description What the person is to do, shown on the session's page. */
             instructions: string;
@@ -8279,6 +8279,97 @@ export interface components {
             latencyMs?: number | null;
             responseExcerpt?: string | null;
             error?: string | null;
+        };
+        /** @description Thresholds that fail a unified audit check when breached. */
+        AuditBudgets: {
+            /**
+             * Format: int32
+             * @description Minimum 0–100 Lighthouse Performance score.
+             */
+            performance?: number | null;
+            /**
+             * Format: int32
+             * @description Minimum 0–100 Lighthouse Accessibility score.
+             */
+            accessibility?: number | null;
+            /**
+             * Format: int32
+             * @description Minimum 0–100 Lighthouse Best Practices score.
+             */
+            bestPractices?: number | null;
+            /**
+             * Format: int32
+             * @description Minimum 0–100 Lighthouse SEO score.
+             */
+            seo?: number | null;
+            /**
+             * Format: int32
+             * @description Minimum 0–100 advisory Security headers score.
+             */
+            security?: number | null;
+            /**
+             * Format: double
+             * @description Maximum Largest Contentful Paint in milliseconds.
+             */
+            lcpMs?: number | null;
+            /**
+             * Format: double
+             * @description Maximum First Contentful Paint in milliseconds.
+             */
+            fcpMs?: number | null;
+            /**
+             * Format: double
+             * @description Maximum Cumulative Layout Shift (unitless).
+             */
+            cls?: number | null;
+            /**
+             * Format: double
+             * @description Maximum Total Blocking Time in milliseconds.
+             */
+            tbtMs?: number | null;
+            /**
+             * Format: int32
+             * @description Maximum number of critical accessibility violations.
+             */
+            maxCriticalA11y?: number | null;
+            /**
+             * Format: int32
+             * @description Maximum number of serious accessibility violations.
+             */
+            maxSeriousA11y?: number | null;
+            /**
+             * @description Security-header audit IDs (e.g. `csp-xss`, `has-hsts`) or header names
+             *     (e.g. `content-security-policy`, `strict-transport-security`) that must
+             *     pass regardless of aggregate security score.
+             */
+            requireSecurityHeaders?: string[];
+        };
+        /**
+         * @description Top-level category evaluated by a unified audit check.
+         * @enum {string}
+         */
+        AuditCategory: "performance" | "accessibility" | "best_practices" | "seo" | "security";
+        /** @description Loads a page in Chromium and runs a unified Lighthouse + security-header audit. */
+        AuditConfig: {
+            /** @description Target HTTP(S) URL; may reference variables/secrets as `{{NAME}}`. */
+            url: string;
+            /** @description Lighthouse scoring and throttling preset (`mobile` or `desktop`). */
+            preset?: components["schemas"]["Device"];
+            /** @description Categories to evaluate; empty evaluates all five. */
+            categories?: components["schemas"]["AuditCategory"][];
+            /** @description Collect V8 JS and Blink CSS coverage for unused-code insights. */
+            includeCoverage?: boolean;
+            /** @description Collect Blink CSS selector stats for slow-selector insights. */
+            includeSelectorStats?: boolean;
+            /** @description Budgets evaluated deterministically against the run's [`AuditSummary`]. */
+            budgets?: components["schemas"]["AuditBudgets"];
+            viewport?: components["schemas"]["Viewport"] | null;
+            /** @description Optional device name from Playwright's device registry. */
+            device?: string | null;
+            /** @description Optional extra HTTP headers (may contain `{{NAME}}` placeholders). */
+            extraHeaders?: components["schemas"]["Header"][];
+            /** @description Artifact retention policy. */
+            capture?: components["schemas"]["CapturePolicy"];
         };
         AuditDestination: {
             /** Format: uuid */
@@ -8348,6 +8439,58 @@ export interface components {
             agentRunId?: string | null;
             /** Format: date-time */
             createdAt: string;
+        };
+        /** @description One failing audit item retained in [`AuditSummary::top_failures`]. */
+        AuditFailureSummary: {
+            id: string;
+            category: components["schemas"]["AuditCategory"];
+            title: string;
+            explanation?: string | null;
+            /** Format: int32 */
+            itemCount?: number;
+            helpUrl?: string | null;
+        };
+        /** @description 0–100 Lighthouse category scores and advisory security-header score. */
+        AuditScores: {
+            /** Format: int32 */
+            performance?: number | null;
+            /** Format: int32 */
+            accessibility?: number | null;
+            /** Format: int32 */
+            bestPractices?: number | null;
+            /** Format: int32 */
+            seo?: number | null;
+            /** Format: int32 */
+            security?: number | null;
+        };
+        /** @description Bounded summary stored in [`RunDetail::audit`] for unified Lighthouse + security checks. */
+        AuditSummary: {
+            url?: string;
+            preset?: components["schemas"]["Device"];
+            scores?: components["schemas"]["AuditScores"];
+            vitals?: components["schemas"]["AuditVitals"];
+            securityHeaders?: components["schemas"]["SecurityHeaderVerdict"][];
+            topFailures?: components["schemas"]["AuditFailureSummary"][];
+            a11yCounts?: components["schemas"]["ImpactCounts"] | null;
+            /** Format: int32 */
+            totalA11yViolations?: number | null;
+        };
+        /** @description Core Web Vitals measured during a unified audit run. */
+        AuditVitals: {
+            /** Format: double */
+            lcpMs?: number | null;
+            /** Format: double */
+            fcpMs?: number | null;
+            /** Format: double */
+            cls?: number | null;
+            /** Format: double */
+            tbtMs?: number | null;
+            /** Format: double */
+            ttfbMs?: number | null;
+            /** Format: double */
+            speedIndexMs?: number | null;
+            /** Format: double */
+            ttiMs?: number | null;
         };
         /** @description An agent asking for access, as the consent screen shows it. */
         AuthorizationRequest: {
@@ -9426,6 +9569,14 @@ export interface components {
             config: components["schemas"]["AccessibilityConfig"];
             /** @enum {string} */
             kind: "accessibility";
+        } | {
+            config: components["schemas"]["AuditConfig"];
+            /** @enum {string} */
+            kind: "audit";
+        } | {
+            config: components["schemas"]["HeapConfig"];
+            /** @enum {string} */
+            kind: "heap";
         };
         /**
          * @description The checks in scope by status, kind and tag, before any filter but the
@@ -9505,7 +9656,7 @@ export interface components {
             version?: number | null;
         };
         /** @enum {string} */
-        CheckKind: "http" | "tcp" | "browser" | "performance" | "heartbeat" | "dns" | "ssl" | "multistep" | "accessibility";
+        CheckKind: "http" | "tcp" | "browser" | "performance" | "heartbeat" | "dns" | "ssl" | "multistep" | "accessibility" | "audit" | "heap";
         CheckMove: {
             /** Format: uuid */
             id: string;
@@ -10948,6 +11099,18 @@ export interface components {
              */
             customRoleId?: string | null;
         };
+        /** @description One growing V8 heap class with sample retaining path and dominator chain. */
+        GrowingClassSummary: {
+            name: string;
+            /** Format: int64 */
+            countDelta: number;
+            /** Format: int64 */
+            sizeDeltaBytes: number;
+            /** Format: int32 */
+            addedCount?: number;
+            sampleRetainingPath?: string | null;
+            dominators?: string[];
+        };
         /**
          * @description What a replayed archive does with a request it holds no response for.
          * @enum {string}
@@ -10982,6 +11145,72 @@ export interface components {
         };
         /** @enum {string} */
         HealthStatus: "healthy" | "failing" | "untested" | "off";
+        /** @description Thresholds that fail a V8 heap regression check when breached. */
+        HeapBudgets: {
+            /**
+             * Format: int64
+             * @description Maximum acceptable net heap growth (`final_bytes - baseline_bytes`) in bytes.
+             */
+            maxRetainedGrowthBytes?: number | null;
+            /**
+             * Format: int32
+             * @description Maximum acceptable number of detached DOM nodes in the final snapshot.
+             */
+            maxDetachedDomNodes?: number | null;
+            /**
+             * Format: int64
+             * @description Maximum acceptable total bytes held by duplicate strings in the final snapshot.
+             */
+            maxDuplicateStringBytes?: number | null;
+            /** @description Class names that must not show net positive growth across iterations. */
+            forbiddenGrowingClasses?: string[];
+        };
+        /** @description Loads a page in Chromium and checks for V8 heap leaks across repeated actions. */
+        HeapConfig: {
+            /** @description Target HTTP(S) URL loaded before setup and baseline snapshot. */
+            url: string;
+            /**
+             * @description Optional one-time async JavaScript snippet run before the baseline snapshot
+             *     (`page`, `context`, and `browser` are in scope).
+             */
+            setupScript?: string | null;
+            /**
+             * @description Async JavaScript snippet repeated `iterations` times between baseline and
+             *     final snapshots (`page`, `context`, `browser`, and `iteration` are in scope).
+             */
+            actionScript: string;
+            /**
+             * Format: int32
+             * @description Number of action iterations between baseline and final snapshots (`1..=50`, default `5`).
+             */
+            iterations?: number;
+            /** @description Leak thresholds that fail the check when breached. */
+            budgets?: components["schemas"]["HeapBudgets"];
+            viewport?: components["schemas"]["Viewport"] | null;
+            /** @description Optional device name from Playwright's device registry. */
+            device?: string | null;
+            /** @description Artifact retention policy. */
+            capture?: components["schemas"]["CapturePolicy"];
+        };
+        /** @description Bounded summary stored in [`RunDetail::heap`] for V8 heap regression checks. */
+        HeapSummary: {
+            url?: string;
+            /** Format: int32 */
+            iterations?: number;
+            /** Format: int64 */
+            baselineBytes: number;
+            /** Format: int64 */
+            finalBytes: number;
+            /** Format: int64 */
+            growthBytes: number;
+            /** Format: int32 */
+            detachedDomCount: number;
+            /** Format: int64 */
+            detachedDomBytes?: number;
+            /** Format: int64 */
+            duplicateStringBytes: number;
+            topGrowingClasses?: components["schemas"]["GrowingClassSummary"][];
+        };
         HeartbeatConfig: {
             /** Format: int32 */
             periodSeconds: number;
@@ -16956,6 +17185,8 @@ export interface components {
             metrics?: components["schemas"]["ScriptMetric"][];
             /** @description Browser checks: what the script recorded with `check.note`. */
             notes?: components["schemas"]["ScriptNote"][];
+            audit?: components["schemas"]["AuditSummary"] | null;
+            heap?: components["schemas"]["HeapSummary"] | null;
         };
         RunDiff: {
             /** @description Top-level steps matched by position and title. */
@@ -17474,6 +17705,16 @@ export interface components {
              *     leaves it to the organization's own secrets.
              */
             projects?: string[];
+        };
+        /** @description Verdict for one Lighthouse Trust-and-Safety security-header audit. */
+        SecurityHeaderVerdict: {
+            /** @description Lighthouse audit ID (e.g. `csp-xss`, `has-hsts`). */
+            id: string;
+            /** @description Canonical HTTP header name (e.g. `Content-Security-Policy`). */
+            header: string;
+            title: string;
+            passed: boolean;
+            explanation?: string | null;
         };
         /**
          * @description What a caller may do with a session now, by the rules its routes

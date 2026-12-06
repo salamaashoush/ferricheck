@@ -76,6 +76,14 @@ const TARGET: Record<CheckKind, { title: string; description: string }> = {
     title: "Page",
     description: "The page to audit with axe-core, the standards it must meet, and how many violations it may have.",
   },
+  audit: {
+    title: "Audit",
+    description: "Unified Lighthouse performance, accessibility, SEO, best-practices, and security header audit.",
+  },
+  heap: {
+    title: "Heap leak",
+    description: "Run an interaction loop and detect V8 retained memory or detached DOM leaks against budgets.",
+  },
 };
 
 const NO_ENVIRONMENT = "none";
@@ -132,6 +140,8 @@ const TARGET_FIELDS: Record<CheckKind, readonly string[]> = {
   ssl: ["ssl"],
   multistep: ["multistep"],
   heartbeat: ["heartbeat"],
+  audit: ["audit"],
+  heap: ["heap"],
 };
 
 const SCHEDULE_FIELDS = [

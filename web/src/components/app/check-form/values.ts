@@ -187,6 +187,8 @@ export type CheckValues = {
   ssl: { host: string; port: number; serverName: string; assertions: Assertion[]; tls: TlsValues };
   multistep: { steps: StepValues[]; tls: TlsValues };
   accessibility: AccessibilityValues;
+  audit: Schemas["AuditConfig"];
+  heap: Schemas["HeapConfig"];
 };
 
 export type StepValues = {
@@ -707,6 +709,22 @@ function baseDefaults(locations: string[]): CheckValues {
       minBestPractices: undefined,
       capture: TRACE_ONLY,
     },
+    audit: {
+      url: "https://",
+      preset: "mobile",
+      categories: [],
+      includeCoverage: false,
+      includeSelectorStats: false,
+      budgets: {},
+      capture: TRACE_ONLY,
+    },
+    heap: {
+      url: "https://",
+      actionScript: "await page.reload();",
+      iterations: 5,
+      budgets: {},
+      capture: TRACE_ONLY,
+    },
   };
 }
 
@@ -882,6 +900,8 @@ export function fromCheck(check: Schemas["Check"]): CheckValues {
       periodSeconds: check.config.periodSeconds,
       graceSeconds: check.config.graceSeconds ?? 0,
     };
+  if (check.kind === "audit") values.audit = check.config;
+  if (check.kind === "heap") values.heap = check.config;
   return values;
 }
 
@@ -1039,6 +1059,10 @@ export function configOf(values: CheckValues): Schemas["CheckConfig"] {
         },
       };
     }
+    case "audit":
+      return { kind: "audit", config: values.audit };
+    case "heap":
+      return { kind: "heap", config: values.heap };
     case "multistep":
       return {
         kind: "multistep",
