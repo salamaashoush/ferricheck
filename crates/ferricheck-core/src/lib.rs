@@ -4,6 +4,7 @@
 pub mod accessibility;
 pub mod assertion;
 pub mod audit;
+pub mod bot_auth;
 pub mod browser;
 pub mod capture;
 pub mod check;
@@ -11,6 +12,7 @@ pub mod check_api;
 pub mod compare;
 pub mod detail;
 pub mod heap;
+pub mod mobile;
 pub mod model;
 pub mod mux;
 pub mod net;

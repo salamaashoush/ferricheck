@@ -8,6 +8,7 @@ pub mod environment;
 pub mod exec;
 pub mod groups;
 pub mod health;
+pub mod mobile;
 pub mod sandbox;
 pub mod secrets;
 pub mod session;

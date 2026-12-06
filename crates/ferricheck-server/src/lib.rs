@@ -8,6 +8,7 @@ pub mod api;
 pub mod audit_stream;
 pub mod auth;
 pub mod billing;
+pub mod bot_auth;
 pub mod config;
 pub mod crypto;
 pub mod data_migrations;

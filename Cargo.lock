@@ -1725,11 +1725,14 @@ name = "ferricheck-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.23.1",
  "bytes",
  "chrono",
+ "ed25519-dalek 3.0.0",
  "futures",
  "hex",
  "parking_lot 0.13.0",
+ "rand 0.10.3",
  "regex",
  "reqwest",
  "rustc-hash",
@@ -1804,6 +1807,7 @@ dependencies = [
  "tokio-rustls",
  "tokio-tungstenite 0.30.0",
  "tokio-util",
+ "toml",
  "tracing",
  "url",
  "uuid",

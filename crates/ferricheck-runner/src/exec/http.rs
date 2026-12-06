@@ -11,11 +11,14 @@ use anyhow::{Context as _, anyhow};
 use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use ferricheck_core::assertion::{Observed, Source};
+use ferricheck_core::bot_auth::{
+  BotAuthError, BotAuthSignerConfig, HEADER_SIGNATURE, HEADER_SIGNATURE_AGENT, HEADER_SIGNATURE_INPUT, sign_request,
+};
 use ferricheck_core::detail::{FailureKind, HttpExchange, HttpHop, HttpRequest, TlsDetails, Verdict};
 use ferricheck_core::protocol::{ResponseSummary, RunDetail, Timings};
 use ferricheck_core::text::prefix_bytes;
 use ferricheck_core::{HttpConfig, TlsOptions, TraceContext};
-use http::{HeaderName, HeaderValue, Method, Request, Uri};
+use http::{HeaderMap, HeaderName, HeaderValue, Method, Request, Uri};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use rustls::pki_types::pem::PemObject as _;
@@ -882,6 +885,39 @@ pub fn elapsed_ms(since: Instant) -> u32 {
   u32::try_from(since.elapsed().as_millis()).unwrap_or(u32::MAX)
 }
 
+/// Applies RFC 9421 Web Bot Auth headers (`Signature-Agent`, `Signature-Input`,
+/// `Signature`) to `headers` when `url` matches `config.origins`.
+///
+/// Always strips any pre-existing `signature*` headers first so a redirect from
+/// an allowlisted origin to a non-allowlisted third-party origin never leaks
+/// signature headers. Returns `Ok(true)` if the request was signed and
+/// `Ok(false)` if `url` was outside the allowlist.
+pub fn apply_bot_auth_headers(
+  config: &BotAuthSignerConfig,
+  url: &url::Url,
+  headers: &mut HeaderMap,
+) -> Result<bool, BotAuthError> {
+  headers.remove(HEADER_SIGNATURE_AGENT);
+  headers.remove(HEADER_SIGNATURE_INPUT);
+  headers.remove(HEADER_SIGNATURE);
+
+  if !config.allows_url(url) {
+    return Ok(false);
+  }
+  let signed = sign_request(config, url)?;
+  let agent_val = HeaderValue::from_str(&signed.signature_agent)
+    .map_err(|e| BotAuthError::InvalidStructuredField(format!("invalid Signature-Agent header: {e}")))?;
+  let input_val = HeaderValue::from_str(&signed.signature_input)
+    .map_err(|e| BotAuthError::InvalidStructuredField(format!("invalid Signature-Input header: {e}")))?;
+  let sig_val = HeaderValue::from_str(&signed.signature)
+    .map_err(|e| BotAuthError::InvalidStructuredField(format!("invalid Signature header: {e}")))?;
+
+  headers.insert(HeaderName::from_static(HEADER_SIGNATURE_AGENT), agent_val);
+  headers.insert(HeaderName::from_static(HEADER_SIGNATURE_INPUT), input_val);
+  headers.insert(HeaderName::from_static(HEADER_SIGNATURE), sig_val);
+  Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
   use ferricheck_core::protocol::EnvVar;
@@ -1102,5 +1138,45 @@ mod tests {
       "{:?}",
       outcome.error
     );
+  }
+
+  #[test]
+  fn apply_bot_auth_headers_signs_allowlisted_and_strips_on_third_party() {
+    use ferricheck_core::bot_auth::verify_request_signature;
+
+    let (config, jwk) = BotAuthSignerConfig::generate(
+      "https://monitor.ferricheck.example/.well-known/http-message-signatures-directory",
+      vec![
+        "https://app.customer.example".to_owned(),
+        "https://api.customer.example:8443".to_owned(),
+      ],
+    );
+
+    let allowed = url::Url::parse("https://app.customer.example/health").unwrap();
+    let mut headers = HeaderMap::new();
+    assert!(apply_bot_auth_headers(&config, &allowed, &mut headers).unwrap());
+
+    let agent = headers.get(HEADER_SIGNATURE_AGENT).unwrap().to_str().unwrap();
+    let input = headers.get(HEADER_SIGNATURE_INPUT).unwrap().to_str().unwrap();
+    let sig = headers.get(HEADER_SIGNATURE).unwrap().to_str().unwrap();
+    let now = Utc::now().timestamp();
+    let verified = verify_request_signature(&allowed, agent, input, sig, std::slice::from_ref(&jwk), now).unwrap();
+    assert_eq!(verified.key_id, jwk.kid);
+
+    // Redirecting to a non-allowlisted third-party origin strips all signature headers.
+    let third_party = url::Url::parse("https://cdn.third-party.example/asset.js").unwrap();
+    assert!(!apply_bot_auth_headers(&config, &third_party, &mut headers).unwrap());
+    assert!(!headers.contains_key(HEADER_SIGNATURE_AGENT));
+    assert!(!headers.contains_key(HEADER_SIGNATURE_INPUT));
+    assert!(!headers.contains_key(HEADER_SIGNATURE));
+
+    // Signing a second allowlisted origin re-computes @authority cleanly.
+    let second_allowed = url::Url::parse("https://api.customer.example:8443/v1/ping").unwrap();
+    assert!(apply_bot_auth_headers(&config, &second_allowed, &mut headers).unwrap());
+    let agent2 = headers.get(HEADER_SIGNATURE_AGENT).unwrap().to_str().unwrap();
+    let input2 = headers.get(HEADER_SIGNATURE_INPUT).unwrap().to_str().unwrap();
+    let sig2 = headers.get(HEADER_SIGNATURE).unwrap().to_str().unwrap();
+    assert!(verify_request_signature(&second_allowed, agent2, input2, sig2, std::slice::from_ref(&jwk), now).is_ok());
+    assert!(verify_request_signature(&allowed, agent2, input2, sig2, &[jwk], now).is_err());
   }
 }
