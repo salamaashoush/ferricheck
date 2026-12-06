@@ -190,14 +190,22 @@ runner:
     # below, before installing).
     namespace: ""
     createNamespace: true
-    # Pod Security admission for that namespace. A job pod mounts its
-    # directories from the node (hostPath), which both baseline and
-    # restricted refuse, so enforcing either would refuse every job; warn
-    # and audit report what restricted would refuse.
+    # How job work directories are mounted into job pods:
+    # - `emptyDir` (default): bounded emptyDir volumes with sizeLimit equal to
+    #   diskMb; satisfies Kubernetes `restricted` Pod Security Standard and
+    #   avoids node pinning.
+    # - `hostPath`: mounts runner.workRoot from the node; requires
+    #   `podSecurity.enforce: privileged`.
+    volumeMode: emptyDir
+    # Pod Security admission for the jobs namespace. Under the default
+    # `volumeMode: emptyDir`, job pods satisfy the `restricted` standard
+    # (no hostPath, runAsNonRoot, drop ALL capabilities, readOnlyRootFilesystem,
+    # allowPrivilegeEscalation: false, RuntimeDefault seccomp).
     podSecurity:
-      enforce: privileged
+      enforce: restricted
       warn: restricted
       audit: restricted
+      version: latest
     cpus: 2
     memoryMb: 2048
     diskMb: 2048
