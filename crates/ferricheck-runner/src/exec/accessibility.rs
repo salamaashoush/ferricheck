@@ -358,8 +358,8 @@ fn audit(
       impact: rule.impact.as_deref().and_then(Impact::parse),
       node_count: count(rule.nodes.len()),
       id: rule.id,
-      help: rule.help,
-      help_url: rule.help_url,
+      help: secrets.redact(&rule.help),
+      help_url: secrets.redact(&rule.help_url),
     })
     .collect();
   AccessibilityAudit {
@@ -414,14 +414,14 @@ fn violation(rule: RawRule, secrets: &Secrets) -> AccessibilityViolation {
       .take(MAX_TAGS)
       .collect(),
     id: rule.id,
-    help: rule.help,
-    help_url: rule.help_url,
+    help: secrets.redact(&rule.help),
+    help_url: secrets.redact(&rule.help_url),
   }
 }
 
 fn page_audit(audit: RawAudit, secrets: &Secrets) -> PageQualityAudit {
   PageQualityAudit {
-    category: if audit.category == "seo" {
+    category: if audit.category.eq_ignore_ascii_case("seo") {
       QualityCategory::Seo
     } else {
       QualityCategory::BestPractices
@@ -438,14 +438,17 @@ fn page_audit(audit: RawAudit, secrets: &Secrets) -> PageQualityAudit {
       })
       .collect(),
     id: audit.id,
-    title: audit.title,
+    title: secrets.redact(&audit.title),
     passed: audit.passed,
     explanation: audit
       .explanation
       .filter(|text| !text.is_empty())
       .map(|text| secrets.redact(&text)),
     score_display_mode: audit.score_display_mode.filter(|mode| !mode.is_empty()),
-    help_url: audit.help_url.filter(|url| !url.is_empty()),
+    help_url: audit
+      .help_url
+      .filter(|url| !url.is_empty())
+      .map(|url| secrets.redact(&url)),
   }
 }
 
@@ -742,5 +745,96 @@ mod tests {
     let err = failed.error.unwrap();
     assert!(!err.contains("s3cr3t-token-xyz"), "{err}");
     assert!(err.contains("<secret>ACCESS_TOKEN</secret>"), "{err}");
+  }
+
+  #[test]
+  fn security_header_audits_are_preserved_redacted_and_enforced_by_minimum() {
+    use ferricheck_core::accessibility::SECURITY_AUDIT_IDS;
+    use ferricheck_core::protocol::EnvVar;
+
+    let secrets = Secrets::new(vec![EnvVar {
+      name: "CSP_REPORT_TOKEN".into(),
+      value: "s3cr3t-csp-token".into(),
+      secret: true,
+    }]);
+    let config = config(&json!({
+      "url": "https://example.com/",
+      "pageQuality": { "seo": 80, "bestPractices": 90, "security": 80 }
+    }));
+    let sec_audit = |id: &str, title: &str, passed: bool| {
+      json!({
+        "id": id,
+        "category": "best-practices",
+        "title": title,
+        "passed": passed,
+        "scoreDisplayMode": "informative",
+        "helpUrl": format!("https://developer.chrome.com/docs/lighthouse/best-practices/{id}/"),
+      })
+    };
+    let output = json!({
+      "status": "ok",
+      "value": {
+        "status": 200,
+        "url": "https://example.com/",
+        "accessibility": { "engine": "axe-core/4.12.1", "violations": [] },
+        "quality": {
+          "scores": { "seo": 92, "bestPractices": 100, "security": 60 },
+          "audits": [
+            {
+              "id": "csp-xss",
+              "category": "best-practices",
+              "title": "Ensure CSP is effective against XSS attacks (s3cr3t-csp-token)",
+              "passed": false,
+              "explanation": "report-uri https://collector.example/?t=s3cr3t-csp-token allows unsafe-inline",
+              "scoreDisplayMode": "informative",
+              "helpUrl": "https://developer.chrome.com/docs/lighthouse/best-practices/csp-xss/?k=s3cr3t-csp-token",
+              "items": [{
+                "selector": "",
+                "snippet": "Content-Security-Policy: script-src 'unsafe-inline'; report-uri https://collector.example/?t=s3cr3t-csp-token",
+                "detail": "Effective script-src allows unsafe directive(s): 'unsafe-inline' (s3cr3t-csp-token)"
+              }]
+            },
+            sec_audit("has-hsts", "Has a strong HSTS policy", true),
+            sec_audit("origin-isolation", "Proper origin isolation with COOP", true),
+            sec_audit("clickjacking-mitigation", "Mitigate clickjacking with XFO or CSP", true),
+            sec_audit("trusted-types-xss", "Mitigate DOM XSS with Trusted Types", false),
+          ]
+        }
+      }
+    })
+    .to_string();
+
+    let loaded = read_output(&output, "").unwrap();
+    let found = audit(
+      &config,
+      loaded.accessibility.unwrap(),
+      loaded.quality,
+      &loaded.url,
+      &secrets,
+    );
+    let pq = found.page_quality.as_ref().unwrap();
+    assert_eq!(
+      (pq.seo, pq.best_practices, pq.security),
+      (Some(92), Some(100), Some(60))
+    );
+    for id in SECURITY_AUDIT_IDS {
+      let entry = pq.audits.iter().find(|a| a.id == id).unwrap();
+      assert!(entry.is_security_audit());
+      assert_eq!(entry.score_display_mode.as_deref(), Some("informative"));
+      assert!(entry.help_url.is_some());
+    }
+    let csp = pq.audits.iter().find(|a| a.id == "csp-xss").unwrap();
+    assert!(!csp.title.contains("s3cr3t-csp-token"));
+    assert!(csp.title.contains("<secret>CSP_REPORT_TOKEN</secret>"));
+    assert!(!csp.explanation.as_deref().unwrap().contains("s3cr3t-csp-token"));
+    assert!(!csp.help_url.as_deref().unwrap().contains("s3cr3t-csp-token"));
+    assert!(!csp.items[0].snippet.contains("s3cr3t-csp-token"));
+    assert!(csp.items[0].snippet.contains("<secret>CSP_REPORT_TOKEN</secret>"));
+    assert!(!csp.items[0].detail.contains("s3cr3t-csp-token"));
+
+    assert_eq!(
+      config.judge(&found).unwrap(),
+      "security score 60 under the minimum of 80"
+    );
   }
 }

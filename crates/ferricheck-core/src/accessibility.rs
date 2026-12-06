@@ -19,7 +19,7 @@ const MAX_SELECTORS: usize = 50;
 const MAX_SELECTOR_LEN: usize = 512;
 
 /// Lighthouse Trust-and-Safety advisory header audit ids (`ferridriver-audits`).
-const SECURITY_AUDIT_IDS: [&str; 5] = [
+pub const SECURITY_AUDIT_IDS: [&str; 5] = [
   "csp-xss",
   "has-hsts",
   "origin-isolation",
@@ -111,8 +111,8 @@ fn default_tags() -> Vec<String> {
   DEFAULT_TAGS.iter().map(|tag| (*tag).to_owned()).collect()
 }
 
-/// The lowest page-quality scores a run may have, each a percentage of the
-/// category's audits that passed. One left out is reported, not judged.
+/// The lowest page-quality scores a run may have (0–100 per Lighthouse category
+/// and the advisory security header score). One left out is reported, not judged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
@@ -121,6 +121,9 @@ pub struct PageQualityMinimums {
   pub seo: Option<u8>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub best_practices: Option<u8>,
+  /// Minimum advisory 0–100 score across the five Trust-and-Safety security header audits.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub security: Option<u8>,
 }
 
 /// Loads a page in Chromium and audits it with axe-core.
@@ -251,7 +254,7 @@ impl AccessibilityConfig {
       ));
     }
     if let Some(minimums) = self.page_quality
-      && [minimums.seo, minimums.best_practices]
+      && [minimums.seo, minimums.best_practices, minimums.security]
         .into_iter()
         .flatten()
         .any(|score| score > 100)
@@ -282,6 +285,7 @@ impl AccessibilityConfig {
       for (label, minimum, score) in [
         ("SEO", minimums.seo, quality.seo),
         ("best practices", minimums.best_practices, quality.best_practices),
+        ("security", minimums.security, quality.security),
       ] {
         if let (Some(minimum), Some(score)) = (minimum, score)
           && score < minimum
@@ -446,6 +450,12 @@ impl PageQualityAudit {
       .as_deref()
       .is_some_and(|mode| mode.eq_ignore_ascii_case("informative"))
   }
+
+  /// Whether this audit is one of Lighthouse's five Trust-and-Safety security header checks.
+  #[must_use]
+  pub fn is_security_audit(&self) -> bool {
+    SECURITY_AUDIT_IDS.contains(&self.id.as_str())
+  }
 }
 
 /// The page-quality audits and 0–100 Lighthouse category scores.
@@ -468,6 +478,9 @@ pub struct PageQualityResult {
 
 impl PageQualityResult {
   /// Preserve official weighted category scores reported by ferridriver.
+  ///
+  /// When `security` is absent from `scores` but informative security header
+  /// audits are present, computes the advisory security score as a fallback.
   #[must_use]
   pub fn with_scores(
     audits: Vec<PageQualityAudit>,
@@ -475,6 +488,7 @@ impl PageQualityResult {
     best_practices: Option<u8>,
     security: Option<u8>,
   ) -> Self {
+    let security = security.or_else(|| compute_security_score(&audits));
     Self {
       seo: seo.map(|s| s.min(100)),
       best_practices: best_practices.map(|s| s.min(100)),
@@ -500,16 +514,7 @@ impl PageQualityResult {
       let passed = ran.iter().filter(|a| a.passed).count();
       u8::try_from((passed * 100 + ran.len() / 2) / ran.len()).ok()
     };
-    let security_audits: Vec<&PageQualityAudit> = audits
-      .iter()
-      .filter(|a| a.is_informative() && SECURITY_AUDIT_IDS.contains(&a.id.as_str()))
-      .collect();
-    let security = if security_audits.is_empty() {
-      None
-    } else {
-      let passed = security_audits.iter().filter(|a| a.passed).count();
-      u8::try_from((passed * 100 + security_audits.len() / 2) / security_audits.len()).ok()
-    };
+    let security = compute_security_score(&audits);
     Self {
       seo: score(QualityCategory::Seo),
       best_practices: score(QualityCategory::BestPractices),
@@ -517,6 +522,18 @@ impl PageQualityResult {
       audits,
     }
   }
+}
+
+fn compute_security_score(audits: &[PageQualityAudit]) -> Option<u8> {
+  let security_audits: Vec<&PageQualityAudit> = audits
+    .iter()
+    .filter(|a| a.is_informative() && a.is_security_audit())
+    .collect();
+  if security_audits.is_empty() {
+    return None;
+  }
+  let passed = security_audits.iter().filter(|a| a.passed).count();
+  u8::try_from((passed * 100 + security_audits.len() / 2) / security_audits.len()).ok()
 }
 
 /// What an accessibility run found.
@@ -698,6 +715,10 @@ mod tests {
         serde_json::json!({ "url": "https://example.com/", "pageQuality": { "bestPractices": 101 } }),
         "config.pageQuality",
       ),
+      (
+        serde_json::json!({ "url": "https://example.com/", "pageQuality": { "security": 101 } }),
+        "config.pageQuality",
+      ),
     ];
     for (value, field) in bad {
       let error = config(&value).unwrap_err();
@@ -738,6 +759,27 @@ mod tests {
       "SEO score 75 under the minimum of 90",
       "a category without a minimum is reported, not judged"
     );
+
+    // Enforcing minimum security score alongside SEO and best practices.
+    let strict = config(&serde_json::json!({
+      "url": "https://example.com/",
+      "pageQuality": { "seo": 80, "bestPractices": 90, "security": 80 }
+    }))
+    .unwrap();
+    let strict_rules = a11y(&strict);
+    let mut clean = audit(vec![]);
+    clean.page_quality = Some(PageQualityResult {
+      seo: Some(85),
+      best_practices: Some(95),
+      security: Some(60),
+      audits: vec![],
+    });
+    assert_eq!(
+      strict_rules.judge(&clean).unwrap(),
+      "security score 60 under the minimum of 80"
+    );
+    clean.page_quality.as_mut().unwrap().security = Some(80);
+    assert_eq!(strict_rules.judge(&clean), None);
   }
 
   #[test]
@@ -816,6 +858,28 @@ mod tests {
     assert_eq!((pq.seo, pq.best_practices, pq.security), (Some(100), Some(100), None));
     assert_eq!(pq.audits[0].score_display_mode, None);
     assert_eq!(pq.audits[0].help_url, None);
+
+    // When explicit `scores` omits `security`, `with_scores` derives it from the informative security audits.
+    let security_audits: Vec<PageQualityAudit> = SECURITY_AUDIT_IDS
+      .iter()
+      .enumerate()
+      .map(|(idx, id)| PageQualityAudit {
+        id: (*id).into(),
+        category: QualityCategory::BestPractices,
+        title: (*id).into(),
+        passed: idx < 4,
+        explanation: None,
+        item_count: 0,
+        items: vec![],
+        score_display_mode: Some("informative".into()),
+        help_url: None,
+      })
+      .collect();
+    let derived = PageQualityResult::with_scores(security_audits, Some(92), Some(100), None);
+    assert_eq!(
+      (derived.seo, derived.best_practices, derived.security),
+      (Some(92), Some(100), Some(80))
+    );
   }
 
   #[test]
