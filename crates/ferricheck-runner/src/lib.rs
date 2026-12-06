@@ -12,6 +12,7 @@ pub mod sandbox;
 pub mod secrets;
 pub mod session;
 pub mod tunnel;
+pub mod worker;
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -338,6 +339,11 @@ struct Runner {
   egress_proxy: bool,
   /// Set when browser jobs run each in a sandbox of their own.
   sandbox: Option<Arc<sandbox::Runtime>>,
+  /// Warm `ferridriver worker` process pool when running under `Isolation::Process`.
+  worker_pool: Option<Arc<worker::ProcessWorkerPool>>,
+  /// Pre-booted empty single-use standby sandboxes when running under `Isolation::Sandbox`
+  /// with `FERRICHECK_SANDBOX_WARM_STANDBY > 0`.
+  standby_pool: Option<Arc<sandbox::StandbyPool<sandbox::RuntimeStandbySandbox>>>,
   control: Control,
   /// Absent for a runner started with a runner token.
   registration: Option<Registration>,
@@ -446,6 +452,26 @@ fn hostname() -> String {
     .unwrap_or_else(|_| "runner".to_owned())
 }
 
+type SandboxStandbyPool = sandbox::StandbyPool<sandbox::RuntimeStandbySandbox>;
+
+fn init_pools(
+  config: &RunnerConfig,
+  sandbox: Option<&Arc<sandbox::Runtime>>,
+  work_dir: &Path,
+) -> (Option<Arc<worker::ProcessWorkerPool>>, Option<Arc<SandboxStandbyPool>>) {
+  let worker_pool = sandbox.is_none().then(|| {
+    worker::ProcessWorkerPool::new(
+      worker::WorkerPoolConfig::from_env(),
+      config.ferridriver.clone(),
+      work_dir.to_path_buf(),
+    )
+  });
+  let standby_pool = sandbox.filter(|_| config.sandbox.standby.is_enabled()).map(|runtime| {
+    sandbox::StandbyPool::for_runtime(&config.sandbox.standby, runtime.clone(), work_dir.join("standby"))
+  });
+  (worker_pool, standby_pool)
+}
+
 async fn start(config: &RunnerConfig) -> anyhow::Result<Runner> {
   let labels = labels(&config.labels)?;
   let session_switches = session::operator_switches(&config.sessions.browser_args)?;
@@ -481,6 +507,7 @@ async fn start(config: &RunnerConfig) -> anyhow::Result<Runner> {
     ),
   };
   let sandbox = sandbox::Runtime::new(&config.sandbox, &work_dir).await?;
+  let (worker_pool, standby_pool) = init_pools(config, sandbox.as_ref(), &work_dir);
   let roots = extra_roots(config.ca_file.as_deref())?;
   let concurrency = config.concurrency.max(1);
   let browser_slots = config.browsers.max(1);
@@ -528,6 +555,8 @@ async fn start(config: &RunnerConfig) -> anyhow::Result<Runner> {
     suites: exec::suite::Cache::new(&work_dir),
     egress_proxy: config.egress_proxy,
     sandbox,
+    worker_pool,
+    standby_pool,
     control: Control::default(),
     registration,
   };
@@ -555,6 +584,15 @@ pub async fn run(config: RunnerConfig, shutdown: CancellationToken) -> anyhow::R
     });
   }
   tokio::spawn(probe_environment(runner.clone(), shutdown.clone()));
+  if let Some(pool) = &runner.worker_pool {
+    let pool = pool.clone();
+    tokio::spawn(async move {
+      let _ = pool.start().await;
+    });
+  }
+  if let Some(pool) = &runner.standby_pool {
+    pool.start().await;
+  }
   // A sandbox's processes end with its container, which a crash takes with
   // it, so only sessions run as processes can be left behind.
   if runner.sandbox.is_none() {
@@ -569,6 +607,7 @@ pub async fn run(config: RunnerConfig, shutdown: CancellationToken) -> anyhow::R
     async move { runner.suites.sweep().await }
   });
   if runner.registration.is_some() && !register_at_start(&runner, &shutdown).await {
+    shutdown_pools(&runner).await;
     return match runner.control.gone().or_else(|| runner.control.unsupported()) {
       Some(reason) => Err(anyhow::anyhow!("{reason}")),
       None => Ok(()),
@@ -584,6 +623,7 @@ pub async fn run(config: RunnerConfig, shutdown: CancellationToken) -> anyhow::R
     // go to other runners once their leases lapse.
     runner.in_flight.cancel_all();
     let _ = tokio::time::timeout(STOP_BOUND, runner.slots.acquire_many(runner.concurrency)).await;
+    shutdown_pools(&runner).await;
     drained.cancel();
     let _ = heartbeat.await;
     return Err(anyhow::anyhow!("{reason}"));
@@ -598,6 +638,7 @@ pub async fn run(config: RunnerConfig, shutdown: CancellationToken) -> anyhow::R
   } else {
     drain(&runner).await;
   }
+  shutdown_pools(&runner).await;
   drained.cancel();
   let _ = heartbeat.await;
   if let Err(error) = runner.plane.goodbye().await {
@@ -682,6 +723,15 @@ async fn claims(runner: &Arc<Runner>, shutdown: &CancellationToken) {
 async fn drain(runner: &Runner) {
   tracing::info!("draining jobs in flight");
   let _ = tokio::time::timeout(Duration::from_secs(120), runner.slots.acquire_many(runner.concurrency)).await;
+}
+
+async fn shutdown_pools(runner: &Runner) {
+  if let Some(pool) = &runner.worker_pool {
+    pool.shutdown().await;
+  }
+  if let Some(pool) = &runner.standby_pool {
+    pool.shutdown().await;
+  }
 }
 
 fn registration_request(runner: &Runner, registration: &Registration) -> RegisterRequest {
@@ -1701,6 +1751,15 @@ esac
     );
     let shutdown = CancellationToken::new();
     tokio::spawn(probe_environment(runner.clone(), shutdown.clone()));
+    if let Some(pool) = &runner.worker_pool {
+      let pool = pool.clone();
+      tokio::spawn(async move {
+        let _ = pool.start().await;
+      });
+    }
+    if let Some(pool) = &runner.standby_pool {
+      pool.start().await;
+    }
 
     let probed = tokio::time::Instant::now();
     while !runner.environment.read().probed {
