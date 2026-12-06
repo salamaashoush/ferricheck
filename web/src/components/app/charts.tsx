@@ -924,27 +924,63 @@ const CHART_PALETTE = [
   "var(--chart-5)",
 ] as const;
 
-/** Multi-metric mean line chart for `check.metric()` browser script metrics. */
+function formatMetricValue(value: number, unit?: string | null): string {
+  if (unit === "ms") return ms(value);
+  const rounded = Number.isInteger(value) ? count(value) : Number(value.toFixed(2)).toLocaleString("en");
+  return unit ? `${rounded} ${unit}` : rounded;
+}
+
+function formatBudgetBounds(budget: Schemas["MetricBudget"], unit?: string | null): string | null {
+  const hasMin = budget.min != null;
+  const hasMax = budget.max != null;
+  if (hasMin && hasMax) return `${formatMetricValue(budget.min!, unit)} – ${formatMetricValue(budget.max!, unit)}`;
+  if (hasMax) return `≤ ${formatMetricValue(budget.max!, unit)}`;
+  if (hasMin) return `≥ ${formatMetricValue(budget.min!, unit)}`;
+  return null;
+}
+
+function metricBreached(value: number, budget?: Schemas["MetricBudget"]): boolean {
+  if (!budget) return false;
+  if (budget.max != null && value > budget.max) return true;
+  if (budget.min != null && value < budget.min) return true;
+  return false;
+}
+
+/** Multi-metric mean line chart for `check.metric()` browser script metrics, with summary stats and `metricBudgets` thresholds. */
 export function CustomMetricsChart({
   metrics,
+  budgets = [],
   daily = false,
   className,
 }: {
   metrics: Schemas["MetricHistory"][];
+  budgets?: Schemas["MetricBudget"][];
   daily?: boolean;
   className?: string;
 }) {
   const [selected, setSelected] = useState<string>("all");
+
+  const budgetByName = useMemo(() => new Map(budgets.map((budget) => [budget.name, budget])), [budgets]);
+
+  // Fall back to "all" (or the single metric) if the selected metric disappears when switching time windows.
+  const effectiveSelected = useMemo(() => {
+    if (metrics.length <= 1) return metrics[0]?.name ?? "all";
+    if (selected === "all") return "all";
+    return metrics.some((m) => m.name === selected) ? selected : "all";
+  }, [metrics, selected]);
+
   const activeMetrics = useMemo(
-    () => (selected === "all" ? metrics.slice(0, 5) : metrics.filter((m) => m.name === selected)),
-    [metrics, selected],
+    () => (effectiveSelected === "all" ? metrics.slice(0, 5) : metrics.filter((m) => m.name === effectiveSelected)),
+    [metrics, effectiveSelected],
   );
 
-  const { rows, max, config, legend, commonUnit } = useMemo(() => {
+  const singleMetric = activeMetrics.length === 1 ? activeMetrics[0] : undefined;
+
+  const { rows, max, config, legend, commonUnit, referenceLines } = useMemo(() => {
     const byTime = new Map<string, Record<string, string | number>>();
     let peak = 0;
     const cfg: ChartConfig = {};
-    const leg: { label: string; color: string }[] = [];
+    const leg: { label: string; color: string; dashed?: boolean }[] = [];
 
     activeMetrics.forEach((metric, index) => {
       const key = `m_${index}`;
@@ -954,6 +990,11 @@ export function CustomMetricsChart({
       for (const pt of metric.series) {
         const existing = byTime.get(pt.at) ?? { at: pt.at };
         existing[key] = pt.mean;
+        if (activeMetrics.length === 1) {
+          existing._min = pt.min;
+          existing._max = pt.max;
+          existing._samples = pt.samples;
+        }
         byTime.set(pt.at, existing);
         if (pt.mean > peak) peak = pt.mean;
       }
@@ -962,10 +1003,72 @@ export function CustomMetricsChart({
     const sorted = [...byTime.values()].sort((a, b) => String(a.at).localeCompare(String(b.at)));
     const units = new Set(activeMetrics.map((m) => m.unit ?? ""));
     const sharedUnit = units.size === 1 ? (activeMetrics[0]?.unit ?? null) : null;
-    return { rows: sorted, max: peak, config: cfg, legend: leg, commonUnit: sharedUnit };
-  }, [activeMetrics]);
 
-  if (metrics.length === 0) return null;
+    // Show dashed budget reference lines when focusing one metric, or when exactly one active metric carries a budget on a shared unit.
+    const refs: { key: string; value: number; label: string }[] = [];
+    const budgetedActive = activeMetrics.filter((m) => budgetByName.has(m.name));
+    const refTarget =
+      activeMetrics.length === 1
+        ? activeMetrics[0]
+        : units.size === 1 && budgetedActive.length === 1
+          ? budgetedActive[0]
+          : undefined;
+    if (refTarget) {
+      const budget = budgetByName.get(refTarget.name);
+      if (budget?.max != null) {
+        const label =
+          activeMetrics.length === 1
+            ? `Max budget (${formatMetricValue(budget.max, refTarget.unit)})`
+            : `${refTarget.name} max (${formatMetricValue(budget.max, refTarget.unit)})`;
+        refs.push({ key: `${refTarget.name}-max`, value: budget.max, label });
+        leg.push({ label, color: "var(--bad)", dashed: true });
+        if (budget.max > peak) peak = budget.max;
+      }
+      if (budget?.min != null) {
+        const label =
+          activeMetrics.length === 1
+            ? `Min budget (${formatMetricValue(budget.min, refTarget.unit)})`
+            : `${refTarget.name} min (${formatMetricValue(budget.min, refTarget.unit)})`;
+        refs.push({ key: `${refTarget.name}-min`, value: budget.min, label });
+        leg.push({ label, color: "var(--bad)", dashed: true });
+        if (budget.min > peak) peak = budget.min;
+      }
+    }
+
+    return { rows: sorted, max: peak, config: cfg, legend: leg, commonUnit: sharedUnit, referenceLines: refs };
+  }, [activeMetrics, budgetByName]);
+
+  if (metrics.length === 0 && budgets.length === 0) return null;
+
+  if (metrics.length === 0) {
+    return (
+      <div className="flex flex-col gap-3 px-2 py-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="type-meta text-muted-foreground">No custom metric samples in this time range.</p>
+          <span className="type-label text-faint">
+            {budgets.length} {budgets.length === 1 ? "budget" : "budgets"} configured
+          </span>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {budgets.map((budget) => {
+            const bounds = formatBudgetBounds(budget);
+            return (
+              <span
+                key={budget.name}
+                className="inline-flex items-center gap-1.5 rounded-sm border bg-sunken px-2 py-0.5 font-mono type-meta text-muted-foreground"
+              >
+                <span className="text-foreground">{budget.name}</span>
+                {bounds && <span className="tabular-nums">{bounds}</span>}
+              </span>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  const hasBudgets = budgets.length > 0;
+  const colorByName = new Map(metrics.slice(0, 5).map((m, i) => [m.name, CHART_PALETTE[i % CHART_PALETTE.length]!]));
 
   return (
     <div className="flex flex-col gap-3">
@@ -975,11 +1078,11 @@ export function CustomMetricsChart({
             <button
               type="button"
               role="tab"
-              aria-selected={selected === "all"}
+              aria-selected={effectiveSelected === "all"}
               onClick={() => setSelected("all")}
               className={cn(
                 "rounded-md border px-2.5 py-1 type-label transition-colors duration-(--duration-fast)",
-                selected === "all"
+                effectiveSelected === "all"
                   ? "border-foreground/20 bg-accent text-foreground"
                   : "border-transparent text-muted-foreground hover:bg-muted hover:text-foreground",
               )}
@@ -991,11 +1094,11 @@ export function CustomMetricsChart({
                 key={m.name}
                 type="button"
                 role="tab"
-                aria-selected={selected === m.name}
+                aria-selected={effectiveSelected === m.name}
                 onClick={() => setSelected(m.name)}
                 className={cn(
                   "rounded-md border px-2.5 py-1 font-mono type-label transition-colors duration-(--duration-fast)",
-                  selected === m.name
+                  effectiveSelected === m.name
                     ? "border-foreground/20 bg-accent text-foreground"
                     : "border-transparent text-muted-foreground hover:bg-muted hover:text-foreground",
                 )}
@@ -1007,9 +1110,7 @@ export function CustomMetricsChart({
         ) : (
           <span className="font-mono type-meta text-muted-foreground">
             {metrics[0]!.name}
-            {metrics[0]!.unit ? ` (${metrics[0]!.unit})` : ""} · mean {count(Math.round(metrics[0]!.mean * 100) / 100)}
-            {" · "}min {count(Math.round(metrics[0]!.min * 100) / 100)}
-            {" · "}max {count(Math.round(metrics[0]!.max * 100) / 100)}
+            {metrics[0]!.unit ? ` (${metrics[0]!.unit})` : ""}
           </span>
         )}
         <ChartLegend items={legend} />
@@ -1022,22 +1123,50 @@ export function CustomMetricsChart({
           <YAxis
             tickLine={false}
             axisLine={false}
-            width={commonUnit ? 60 : 48}
+            width={commonUnit ? 64 : 48}
             {...(commonUnit === "ms" ? durationAxis(max) : numberAxis(max, commonUnit))}
           />
+          {referenceLines.map((line) => (
+            <ReferenceLine key={line.key} y={line.value} stroke="var(--bad)" strokeDasharray="4 3" />
+          ))}
           <ChartTooltip
             cursor={{ stroke: "var(--border-strong)" }}
             content={
               <ChartTooltipContent
                 labelFormatter={tooltipTime}
-                formatter={(value, name) => {
+                formatter={(value, name, item) => {
                   const idx = Number(String(name).replace("m_", ""));
                   const m = activeMetrics[idx];
                   const num = Number(value);
-                  const formatted =
-                    m?.unit === "ms"
-                      ? ms(num)
-                      : `${Number.isInteger(num) ? count(num) : num.toFixed(2)}${m?.unit ? ` ${m.unit}` : ""}`;
+                  const formatted = formatMetricValue(num, m?.unit);
+                  const payload = item?.payload as { _min?: number; _max?: number; _samples?: number } | undefined;
+                  if (singleMetric && payload && payload._min != null && payload._max != null) {
+                    const budget = budgetByName.get(singleMetric.name);
+                    const breached = metricBreached(num, budget);
+                    return (
+                      <span className="flex w-full flex-col gap-0.5">
+                        <span className="flex justify-between gap-4">
+                          <span className="text-muted-foreground">{singleMetric.name}</span>
+                          <span className={cn("font-mono tabular-nums", breached && "text-bad-foreground")}>
+                            {formatted}
+                          </span>
+                        </span>
+                        <span className="flex justify-between gap-4 text-faint">
+                          <span>Range</span>
+                          <span className="font-mono tabular-nums">
+                            {formatMetricValue(payload._min, singleMetric.unit)} –{" "}
+                            {formatMetricValue(payload._max, singleMetric.unit)}
+                          </span>
+                        </span>
+                        {payload._samples != null && (
+                          <span className="flex justify-between gap-4 text-faint">
+                            <span>Samples</span>
+                            <span className="font-mono tabular-nums">{count(payload._samples)}</span>
+                          </span>
+                        )}
+                      </span>
+                    );
+                  }
                   return (
                     <span className="flex w-full justify-between gap-4">
                       <span className="text-muted-foreground">{m?.name ?? String(name)}</span>
@@ -1065,6 +1194,99 @@ export function CustomMetricsChart({
           })}
         </LineChart>
       </ChartContainer>
+
+      <div className="overflow-x-auto border-t">
+        <table className="w-full border-collapse text-left">
+          <thead>
+            <tr className="border-b bg-sunken type-label text-muted-foreground">
+              <th className="py-2 pr-3 pl-3 font-medium">Metric</th>
+              <th className="px-3 py-2 text-right font-medium">Latest</th>
+              <th className="px-3 py-2 text-right font-medium">Min</th>
+              <th className="px-3 py-2 text-right font-medium">Avg</th>
+              <th className="px-3 py-2 text-right font-medium">Max</th>
+              {hasBudgets && <th className="py-2 pr-3 pl-3 text-right font-medium">Budget</th>}
+            </tr>
+          </thead>
+          <tbody className="divide-y type-meta">
+            {metrics.map((metric) => {
+              const latest = metric.series.at(-1)?.mean ?? metric.mean;
+              const budget = budgetByName.get(metric.name);
+              const bounds = budget ? formatBudgetBounds(budget, metric.unit) : null;
+              const latestOver = metricBreached(latest, budget);
+              const windowOver =
+                (budget?.max != null && metric.max > budget.max) || (budget?.min != null && metric.min < budget.min);
+              const isFocused = effectiveSelected === metric.name;
+              const swatch =
+                effectiveSelected === metric.name
+                  ? CHART_PALETTE[0]
+                  : (colorByName.get(metric.name) ?? "var(--muted-foreground)");
+
+              return (
+                <tr
+                  key={metric.name}
+                  className={cn(
+                    "transition-colors duration-(--duration-fast)",
+                    metrics.length > 1 && "hover:bg-muted/50",
+                    isFocused && metrics.length > 1 && "bg-accent/50",
+                  )}
+                >
+                  <td className="py-2 pr-3 pl-3">
+                    {metrics.length > 1 ? (
+                      <button
+                        type="button"
+                        onClick={() => setSelected(isFocused ? "all" : metric.name)}
+                        className="inline-flex items-center gap-2 text-left font-mono text-foreground hover:text-link"
+                      >
+                        <span aria-hidden className="size-2 shrink-0 rounded-[2px]" style={{ background: swatch }} />
+                        <span>{metric.name}</span>
+                        {metric.unit && <span className="font-sans text-faint">({metric.unit})</span>}
+                      </button>
+                    ) : (
+                      <span className="inline-flex items-center gap-2 font-mono text-foreground">
+                        <span aria-hidden className="size-2 shrink-0 rounded-[2px]" style={{ background: swatch }} />
+                        <span>{metric.name}</span>
+                        {metric.unit && <span className="font-sans text-faint">({metric.unit})</span>}
+                      </span>
+                    )}
+                  </td>
+                  <td
+                    className={cn(
+                      "px-3 py-2 text-right font-mono font-medium tabular-nums",
+                      latestOver ? "text-bad-foreground" : "text-foreground",
+                    )}
+                  >
+                    {formatMetricValue(latest, metric.unit)}
+                  </td>
+                  <td className="px-3 py-2 text-right font-mono text-muted-foreground tabular-nums">
+                    {formatMetricValue(metric.min, metric.unit)}
+                  </td>
+                  <td className="px-3 py-2 text-right font-mono text-muted-foreground tabular-nums">
+                    {formatMetricValue(metric.mean, metric.unit)}
+                  </td>
+                  <td
+                    className={cn(
+                      "px-3 py-2 text-right font-mono tabular-nums",
+                      budget?.max != null && metric.max > budget.max ? "text-bad-foreground" : "text-muted-foreground",
+                    )}
+                  >
+                    {formatMetricValue(metric.max, metric.unit)}
+                  </td>
+                  {hasBudgets && (
+                    <td
+                      className={cn(
+                        "py-2 pr-3 pl-3 text-right font-mono tabular-nums",
+                        windowOver ? "text-bad-foreground" : "text-muted-foreground",
+                      )}
+                    >
+                      {bounds ?? <span className="text-faint">—</span>}
+                    </td>
+                  )}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

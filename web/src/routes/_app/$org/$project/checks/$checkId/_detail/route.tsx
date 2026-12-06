@@ -116,6 +116,9 @@ function CheckDetail() {
     ...checkMetricsQuery(org, project, checkId, window),
     enabled: check.kind === "browser",
   });
+  const metricBudgets = check.kind === "browser" ? (check.config.metricBudgets ?? []) : [];
+  const showCustomMetrics =
+    check.kind === "browser" && ((customMetrics.data?.length ?? 0) > 0 || metricBudgets.length > 0);
   const tests = useQuery({ ...checkTestsQuery(org, project, checkId), enabled: check.kind === "browser" });
   const visual = useQuery({
     ...visualComparisonsQuery(org, project, { check: checkId }),
@@ -385,10 +388,16 @@ function CheckDetail() {
         </Section>
       )}
 
-      {check.kind === "browser" && customMetrics.data && customMetrics.data.length > 0 && (
+      {showCustomMetrics && (
         <Section id="custom-metrics" title="Custom metrics">
-          <Panel className="px-2 pt-3 pb-2">
-            <CustomMetricsChart metrics={customMetrics.data} daily={daily} />
+          <Panel className="overflow-hidden pt-3">
+            {customMetrics.data ? (
+              <CustomMetricsChart metrics={customMetrics.data} budgets={metricBudgets} daily={daily} />
+            ) : (
+              <div className="px-3 pb-3">
+                <Skeleton className="h-56" />
+              </div>
+            )}
           </Panel>
         </Section>
       )}
