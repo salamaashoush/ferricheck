@@ -688,6 +688,12 @@ pub struct RunDetail {
   /// Browser checks: what the script recorded with `check.note`.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub notes: Vec<crate::check_api::ScriptNote>,
+  /// Unified Lighthouse and security-header audit checks.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub audit: Option<AuditSummary>,
+  /// V8 heap memory-leak regression checks.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub heap: Option<HeapSummary>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -868,6 +874,142 @@ pub enum ArtifactKind {
   Log,
   /// A test's requests and responses as a HAR archive.
   Har,
+  /// Full unified Lighthouse + security audit JSON report.
+  AuditJson,
+  /// Full unified Lighthouse + security audit HTML report.
+  AuditHtml,
+  /// Full V8 heap leak analysis JSON report.
+  HeapReport,
+  /// Raw gzipped V8 `.heapsnapshot` file.
+  HeapSnapshot,
+}
+
+/// 0–100 Lighthouse category scores and advisory security-header score.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct AuditScores {
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub performance: Option<u8>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub accessibility: Option<u8>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub best_practices: Option<u8>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub seo: Option<u8>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub security: Option<u8>,
+}
+
+/// Core Web Vitals measured during a unified audit run.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct AuditVitals {
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub lcp_ms: Option<f64>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub fcp_ms: Option<f64>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub cls: Option<f64>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub tbt_ms: Option<f64>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub ttfb_ms: Option<f64>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub speed_index_ms: Option<f64>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub tti_ms: Option<f64>,
+}
+
+/// Verdict for one Lighthouse Trust-and-Safety security-header audit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct SecurityHeaderVerdict {
+  /// Lighthouse audit ID (e.g. `csp-xss`, `has-hsts`).
+  pub id: String,
+  /// Canonical HTTP header name (e.g. `Content-Security-Policy`).
+  pub header: String,
+  pub title: String,
+  pub passed: bool,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub explanation: Option<String>,
+}
+
+/// One failing audit item retained in [`AuditSummary::top_failures`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct AuditFailureSummary {
+  pub id: String,
+  pub category: crate::audit::AuditCategory,
+  pub title: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub explanation: Option<String>,
+  #[serde(default)]
+  pub item_count: u32,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub help_url: Option<String>,
+}
+
+/// Bounded summary stored in [`RunDetail::audit`] for unified Lighthouse + security checks.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct AuditSummary {
+  #[serde(default, skip_serializing_if = "String::is_empty")]
+  pub url: String,
+  #[serde(default)]
+  pub preset: crate::check::Device,
+  #[serde(default)]
+  pub scores: AuditScores,
+  #[serde(default)]
+  pub vitals: AuditVitals,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub security_headers: Vec<SecurityHeaderVerdict>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub top_failures: Vec<AuditFailureSummary>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub a11y_counts: Option<crate::accessibility::ImpactCounts>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub total_a11y_violations: Option<u32>,
+}
+
+/// One growing V8 heap class with sample retaining path and dominator chain.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct GrowingClassSummary {
+  pub name: String,
+  pub count_delta: i64,
+  pub size_delta_bytes: i64,
+  #[serde(default)]
+  pub added_count: u32,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub sample_retaining_path: Option<String>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub dominators: Vec<String>,
+}
+
+/// Bounded summary stored in [`RunDetail::heap`] for V8 heap regression checks.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct HeapSummary {
+  #[serde(default, skip_serializing_if = "String::is_empty")]
+  pub url: String,
+  #[serde(default)]
+  pub iterations: u32,
+  pub baseline_bytes: u64,
+  pub final_bytes: u64,
+  pub growth_bytes: i64,
+  pub detached_dom_count: u32,
+  #[serde(default)]
+  pub detached_dom_bytes: u64,
+  pub duplicate_string_bytes: u64,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub top_growing_classes: Vec<GrowingClassSummary>,
 }
 
 impl Artifact {
@@ -1066,5 +1208,70 @@ mod tests {
     assert_eq!(wire["estimatedSavingsBytes"], 81_920);
     let round_trip: InsightSummary = serde_json::from_value(wire).unwrap();
     assert_eq!(round_trip, enriched);
+  }
+
+  #[test]
+  fn run_detail_audit_and_heap_are_optional_and_round_trip() {
+    let empty: RunDetail = serde_json::from_value(serde_json::json!({})).unwrap();
+    assert_eq!(empty.audit, None);
+    assert_eq!(empty.heap, None);
+    let empty_wire = serde_json::to_value(&empty).unwrap();
+    assert!(empty_wire.get("audit").is_none());
+    assert!(empty_wire.get("heap").is_none());
+
+    let detail = RunDetail {
+      audit: Some(AuditSummary {
+        url: "https://example.com/".into(),
+        preset: crate::check::Device::Desktop,
+        scores: AuditScores {
+          performance: Some(95),
+          accessibility: Some(98),
+          best_practices: Some(100),
+          seo: Some(90),
+          security: Some(80),
+        },
+        vitals: AuditVitals {
+          lcp_ms: Some(1200.0),
+          fcp_ms: Some(600.0),
+          cls: Some(0.01),
+          tbt_ms: Some(20.0),
+          ..AuditVitals::default()
+        },
+        security_headers: vec![SecurityHeaderVerdict {
+          id: "has-hsts".into(),
+          header: "Strict-Transport-Security".into(),
+          title: "HSTS present".into(),
+          passed: true,
+          explanation: None,
+        }],
+        top_failures: vec![],
+        a11y_counts: None,
+        total_a11y_violations: Some(0),
+      }),
+      heap: Some(HeapSummary {
+        url: "https://example.com/".into(),
+        iterations: 5,
+        baseline_bytes: 5_000_000,
+        final_bytes: 5_100_000,
+        growth_bytes: 100_000,
+        detached_dom_count: 1,
+        detached_dom_bytes: 2048,
+        duplicate_string_bytes: 4096,
+        top_growing_classes: vec![GrowingClassSummary {
+          name: "Detached HTMLDivElement".into(),
+          count_delta: 1,
+          size_delta_bytes: 2048,
+          added_count: 1,
+          sample_retaining_path: Some("Window -> cache -> [0]".into()),
+          dominators: vec!["Window @1".into()],
+        }],
+      }),
+      ..RunDetail::default()
+    };
+    let wire = serde_json::to_value(&detail).unwrap();
+    assert_eq!(wire["audit"]["scores"]["performance"], 95);
+    assert_eq!(wire["heap"]["growthBytes"], 100_000);
+    let back: RunDetail = serde_json::from_value(wire).unwrap();
+    assert_eq!(back, detail);
   }
 }

@@ -135,6 +135,8 @@ text_enum!(CheckKind {
   Ssl = "ssl",
   Multistep = "multistep",
   Accessibility = "accessibility",
+  Audit = "audit",
+  Heap = "heap",
 });
 
 impl CheckKind {
@@ -147,7 +149,10 @@ impl CheckKind {
   /// Holds a browser while it runs, so it counts against browser limits.
   #[must_use]
   pub const fn uses_browser(self) -> bool {
-    matches!(self, Self::Browser | Self::Performance | Self::Accessibility)
+    matches!(
+      self,
+      Self::Browser | Self::Performance | Self::Accessibility | Self::Audit | Self::Heap
+    )
   }
 }
 
@@ -298,6 +303,10 @@ mod tests {
     for kind in CheckKind::ALL {
       assert_eq!(kind.as_str().parse::<CheckKind>().unwrap(), *kind);
     }
+    assert!(CheckKind::Audit.uses_browser());
+    assert!(CheckKind::Audit.needs_runner());
+    assert!(CheckKind::Heap.uses_browser());
+    assert!(CheckKind::Heap.needs_runner());
     assert!("nope".parse::<RunStatus>().is_err());
   }
 }

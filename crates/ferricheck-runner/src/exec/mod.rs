@@ -2,10 +2,12 @@
 //! Recordings have their own loop in `crate::recorder`.
 
 pub mod accessibility;
+pub mod audit;
 pub mod browser;
 pub mod dns;
 pub mod evidence;
 pub mod files;
+pub mod heap;
 pub mod http;
 pub mod live;
 pub mod multistep;
@@ -217,6 +219,8 @@ pub async fn execute(
         CheckConfig::Browser(config) => browser::run(config, secrets, timeout, ctx, job, extras).await,
         CheckConfig::Performance(config) => perf::run(config, secrets, timeout, ctx, job, capture).await,
         CheckConfig::Accessibility(config) => accessibility::run(config, secrets, timeout, ctx, job, capture).await,
+        CheckConfig::Audit(config) => audit::run(config, secrets, timeout, ctx, job, capture).await,
+        CheckConfig::Heap(config) => heap::run(config, secrets, timeout, ctx, job, capture).await,
         // Only a tunnel sets an egress proxy on a DNS check, which asks
         // the runner's own resolver and cannot go through one.
         CheckConfig::Dns(_) if ctx.egress.is_some() => Outcome::error(

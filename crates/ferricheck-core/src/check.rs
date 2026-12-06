@@ -19,6 +19,8 @@ pub enum CheckConfig {
   Ssl(SslConfig),
   Multistep(MultistepConfig),
   Accessibility(crate::accessibility::AccessibilityConfig),
+  Audit(crate::audit::AuditConfig),
+  Heap(crate::heap::HeapConfig),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1117,6 +1119,8 @@ impl CheckConfig {
       Self::Ssl(_) => CheckKind::Ssl,
       Self::Multistep(_) => CheckKind::Multistep,
       Self::Accessibility(_) => CheckKind::Accessibility,
+      Self::Audit(_) => CheckKind::Audit,
+      Self::Heap(_) => CheckKind::Heap,
     }
   }
 
@@ -1128,6 +1132,8 @@ impl CheckConfig {
       Self::Browser(config) => Some(config.capture),
       Self::Performance(config) => Some(crate::capture::CapturePolicy::trace_only(config.capture.trace)),
       Self::Accessibility(config) => Some(crate::capture::CapturePolicy::trace_only(config.capture.trace)),
+      Self::Audit(config) => Some(crate::capture::CapturePolicy::trace_only(config.capture.trace)),
+      Self::Heap(config) => Some(crate::capture::CapturePolicy::trace_only(config.capture.trace)),
       Self::Http(_) | Self::Tcp(_) | Self::Heartbeat(_) | Self::Dns(_) | Self::Ssl(_) | Self::Multistep(_) => None,
     }
   }
@@ -1148,6 +1154,8 @@ impl CheckConfig {
       CheckKind::Ssl => Self::Ssl(serde_json::from_value(config).map_err(shape)?),
       CheckKind::Multistep => Self::Multistep(serde_json::from_value(config).map_err(shape)?),
       CheckKind::Accessibility => Self::Accessibility(serde_json::from_value(config).map_err(shape)?),
+      CheckKind::Audit => Self::Audit(serde_json::from_value(config).map_err(shape)?),
+      CheckKind::Heap => Self::Heap(serde_json::from_value(config).map_err(shape)?),
     })
   }
 
@@ -1164,6 +1172,8 @@ impl CheckConfig {
       Self::Ssl(config) => serde_json::to_value(config),
       Self::Multistep(config) => serde_json::to_value(config),
       Self::Accessibility(config) => serde_json::to_value(config),
+      Self::Audit(config) => serde_json::to_value(config),
+      Self::Heap(config) => serde_json::to_value(config),
     };
     value.unwrap_or(serde_json::Value::Null)
   }
@@ -1262,6 +1272,8 @@ impl CheckConfig {
         }
       },
       Self::Accessibility(config) => config.validate()?,
+      Self::Audit(config) => config.validate()?,
+      Self::Heap(config) => config.validate()?,
       Self::Heartbeat(config) => {
         if !(30..=31 * 24 * 3600).contains(&config.period_seconds) {
           return Err(ConfigError::Period);
@@ -1304,7 +1316,13 @@ impl CheckConfig {
       Self::Ssl(config) => Some(&mut config.tls),
       Self::Multistep(config) => Some(&mut config.tls),
       Self::Browser(config) => Some(&mut config.tls),
-      Self::Tcp(_) | Self::Performance(_) | Self::Heartbeat(_) | Self::Dns(_) | Self::Accessibility(_) => None,
+      Self::Tcp(_)
+      | Self::Performance(_)
+      | Self::Heartbeat(_)
+      | Self::Dns(_)
+      | Self::Accessibility(_)
+      | Self::Audit(_)
+      | Self::Heap(_) => None,
     }
   }
 
@@ -1330,6 +1348,7 @@ impl CheckConfig {
     // and use `{{NAME}}` placeholders directly in steps.
     let text = match self {
       Self::Browser(config) => serde_json::to_string(&(&config.context, &config.tls)),
+      Self::Heap(config) => serde_json::to_string(&config.url),
       _ => serde_json::to_string(&self.body()),
     }
     .unwrap_or_default();
@@ -1346,26 +1365,36 @@ impl CheckConfig {
       }
     }
     if let Self::Browser(config) = self {
-      for (at, _) in config.script.match_indices("process.env") {
-        let after = &config.script[at + "process.env".len()..];
-        let name = if let Some(dotted) = after.strip_prefix('.') {
-          dotted.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).next()
-        } else if let Some(indexed) = after.strip_prefix('[') {
-          let indexed = indexed.trim_start();
-          let quote = indexed.chars().next().filter(|c| matches!(c, '\'' | '"' | '`'));
-          quote.and_then(|q| indexed[1..].split(q).next())
-        } else {
-          None
-        };
-        if let Some(name) = name.filter(|name| is_identifier(name)) {
-          names.insert(name.to_owned());
-        }
-        if !after.starts_with(['.', '[']) {
-          names.extend(destructured(&config.script[..at]));
-        }
+      collect_env_references(&config.script, &mut names);
+    }
+    if let Self::Heap(config) = self {
+      if let Some(setup) = &config.setup_script {
+        collect_env_references(setup, &mut names);
       }
+      collect_env_references(&config.action_script, &mut names);
     }
     names
+  }
+}
+
+fn collect_env_references(script: &str, names: &mut std::collections::BTreeSet<String>) {
+  for (at, _) in script.match_indices("process.env") {
+    let after = &script[at + "process.env".len()..];
+    let name = if let Some(dotted) = after.strip_prefix('.') {
+      dotted.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).next()
+    } else if let Some(indexed) = after.strip_prefix('[') {
+      let indexed = indexed.trim_start();
+      let quote = indexed.chars().next().filter(|c| matches!(c, '\'' | '"' | '`'));
+      quote.and_then(|q| indexed[1..].split(q).next())
+    } else {
+      None
+    };
+    if let Some(name) = name.filter(|name| is_identifier(name)) {
+      names.insert(name.to_owned());
+    }
+    if !after.starts_with(['.', '[']) {
+      names.extend(destructured(&script[..at]));
+    }
   }
 }
 

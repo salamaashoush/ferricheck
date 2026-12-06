@@ -3,12 +3,14 @@
 
 pub mod accessibility;
 pub mod assertion;
+pub mod audit;
 pub mod browser;
 pub mod capture;
 pub mod check;
 pub mod check_api;
 pub mod compare;
 pub mod detail;
+pub mod heap;
 pub mod model;
 pub mod mux;
 pub mod net;
@@ -30,11 +32,13 @@ pub mod visual;
 
 pub use accessibility::AccessibilityConfig;
 pub use assertion::{Assertion, AssertionResult, Comparison, Source};
+pub use audit::{AuditBudgets, AuditCategory, AuditConfig};
 pub use check::{
   ApiStep, BrowserConfig, BrowserContext, BrowserName, Budget, CheckConfig, ColorScheme, ConfigError, Credentials,
   Device, DnsConfig, Extract, Geolocation, HeartbeatConfig, HttpConfig, Metric, MetricBudget, MultistepConfig, Network,
   NetworkPreset, PerformanceConfig, RecordType, ScriptStyle, SslConfig, TcpConfig, Viewport,
 };
+pub use heap::{HeapBudgets, HeapConfig};
 pub use model::{
   ChannelKind, CheckKind, DefaultAccess, ErrorCause, IncidentStatus, Isolation, JobKind, ProjectRole, Resource,
   RetryBackoff, Role, RunStatus, RunStrategy, SessionKind, Severity, SuiteMode, Trigger,
