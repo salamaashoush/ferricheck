@@ -823,6 +823,18 @@ pub struct InsightSummary {
   /// `pass`, `informative` or `fail`.
   pub severity: String,
   pub description: String,
+  /// Highest quantified latency savings across FCP/LCP or wasted time, in milliseconds.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub estimated_savings_ms: Option<f64>,
+  /// Quantified First Contentful Paint savings from Lantern simulation, in milliseconds.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub estimated_savings_fcp_ms: Option<f64>,
+  /// Quantified Largest Contentful Paint savings from Lantern simulation, in milliseconds.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub estimated_savings_lcp_ms: Option<f64>,
+  /// Quantified network transfer savings in bytes.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub estimated_savings_bytes: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1019,5 +1031,40 @@ mod tests {
     assert!(!is_outdated("0.2.0", "0.2.0"));
     assert!(!is_outdated("0.3.0-dev", "0.2.0"));
     assert!(!is_outdated("unknown", "0.2.0"));
+  }
+
+  #[test]
+  fn insight_summary_savings_fields_are_backward_compatible() {
+    let legacy: InsightSummary = serde_json::from_value(serde_json::json!({
+      "key": "RenderBlocking",
+      "title": "Render blocking requests",
+      "severity": "fail",
+      "description": "Requests are blocking the page's initial render."
+    }))
+    .unwrap();
+    assert_eq!(legacy.estimated_savings_ms, None);
+    assert_eq!(legacy.estimated_savings_fcp_ms, None);
+    assert_eq!(legacy.estimated_savings_lcp_ms, None);
+    assert_eq!(legacy.estimated_savings_bytes, None);
+    let legacy_wire = serde_json::to_value(&legacy).unwrap();
+    assert!(legacy_wire.get("estimatedSavingsMs").is_none());
+    assert!(legacy_wire.get("estimatedSavingsFcpMs").is_none());
+    assert!(legacy_wire.get("estimatedSavingsLcpMs").is_none());
+    assert!(legacy_wire.get("estimatedSavingsBytes").is_none());
+
+    let enriched = InsightSummary {
+      estimated_savings_ms: Some(250.0),
+      estimated_savings_fcp_ms: Some(150.0),
+      estimated_savings_lcp_ms: Some(250.0),
+      estimated_savings_bytes: Some(81_920),
+      ..legacy
+    };
+    let wire = serde_json::to_value(&enriched).unwrap();
+    assert_eq!(wire["estimatedSavingsMs"], 250.0);
+    assert_eq!(wire["estimatedSavingsFcpMs"], 150.0);
+    assert_eq!(wire["estimatedSavingsLcpMs"], 250.0);
+    assert_eq!(wire["estimatedSavingsBytes"], 81_920);
+    let round_trip: InsightSummary = serde_json::from_value(wire).unwrap();
+    assert_eq!(round_trip, enriched);
   }
 }
