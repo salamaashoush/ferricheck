@@ -11,6 +11,7 @@ import { PanelSkeleton, tabTitle } from "#/components/app/detail-tabs";
 import { SettingsCard, useDraft } from "#/components/app/settings";
 import { TlsFields } from "#/components/app/tls-fields";
 import type { TlsValues } from "#/components/app/tls-fields";
+import { WarmFloorCard } from "#/components/app/warm-floor-editor";
 import { useAction } from "#/hooks/use-action";
 import { Badge } from "#/components/ui/badge";
 import { Checkbox } from "#/components/ui/checkbox";
@@ -432,6 +433,7 @@ function LocationSettings() {
       <Projects org={org} location={location} readOnly={readOnly} />
       <Isolation org={org} location={location} readOnly={readOnly} />
       <Concurrency org={org} location={location} readOnly={readOnly} />
+      <WarmFloorCard org={org} location={location} readOnly={readOnly} collapsible defaultOpen={false} />
       <OfflineAlert org={org} location={location} readOnly={readOnly} />
       <Tls org={org} location={location} readOnly={readOnly} />
     </>
