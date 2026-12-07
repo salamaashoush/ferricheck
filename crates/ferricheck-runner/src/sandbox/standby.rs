@@ -415,6 +415,13 @@ impl<S: StandbySandbox> StandbyPool<S> {
     self.replenish.notify_one();
   }
 
+  /// Non-blocking alias for [`Self::acquire`]: claims one pre-booted single-use
+  /// standby sandbox in O(1) time (<1ms), or returns `None` when disabled or empty.
+  #[must_use]
+  pub fn try_acquire(&self) -> Option<StandbyLease<S>> {
+    self.acquire()
+  }
+
   /// Pops one ready, healthy, non-expired empty container in O(1) time (<1ms)
   /// and triggers background replenishment. Returns `None` when disabled,
   /// shutting down, or empty so the caller falls back transparently to cold start.

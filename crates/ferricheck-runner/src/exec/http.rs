@@ -581,7 +581,10 @@ async fn once(
   for (name, value) in trace_headers(sending.trace, headers) {
     request = request.header(name, HeaderValue::from_str(&value)?);
   }
-  let request = request.body(Full::new(Bytes::from(body.unwrap_or_default().to_owned())))?;
+  let mut request = request.body(Full::new(Bytes::from(body.unwrap_or_default().to_owned())))?;
+  if let Some(bot_auth) = &sending.ctx.bot_auth {
+    apply_bot_auth_headers(bot_auth, url, request.headers_mut()).context("signing request with Web Bot Auth")?;
+  }
 
   progress.phase = "waiting for the first byte";
   let sent = Instant::now();
@@ -1178,5 +1181,130 @@ mod tests {
     let sig2 = headers.get(HEADER_SIGNATURE).unwrap().to_str().unwrap();
     assert!(verify_request_signature(&second_allowed, agent2, input2, sig2, std::slice::from_ref(&jwk), now).is_ok());
     assert!(verify_request_signature(&allowed, agent2, input2, sig2, &[jwk], now).is_err());
+  }
+
+  async fn read_http_head(stream: &mut tokio::net::TcpStream) -> String {
+    use tokio::io::AsyncReadExt as _;
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 1024];
+    while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+      let n = stream.read(&mut chunk).await.unwrap_or(0);
+      if n == 0 {
+        break;
+      }
+      buf.extend_from_slice(&chunk[..n]);
+    }
+    String::from_utf8_lossy(&buf).into_owned()
+  }
+
+  fn header_value(head: &str, name: &str) -> Option<String> {
+    head.lines().skip(1).find_map(|line| {
+      let (k, v) = line.split_once(':')?;
+      k.trim().eq_ignore_ascii_case(name).then(|| v.trim().to_owned())
+    })
+  }
+
+  #[tokio::test]
+  async fn http_run_signs_allowlisted_origin_and_strips_on_non_allowlisted_redirect() {
+    use ferricheck_core::bot_auth::verify_request_signature;
+    use tokio::io::AsyncWriteExt as _;
+    use tokio::net::TcpListener;
+
+    // Server B: non-allowlisted target receiving redirected & direct requests.
+    let listener_b = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port_b = listener_b.local_addr().unwrap().port();
+    let (tx_b, mut rx_b) = tokio::sync::mpsc::unbounded_channel::<String>();
+    tokio::spawn(async move {
+      while let Ok((mut stream, _)) = listener_b.accept().await {
+        let head = read_http_head(&mut stream).await;
+        let _ = tx_b.send(head);
+        let _ = stream
+          .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok")
+          .await;
+      }
+    });
+
+    // Server A: allowlisted origin serving /signed and /redirect -> Server B.
+    let listener_a = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port_a = listener_a.local_addr().unwrap().port();
+    let (tx_a, mut rx_a) = tokio::sync::mpsc::unbounded_channel::<String>();
+    tokio::spawn(async move {
+      while let Ok((mut stream, _)) = listener_a.accept().await {
+        let head = read_http_head(&mut stream).await;
+        let redirect = head.starts_with("GET /redirect ");
+        let _ = tx_a.send(head);
+        if redirect {
+          let resp = format!(
+            "HTTP/1.1 302 Found\r\nlocation: http://127.0.0.1:{port_b}/landed\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+          );
+          let _ = stream.write_all(resp.as_bytes()).await;
+        } else {
+          let _ = stream
+            .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok")
+            .await;
+        }
+      }
+    });
+
+    let (bot_auth, jwk) = BotAuthSignerConfig::generate(
+      "https://monitor.ferricheck.example/.well-known/http-message-signatures-directory",
+      vec![format!("http://127.0.0.1:{port_a}")],
+    );
+    let ctx = ctx(true, Proxies::none()).with_bot_auth(Some(bot_auth));
+
+    // 1. Direct request to allowlisted origin carries verifiable RFC 9421 headers.
+    let signed_url = format!("http://127.0.0.1:{port_a}/signed");
+    let outcome = run(
+      &check(&signed_url, TlsOptions::default()),
+      &Secrets::default(),
+      Duration::from_secs(5),
+      &ctx,
+      None,
+    )
+    .await;
+    assert_eq!(outcome.status, RunStatus::Passed, "{:?}", outcome.error);
+    let head_a = rx_a.recv().await.unwrap();
+    let agent = header_value(&head_a, HEADER_SIGNATURE_AGENT).expect("Signature-Agent");
+    let input = header_value(&head_a, HEADER_SIGNATURE_INPUT).expect("Signature-Input");
+    let sig = header_value(&head_a, HEADER_SIGNATURE).expect("Signature");
+    let verified = verify_request_signature(
+      &url::Url::parse(&signed_url).unwrap(),
+      &agent,
+      &input,
+      &sig,
+      std::slice::from_ref(&jwk),
+      Utc::now().timestamp(),
+    )
+    .expect("signature verifies against public JWK");
+    assert_eq!(verified.key_id, jwk.kid);
+
+    // 2. Redirect from allowlisted Server A -> non-allowlisted Server B signs hop 1 and strips hop 2.
+    let mut redirect_cfg = check(&format!("http://127.0.0.1:{port_a}/redirect"), TlsOptions::default());
+    // Also attach bogus pre-existing signature headers to prove they are stripped on Server B.
+    redirect_cfg.headers.push(ferricheck_core::check::Header {
+      name: "Signature".into(),
+      value: "sig1=:AAAA:".into(),
+    });
+    let outcome = run(&redirect_cfg, &Secrets::default(), Duration::from_secs(5), &ctx, None).await;
+    assert_eq!(outcome.status, RunStatus::Passed, "{:?}", outcome.error);
+
+    let hop1 = rx_a.recv().await.unwrap();
+    let hop1_agent = header_value(&hop1, HEADER_SIGNATURE_AGENT).expect("hop1 Signature-Agent");
+    let hop1_input = header_value(&hop1, HEADER_SIGNATURE_INPUT).expect("hop1 Signature-Input");
+    let hop1_sig = header_value(&hop1, HEADER_SIGNATURE).expect("hop1 Signature");
+    verify_request_signature(
+      &url::Url::parse(&format!("http://127.0.0.1:{port_a}/redirect")).unwrap(),
+      &hop1_agent,
+      &hop1_input,
+      &hop1_sig,
+      &[jwk],
+      Utc::now().timestamp(),
+    )
+    .expect("hop 1 signature verifies");
+
+    let hop2 = rx_b.recv().await.unwrap();
+    assert!(header_value(&hop2, HEADER_SIGNATURE_AGENT).is_none(), "{hop2}");
+    assert!(header_value(&hop2, HEADER_SIGNATURE_INPUT).is_none(), "{hop2}");
+    assert!(header_value(&hop2, HEADER_SIGNATURE).is_none(), "{hop2}");
   }
 }

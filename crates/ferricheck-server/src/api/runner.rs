@@ -1485,6 +1485,7 @@ async fn build_job(state: &AppState, row: &Claimed, location_tls: &TlsOptions) -
     tunnel,
     visual,
     files,
+    bot_auth: None,
   })
 }
 

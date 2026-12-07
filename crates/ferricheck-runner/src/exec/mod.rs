@@ -177,6 +177,10 @@ pub struct Context {
   pub sandbox: Option<std::sync::Arc<crate::sandbox::Container>>,
   /// The operator's Chromium switches for every session's browser.
   pub session_switches: std::sync::Arc<[String]>,
+  /// Warm `ferridriver worker` process pool when running under `Isolation::Process`.
+  pub worker_pool: Option<std::sync::Arc<crate::worker::ProcessWorkerPool>>,
+  /// RFC 9421 Web Bot Auth signer configuration for outbound HTTP requests.
+  pub bot_auth: Option<ferricheck_core::bot_auth::BotAuthSignerConfig>,
 }
 
 impl Context {
@@ -200,6 +204,15 @@ impl Context {
       policy: Policy { allow_private: true },
       proxies: std::sync::Arc::new(net::Proxies::all(&egress.url())),
       egress: Some(egress.clone()),
+      ..self.clone()
+    }
+  }
+
+  /// This runner's context for a job carrying an optional Web Bot Auth signer.
+  #[must_use]
+  pub fn with_bot_auth(&self, bot_auth: Option<ferricheck_core::bot_auth::BotAuthSignerConfig>) -> Self {
+    Self {
+      bot_auth,
       ..self.clone()
     }
   }

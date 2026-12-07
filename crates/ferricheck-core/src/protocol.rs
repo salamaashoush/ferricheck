@@ -167,6 +167,15 @@ pub struct Capabilities {
   pub labels: Vec<String>,
   #[serde(default)]
   pub isolation: Isolation,
+  /// Whether this runner has an active warm `ferridriver worker` process pool.
+  #[serde(default)]
+  pub worker_pool: bool,
+  /// Number of pre-booted single-use standby sandboxes currently ready.
+  #[serde(default)]
+  pub standby_sandboxes: u32,
+  /// Managed mobile emulators/simulators available on this runner.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub mobile_devices: Vec<crate::mobile::DeviceCapability>,
 }
 
 impl Capabilities {
@@ -442,6 +451,10 @@ pub struct Job {
   /// state, the archive it replays), decrypted for this job only.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub files: Vec<crate::browser::JobFile>,
+  /// RFC 9421 Web Bot Auth signing configuration for outbound HTTP requests,
+  /// decrypted for this job only.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub bot_auth: Option<crate::bot_auth::BotAuthSignerConfig>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1267,6 +1280,7 @@ mod tests {
         name: "signed-in".into(),
         content: r#"{"cookies":[{"name":"sid","value":"s3cr3t-cookie"}]}"#.into(),
       }],
+      bot_auth: None,
     };
     let value = serde_json::to_value(&job).unwrap();
     assert_eq!(value["task"]["type"], "check");
@@ -1486,5 +1500,92 @@ mod tests {
     assert_eq!(wire["webmcp"]["discoveredTools"][0]["readOnly"], true);
     let back: RunDetail = serde_json::from_value(wire).unwrap();
     assert_eq!(back, detail);
+  }
+
+  #[test]
+  fn capabilities_wave2_3_fields_are_backwards_compatible() {
+    let legacy: Capabilities = serde_json::from_value(serde_json::json!({
+      "kinds": ["run"],
+      "os": "linux",
+      "arch": "x86_64",
+      "slots": {
+        "cpu": { "total": 4, "free": 4 },
+        "browser": { "total": 2, "free": 2 }
+      }
+    }))
+    .unwrap();
+    assert!(!legacy.worker_pool);
+    assert_eq!(legacy.standby_sandboxes, 0);
+    assert_eq!(legacy.mobile_devices, Vec::new());
+    let legacy_wire = serde_json::to_value(&legacy).unwrap();
+    assert!(legacy_wire.get("mobileDevices").is_none());
+
+    let mut modern = legacy;
+    modern.worker_pool = true;
+    modern.standby_sandboxes = 3;
+    modern.mobile_devices = vec![crate::mobile::DeviceCapability {
+      platform: crate::mobile::MobilePlatform::Android,
+      model: "pixel_7".into(),
+      os_version: "35".into(),
+      max_slots: 2,
+      available_slots: 2,
+      emulator: true,
+    }];
+    let wire = serde_json::to_value(&modern).unwrap();
+    assert_eq!(wire["workerPool"], true);
+    assert_eq!(wire["standbySandboxes"], 3);
+    assert_eq!(wire["mobileDevices"][0]["model"], "pixel_7");
+    let round_trip: Capabilities = serde_json::from_value(wire).unwrap();
+    assert_eq!(round_trip, modern);
+  }
+
+  #[test]
+  fn job_bot_auth_is_backwards_compatible_and_redacted_in_debug() {
+    let (signer, _jwk) = crate::bot_auth::BotAuthSignerConfig::generate(
+      "https://monitor.example/.well-known/http-message-signatures-directory",
+      vec!["https://app.example".into()],
+    );
+    let seed = signer.private_key_seed_b64.clone();
+    let job = Job {
+      id: Uuid::nil(),
+      kind: JobKind::Run,
+      attempt: 0,
+      delivery: 1,
+      task: Task::Check {
+        spec: Box::new(CheckSpec {
+          check_id: None,
+          config: CheckConfig::Tcp(TcpConfig {
+            host: "example.com".into(),
+            port: 443,
+            send: None,
+            assertions: Vec::new(),
+          }),
+          timeout_ms: 5000,
+          degraded_ms: None,
+        }),
+      },
+      env: Vec::new(),
+      lease_ms: 60_000,
+      capture: CaptureDirective::default(),
+      trace: None,
+      tunnel: None,
+      visual: None,
+      files: Vec::new(),
+      bot_auth: Some(signer.clone()),
+    };
+
+    let debug_text = format!("{job:?}");
+    assert!(!debug_text.contains(&seed), "private seed must never appear in Debug");
+    assert!(debug_text.contains("[REDACTED]"), "{debug_text}");
+
+    let wire = serde_json::to_value(&job).unwrap();
+    assert_eq!(wire["botAuth"]["keyId"], signer.key_id);
+    let round_trip: Job = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(round_trip.bot_auth, Some(signer));
+
+    let mut legacy_wire = wire;
+    legacy_wire.as_object_mut().unwrap().remove("botAuth");
+    let legacy: Job = serde_json::from_value(legacy_wire).unwrap();
+    assert_eq!(legacy.bot_auth, None);
   }
 }

@@ -166,6 +166,7 @@ pub fn jwk_thumbprint_okp_ed25519(x_b64url: &str) -> String {
 ///
 /// The private seed is always redacted in [`fmt::Debug`] output.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct BotAuthSignerConfig {
   /// Origins or host patterns permitted to receive signatures.

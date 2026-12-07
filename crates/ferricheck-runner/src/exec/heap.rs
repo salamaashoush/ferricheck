@@ -6,6 +6,8 @@
 //! DOM, duplicate strings, and dominators/retaining paths, redacts secrets,
 //! saves `heap-report.json`, and judges against [`HeapConfig::budgets`].
 
+use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ferricheck_core::capture::CaptureDirective;
@@ -19,11 +21,15 @@ use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::exec::browser::{allowed_target, command, first_lines, job_dir, run_child};
+use crate::exec::browser::{
+  acquire_warm_worker, allowed_target, command, first_lines, job_dir, run_child, worker_error_outcome,
+  worker_error_should_fallback, worker_stop_token,
+};
 use crate::exec::files::JobFiles;
 use crate::exec::http::elapsed_ms;
 use crate::exec::{Context, LocalFile, Outcome};
 use crate::secrets::Secrets;
+use crate::worker::JobHeapCheckArgs;
 
 /// Structured JSON returned by the `QuickJS` heap driver script.
 const MAX_OUTPUT: usize = 64 * 1024 * 1024;
@@ -366,20 +372,29 @@ pub async fn run(
     Err(error) => return Outcome::platform_error(0, format!("Could not prepare the run: {error}")),
   };
 
-  let options = script_options(config, timeout, ctx.egress.as_ref()).to_string();
-  let mut child = command(ctx, &dir, secrets);
-  child.args(["run", "--no-inherit", "--json", "heap.js", "--", &url, &options]);
+  let (loaded, duration) =
+    if let Some(worker_result) = try_worker_heap(config, &url, secrets, timeout, ctx, &dir, started).await {
+      match worker_result {
+        Ok(loaded) => (loaded, elapsed_ms(started)),
+        Err(outcome) => return *outcome,
+      }
+    } else {
+      let options = script_options(config, timeout, ctx.egress.as_ref()).to_string();
+      let mut child = command(ctx, &dir, secrets);
+      child.args(["run", "--no-inherit", "--json", "heap.js", "--", &url, &options]);
 
-  let finished = match run_child(child, timeout + STARTUP_GRACE, MAX_OUTPUT).await {
-    Ok(finished) => finished,
-    Err((cause, error)) => return Outcome::error_from(cause, elapsed_ms(started), secrets.redact(&error)),
-  };
-  let duration = elapsed_ms(started);
+      let finished = match run_child(child, timeout + STARTUP_GRACE, MAX_OUTPUT).await {
+        Ok(finished) => finished,
+        Err((cause, error)) => return Outcome::error_from(cause, elapsed_ms(started), secrets.redact(&error)),
+      };
+      let duration = elapsed_ms(started);
 
-  let loaded = match read_output(&finished.stdout, &finished.stderr) {
-    Ok(loaded) => loaded,
-    Err(unjudged) => return unjudged.outcome(duration, secrets),
-  };
+      let loaded = match read_output(&finished.stdout, &finished.stderr) {
+        Ok(loaded) => loaded,
+        Err(unjudged) => return unjudged.outcome(duration, secrets),
+      };
+      (loaded, duration)
+    };
 
   if let Some(error) = loaded.compile_error {
     return Outcome::error(duration, secrets.redact(&format!("Invalid heap script: {error}")));
@@ -419,6 +434,68 @@ pub async fn run(
   }
 
   outcome
+}
+
+async fn try_worker_heap(
+  config: &HeapConfig,
+  url: &str,
+  secrets: &Secrets,
+  timeout: Duration,
+  ctx: &Context,
+  dir: &Path,
+  started: Instant,
+) -> Option<Result<RawHeapResult, Box<Outcome>>> {
+  let worker = acquire_warm_worker(ctx).await?;
+  let args = JobHeapCheckArgs {
+    url: Some(url.to_owned()),
+    setup_script: config.setup_script.clone(),
+    action_script: config.action_script.clone(),
+    iterations: u8::try_from(config.iterations).unwrap_or(u8::MAX),
+    gc_before_snapshot: true,
+    leak_options: Some(json!({
+      "maxClasses": MAX_GROWING_CLASSES,
+      "forbiddenClasses": config.budgets.forbidden_growing_classes,
+      "device": config.device,
+      "viewport": config.viewport,
+    })),
+    proxy: ctx.egress.as_ref().map(crate::egress::Settings::context_proxy),
+    navigation_policy: None,
+    output_dir: Some(dir.to_path_buf()),
+    timeout_ms: u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
+  };
+  match worker
+    .heap_check(
+      &args,
+      Arc::new(secrets.clone()),
+      None,
+      timeout + STARTUP_GRACE,
+      worker_stop_token(),
+    )
+    .await
+  {
+    Ok(value) => {
+      let duration = elapsed_ms(started);
+      if value.get("status").and_then(serde_json::Value::as_str).is_some()
+        && let Ok(text) = serde_json::to_string(&value)
+      {
+        return Some(read_output(&text, "").map_err(|unjudged| Box::new(unjudged.outcome(duration, secrets))));
+      }
+      match serde_json::from_value::<RawHeapResult>(value) {
+        Ok(parsed) => Some(Ok(parsed)),
+        Err(error) => Some(Err(Box::new(Outcome::platform_error(
+          duration,
+          secrets.redact(&format!(
+            "ferridriver worker heap_leak produced unreadable JSON: {error}"
+          )),
+        )))),
+      }
+    },
+    Err(err) if worker_error_should_fallback(&err) => {
+      tracing::debug!(error = %err, "warm worker heap_leak failed; falling back to cold CLI");
+      None
+    },
+    Err(err) => Some(Err(Box::new(worker_error_outcome(err, elapsed_ms(started), secrets)))),
+  }
 }
 
 fn script_options(
@@ -655,5 +732,193 @@ mod tests {
     assert!(err.contains("duplicate strings retained 65536 bytes"), "{err}");
     assert!(err.contains("forbidden class ModalCache grew"), "{err}");
     assert!(!err.contains("s3cr3t-session-token"), "{err}");
+  }
+
+  #[derive(Clone, Copy, PartialEq, Eq)]
+  enum MockHeapMode {
+    OkResult,
+    DropTransport,
+    Draining,
+  }
+
+  fn mock_heap_pool(supported: bool, mode: MockHeapMode) -> Arc<crate::worker::ProcessWorkerPool> {
+    use tokio::io::{AsyncWriteExt as _, BufReader};
+
+    use crate::worker::client::{
+      MAX_FRAME_BYTES, WorkerClient, WorkerCommand, WorkerError, WorkerErrorCode, WorkerFrame, WorkerResponse,
+      WorkerVerb, encode_nul_frame, read_nul_frame,
+    };
+    use crate::worker::pool::{BoxFuture, WorkerFactory, WorkerPoolConfig};
+
+    struct MockFactory {
+      supported: bool,
+      mode: MockHeapMode,
+    }
+
+    impl WorkerFactory for MockFactory {
+      fn probe_support(&self) -> BoxFuture<'_, bool> {
+        Box::pin(async move { self.supported })
+      }
+      fn spawn(&self, _slot: usize) -> BoxFuture<'_, Result<Arc<WorkerClient>, crate::worker::ClientError>> {
+        let mode = self.mode;
+        Box::pin(async move {
+          let (client_io, server_io) = tokio::io::duplex(64 * 1024);
+          let (client_read, client_write) = tokio::io::split(client_io);
+          let (server_read, mut server_write) = tokio::io::split(server_io);
+          tokio::spawn(async move {
+            let mut reader = BufReader::new(server_read);
+            while let Ok(Some(bytes)) = read_nul_frame(&mut reader, MAX_FRAME_BYTES).await {
+              let cmd: WorkerCommand = serde_json::from_slice(&bytes).unwrap();
+              if cmd.verb == WorkerVerb::HeapLeak && mode == MockHeapMode::DropTransport {
+                break;
+              }
+              let resp = match (cmd.verb, mode) {
+                (WorkerVerb::HeapLeak, MockHeapMode::OkResult) => WorkerResponse {
+                  id: cmd.id,
+                  ok: true,
+                  result: Some(json!({
+                    "status": 200,
+                    "url": "http://127.0.0.1/app",
+                    "iterations": 5,
+                    "baselineBytes": 1_000_000,
+                    "finalBytes": 1_050_000,
+                    "growthBytes": 50_000,
+                    "detachedDomCount": 0,
+                    "detachedDomBytes": 0,
+                    "duplicateStringBytes": 1024,
+                    "growingClasses": []
+                  })),
+                  error: None,
+                },
+                (WorkerVerb::HeapLeak, MockHeapMode::Draining) => WorkerResponse {
+                  id: cmd.id,
+                  ok: false,
+                  result: None,
+                  error: Some(WorkerError {
+                    code: WorkerErrorCode::Draining,
+                    message: "worker draining".to_owned(),
+                  }),
+                },
+                _ => WorkerResponse {
+                  id: cmd.id,
+                  ok: true,
+                  result: Some(json!({ "ok": true })),
+                  error: None,
+                },
+              };
+              let frame = encode_nul_frame(&WorkerFrame::Response(resp), MAX_FRAME_BYTES).unwrap();
+              if server_write.write_all(&frame).await.is_err() {
+                break;
+              }
+            }
+          });
+          Ok(WorkerClient::from_streams(client_read, client_write, MAX_FRAME_BYTES))
+        })
+      }
+    }
+
+    crate::worker::ProcessWorkerPool::with_factory(
+      WorkerPoolConfig {
+        size: 1,
+        health_check_interval: Duration::from_secs(60),
+        ..WorkerPoolConfig::default()
+      },
+      Arc::new(MockFactory { supported, mode }),
+    )
+  }
+
+  #[tokio::test]
+  async fn worker_pool_executes_heap_check_without_spawning_cold_cli() {
+    let pool = mock_heap_pool(true, MockHeapMode::OkResult);
+    assert!(pool.start().await);
+
+    let work = std::env::temp_dir().join(format!("ferricheck-heap-worker-{}", Uuid::now_v7()));
+    std::fs::create_dir_all(&work).unwrap();
+    let mut ctx = crate::exec::testing::ctx(true, crate::exec::net::Proxies::none());
+    ctx.work_dir = work.clone();
+    ctx.ferridriver = "/nonexistent/ferridriver-must-not-run".into();
+    ctx.worker_pool = Some(pool.clone());
+
+    let mut cfg = sample_config();
+    cfg.url = "http://127.0.0.1/app".into();
+
+    let outcome = run(
+      &cfg,
+      &Secrets::default(),
+      Duration::from_secs(10),
+      &ctx,
+      Uuid::now_v7(),
+      CaptureDirective::default(),
+    )
+    .await;
+    assert_eq!(
+      outcome.status,
+      ferricheck_core::RunStatus::Passed,
+      "{:?}",
+      outcome.error
+    );
+    let summary = outcome.detail.heap.expect("heap summary");
+    assert_eq!(summary.growth_bytes, 50_000);
+    assert_eq!(summary.iterations, 5);
+    assert_eq!(outcome.files.len(), 1);
+    assert_eq!(outcome.files[0].name, REPORT_FILE);
+
+    pool.shutdown().await;
+    let _ = std::fs::remove_dir_all(&work);
+  }
+
+  #[cfg(unix)]
+  #[tokio::test]
+  async fn heap_check_falls_back_to_cold_cli_when_worker_unsupported_or_draining_or_dropped() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let root = std::env::temp_dir().join(format!("ferricheck-heap-fallback-{}", Uuid::now_v7()));
+    let work = root.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let stub = root.join("ferridriver");
+    std::fs::write(
+      &stub,
+      r#"#!/bin/sh
+echo '{"status":"ok","value":{"status":200,"url":"http://127.0.0.1/app","iterations":5,"baselineBytes":2000000,"finalBytes":2010000,"growthBytes":10000,"detachedDomCount":0,"detachedDomBytes":0,"duplicateStringBytes":512,"growingClasses":[]}}'
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut cfg = sample_config();
+    cfg.url = "http://127.0.0.1/app".into();
+
+    for (supported, mode) in [
+      (false, MockHeapMode::OkResult),
+      (true, MockHeapMode::Draining),
+      (true, MockHeapMode::DropTransport),
+    ] {
+      let pool = mock_heap_pool(supported, mode);
+      let _ = pool.start().await;
+      let mut ctx = crate::exec::testing::ctx(true, crate::exec::net::Proxies::none());
+      ctx.work_dir = work.clone();
+      ctx.ferridriver = stub.clone();
+      ctx.worker_pool = Some(pool.clone());
+
+      let outcome = run(
+        &cfg,
+        &Secrets::default(),
+        Duration::from_secs(10),
+        &ctx,
+        Uuid::now_v7(),
+        CaptureDirective::default(),
+      )
+      .await;
+      assert_eq!(
+        outcome.status,
+        ferricheck_core::RunStatus::Passed,
+        "{:?}",
+        outcome.error
+      );
+      assert_eq!(outcome.detail.heap.as_ref().unwrap().growth_bytes, 10_000);
+      pool.shutdown().await;
+    }
+
+    let _ = std::fs::remove_dir_all(&root);
   }
 }

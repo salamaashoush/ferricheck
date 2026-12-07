@@ -268,6 +268,8 @@ async fn run_local(
     egress: None,
     sandbox: None,
     session_switches: Arc::from([]),
+    worker_pool: None,
+    bot_auth: None,
   };
   let environment = args.environment.as_deref().or(declaration.environment.as_deref());
   let from_file = declaration.variables_for(environment);
@@ -488,6 +490,21 @@ fn summarize_detail(detail: &RunDetail) -> Option<String> {
       return Some(parts.join(", "));
     }
   }
+  if let Some(audit) = &detail.audit {
+    return Some(summarize_audit(audit));
+  }
+  if let Some(heap) = &detail.heap {
+    return Some(summarize_heap(heap));
+  }
+  if let Some(mcp) = &detail.mcp {
+    return Some(summarize_mcp(mcp));
+  }
+  if let Some(llm) = &detail.llm {
+    return Some(summarize_llm(llm));
+  }
+  if let Some(webmcp) = &detail.webmcp {
+    return Some(summarize_webmcp(webmcp));
+  }
   if let Some(audit) = &detail.accessibility {
     return Some(format!("{} accessibility violation(s)", audit.violations.len()));
   }
@@ -501,6 +518,175 @@ fn summarize_detail(detail: &RunDetail) -> Option<String> {
     .certificate
     .as_ref()
     .map(|cert| format!("TLS {} ({})", cert.subject, cert.protocol))
+}
+
+fn format_bytes(bytes: u64) -> String {
+  const KIB: f64 = 1024.0;
+  const MIB: f64 = 1024.0 * 1024.0;
+  #[allow(clippy::cast_precision_loss)]
+  let b = bytes as f64;
+  if bytes >= 1024 * 1024 {
+    format!("{:.1} MB", b / MIB)
+  } else if bytes >= 1024 {
+    format!("{:.1} KB", b / KIB)
+  } else {
+    format!("{bytes} B")
+  }
+}
+
+fn format_signed_bytes(bytes: i64) -> String {
+  let sign = match bytes.cmp(&0) {
+    std::cmp::Ordering::Greater => "+",
+    std::cmp::Ordering::Less => "-",
+    std::cmp::Ordering::Equal => "",
+  };
+  format!("{sign}{}", format_bytes(bytes.unsigned_abs()))
+}
+
+fn summarize_audit(audit: &ferricheck_core::protocol::AuditSummary) -> String {
+  let mut scores = Vec::new();
+  if let Some(s) = audit.scores.performance {
+    scores.push(format!("Perf {s}"));
+  }
+  if let Some(s) = audit.scores.accessibility {
+    scores.push(format!("A11y {s}"));
+  }
+  if let Some(s) = audit.scores.best_practices {
+    scores.push(format!("BP {s}"));
+  }
+  if let Some(s) = audit.scores.seo {
+    scores.push(format!("SEO {s}"));
+  }
+  if let Some(s) = audit.scores.security {
+    scores.push(format!("Sec {s}"));
+  }
+  let mut sections = Vec::new();
+  if !scores.is_empty() {
+    sections.push(scores.join(", "));
+  }
+  let mut vitals = Vec::new();
+  if let Some(lcp) = audit.vitals.lcp_ms {
+    vitals.push(format!("LCP {lcp:.0} ms"));
+  }
+  if let Some(cls) = audit.vitals.cls {
+    vitals.push(format!("CLS {cls:.3}"));
+  }
+  if !vitals.is_empty() {
+    sections.push(vitals.join(", "));
+  }
+  if !audit.security_headers.is_empty() {
+    let passed = audit.security_headers.iter().filter(|h| h.passed).count();
+    sections.push(format!("{passed}/{} security headers", audit.security_headers.len()));
+  }
+  if !audit.top_failures.is_empty() {
+    sections.push(format!(
+      "{} {}",
+      audit.top_failures.len(),
+      plural(audit.top_failures.len(), "failure")
+    ));
+  }
+  if sections.is_empty() {
+    format!("Audit ({})", audit.preset.as_str())
+  } else {
+    format!("Audit ({}): {}", audit.preset.as_str(), sections.join(" | "))
+  }
+}
+
+fn summarize_heap(heap: &ferricheck_core::protocol::HeapSummary) -> String {
+  let mut parts = vec![format!(
+    "{} growth ({} -> {})",
+    format_signed_bytes(heap.growth_bytes),
+    format_bytes(heap.baseline_bytes),
+    format_bytes(heap.final_bytes)
+  )];
+  if heap.detached_dom_count > 0 {
+    parts.push(format!("{} detached DOM", heap.detached_dom_count));
+  }
+  if heap.duplicate_string_bytes > 0 {
+    parts.push(format!("{} dup strings", format_bytes(heap.duplicate_string_bytes)));
+  }
+  if let Some(top) = heap.top_growing_classes.first() {
+    parts.push(format!(
+      "top: {} ({})",
+      top.name,
+      format_signed_bytes(top.size_delta_bytes)
+    ));
+  }
+  format!("Heap ({} iters): {}", heap.iterations, parts.join(", "))
+}
+
+fn summarize_mcp(mcp: &ferricheck_core::protocol::McpCheckSummary) -> String {
+  let label = match (&mcp.server_name, &mcp.server_version) {
+    (Some(name), Some(ver)) => format!("MCP {name} {ver}"),
+    (Some(name), None) => format!("MCP {name}"),
+    _ => "MCP".to_owned(),
+  };
+  let mut parts = vec![format!(
+    "{} {}",
+    mcp.tool_count,
+    plural(mcp.tool_count as usize, "tool")
+  )];
+  if mcp.schema_drifted {
+    parts.push("schema drifted".to_owned());
+  } else if !mcp.schema_sha256.is_empty() {
+    parts.push("schema ok".to_owned());
+  }
+  if !mcp.missing_tools.is_empty() {
+    parts.push(format!("{} missing", mcp.missing_tools.len()));
+  }
+  if !mcp.unexpected_tools.is_empty() {
+    parts.push(format!("{} unexpected", mcp.unexpected_tools.len()));
+  }
+  if !mcp.call_results.is_empty() {
+    let passed = mcp.call_results.iter().filter(|c| c.passed).count();
+    parts.push(format!("{passed}/{} calls ok", mcp.call_results.len()));
+  }
+  if let Some(oauth) = mcp.oauth_discovered {
+    parts.push(if oauth { "oauth ok" } else { "oauth missing" }.to_owned());
+  }
+  format!("{label}: {}", parts.join(", "))
+}
+
+fn summarize_llm(llm: &ferricheck_core::protocol::LlmCheckSummary) -> String {
+  let mut parts = Vec::new();
+  if let Some(ttft) = llm.ttft_ms {
+    parts.push(format!("TTFT {ttft} ms"));
+  }
+  match llm.tokens_per_sec {
+    Some(tps) => parts.push(format!("{} tok ({tps:.1} tok/s)", llm.output_tokens)),
+    None => parts.push(format!("{} tok", llm.output_tokens)),
+  }
+  if llm.stalled {
+    parts.push("stalled".to_owned());
+  }
+  if let Some(valid) = llm.schema_valid {
+    parts.push(if valid { "schema ok" } else { "schema invalid" }.to_owned());
+  }
+  if let Some(reason) = &llm.finish_reason {
+    parts.push(format!("finish={reason}"));
+  }
+  format!("LLM HTTP {}: {}", llm.status, parts.join(", "))
+}
+
+fn summarize_webmcp(webmcp: &ferricheck_core::protocol::WebmcpCheckSummary) -> String {
+  let count = webmcp.discovered_tools.len();
+  let mut parts = vec![format!("{count} {} discovered", plural(count, "tool"))];
+  if !webmcp.missing_tools.is_empty() {
+    parts.push(format!("{} missing", webmcp.missing_tools.len()));
+  }
+  if !webmcp.annotation_mismatches.is_empty() {
+    let n = webmcp.annotation_mismatches.len();
+    parts.push(format!("{n} annotation {}", plural(n, "mismatch")));
+  }
+  if !webmcp.schema_drifts.is_empty() {
+    let n = webmcp.schema_drifts.len();
+    parts.push(format!("{n} schema {}", plural(n, "drift")));
+  }
+  if !webmcp.call_results.is_empty() {
+    let passed = webmcp.call_results.iter().filter(|c| c.passed).count();
+    parts.push(format!("{passed}/{} calls ok", webmcp.call_results.len()));
+  }
+  format!("WebMCP: {}", parts.join(", "))
 }
 
 /// Queues a test of each selected check at each of its locations, or at
@@ -766,7 +952,14 @@ fn settled(view: &Value) -> Option<Outcome> {
     .filter(|list| !list.is_empty())
     .map(|_| report["detail"]["assertions"].clone());
   let web_vitals = (!report["detail"]["webVitals"].is_null()).then(|| report["detail"]["webVitals"].clone());
-  let summary = report["detail"]["verdict"]["summary"].as_str().map(str::to_owned);
+  let summary = report["detail"]["verdict"]["summary"]
+    .as_str()
+    .map(str::to_owned)
+    .or_else(|| {
+      serde_json::from_value::<RunDetail>(report["detail"].clone())
+        .ok()
+        .and_then(|detail| summarize_detail(&detail))
+    });
   Some(Outcome {
     status: status.to_owned(),
     // A job that never ran carries a placeholder report with no real time.
@@ -827,6 +1020,13 @@ fn line(test: &Test) -> String {
     test.key,
     test.location
   );
+  if let Some(summary) = outcome.summary.as_deref().filter(|s| !s.is_empty()) {
+    if outcome.error.is_none() {
+      let _ = write!(out, " — {summary}");
+    } else if outcome.error.as_deref() != Some(summary) {
+      let _ = write!(out, "\n          {summary}");
+    }
+  }
   if outcome.failed_assertions.len() > 1 {
     for assertion in &outcome.failed_assertions {
       let _ = write!(out, "\n          {assertion}");
@@ -1295,5 +1495,198 @@ url = "{{BASE_URL}}/ok"
     assert!(msg.contains("prod, staging"), "{msg}");
 
     std::fs::remove_dir_all(&dir).unwrap();
+  }
+
+  #[test]
+  fn summarizes_audit_and_heap_details_and_renders_terminal_lines() {
+    use ferricheck_core::protocol::{
+      AuditScores, AuditSummary, AuditVitals, GrowingClassSummary, HeapSummary, SecurityHeaderVerdict,
+    };
+
+    let audit_detail = RunDetail {
+      audit: Some(AuditSummary {
+        url: "https://example.com".into(),
+        preset: ferricheck_core::check::Device::Desktop,
+        scores: AuditScores {
+          performance: Some(95),
+          accessibility: Some(98),
+          best_practices: Some(100),
+          seo: Some(90),
+          security: Some(80),
+        },
+        vitals: AuditVitals {
+          lcp_ms: Some(1200.0),
+          cls: Some(0.01),
+          ..AuditVitals::default()
+        },
+        security_headers: vec![SecurityHeaderVerdict {
+          id: "has-hsts".into(),
+          header: "Strict-Transport-Security".into(),
+          title: "HSTS".into(),
+          passed: true,
+          explanation: None,
+        }],
+        ..AuditSummary::default()
+      }),
+      ..RunDetail::default()
+    };
+    let audit_summary = summarize_detail(&audit_detail).unwrap();
+    assert!(audit_summary.contains("Audit (desktop):"), "{audit_summary}");
+    assert!(audit_summary.contains("Perf 95"), "{audit_summary}");
+    assert!(audit_summary.contains("Sec 80"), "{audit_summary}");
+    assert!(audit_summary.contains("LCP 1200 ms"), "{audit_summary}");
+    assert!(audit_summary.contains("1/1 security headers"), "{audit_summary}");
+
+    let heap_detail = RunDetail {
+      heap: Some(HeapSummary {
+        url: "https://example.com".into(),
+        iterations: 5,
+        baseline_bytes: 5 * 1024 * 1024,
+        final_bytes: 5 * 1024 * 1024 + 102_400,
+        growth_bytes: 102_400,
+        detached_dom_count: 2,
+        detached_dom_bytes: 4096,
+        duplicate_string_bytes: 8192,
+        top_growing_classes: vec![GrowingClassSummary {
+          name: "ModalCache".into(),
+          count_delta: 5,
+          size_delta_bytes: 65_536,
+          added_count: 5,
+          sample_retaining_path: None,
+          dominators: vec![],
+        }],
+      }),
+      ..RunDetail::default()
+    };
+    let heap_summary = summarize_detail(&heap_detail).unwrap();
+    assert!(heap_summary.contains("Heap (5 iters):"), "{heap_summary}");
+    assert!(heap_summary.contains("+100.0 KB growth"), "{heap_summary}");
+    assert!(heap_summary.contains("2 detached DOM"), "{heap_summary}");
+    assert!(heap_summary.contains("ModalCache"), "{heap_summary}");
+
+    let make_test = |key: &str, kind: &str, status: &str, duration: u64, error: Option<&str>, summary: String| Test {
+      key: key.into(),
+      name: key.into(),
+      kind: kind.into(),
+      location: "local".into(),
+      job: None,
+      outcome: Some(Outcome {
+        status: status.into(),
+        duration_ms: Some(duration),
+        error: error.map(str::to_owned),
+        failed_assertions: vec![],
+        assertions: None,
+        web_vitals: None,
+        summary: Some(summary),
+      }),
+    };
+
+    let rendered = line(&make_test("home-audit", "audit", "passed", 1234, None, audit_summary));
+    assert!(
+      rendered.contains("passed    home-audit (local) 1234 ms — Audit (desktop):"),
+      "{rendered}"
+    );
+
+    let rendered_fail = line(&make_test(
+      "heap-check",
+      "heap",
+      "failed",
+      2500,
+      Some("retained heap grew by 102400 bytes"),
+      heap_summary,
+    ));
+    assert!(
+      rendered_fail.contains("retained heap grew by 102400 bytes"),
+      "{rendered_fail}"
+    );
+    assert!(rendered_fail.contains("\n          Heap (5 iters):"), "{rendered_fail}");
+  }
+
+  #[test]
+  fn summarizes_mcp_llm_and_webmcp_details() {
+    use ferricheck_core::protocol::{
+      DiscoveredWebmcpTool, LlmCheckSummary, McpCheckSummary, McpToolCallResult, WebmcpCallResult, WebmcpCheckSummary,
+    };
+
+    let mcp_detail = RunDetail {
+      mcp: Some(McpCheckSummary {
+        server_name: Some("demo-mcp".into()),
+        server_version: Some("1.2.0".into()),
+        protocol_version: Some("2025-03-26".into()),
+        tool_count: 3,
+        schema_sha256: "a".repeat(64),
+        schema_drifted: false,
+        missing_tools: vec![],
+        unexpected_tools: vec![],
+        call_results: vec![McpToolCallResult {
+          name: "ping".into(),
+          duration_ms: 12,
+          is_error: false,
+          passed: true,
+          error: None,
+          output_preview: None,
+          assertions: vec![],
+        }],
+        oauth_discovered: Some(true),
+      }),
+      ..RunDetail::default()
+    };
+    let mcp_summary = summarize_detail(&mcp_detail).unwrap();
+    assert!(mcp_summary.contains("MCP demo-mcp 1.2.0:"), "{mcp_summary}");
+    assert!(mcp_summary.contains("3 tools"), "{mcp_summary}");
+    assert!(mcp_summary.contains("schema ok"), "{mcp_summary}");
+    assert!(mcp_summary.contains("1/1 calls ok"), "{mcp_summary}");
+    assert!(mcp_summary.contains("oauth ok"), "{mcp_summary}");
+
+    let llm_detail = RunDetail {
+      llm: Some(LlmCheckSummary {
+        status: 200,
+        ttft_ms: Some(180),
+        total_ms: 920,
+        output_tokens: 32,
+        tokens_per_sec: Some(43.2),
+        stalled: false,
+        schema_valid: Some(true),
+        finish_reason: Some("stop".into()),
+        response_preview: "ok".into(),
+      }),
+      ..RunDetail::default()
+    };
+    let llm_summary = summarize_detail(&llm_detail).unwrap();
+    assert!(llm_summary.contains("LLM HTTP 200:"), "{llm_summary}");
+    assert!(llm_summary.contains("TTFT 180 ms"), "{llm_summary}");
+    assert!(llm_summary.contains("32 tok (43.2 tok/s)"), "{llm_summary}");
+    assert!(llm_summary.contains("schema ok"), "{llm_summary}");
+    assert!(llm_summary.contains("finish=stop"), "{llm_summary}");
+
+    let webmcp_detail = RunDetail {
+      webmcp: Some(WebmcpCheckSummary {
+        url: "https://example.com".into(),
+        discovered_tools: vec![DiscoveredWebmcpTool {
+          name: "search".into(),
+          description: None,
+          read_only: Some(true),
+          consequential: Some(false),
+          input_schema_sha256: None,
+          frame_url: None,
+        }],
+        missing_tools: vec![],
+        annotation_mismatches: vec![],
+        schema_drifts: vec![],
+        call_results: vec![WebmcpCallResult {
+          name: "search".into(),
+          duration_ms: 25,
+          is_error: false,
+          passed: true,
+          error: None,
+          output_preview: None,
+          assertions: vec![],
+        }],
+      }),
+      ..RunDetail::default()
+    };
+    let webmcp_summary = summarize_detail(&webmcp_detail).unwrap();
+    assert!(webmcp_summary.contains("WebMCP: 1 tool discovered"), "{webmcp_summary}");
+    assert!(webmcp_summary.contains("1/1 calls ok"), "{webmcp_summary}");
   }
 }

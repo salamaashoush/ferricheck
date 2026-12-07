@@ -4,6 +4,9 @@
 //! secret-redacted `audit-report.json` artifact, and judges against
 //! [`AuditConfig::budgets`].
 
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ferricheck_core::accessibility::{Impact, ImpactCounts, SECURITY_AUDIT_IDS};
@@ -17,11 +20,15 @@ use ferricheck_core::text::clip;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::exec::browser::{allowed_target, command, first_lines, job_dir, run_child};
+use crate::exec::browser::{
+  acquire_warm_worker, allowed_target, command, first_lines, job_dir, run_child, worker_error_outcome,
+  worker_error_should_fallback, worker_stop_token,
+};
 use crate::exec::files::JobFiles;
 use crate::exec::http::elapsed_ms;
 use crate::exec::{Context, LocalFile, Outcome};
 use crate::secrets::Secrets;
+use crate::worker::JobAuditArgs;
 
 /// Full `UnifiedAuditReport` JSON output cap.
 const MAX_OUTPUT: usize = 64 * 1024 * 1024;
@@ -194,48 +201,57 @@ pub async fn run(
     Err(error) => return Outcome::platform_error(0, format!("Could not prepare the run: {error}")),
   };
 
-  let mut child = command(ctx, &dir, secrets);
-  let args = build_audit_args(config, &url, RAW_REPORT_FILE);
-  child.args(&args);
-
-  let finished = match run_child(child, timeout + STARTUP_GRACE, MAX_OUTPUT).await {
-    Ok(finished) => finished,
-    Err((cause, error)) => return Outcome::error_from(cause, elapsed_ms(started), secrets.redact(&error)),
-  };
-  let duration = elapsed_ms(started);
-
-  let raw_path = dir.join(RAW_REPORT_FILE);
-  let raw_json = match files.take(&raw_path, None, RAW_REPORT_FILE).await {
-    Ok(copied) => {
-      let content = tokio::fs::read_to_string(&copied).await.unwrap_or_default();
-      let _ = tokio::fs::remove_file(&copied).await;
-      content
-    },
-    Err(_) => String::new(),
-  };
-  let raw_json = if raw_json.trim().is_empty() {
-    if finished.stdout.trim().is_empty() {
-      if finished.stderr.contains(AXE_MISSING) {
-        return Outcome::platform_error(
-          duration,
-          secrets.redact(&format!(
-            "this runner cannot audit accessibility until ferridriver install axe runs on it:\n{}",
-            first_lines(&finished.stderr, 10)
-          )),
-        );
+  let (raw_json, stderr_context, duration) =
+    if let Some(worker_result) = try_worker_audit(config, &url, secrets, timeout, ctx, &dir, started).await {
+      match worker_result {
+        Ok(json_text) => (json_text, String::new(), elapsed_ms(started)),
+        Err(outcome) => return *outcome,
       }
-      return Outcome::platform_error(
-        duration,
-        secrets.redact(&format!(
-          "ferridriver audit failed:\n{}",
-          first_lines(&finished.stderr, 20)
-        )),
-      );
-    }
-    finished.stdout
-  } else {
-    raw_json
-  };
+    } else {
+      let mut child = command(ctx, &dir, secrets);
+      let args = build_audit_args(config, &url, RAW_REPORT_FILE);
+      child.args(&args);
+
+      let finished = match run_child(child, timeout + STARTUP_GRACE, MAX_OUTPUT).await {
+        Ok(finished) => finished,
+        Err((cause, error)) => return Outcome::error_from(cause, elapsed_ms(started), secrets.redact(&error)),
+      };
+      let duration = elapsed_ms(started);
+
+      let raw_path = dir.join(RAW_REPORT_FILE);
+      let raw_json = match files.take(&raw_path, None, RAW_REPORT_FILE).await {
+        Ok(copied) => {
+          let content = tokio::fs::read_to_string(&copied).await.unwrap_or_default();
+          let _ = tokio::fs::remove_file(&copied).await;
+          content
+        },
+        Err(_) => String::new(),
+      };
+      let raw_json = if raw_json.trim().is_empty() {
+        if finished.stdout.trim().is_empty() {
+          if finished.stderr.contains(AXE_MISSING) {
+            return Outcome::platform_error(
+              duration,
+              secrets.redact(&format!(
+                "this runner cannot audit accessibility until ferridriver install axe runs on it:\n{}",
+                first_lines(&finished.stderr, 10)
+              )),
+            );
+          }
+          return Outcome::platform_error(
+            duration,
+            secrets.redact(&format!(
+              "ferridriver audit failed:\n{}",
+              first_lines(&finished.stderr, 20)
+            )),
+          );
+        }
+        finished.stdout
+      } else {
+        raw_json
+      };
+      (raw_json, finished.stderr, duration)
+    };
 
   let raw: RawUnifiedAuditReport = match serde_json::from_str(&raw_json) {
     Ok(report) => report,
@@ -244,7 +260,7 @@ pub async fn run(
         duration,
         secrets.redact(&format!(
           "ferridriver audit produced unreadable JSON ({error}):\n{}",
-          first_lines(&finished.stderr, 20)
+          first_lines(&stderr_context, 20)
         )),
       );
     },
@@ -279,6 +295,93 @@ pub async fn run(
   }
 
   outcome
+}
+
+async fn try_worker_audit(
+  config: &AuditConfig,
+  url: &str,
+  secrets: &Secrets,
+  timeout: Duration,
+  ctx: &Context,
+  dir: &Path,
+  started: Instant,
+) -> Option<Result<String, Box<Outcome>>> {
+  let worker = acquire_warm_worker(ctx).await?;
+  let mut categories = Vec::new();
+  for category in &config.categories {
+    let token = category.cli_category().to_owned();
+    if !categories.contains(&token) {
+      categories.push(token);
+    }
+  }
+  let extra_headers: BTreeMap<String, String> = config
+    .extra_headers
+    .iter()
+    .map(|h| (h.name.clone(), secrets.render(&h.value)))
+    .collect();
+  let args = JobAuditArgs {
+    url: url.to_owned(),
+    device: config
+      .device
+      .clone()
+      .or_else(|| Some(config.preset.as_str().to_owned())),
+    viewport: config
+      .viewport
+      .map(|v| serde_json::json!({ "width": v.width, "height": v.height })),
+    categories,
+    budget: None,
+    proxy: ctx.egress.as_ref().map(crate::egress::Settings::context_proxy),
+    extra_headers,
+    storage_state: None,
+    navigation_policy: None,
+    output_dir: Some(dir.to_path_buf()),
+    timeout_ms: u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
+  };
+  match worker
+    .audit(
+      &args,
+      Arc::new(secrets.clone()),
+      None,
+      timeout + STARTUP_GRACE,
+      worker_stop_token(),
+    )
+    .await
+  {
+    Ok(value) => {
+      let payload = if value.get("scores").is_none()
+        && value.get("pageQuality").is_none()
+        && let Some(report) = value.get("report")
+      {
+        report
+      } else {
+        &value
+      };
+      match serde_json::to_string(payload) {
+        Ok(json_text) => Some(Ok(json_text)),
+        Err(error) => Some(Err(Box::new(Outcome::platform_error(
+          elapsed_ms(started),
+          secrets.redact(&format!("ferridriver worker audit serialization failed: {error}")),
+        )))),
+      }
+    },
+    Err(err) if worker_error_should_fallback(&err) => {
+      tracing::debug!(error = %err, "warm worker audit failed; falling back to cold CLI");
+      None
+    },
+    Err(err) => {
+      let duration = elapsed_ms(started);
+      let message = err.to_string();
+      if message.contains(AXE_MISSING) {
+        return Some(Err(Box::new(Outcome::platform_error(
+          duration,
+          secrets.redact(&format!(
+            "this runner cannot audit accessibility until ferridriver install axe runs on it: {message}"
+          )),
+        ))));
+      }
+      Some(Err(Box::new(worker_error_outcome(err, duration, secrets))))
+    },
+  }
 }
 
 fn build_audit_args(config: &AuditConfig, url: &str, out_file: &str) -> Vec<String> {
@@ -705,5 +808,195 @@ mod tests {
     assert!(err.contains("security score 60 under minimum 80"), "{err}");
     assert!(err.contains("required security header csp-xss failed"), "{err}");
     assert!(!err.contains("super-secret-value"), "{err}");
+  }
+
+  fn mock_audit_pool(supported: bool, mode: MockAuditMode) -> Arc<crate::worker::ProcessWorkerPool> {
+    use tokio::io::{AsyncWriteExt as _, BufReader};
+
+    use crate::worker::client::{
+      MAX_FRAME_BYTES, WorkerClient, WorkerCommand, WorkerError, WorkerErrorCode, WorkerFrame, WorkerResponse,
+      WorkerVerb, encode_nul_frame, read_nul_frame,
+    };
+    use crate::worker::pool::{BoxFuture, WorkerFactory, WorkerPoolConfig};
+
+    struct MockFactory {
+      supported: bool,
+      mode: MockAuditMode,
+    }
+
+    impl WorkerFactory for MockFactory {
+      fn probe_support(&self) -> BoxFuture<'_, bool> {
+        Box::pin(async move { self.supported })
+      }
+      fn spawn(&self, _slot: usize) -> BoxFuture<'_, Result<Arc<WorkerClient>, crate::worker::ClientError>> {
+        let mode = self.mode;
+        Box::pin(async move {
+          let (client_io, server_io) = tokio::io::duplex(64 * 1024);
+          let (client_read, client_write) = tokio::io::split(client_io);
+          let (server_read, mut server_write) = tokio::io::split(server_io);
+          tokio::spawn(async move {
+            let mut reader = BufReader::new(server_read);
+            while let Ok(Some(bytes)) = read_nul_frame(&mut reader, MAX_FRAME_BYTES).await {
+              let cmd: WorkerCommand = serde_json::from_slice(&bytes).unwrap();
+              if cmd.verb == WorkerVerb::Audit && mode == MockAuditMode::DropTransport {
+                break;
+              }
+              let resp = match (cmd.verb, mode) {
+                (WorkerVerb::Audit, MockAuditMode::OkReport) => WorkerResponse {
+                  id: cmd.id,
+                  ok: true,
+                  result: Some(serde_json::json!({
+                    "url": "http://127.0.0.1/",
+                    "scores": { "performance": 96, "accessibility": 98, "bestPractices": 100, "seo": 95, "security": 100 },
+                    "metrics": { "lcpMs": 900.0, "fcpMs": 450.0, "tbtMs": 10.0, "cls": 0.01, "a11yViolations": 0 },
+                    "pageQuality": {
+                      "audits": [
+                        { "id": "csp-xss", "category": "best-practices", "title": "CSP", "passed": true },
+                        { "id": "has-hsts", "category": "best-practices", "title": "HSTS", "passed": true }
+                      ],
+                      "scores": { "seo": 95, "bestPractices": 100, "security": 100 }
+                    }
+                  })),
+                  error: None,
+                },
+                (WorkerVerb::Audit, MockAuditMode::Draining) => WorkerResponse {
+                  id: cmd.id,
+                  ok: false,
+                  result: None,
+                  error: Some(WorkerError {
+                    code: WorkerErrorCode::Draining,
+                    message: "worker is draining".to_owned(),
+                  }),
+                },
+                _ => WorkerResponse {
+                  id: cmd.id,
+                  ok: true,
+                  result: Some(serde_json::json!({ "ok": true })),
+                  error: None,
+                },
+              };
+              let frame = encode_nul_frame(&WorkerFrame::Response(resp), MAX_FRAME_BYTES).unwrap();
+              if server_write.write_all(&frame).await.is_err() {
+                break;
+              }
+            }
+          });
+          Ok(WorkerClient::from_streams(client_read, client_write, MAX_FRAME_BYTES))
+        })
+      }
+    }
+
+    crate::worker::ProcessWorkerPool::with_factory(
+      WorkerPoolConfig {
+        size: 1,
+        health_check_interval: Duration::from_secs(60),
+        ..WorkerPoolConfig::default()
+      },
+      Arc::new(MockFactory { supported, mode }),
+    )
+  }
+
+  #[derive(Clone, Copy, PartialEq, Eq)]
+  enum MockAuditMode {
+    OkReport,
+    DropTransport,
+    Draining,
+  }
+
+  #[tokio::test]
+  async fn worker_pool_executes_audit_without_spawning_cold_cli() {
+    let pool = mock_audit_pool(true, MockAuditMode::OkReport);
+    assert!(pool.start().await);
+
+    let work = std::env::temp_dir().join(format!("ferricheck-audit-worker-{}", Uuid::now_v7()));
+    std::fs::create_dir_all(&work).unwrap();
+    let mut ctx = crate::exec::testing::ctx(true, crate::exec::net::Proxies::none());
+    ctx.work_dir = work.clone();
+    ctx.ferridriver = "/nonexistent/ferridriver-must-not-run".into();
+    ctx.worker_pool = Some(pool.clone());
+
+    let mut cfg = sample_config();
+    cfg.url = "http://127.0.0.1/".into();
+
+    let outcome = run(
+      &cfg,
+      &Secrets::default(),
+      Duration::from_secs(10),
+      &ctx,
+      Uuid::now_v7(),
+      CaptureDirective::default(),
+    )
+    .await;
+    assert_eq!(
+      outcome.status,
+      ferricheck_core::RunStatus::Passed,
+      "{:?}",
+      outcome.error
+    );
+    let summary = outcome.detail.audit.expect("audit summary");
+    assert_eq!(summary.scores.performance, Some(96));
+    assert_eq!(summary.scores.security, Some(100));
+    assert_eq!(outcome.files.len(), 1);
+    assert_eq!(outcome.files[0].name, REPORT_FILE);
+
+    pool.shutdown().await;
+    let _ = std::fs::remove_dir_all(&work);
+  }
+
+  #[cfg(unix)]
+  #[tokio::test]
+  async fn audit_falls_back_to_cold_cli_when_worker_unsupported_or_draining_or_dropped() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let root = std::env::temp_dir().join(format!("ferricheck-audit-fallback-{}", Uuid::now_v7()));
+    let work = root.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let stub = root.join("ferridriver");
+    std::fs::write(
+      &stub,
+      r#"#!/bin/sh
+cat <<'EOF'
+{"url":"http://127.0.0.1/","scores":{"performance":91,"accessibility":95,"bestPractices":100,"seo":92,"security":100},"metrics":{"lcpMs":1100,"fcpMs":500,"tbtMs":15,"cls":0.01},"pageQuality":{"audits":[{"id":"csp-xss","category":"best-practices","title":"CSP","passed":true},{"id":"has-hsts","category":"best-practices","title":"HSTS","passed":true}],"scores":{"seo":92,"bestPractices":100,"security":100}}}
+EOF
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut cfg = sample_config();
+    cfg.url = "http://127.0.0.1/".into();
+
+    for (supported, mode) in [
+      (false, MockAuditMode::OkReport),
+      (true, MockAuditMode::Draining),
+      (true, MockAuditMode::DropTransport),
+    ] {
+      let pool = mock_audit_pool(supported, mode);
+      let _ = pool.start().await;
+      let mut ctx = crate::exec::testing::ctx(true, crate::exec::net::Proxies::none());
+      ctx.work_dir = work.clone();
+      ctx.ferridriver = stub.clone();
+      ctx.worker_pool = Some(pool.clone());
+
+      let outcome = run(
+        &cfg,
+        &Secrets::default(),
+        Duration::from_secs(10),
+        &ctx,
+        Uuid::now_v7(),
+        CaptureDirective::default(),
+      )
+      .await;
+      assert_eq!(
+        outcome.status,
+        ferricheck_core::RunStatus::Passed,
+        "{:?}",
+        outcome.error
+      );
+      assert_eq!(outcome.detail.audit.as_ref().unwrap().scores.performance, Some(91));
+      pool.shutdown().await;
+    }
+
+    let _ = std::fs::remove_dir_all(&root);
   }
 }

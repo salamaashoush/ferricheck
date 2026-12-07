@@ -274,6 +274,13 @@ impl Cli {
 /// starts again removes what a crash of it left.
 const OWNER_LABEL: &str = "ferricheck.sandbox";
 const NO_PROXY_PORT: u16 = 9;
+/// Non-privileged loopback port that pre-booted empty standby containers listen
+/// on inside their isolated network namespace; outbound connections are refused
+/// until a job binds its egress proxy via [`Container::attach_egress`].
+const STANDBY_PROXY_PORT: u16 = 18_080;
+/// Maximum check execution lifetime reserved beyond a standby container's idle
+/// TTL so a container claimed right before idle expiry still completes its job.
+const STANDBY_MAX_JOB_DURATION: Duration = Duration::from_secs(300);
 const JOB_LABEL: &str = "ferricheck.job";
 const STANDBY_LABEL: &str = "ferricheck.standby";
 
@@ -505,7 +512,7 @@ impl Runtime {
   /// zero secrets, and no egress attached.
   pub(crate) async fn start_standby(&self, work_dir: &Path, idle_ttl: Duration) -> anyhow::Result<Arc<Container>> {
     let name = standby_container_name();
-    let deadline = idle_ttl + self.grace;
+    let deadline = idle_ttl + STANDBY_MAX_JOB_DURATION + self.grace;
     let limits = self.limits;
     let labels = [(OWNER_LABEL, self.owner.clone()), (STANDBY_LABEL, "true".to_owned())];
     let mounts = [Mount {
@@ -513,7 +520,7 @@ impl Runtime {
       writable: true,
     }];
     let launch = self
-      .launch(&name, &mounts, NO_PROXY_PORT, deadline, limits, &labels)
+      .launch(&name, &mounts, STANDBY_PROXY_PORT, deadline, limits, &labels)
       .map_err(|error| anyhow::anyhow!("{error}"))?;
     let container = Container::start(
       &self.backend,
@@ -521,6 +528,8 @@ impl Runtime {
         name,
         launch,
         egress: None,
+        listen_port: STANDBY_PROXY_PORT,
+        standby_work_dir: Some(work_dir.to_path_buf()),
         deadline,
         disk: Some((work_dir.to_path_buf(), limits.disk_mb)),
       },
@@ -632,6 +641,8 @@ impl Plan {
         name,
         launch,
         egress: self.egress,
+        listen_port: listen,
+        standby_work_dir: None,
         deadline,
         disk,
       },

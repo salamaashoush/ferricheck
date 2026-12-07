@@ -352,6 +352,8 @@ mod tests {
       egress: None,
       sandbox: None,
       session_switches: std::sync::Arc::default(),
+      worker_pool: None,
+      bot_auth: None,
     }
   }
 

@@ -12,9 +12,10 @@ use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
 use super::{MAX_LOG, tail};
-use crate::exec::{Context, STOP, STOP_GRACE};
+use crate::exec::{Context, Outcome, STOP, STOP_GRACE};
 use crate::sandbox::Container;
 use crate::secrets::Secrets;
+use crate::worker::{ClientError, WorkerClient, WorkerErrorCode};
 
 const PROXY_VARIABLES: [&str; 6] = [
   "HTTPS_PROXY",
@@ -292,6 +293,70 @@ async fn stop_child(child: &mut tokio::process::Child, group: Option<&crate::gro
     }
   }
   let _ = child.kill().await;
+}
+
+/// Acquires a warm `ferridriver worker` client when running outside a sandbox
+/// and `ctx.worker_pool` is enabled, supported, and has a live worker slot.
+pub(crate) async fn acquire_warm_worker(ctx: &Context) -> Option<Arc<WorkerClient>> {
+  if ctx.sandbox.is_some() {
+    return None;
+  }
+  let pool = ctx.worker_pool.as_ref()?;
+  if !pool.supports_worker().await {
+    return None;
+  }
+  pool.acquire()
+}
+
+/// Returns `true` when `err` is a transport, protocol, or draining error that
+/// should transparently fall back to cold `ferridriver` CLI execution rather
+/// than failing the check.
+pub(crate) fn worker_error_should_fallback(err: &ClientError) -> bool {
+  matches!(
+    err,
+    ClientError::Spawn(_)
+      | ClientError::Protocol(_)
+      | ClientError::WorkerExited(_)
+      | ClientError::Remote {
+        code: WorkerErrorCode::UnsupportedProtocol | WorkerErrorCode::Draining,
+        ..
+      }
+  )
+}
+
+/// Reads the current job's cancellation token, when executing inside `STOP`.
+pub(crate) fn worker_stop_token() -> Option<tokio_util::sync::CancellationToken> {
+  STOP.try_with(Clone::clone).ok()
+}
+
+/// Maps a terminal (non-fallback) worker error into an executor [`Outcome`].
+pub(crate) fn worker_error_outcome(err: ClientError, duration_ms: u32, secrets: &Secrets) -> Outcome {
+  match err {
+    ClientError::Timeout { deadline, .. } => Outcome::error(
+      duration_ms,
+      format!("The browser check did not finish within {} s", deadline.as_secs()),
+    ),
+    ClientError::Cancelled { .. }
+    | ClientError::Remote {
+      code: WorkerErrorCode::Cancelled,
+      ..
+    } => Outcome::platform_error(duration_ms, "The job was taken away before it finished".to_owned()),
+    ClientError::Remote {
+      code: WorkerErrorCode::CompileError,
+      message,
+      ..
+    } => Outcome::error(duration_ms, secrets.redact(&message)),
+    ClientError::Remote {
+      code: WorkerErrorCode::ExecutionError,
+      message,
+      ..
+    } => Outcome::failed(
+      duration_ms,
+      secrets.redact(&message),
+      ferricheck_core::protocol::RunDetail::default(),
+    ),
+    other => Outcome::platform_error(duration_ms, secrets.redact(&other.to_string())),
+  }
 }
 
 #[cfg(test)]

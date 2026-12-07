@@ -118,6 +118,9 @@ fn capabilities() -> Capabilities {
     },
     labels: Vec::new(),
     isolation: Isolation::default(),
+    worker_pool: false,
+    standby_sandboxes: 0,
+    mobile_devices: Vec::new(),
   }
 }
 

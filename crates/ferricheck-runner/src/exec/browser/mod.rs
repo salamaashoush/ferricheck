@@ -22,7 +22,9 @@ mod artifacts;
 mod config;
 mod process;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ferricheck_core::browser::{BrowserFileKind, JobFile};
@@ -35,7 +37,10 @@ use uuid::Uuid;
 use self::artifacts::{assemble, collect, over_budget, prepare};
 pub(crate) use self::config::browser_proxy;
 use self::config::{Launch, RECORDED_HAR, check_proxy, config_json, context_extension};
-pub(crate) use self::process::{Ferridriver, Finished, command, run_child};
+pub(crate) use self::process::{
+  Ferridriver, Finished, acquire_warm_worker, command, run_child, worker_error_outcome, worker_error_should_fallback,
+  worker_stop_token,
+};
 use crate::exec::files::JobFiles;
 use crate::exec::http::elapsed_ms;
 use crate::exec::live;
@@ -55,6 +60,9 @@ const CONSOLE_IN_ROW: usize = 200;
 
 #[must_use]
 pub fn job_dir(ctx: &Context, job: Uuid) -> PathBuf {
+  if let Some(standby_dir) = ctx.sandbox.as_ref().and_then(|container| container.work_dir()) {
+    return standby_dir.join(job.to_string());
+  }
   ctx.work_dir.join(job.to_string())
 }
 
@@ -153,33 +161,39 @@ pub async fn run(
     Ok(files) => files,
     Err(error) => return Outcome::platform_error(elapsed_ms(started), format!("Could not prepare the run: {error}")),
   };
-  let stream_file = dir.join(STREAM);
-  let command = test_command(ctx, &dir, secrets, &stream_file, config.style);
-  let (done, finished) = tokio::sync::watch::channel(false);
-  let events = Events::new(&[], secrets.clone());
-  let follower = tokio::spawn(follow(
-    stream_file,
-    job_files.clone(),
-    events,
-    secrets.clone(),
-    live,
-    finished,
-  ));
   // Each browser runs the script in turn, each within the check's timeout.
   let browsers = u32::try_from(config.targets().len()).unwrap_or(1);
   let limit = (timeout * browsers + STARTUP_GRACE).saturating_sub(started.elapsed());
-  let ended = run_child(command, limit, MAX_LOG).await;
-  let _ = done.send(true);
-  let streamed = follower.await.unwrap_or_default();
-  let finished = match ended {
-    Ok(finished) => finished,
-    Err((cause, error)) => return Outcome::error_from(cause, elapsed_ms(started), error),
+
+  let (streamed, log, duration) = if config.style != ScriptStyle::Bdd
+    && let Some(worker_result) =
+      try_worker_run_test(ctx, &dir, config, secrets, &job_files, live.clone(), limit, started).await
+  {
+    match worker_result {
+      Ok((streamed, log)) => {
+        let duration = elapsed_ms(started);
+        if streamed.finished.is_empty() && streamed.errors.is_empty() {
+          let mut outcome = if streamed.listing.tests.is_empty() {
+            nothing_listed(config.style, duration)
+          } else {
+            Outcome::platform_error(
+              duration,
+              format!("ferridriver reported no results\n{}", first_lines(&log, 20)),
+            )
+          };
+          outcome.detail.log = Some(log);
+          return outcome;
+        }
+        (streamed, log, duration)
+      },
+      Err(outcome) => return *outcome,
+    }
+  } else {
+    match run_cold_test(ctx, &dir, config, secrets, &job_files, live, limit, started).await {
+      Ok(parts) => parts,
+      Err(outcome) => return *outcome,
+    }
   };
-  let duration = elapsed_ms(started);
-  let log = secrets.redact(&format!("{}{}", finished.stdout, finished.stderr));
-  if let Some(outcome) = without_results(&finished, &streamed, config.style, duration, &log) {
-    return outcome;
-  }
 
   let collected = collect(&streamed.listing, &streamed.finished);
   let tests: Vec<TestOutcome> = collected.iter().map(|test| test.outcome.clone()).collect();
@@ -403,6 +417,180 @@ struct Streamed {
   errors: Vec<String>,
 }
 
+/// Attempts to execute a browser test via the warm `ProcessWorkerPool`.
+/// Returns `None` when the worker pool is disabled, unsupported, sandboxed, or
+/// fails with a fallback-eligible transport error so the caller falls back
+/// transparently to cold `ferridriver test` CLI execution.
+#[allow(clippy::too_many_arguments)]
+async fn try_worker_run_test(
+  ctx: &Context,
+  dir: &Path,
+  config: &BrowserConfig,
+  secrets: &Secrets,
+  files: &JobFiles,
+  live: Option<tokio::sync::watch::Sender<Vec<LiveStep>>>,
+  limit: Duration,
+  started: Instant,
+) -> Option<Result<(Streamed, String), Box<Outcome>>> {
+  let worker = acquire_warm_worker(ctx).await?;
+  let mut env = BTreeMap::new();
+  let mut secret_vars = BTreeMap::new();
+  for var in secrets.vars() {
+    if ferricheck_core::protocol::reserved_env_name(&var.name) {
+      continue;
+    }
+    if var.secret {
+      secret_vars.insert(var.name.clone(), var.value.clone());
+    } else {
+      env.insert(var.name.clone(), var.value.clone());
+    }
+  }
+  let args = crate::worker::JobRunTestArgs {
+    work_dir: dir.to_path_buf(),
+    config_path: dir.join("ferridriver.json"),
+    source_digest: Some(ferricheck_core::suite::sha256_hex(config.script.as_bytes())),
+    test_list: None,
+    env,
+    secrets: secret_vars,
+    navigation_policy: None,
+    timeout_ms: u64::try_from(limit.as_millis()).unwrap_or(u64::MAX),
+  };
+  let (event_tx, mut event_rx) = tokio::sync::mpsc::channel::<crate::worker::WorkerEvent>(256);
+  let event_files = files.clone();
+  let event_secrets = secrets.clone();
+  let collector = tokio::spawn(async move {
+    let mut events = Events::new(&[], event_secrets.clone());
+    let mut steps = live::Steps::default();
+    let mut streamed = Streamed::default();
+    let has_live = live.is_some();
+    while let Some(event) = event_rx.recv().await {
+      if let crate::worker::WorkerEventPayload::Reporter { data } = event.payload
+        && let Ok(line) = serde_json::to_vec(&data)
+        && apply_stream_line(
+          &line,
+          &event_files,
+          &mut events,
+          &event_secrets,
+          &mut steps,
+          has_live,
+          &mut streamed,
+        )
+        .await
+        && let Some(sender) = &live
+      {
+        sender.send_replace(steps.shown().to_vec());
+      }
+    }
+    streamed
+  });
+
+  let call_result = worker
+    .run_test(
+      &args,
+      Arc::new(secrets.clone()),
+      Some(event_tx),
+      limit,
+      worker_stop_token(),
+    )
+    .await;
+  let streamed = collector.await.unwrap_or_default();
+
+  match call_result {
+    Ok(value) => {
+      let log = value
+        .get("log")
+        .and_then(serde_json::Value::as_str)
+        .map_or_default(|text| secrets.redact(text));
+      Some(Ok((streamed, log)))
+    },
+    Err(err) if worker_error_should_fallback(&err) => {
+      tracing::debug!(error = %err, "warm worker run_test failed; falling back to cold CLI");
+      None
+    },
+    Err(err) => Some(Err(Box::new(worker_error_outcome(err, elapsed_ms(started), secrets)))),
+  }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_cold_test(
+  ctx: &Context,
+  dir: &Path,
+  config: &BrowserConfig,
+  secrets: &Secrets,
+  job_files: &JobFiles,
+  live: Option<tokio::sync::watch::Sender<Vec<LiveStep>>>,
+  limit: Duration,
+  started: Instant,
+) -> Result<(Streamed, String, u32), Box<Outcome>> {
+  let stream_file = dir.join(STREAM);
+  let command = test_command(ctx, dir, secrets, &stream_file, config.style);
+  let (done, finished) = tokio::sync::watch::channel(false);
+  let events = Events::new(&[], secrets.clone());
+  let follower = tokio::spawn(follow(
+    stream_file,
+    job_files.clone(),
+    events,
+    secrets.clone(),
+    live,
+    finished,
+  ));
+  let ended = run_child(command, limit, MAX_LOG).await;
+  let _ = done.send(true);
+  let streamed = follower.await.unwrap_or_default();
+  let finished = ended.map_err(|(cause, error)| Box::new(Outcome::error_from(cause, elapsed_ms(started), error)))?;
+  let duration = elapsed_ms(started);
+  let log = secrets.redact(&format!("{}{}", finished.stdout, finished.stderr));
+  if let Some(outcome) = without_results(&finished, &streamed, config.style, duration, &log) {
+    return Err(Box::new(outcome));
+  }
+  Ok((streamed, log, duration))
+}
+
+async fn apply_stream_line(
+  line: &[u8],
+  files: &JobFiles,
+  events: &mut Events,
+  secrets: &Secrets,
+  steps: &mut live::Steps,
+  has_live: bool,
+  streamed: &mut Streamed,
+) -> bool {
+  let Some(event) = events.take(line) else {
+    return false;
+  };
+  match stream::kind(&event.event) {
+    "run-started" if streamed.listing.tests.is_empty() => {
+      let listing = listing_from_preamble(&event.event);
+      if !listing.tests.is_empty() {
+        let unit_tests: Vec<UnitTest> = listing.tests.iter().map(UnitTest::from).collect();
+        events.load_tests(&unit_tests);
+        streamed.listing = listing;
+      }
+      false
+    },
+    "test-finished" => {
+      let mut event = event;
+      let key = streamed.finished.len().to_string();
+      files
+        .take_attachments(&key, &mut event.event["outcome"], &[RECORDED_HAR])
+        .await;
+      streamed.finished.push(event);
+      false
+    },
+    "run-error" => {
+      streamed.errors.push(
+        event.event["error"]["message"]
+          .as_str()
+          .unwrap_or("ferridriver reported an error")
+          .to_owned(),
+      );
+      false
+    },
+    "step-started" | "step-finished" if has_live => steps.apply(&event.event, secrets),
+    _ => false,
+  }
+}
+
 /// Follows the run's stream until ferridriver is `done`, keeping each
 /// finished test and passing its steps to anyone watching.
 async fn follow(
@@ -416,6 +604,7 @@ async fn follow(
   let mut tail = Tail::new(path, files.clone());
   let mut steps = live::Steps::default();
   let mut streamed = Streamed::default();
+  let has_live = live.is_some();
   loop {
     // Read after noting whether the child is done, so the last read after
     // it exits takes everything it wrote.
@@ -423,33 +612,16 @@ async fn follow(
     let mut changed = false;
     loop {
       for line in tail.lines(finished).await {
-        let Some(event) = events.take(&line) else { continue };
-        match stream::kind(&event.event) {
-          "run-started" if streamed.listing.tests.is_empty() => {
-            let listing = listing_from_preamble(&event.event);
-            if !listing.tests.is_empty() {
-              let unit_tests: Vec<UnitTest> = listing.tests.iter().map(UnitTest::from).collect();
-              events.load_tests(&unit_tests);
-              streamed.listing = listing;
-            }
-          },
-          "test-finished" => {
-            let mut event = event;
-            let key = streamed.finished.len().to_string();
-            files
-              .take_attachments(&key, &mut event.event["outcome"], &[RECORDED_HAR])
-              .await;
-            streamed.finished.push(event);
-          },
-          "run-error" => streamed.errors.push(
-            event.event["error"]["message"]
-              .as_str()
-              .unwrap_or("ferridriver reported an error")
-              .to_owned(),
-          ),
-          "step-started" | "step-finished" if live.is_some() => changed |= steps.apply(&event.event, &secrets),
-          _ => {},
-        }
+        changed |= apply_stream_line(
+          &line,
+          &files,
+          &mut events,
+          &secrets,
+          &mut steps,
+          has_live,
+          &mut streamed,
+        )
+        .await;
       }
       if !finished || !tail.has_more() {
         break;
@@ -1144,5 +1316,173 @@ mod tests {
     assert_eq!(ts_written, "const x = '{{BASE_URL}}';");
 
     let _ = tokio::fs::remove_dir_all(&ctx.work_dir).await;
+  }
+
+  #[derive(Clone, Copy)]
+  enum MockBrowserWorkerMode {
+    Pass,
+    Draining,
+  }
+
+  fn mock_browser_worker_pool(mode: MockBrowserWorkerMode) -> Arc<crate::worker::ProcessWorkerPool> {
+    use tokio::io::{AsyncWriteExt as _, BufReader};
+
+    use crate::worker::client::{
+      MAX_FRAME_BYTES, WorkerClient, WorkerCommand, WorkerError, WorkerErrorCode, WorkerEvent, WorkerEventPayload,
+      WorkerFrame, WorkerResponse, WorkerVerb, encode_nul_frame, read_nul_frame,
+    };
+    use crate::worker::pool::{BoxFuture, ProcessWorkerPool, WorkerFactory, WorkerPoolConfig};
+
+    struct MockFactory(MockBrowserWorkerMode);
+    impl WorkerFactory for MockFactory {
+      fn probe_support(&self) -> BoxFuture<'_, bool> {
+        Box::pin(async { true })
+      }
+      fn spawn(&self, _slot: usize) -> BoxFuture<'_, Result<Arc<WorkerClient>, crate::worker::ClientError>> {
+        let mode = self.0;
+        Box::pin(async move {
+          let (client_io, server_io) = tokio::io::duplex(64 * 1024);
+          let (client_read, client_write) = tokio::io::split(client_io);
+          let (server_read, mut server_write) = tokio::io::split(server_io);
+          tokio::spawn(async move {
+            let mut reader = BufReader::new(server_read);
+            while let Ok(Some(bytes)) = read_nul_frame(&mut reader, MAX_FRAME_BYTES).await {
+              let cmd: WorkerCommand = serde_json::from_slice(&bytes).unwrap();
+              let frames: Vec<WorkerFrame> = match (cmd.verb, mode) {
+                (WorkerVerb::RunTest, MockBrowserWorkerMode::Pass) => vec![
+                  WorkerFrame::Event(WorkerEvent {
+                    id: cmd.id,
+                    payload: WorkerEventPayload::Reporter {
+                      data: json!({
+                        "kind": "run-started",
+                        "preamble": { "suite": { "type": "project", "tests": [{
+                          "id": "t1", "title": "loads home", "projectName": "chromium",
+                          "location": { "file": "check.test.ts", "line": 1, "column": 1 },
+                          "titlePath": ["", "chromium", "check.test.ts", "loads home"],
+                          "tags": [], "annotations": [], "retries": 0, "timeout": 30000, "repeatEachIndex": 0
+                        }] } }
+                      }),
+                    },
+                  }),
+                  WorkerFrame::Event(WorkerEvent {
+                    id: cmd.id,
+                    payload: WorkerEventPayload::Reporter {
+                      data: json!({
+                        "kind": "test-finished",
+                        "outcome": {
+                          "test_id": { "file": "check.test.ts", "suite": "check.test.ts", "name": "loads home", "root_path": "check.test.ts" },
+                          "status": "passed", "duration_ms": 42, "attempt": 1, "max_attempts": 1, "attachments": []
+                        }
+                      }),
+                    },
+                  }),
+                  WorkerFrame::Response(WorkerResponse {
+                    id: cmd.id,
+                    ok: true,
+                    result: Some(json!({ "log": "worker ok" })),
+                    error: None,
+                  }),
+                ],
+                (WorkerVerb::RunTest, MockBrowserWorkerMode::Draining) => vec![WorkerFrame::Response(WorkerResponse {
+                  id: cmd.id,
+                  ok: false,
+                  result: None,
+                  error: Some(WorkerError {
+                    code: WorkerErrorCode::Draining,
+                    message: "draining".to_owned(),
+                  }),
+                })],
+                _ => vec![WorkerFrame::Response(WorkerResponse {
+                  id: cmd.id,
+                  ok: true,
+                  result: Some(json!({ "ok": true })),
+                  error: None,
+                })],
+              };
+              for frame in frames {
+                let encoded = encode_nul_frame(&frame, MAX_FRAME_BYTES).unwrap();
+                if server_write.write_all(&encoded).await.is_err() {
+                  return;
+                }
+              }
+            }
+          });
+          Ok(WorkerClient::from_streams(client_read, client_write, MAX_FRAME_BYTES))
+        })
+      }
+    }
+
+    ProcessWorkerPool::with_factory(
+      WorkerPoolConfig {
+        size: 1,
+        health_check_interval: Duration::from_secs(60),
+        ..WorkerPoolConfig::default()
+      },
+      Arc::new(MockFactory(mode)),
+    )
+  }
+
+  #[tokio::test]
+  async fn worker_pool_runs_browser_test_and_falls_back_on_transport_error() {
+    let config: BrowserConfig = serde_json::from_value(json!({
+      "style": "test",
+      "script": "test('loads home', async () => {});",
+    }))
+    .unwrap();
+    let work = std::env::temp_dir().join(format!("ferricheck-browser-worker-{}", Uuid::now_v7()));
+    std::fs::create_dir_all(&work).unwrap();
+
+    // 1. Warm worker path succeeds without touching cold CLI.
+    let pool = mock_browser_worker_pool(MockBrowserWorkerMode::Pass);
+    assert!(pool.start().await);
+    let mut ctx = crate::exec::testing::ctx(true, crate::exec::net::Proxies::none());
+    ctx.work_dir = work.clone();
+    ctx.ferridriver = "/nonexistent/ferridriver-must-not-run".into();
+    ctx.worker_pool = Some(pool.clone());
+
+    let outcome = run(
+      &config,
+      &Secrets::default(),
+      Duration::from_secs(10),
+      &ctx,
+      Uuid::now_v7(),
+      Extras {
+        run: RunFacts::default(),
+        capture: CaptureDirective::default(),
+        visual: None,
+        live: None,
+        trace: None,
+        files: &[],
+      },
+    )
+    .await;
+    assert_eq!(outcome.status, RunStatus::Passed, "{:?}", outcome.error);
+    assert_eq!(outcome.detail.tests.len(), 1);
+    assert_eq!(outcome.detail.tests[0].title, "[chromium] loads home");
+    pool.shutdown().await;
+
+    // 2. Draining worker returns None from try_worker_run_test so caller falls back to cold CLI.
+    let draining_pool = mock_browser_worker_pool(MockBrowserWorkerMode::Draining);
+    assert!(draining_pool.start().await);
+    ctx.worker_pool = Some(draining_pool.clone());
+    let job = Uuid::now_v7();
+    let files = prepare(&ctx, job, &config, &Secrets::default(), "{}", "", &[])
+      .await
+      .unwrap();
+    let fallback = try_worker_run_test(
+      &ctx,
+      &job_dir(&ctx, job),
+      &config,
+      &Secrets::default(),
+      &files,
+      None,
+      Duration::from_secs(10),
+      Instant::now(),
+    )
+    .await;
+    assert!(fallback.is_none(), "draining worker triggers cold CLI fallback");
+    draining_pool.shutdown().await;
+
+    let _ = std::fs::remove_dir_all(&work);
   }
 }

@@ -272,6 +272,9 @@ fn capabilities(slots: u32, free: u32) -> Capabilities {
     },
     labels: Vec::new(),
     isolation: Isolation::Sandbox,
+    worker_pool: false,
+    standby_sandboxes: 0,
+    mobile_devices: Vec::new(),
   }
 }
 

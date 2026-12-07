@@ -68,6 +68,8 @@ pub fn ctx(allow_private: bool, proxies: Proxies) -> Context {
     egress: None,
     sandbox: None,
     session_switches: Arc::default(),
+    worker_pool: None,
+    bot_auth: None,
   }
 }
 

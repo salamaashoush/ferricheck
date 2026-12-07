@@ -345,6 +345,8 @@ struct Runner {
   /// Pre-booted empty single-use standby sandboxes when running under `Isolation::Sandbox`
   /// with `FERRICHECK_SANDBOX_WARM_STANDBY > 0`.
   standby_pool: Option<Arc<sandbox::StandbyPool<sandbox::RuntimeStandbySandbox>>>,
+  /// Managed mobile emulators/simulators discovered once on the runner host.
+  mobile_devices: Arc<RwLock<Vec<ferricheck_core::mobile::DeviceCapability>>>,
   control: Control,
   /// Absent for a runner started with a runner token.
   registration: Option<Registration>,
@@ -354,6 +356,12 @@ impl Runner {
   fn capabilities(&self) -> Capabilities {
     let environment = self.environment.read();
     let free = |pool: &Semaphore| u32::try_from(pool.available_permits()).unwrap_or(0);
+    let worker_pool = self.worker_pool.as_ref().is_some_and(|pool| pool.is_available());
+    let standby_sandboxes = self
+      .standby_pool
+      .as_ref()
+      .map_or(0, |pool| u32::try_from(pool.stats().ready).unwrap_or(u32::MAX));
+    let mobile_devices = self.mobile_devices.read().clone();
     Capabilities {
       kinds: JobKind::CURRENT.to_vec(),
       browsers: environment.browsers.clone(),
@@ -378,6 +386,9 @@ impl Runner {
       } else {
         Isolation::Process
       },
+      worker_pool,
+      standby_sandboxes,
+      mobile_devices,
     }
   }
 }
@@ -473,6 +484,24 @@ fn init_pools(
   (worker_pool, standby_pool)
 }
 
+fn resolve_credential(config: &RunnerConfig, work_dir: &Path) -> anyhow::Result<(String, Option<Registration>)> {
+  match (&config.token, &config.location_key) {
+    (Some(_), Some(_)) => anyhow::bail!("give a location key or a runner token, not both"),
+    (None, None) => anyhow::bail!("give the location key (FERRICHECK_LOCATION_KEY) the runner joins with"),
+    (Some(token), None) => Ok((token.clone(), None)),
+    (None, Some(key)) => Ok((
+      String::new(),
+      Some(Registration {
+        key: key.clone(),
+        instance: instance(work_dir)?,
+        name: config.name.clone(),
+        hostname: hostname(),
+        lock: tokio::sync::Mutex::new(()),
+      }),
+    )),
+  }
+}
+
 async fn start(config: &RunnerConfig) -> anyhow::Result<Runner> {
   let labels = labels(&config.labels)?;
   let session_switches = session::operator_switches(&config.sessions.browser_args)?;
@@ -492,21 +521,7 @@ async fn start(config: &RunnerConfig) -> anyhow::Result<Runner> {
   } else {
     work_dir
   };
-  let (credential, registration) = match (&config.token, &config.location_key) {
-    (Some(_), Some(_)) => anyhow::bail!("give a location key or a runner token, not both"),
-    (None, None) => anyhow::bail!("give the location key (FERRICHECK_LOCATION_KEY) the runner joins with"),
-    (Some(token), None) => (token.clone(), None),
-    (None, Some(key)) => (
-      String::new(),
-      Some(Registration {
-        key: key.clone(),
-        instance: instance(&work_dir)?,
-        name: config.name.clone(),
-        hostname: hostname(),
-        lock: tokio::sync::Mutex::new(()),
-      }),
-    ),
-  };
+  let (credential, registration) = resolve_credential(config, &work_dir)?;
   let sandbox = sandbox::Runtime::new(&config.sandbox, &work_dir).await?;
   let (worker_pool, standby_pool) = init_pools(config, sandbox.as_ref(), &work_dir);
   let roots = extra_roots(config.ca_file.as_deref())?;
@@ -540,6 +555,8 @@ async fn start(config: &RunnerConfig) -> anyhow::Result<Runner> {
       egress: None,
       sandbox: None,
       session_switches: session_switches.into(),
+      worker_pool: worker_pool.clone(),
+      bot_auth: None,
     },
     slots,
     browsers,
@@ -558,6 +575,7 @@ async fn start(config: &RunnerConfig) -> anyhow::Result<Runner> {
     sandbox,
     worker_pool,
     standby_pool,
+    mobile_devices: Arc::new(RwLock::new(Vec::new())),
     control: Control::default(),
     registration,
   };
@@ -585,10 +603,24 @@ pub async fn run(config: RunnerConfig, shutdown: CancellationToken) -> anyhow::R
     });
   }
   tokio::spawn(probe_environment(runner.clone(), shutdown.clone()));
+  tokio::spawn({
+    let runner = runner.clone();
+    async move {
+      let devices = mobile::probe_mobile_capabilities().await;
+      if !devices.is_empty() {
+        tracing::info!(devices = devices.len(), "mobile device capabilities discovered");
+        *runner.mobile_devices.write() = devices;
+        runner.advertised.notify_one();
+      }
+    }
+  });
   if let Some(pool) = &runner.worker_pool {
     let pool = pool.clone();
+    let runner = runner.clone();
     tokio::spawn(async move {
-      let _ = pool.start().await;
+      if pool.start().await {
+        runner.advertised.notify_one();
+      }
     });
   }
   if let Some(pool) = &runner.standby_pool {
@@ -1269,16 +1301,44 @@ async fn handle(runner: &Runner, plane: &ControlPlane, job: &Job, stop: &Cancell
   };
   let mut ctx = egress
     .as_ref()
-    .map_or_else(|| runner.ctx.clone(), |egress| runner.ctx.through(egress.settings()));
+    .map_or_else(|| runner.ctx.clone(), |egress| runner.ctx.through(egress.settings()))
+    .with_bot_auth(job.bot_auth.clone());
   if let Some(tunnel) = &job.tunnel {
     tracing::info!(job = %job.id, tunnel = %tunnel.name, "the job's connections leave through its tunnel");
   }
   // A suite unit starts its own, once its files are in place.
   let sandbox = if runner.sandbox.is_some() && needs_browser(&job.task) && !matches!(job.task, Task::Suite(_)) {
-    match start_sandbox(runner, &ctx, job).await {
-      Ok(container) => {
+    let eligible = can_use_standby(&job.task);
+    match acquire_sandbox_or_cold(runner.standby_pool.as_deref(), eligible, || {
+      start_sandbox(runner, &ctx, job)
+    })
+    .await
+    {
+      Ok(AcquiredSandbox::Standby(lease)) => {
+        let container = lease.sandbox().container().clone();
+        if let Some(egress_settings) = ctx.egress.as_ref() {
+          container.attach_egress(Some(egress_settings.address));
+          let mut container_egress = egress_settings.clone();
+          container_egress.address = SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, container.proxy_port()));
+          ctx = ctx.through(&container_egress);
+        }
+        ctx = ctx.in_sandbox(container);
+        if let Err(error) = tokio::fs::create_dir_all(exec::browser::job_dir(&ctx, job.id)).await {
+          lease.destroy().await;
+          unstarted(plane, job, &format!("could not prepare the standby sandbox: {error:#}")).await;
+          return;
+        }
+        tracing::info!(
+          job = %job.id,
+          container = lease.id(),
+          idle_ms = lease.idle_duration().as_millis(),
+          "acquired warm standby sandbox"
+        );
+        Some(JobSandbox::Standby(lease))
+      },
+      Ok(AcquiredSandbox::Cold(container)) => {
         ctx = ctx.in_sandbox(container.clone());
-        Some(container)
+        Some(JobSandbox::Cold(container))
       },
       Err(error) => {
         unstarted(plane, job, &format!("could not start the job's sandbox: {error:#}")).await;
@@ -1302,9 +1362,57 @@ async fn handle(runner: &Runner, plane: &ControlPlane, job: &Job, stop: &Cancell
     Task::Listing(task) => run_listing(runner, &ctx, plane, job, task).await,
     Task::Check { .. } => run_check(runner, &ctx, plane, job, egress.as_deref(), stop).await,
   }
-  if let Some(container) = sandbox {
-    container.destroy().await;
+  if let Some(sandbox) = sandbox {
+    sandbox.destroy().await;
   }
+}
+
+/// Ownership of a single job's sandbox: either a pre-booted single-use standby
+/// lease (never returned to the pool) or a freshly cold-started container.
+enum AcquiredSandbox<S: sandbox::StandbySandbox, T> {
+  Standby(sandbox::StandbyLease<S>),
+  Cold(T),
+}
+
+type JobSandbox = AcquiredSandbox<sandbox::RuntimeStandbySandbox, Arc<sandbox::Container>>;
+
+impl JobSandbox {
+  async fn destroy(self) {
+    match self {
+      Self::Standby(lease) => lease.destroy().await,
+      Self::Cold(container) => container.destroy().await,
+    }
+  }
+}
+
+/// Returns `true` when `task` uses the default single-mount, single-worker
+/// sandbox configuration compatible with a pre-booted empty standby container.
+/// Sessions require an extra registry mount, suites manage multi-worker mounts,
+/// and non-browser checks never start a sandbox.
+fn can_use_standby(task: &Task) -> bool {
+  matches!(task, Task::Check { .. }) && needs_browser(task)
+}
+
+/// Claims a pre-booted single-use standby sandbox in O(1) when eligible and
+/// available, transparently falling back to `cold_start` when the standby pool
+/// is disabled, empty, or incompatible with the job.
+async fn acquire_sandbox_or_cold<S, F, Fut, T>(
+  standby_pool: Option<&sandbox::StandbyPool<S>>,
+  eligible: bool,
+  cold_start: F,
+) -> anyhow::Result<AcquiredSandbox<S, T>>
+where
+  S: sandbox::StandbySandbox,
+  F: FnOnce() -> Fut,
+  Fut: std::future::Future<Output = anyhow::Result<T>>,
+{
+  if eligible
+    && let Some(pool) = standby_pool
+    && let Some(lease) = pool.try_acquire()
+  {
+    return Ok(AcquiredSandbox::Standby(lease));
+  }
+  cold_start().await.map(AcquiredSandbox::Cold)
 }
 
 /// Returns whether `wlandr` is available for `task`, reusing the cached
@@ -1845,6 +1953,201 @@ esac
     let fresh = instance(&one).unwrap();
     assert_ne!(fresh, first);
     assert_eq!(instance(&one).unwrap(), fresh, "a damaged file is replaced, once");
+    std::fs::remove_dir_all(&root).unwrap();
+  }
+
+  struct FakeStandbySandbox {
+    id: String,
+    dir: std::path::PathBuf,
+    destroyed: std::sync::atomic::AtomicBool,
+    destroyed_log: Arc<parking_lot::Mutex<Vec<String>>>,
+  }
+
+  impl crate::sandbox::standby::StandbySandbox for FakeStandbySandbox {
+    fn id(&self) -> &str {
+      &self.id
+    }
+    fn work_dir(&self) -> &std::path::Path {
+      &self.dir
+    }
+    fn is_alive(&self) -> bool {
+      !self.destroyed.load(std::sync::atomic::Ordering::Acquire)
+    }
+    fn destroy(&self) -> crate::sandbox::standby::BoxFuture<'_, ()> {
+      Box::pin(async move {
+        if !self.destroyed.swap(true, std::sync::atomic::Ordering::AcqRel) {
+          self.destroyed_log.lock().push(self.id.clone());
+        }
+      })
+    }
+  }
+
+  struct FakeStandbySpawner {
+    next: std::sync::atomic::AtomicU64,
+    destroyed_log: Arc<parking_lot::Mutex<Vec<String>>>,
+  }
+
+  impl crate::sandbox::standby::StandbySpawner for FakeStandbySpawner {
+    type Sandbox = FakeStandbySandbox;
+    fn boot_empty(&self) -> crate::sandbox::standby::BoxFuture<'_, anyhow::Result<Self::Sandbox>> {
+      Box::pin(async move {
+        let n = self.next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(FakeStandbySandbox {
+          id: format!("standby-{n}"),
+          dir: std::path::PathBuf::from(format!("/tmp/standby-{n}")),
+          destroyed: std::sync::atomic::AtomicBool::new(false),
+          destroyed_log: self.destroyed_log.clone(),
+        })
+      })
+    }
+  }
+
+  #[tokio::test]
+  async fn standby_or_cold_dispatch_claims_single_use_and_falls_back_when_empty_or_ineligible() {
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
+    use parking_lot::Mutex;
+
+    use super::{AcquiredSandbox, acquire_sandbox_or_cold, can_use_standby};
+    use crate::sandbox::standby::{StandbyPool, StandbyPoolOptions};
+
+    // Eligibility checks: browser checks qualify; sessions, suites, and HTTP checks do not.
+    let browser_check: ferricheck_core::protocol::Task = serde_json::from_value(serde_json::json!({
+      "type": "check", "checkId": null, "kind": "browser", "config": { "script": "x" },
+      "timeoutMs": 30000, "degradedMs": null,
+    }))
+    .unwrap();
+    let http_check: ferricheck_core::protocol::Task = serde_json::from_value(serde_json::json!({
+      "type": "check", "checkId": null, "kind": "http", "config": { "url": "https://example.com" },
+      "timeoutMs": 10000, "degradedMs": null,
+    }))
+    .unwrap();
+    let session_task: ferricheck_core::protocol::Task = serde_json::from_value(serde_json::json!({
+      "type": "session", "sessionId": uuid::Uuid::nil(), "kind": "ferridriver",
+      "url": "https://example.com", "maxSeconds": 60, "idleSeconds": 30,
+    }))
+    .unwrap();
+    assert!(can_use_standby(&browser_check));
+    assert!(!can_use_standby(&http_check));
+    assert!(!can_use_standby(&session_task));
+
+    let destroyed_log = Arc::new(Mutex::new(Vec::new()));
+    let spawner = Arc::new(FakeStandbySpawner {
+      next: AtomicU64::new(1),
+      destroyed_log: destroyed_log.clone(),
+    });
+    let pool = StandbyPool::with_spawner(
+      StandbyPoolOptions {
+        warm_standby: 1,
+        idle_ttl: Duration::from_secs(60),
+        reap_interval: Duration::from_secs(30),
+        initial_boot_backoff: Duration::from_millis(10),
+        max_boot_backoff: Duration::from_millis(50),
+      },
+      spawner,
+    );
+    pool.start().await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while pool.stats().ready < 1 {
+      assert!(tokio::time::Instant::now() < deadline, "standby container booted");
+      tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+
+    let cold_calls = Arc::new(AtomicUsize::new(0));
+    let first = acquire_sandbox_or_cold(Some(pool.as_ref()), true, || {
+      let cold_calls = cold_calls.clone();
+      async move {
+        cold_calls.fetch_add(1, Ordering::SeqCst);
+        Ok::<_, anyhow::Error>("cold")
+      }
+    })
+    .await
+    .unwrap();
+    let AcquiredSandbox::Standby(lease) = first else {
+      panic!("expected warm standby lease");
+    };
+    assert_eq!(cold_calls.load(Ordering::SeqCst), 0);
+    let leased_id = lease.id().to_owned();
+    lease.destroy().await;
+    assert!(
+      destroyed_log.lock().contains(&leased_id),
+      "standby lease is unconditionally destroyed on completion"
+    );
+
+    let ineligible = acquire_sandbox_or_cold(Some(pool.as_ref()), false, || {
+      let cold_calls = cold_calls.clone();
+      async move {
+        cold_calls.fetch_add(1, Ordering::SeqCst);
+        Ok::<_, anyhow::Error>("cold-session")
+      }
+    })
+    .await
+    .unwrap();
+    assert!(matches!(ineligible, AcquiredSandbox::Cold("cold-session")));
+    assert_eq!(cold_calls.load(Ordering::SeqCst), 1);
+
+    pool.shutdown().await;
+    let after_shutdown = acquire_sandbox_or_cold(Some(pool.as_ref()), true, || {
+      let cold_calls = cold_calls.clone();
+      async move {
+        cold_calls.fetch_add(1, Ordering::SeqCst);
+        Ok::<_, anyhow::Error>("cold-after-empty")
+      }
+    })
+    .await
+    .unwrap();
+    assert!(matches!(after_shutdown, AcquiredSandbox::Cold("cold-after-empty")));
+    assert_eq!(cold_calls.load(Ordering::SeqCst), 2);
+
+    let no_pool: Option<&StandbyPool<FakeStandbySandbox>> = None;
+    let disabled = acquire_sandbox_or_cold(no_pool, true, || async { Ok::<_, anyhow::Error>("cold-none") })
+      .await
+      .unwrap();
+    assert!(matches!(disabled, AcquiredSandbox::Cold("cold-none")));
+  }
+
+  #[tokio::test]
+  async fn capabilities_advertise_worker_pool_standby_and_mobile_devices() {
+    let root = std::env::temp_dir().join(format!("ferricheck-caps-{}", uuid::Uuid::now_v7()));
+    let work = root.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let runner = start(&RunnerConfig {
+      url: "http://127.0.0.1:9".parse().unwrap(),
+      location_key: Some("fcl_test".to_owned()),
+      token: None,
+      name: None,
+      concurrency: 2,
+      browsers: 1,
+      ferridriver: "ferridriver".into(),
+      work_dir: Some(work),
+      allow_private_targets: false,
+      ca_file: None,
+      listen: None,
+      labels: Vec::new(),
+      egress_proxy: false,
+      sessions: crate::session::SessionConfig::default(),
+      sandbox: crate::sandbox::SandboxConfig::default(),
+    })
+    .await
+    .unwrap();
+
+    let initial = runner.capabilities();
+    assert!(!initial.worker_pool);
+    assert_eq!(initial.standby_sandboxes, 0);
+    assert_eq!(initial.mobile_devices, Vec::new());
+
+    let device = ferricheck_core::mobile::DeviceCapability {
+      platform: ferricheck_core::mobile::MobilePlatform::Ios,
+      model: "iPhone 16".into(),
+      os_version: "18.2".into(),
+      max_slots: 2,
+      available_slots: 2,
+      emulator: true,
+    };
+    runner.mobile_devices.write().push(device.clone());
+    let updated = runner.capabilities();
+    assert_eq!(updated.mobile_devices, vec![device]);
+
     std::fs::remove_dir_all(&root).unwrap();
   }
 }

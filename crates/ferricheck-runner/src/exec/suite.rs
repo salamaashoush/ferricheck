@@ -1042,6 +1042,8 @@ mod tests {
       egress: None,
       sandbox: None,
       session_switches: Arc::from([]),
+      worker_pool: None,
+      bot_auth: None,
     };
     let cache = Cache::new(&work);
     let plane = ControlPlane::new("http://127.0.0.1:8080".parse().unwrap(), "tok", &[]).unwrap();
@@ -1073,6 +1075,7 @@ mod tests {
       tunnel: None,
       visual: None,
       files: Vec::new(),
+      bot_auth: None,
     };
     let secrets = Secrets::default();
     let stop = CancellationToken::new();
