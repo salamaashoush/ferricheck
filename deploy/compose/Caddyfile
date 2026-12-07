@@ -54,6 +54,10 @@
 	handle @sessions {
 		import to-gateway
 	}
+	@bot_auth_directory path_regexp ^/orgs/[^/]+/projects/[^/]+/\.well-known/http-message-signatures-directory$
+	handle @bot_auth_directory {
+		import to-control-plane
+	}
 	@agents path /runner/* /tunnel/*
 	handle @agents {
 		import to-control-plane

@@ -273,6 +273,15 @@ impl SloAlertEvent {
       Self::BurnRateResolved => "slo.burn_rate.resolved",
     }
   }
+
+  /// Short alert lifecycle state (`"firing"` or `"resolved"`).
+  #[must_use]
+  pub const fn state(self) -> &'static str {
+    match self {
+      Self::BurnRateFiring => "firing",
+      Self::BurnRateResolved => "resolved",
+    }
+  }
 }
 
 /// Human-readable alert or recovery notification payload for an SLO transition.
@@ -282,6 +291,8 @@ pub struct SloAlertPayload {
   pub event: SloAlertEvent,
   pub slo_id: Uuid,
   pub slo_name: String,
+  #[serde(default)]
+  pub project_id: Uuid,
   pub project: String,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub severity: Option<Severity>,
@@ -289,12 +300,74 @@ pub struct SloAlertPayload {
   pub summary: String,
   pub target_pct: f64,
   pub attainment_pct: f64,
+  #[serde(default)]
+  pub burn_rate: f64,
   pub budget_remaining_pct: f64,
   pub budget_consumed_pct: f64,
+  #[serde(default)]
+  pub window_days: u16,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub exhaustion_eta_minutes: Option<f64>,
   pub firing_rules: Vec<BurnRateVerdict>,
   pub evaluated_at: DateTime<Utc>,
+}
+
+impl SloAlertPayload {
+  /// Formats this transition as a `{ type, timestamp, data }` notification
+  /// payload for the `notifications` outbox pipeline.
+  #[must_use]
+  pub fn notification_body(&self) -> serde_json::Value {
+    json!({
+      "type": self.event.as_str(),
+      "timestamp": self.evaluated_at,
+      "data": {
+        "sloId": self.slo_id,
+        "sloName": self.slo_name,
+        "projectId": self.project_id,
+        "project": self.project,
+        "state": self.event.state(),
+        "severity": self.severity.map(Severity::as_str),
+        "title": self.title,
+        "summary": self.summary,
+        "targetPct": self.target_pct,
+        "attainmentPct": self.attainment_pct,
+        "burnRate": self.burn_rate,
+        "budgetRemainingPct": self.budget_remaining_pct,
+        "budgetConsumedPct": self.budget_consumed_pct,
+        "windowDays": self.window_days,
+        "window": format!("{}d", self.window_days),
+        "exhaustionEtaMinutes": self.exhaustion_eta_minutes,
+        "firingRules": self.firing_rules,
+        "evaluatedAt": self.evaluated_at,
+      }
+    })
+  }
+}
+
+/// Maps an SLO transition to the `(route_event, route_severity)` pair matched
+/// against `alert_routes.events` and `alert_routes.severities`.
+#[must_use]
+pub const fn route_filter_for_transition(
+  event: SloAlertEvent,
+  current_severity: Option<Severity>,
+  previous_severity: Option<Severity>,
+) -> (&'static str, &'static str) {
+  match event {
+    SloAlertEvent::BurnRateFiring => {
+      let severity = match current_severity {
+        Some(severity) => severity,
+        None => Severity::Major,
+      };
+      ("opened", severity.as_str())
+    },
+    SloAlertEvent::BurnRateResolved => {
+      let severity = match previous_severity {
+        Some(severity) => severity,
+        None => Severity::Major,
+      };
+      ("resolved", severity.as_str())
+    },
+  }
 }
 
 /// Formats a duration in minutes for human-readable alerts (`45m`, `2h 30m`, `3d 4h`).
@@ -339,6 +412,7 @@ const fn severity_label(severity: Severity) -> &'static str {
 #[must_use]
 pub fn format_alert_payload(
   slo_id: Uuid,
+  project_id: Uuid,
   project: &str,
   def: &SloDefinition,
   evaluation: &SloEvaluation,
@@ -390,14 +464,17 @@ pub fn format_alert_payload(
         event: SloAlertEvent::BurnRateFiring,
         slo_id,
         slo_name: def.name.clone(),
+        project_id,
         project: project.to_owned(),
         severity: Some(severity),
         title,
         summary,
         target_pct: def.target_pct,
         attainment_pct: evaluation.attainment_pct,
+        burn_rate: peak_rate,
         budget_remaining_pct: evaluation.budget_remaining_pct,
         budget_consumed_pct: evaluation.budget_consumed_pct,
+        window_days: def.window_days,
         exhaustion_eta_minutes: evaluation.exhaustion_eta_minutes,
         firing_rules,
         evaluated_at,
@@ -413,14 +490,17 @@ pub fn format_alert_payload(
         event: SloAlertEvent::BurnRateResolved,
         slo_id,
         slo_name: def.name.clone(),
+        project_id,
         project: project.to_owned(),
         severity: None,
         title,
         summary,
         target_pct: def.target_pct,
         attainment_pct: evaluation.attainment_pct,
+        burn_rate: 0.0,
         budget_remaining_pct: evaluation.budget_remaining_pct,
         budget_consumed_pct: evaluation.budget_consumed_pct,
+        window_days: def.window_days,
         exhaustion_eta_minutes: evaluation.exhaustion_eta_minutes,
         firing_rules: Vec::new(),
         evaluated_at,
@@ -443,7 +523,7 @@ pub fn hour_floor(ts: DateTime<Utc>) -> DateTime<Utc> {
 }
 
 /// Persisted Service Level Objective row from the `slos` table.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, sqlx::FromRow)]
 pub struct SloRow {
   pub id: Uuid,
   pub org_id: Uuid,
@@ -567,6 +647,19 @@ pub async fn load_slo_history(
   if check_ids.is_empty() {
     return Ok(BucketedHistory::default());
   }
+  let mut conn = pool.acquire().await?;
+  load_slo_history_on(&mut conn, check_ids, def, now).await
+}
+
+async fn load_slo_history_on(
+  conn: &mut sqlx::PgConnection,
+  check_ids: &[Uuid],
+  def: &SloDefinition,
+  now: DateTime<Utc>,
+) -> Result<BucketedHistory, sqlx::Error> {
+  if check_ids.is_empty() {
+    return Ok(BucketedHistory::default());
+  }
 
   let max_rule_minutes = def
     .burn_rate_rules
@@ -597,7 +690,7 @@ pub async fn load_slo_history(
       hourly_since,
       recent_since,
     )
-    .fetch_all(pool)
+    .fetch_all(&mut *conn)
     .await?;
 
     rows
@@ -636,7 +729,7 @@ pub async fn load_slo_history(
     recent_since,
     now,
   )
-  .fetch_all(pool)
+  .fetch_all(&mut *conn)
   .await?;
 
   let samples: Vec<RunSample> = recent_rows
@@ -813,10 +906,225 @@ impl EnabledSloClaim {
   }
 }
 
+async fn fallback_slo_targets(
+  tx: &mut sqlx::Transaction<'_, Postgres>,
+  org_id: Uuid,
+  route_event: &str,
+) -> Result<(Vec<Uuid>, bool), sqlx::Error> {
+  // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
+  let channels: Vec<Uuid> = sqlx::query_scalar(
+    "SELECT DISTINCT ch.id
+     FROM alert_routes r
+     LEFT JOIN escalation_targets t ON t.policy_id = r.policy_id AND t.position = 0
+     JOIN alert_channels ch
+       ON ch.id = COALESCE(r.channel_id, t.channel_id)
+      AND ch.enabled
+      AND ch.deleted_at IS NULL
+     WHERE r.org_id = $1
+       AND r.fallback
+       AND $2 = ANY(r.events)",
+  )
+  .bind(org_id)
+  .bind(route_event)
+  .fetch_all(&mut **tx)
+  .await?;
+  if !channels.is_empty() {
+    return Ok((channels, false));
+  }
+  // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
+  let notify_admins: bool = sqlx::query_scalar(
+    "SELECT EXISTS (
+       SELECT 1
+       FROM alert_routes r
+       WHERE r.org_id = $1
+         AND r.fallback
+         AND r.channel_id IS NULL
+         AND r.policy_id IS NULL
+         AND $2 = ANY(r.events)
+     )",
+  )
+  .bind(org_id)
+  .bind(route_event)
+  .fetch_one(&mut **tx)
+  .await?;
+  Ok((channels, notify_admins))
+}
+
+/// Enqueues `notifications` outbox rows for an SLO burn-rate transition,
+/// matching the project's and organization's `alert_routes` (falling back to
+/// the organization's fallback route — including admin-email fallback — when
+/// no explicit route matches) plus any channel explicitly subscribed to the SLO
+/// event.
+async fn enqueue_slo_notifications(
+  tx: &mut sqlx::Transaction<'_, Postgres>,
+  slo: &SloRow,
+  payload: &SloAlertPayload,
+  previous_firing: Option<Severity>,
+) -> Result<usize, sqlx::Error> {
+  let (route_event, route_severity) = route_filter_for_transition(payload.event, payload.severity, previous_firing);
+  // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
+  let mut channels: Vec<Uuid> = sqlx::query_scalar(
+    "SELECT DISTINCT ch.id
+     FROM alert_routes r
+     LEFT JOIN escalation_targets t ON t.policy_id = r.policy_id AND t.position = 0
+     JOIN alert_channels ch
+       ON ch.id = COALESCE(r.channel_id, t.channel_id)
+      AND ch.enabled
+      AND ch.deleted_at IS NULL
+     WHERE r.org_id = $1
+       AND r.subject = 'incidents'
+       AND NOT r.fallback
+       AND (r.project_id IS NULL OR r.project_id = $2)
+       AND (r.check_id IS NULL OR r.check_id = ANY($3))
+       AND $4 = ANY(r.events)
+       AND $5 = ANY(r.severities)",
+  )
+  .bind(slo.org_id)
+  .bind(slo.project_id)
+  .bind(&slo.check_ids)
+  .bind(route_event)
+  .bind(route_severity)
+  .fetch_all(&mut **tx)
+  .await?;
+
+  let mut notify_admins = false;
+  if channels.is_empty() {
+    (channels, notify_admins) = fallback_slo_targets(tx, slo.org_id, route_event).await?;
+  }
+
+  // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
+  let subscribed: Vec<Uuid> = sqlx::query_scalar(
+    "SELECT ch.id
+     FROM alert_channels ch
+     WHERE ch.org_id = $1
+       AND ch.enabled
+       AND ch.deleted_at IS NULL
+       AND $2 = ANY(ch.events)",
+  )
+  .bind(slo.org_id)
+  .bind(payload.event.as_str())
+  .fetch_all(&mut **tx)
+  .await?;
+
+  channels.extend(subscribed);
+  channels.sort_unstable();
+  channels.dedup();
+  if channels.is_empty() && !notify_admins {
+    return Ok(0);
+  }
+
+  let body = payload.notification_body();
+  if notify_admins {
+    // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
+    sqlx::query("INSERT INTO notifications (org_id, event, payload) VALUES ($1, $2, $3)")
+      .bind(slo.org_id)
+      .bind(payload.event.as_str())
+      .bind(&body)
+      .execute(&mut **tx)
+      .await?;
+  }
+  if !channels.is_empty() {
+    // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
+    sqlx::query(
+      "INSERT INTO notifications (org_id, channel_id, event, payload)
+       SELECT $1, channel_id, $2, $3
+       FROM unnest($4::uuid[]) AS channel_id",
+    )
+    .bind(slo.org_id)
+    .bind(payload.event.as_str())
+    .bind(&body)
+    .bind(&channels)
+    .execute(&mut **tx)
+    .await?;
+  }
+
+  Ok(channels.len() + usize::from(notify_admins))
+}
+
+async fn evaluate_one_slo(
+  pool: &PgPool,
+  slo_id: Uuid,
+  now: DateTime<Utc>,
+) -> Result<Option<SloAlertPayload>, sqlx::Error> {
+  // Static SQL with no user input; pre-read SLO metadata before starting the
+  // FOR UPDATE transaction so heavy `runs`/`check_stats_hourly` history scans
+  // hold no row lock and never acquire a second connection while a tx is open.
+  let pre_row: Option<SloRow> = sqlx::query_as(
+    "SELECT s.id, s.org_id, s.project_id, s.name, s.description, s.check_ids, s.sli_kind,
+            s.latency_threshold_ms, s.target_pct, s.window_days, s.burn_rate_rules,
+            s.min_runs_for_alert, s.enabled, s.created_at, s.updated_at
+     FROM slos s
+     JOIN projects p ON p.id = s.project_id
+     WHERE s.id = $1 AND s.enabled AND p.deleted_at IS NULL",
+  )
+  .bind(slo_id)
+  .fetch_optional(pool)
+  .await?;
+  let Some(pre_row) = pre_row else {
+    return Ok(None);
+  };
+  let pre_def = pre_row.to_definition();
+  let mut history = load_slo_history(pool, &pre_row.check_ids, &pre_def, now).await?;
+
+  let mut tx = pool.begin().await?;
+  let claimed = sqlx::query_as!(
+    EnabledSloClaim,
+    r#"SELECT s.id, s.org_id, s.project_id, p.slug AS project_slug, s.name, s.description, s.check_ids,
+                s.sli_kind, s.latency_threshold_ms, s.target_pct, s.window_days, s.burn_rate_rules,
+                s.min_runs_for_alert, s.enabled, s.created_at, s.updated_at
+         FROM slos s
+         JOIN projects p ON p.id = s.project_id
+         WHERE s.id = $1 AND s.enabled AND p.deleted_at IS NULL
+         FOR UPDATE OF s SKIP LOCKED"#,
+    slo_id,
+  )
+  .fetch_optional(&mut *tx)
+  .await?;
+
+  let Some(claimed) = claimed else {
+    tx.rollback().await?;
+    return Ok(None);
+  };
+  let (row, project_slug) = claimed.into_parts();
+  let def = row.to_definition();
+  if row.check_ids != pre_row.check_ids
+    || def.window_days != pre_def.window_days
+    || def.sli_kind != pre_def.sli_kind
+    || def.burn_rate_rules != pre_def.burn_rate_rules
+  {
+    history = load_slo_history_on(&mut tx, &row.check_ids, &def, now).await?;
+  }
+  let states = load_slo_alert_states(&mut *tx, row.id).await?;
+  let previous_firing = previous_firing_severity(&def.burn_rate_rules, &states);
+  let evaluation = evaluate_slo(&def, &history, now, previous_firing);
+  sync_slo_alert_states_in_tx(&mut tx, row.id, &evaluation, now).await?;
+
+  let payload = format_alert_payload(row.id, row.project_id, &project_slug, &def, &evaluation, now);
+  if let Some(payload) = &payload {
+    let enqueued = enqueue_slo_notifications(&mut tx, &row, payload, previous_firing).await?;
+    publish(
+      &mut *tx,
+      row.org_id,
+      Some(row.project_id),
+      EventKind::AlertingUpdated,
+      json!({
+        "sloId": row.id,
+        "event": payload.event.as_str(),
+        "state": payload.event.state(),
+        "notificationsEnqueued": enqueued,
+      }),
+    )
+    .await?;
+  }
+  tx.commit().await?;
+  Ok(payload)
+}
+
 /// Periodic evaluator hook: evaluates every enabled SLO across active projects,
 /// claiming each row with `FOR UPDATE SKIP LOCKED` so concurrent replicas never
-/// emit duplicate alert transitions, persists updated `slo_alert_states`, and
-/// returns alert payloads for any firing or resolved transitions.
+/// emit duplicate alert transitions, persists updated `slo_alert_states`,
+/// enqueues notifications for firing or resolved transitions, emits
+/// [`EventKind::AlertingUpdated`], and returns the transition payloads.
 pub async fn evaluate_all_slos(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<SloAlertPayload>, sqlx::Error> {
   let ids = sqlx::query_scalar!(
     "SELECT s.id
@@ -830,45 +1138,13 @@ pub async fn evaluate_all_slos(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<
 
   let mut payloads = Vec::new();
   for slo_id in ids {
-    let mut tx = pool.begin().await?;
-    let claimed = sqlx::query_as!(
-      EnabledSloClaim,
-      r#"SELECT s.id, s.org_id, s.project_id, p.slug AS project_slug, s.name, s.description, s.check_ids,
-                s.sli_kind, s.latency_threshold_ms, s.target_pct, s.window_days, s.burn_rate_rules,
-                s.min_runs_for_alert, s.enabled, s.created_at, s.updated_at
-         FROM slos s
-         JOIN projects p ON p.id = s.project_id
-         WHERE s.id = $1 AND s.enabled AND p.deleted_at IS NULL
-         FOR UPDATE OF s SKIP LOCKED"#,
-      slo_id,
-    )
-    .fetch_optional(&mut *tx)
-    .await?;
-
-    let Some(claimed) = claimed else {
-      tx.rollback().await?;
-      continue;
-    };
-    let (row, project_slug) = claimed.into_parts();
-    let def = row.to_definition();
-    let states = load_slo_alert_states(&mut *tx, row.id).await?;
-    let previous_firing = previous_firing_severity(&def.burn_rate_rules, &states);
-    let history = load_slo_history(pool, &row.check_ids, &def, now).await?;
-    let evaluation = evaluate_slo(&def, &history, now, previous_firing);
-    sync_slo_alert_states_in_tx(&mut tx, row.id, &evaluation, now).await?;
-
-    if let Some(payload) = format_alert_payload(row.id, &project_slug, &def, &evaluation, now) {
-      publish(
-        &mut *tx,
-        row.org_id,
-        Some(row.project_id),
-        EventKind::AlertingUpdated,
-        json!({ "sloId": row.id, "event": payload.event.as_str() }),
-      )
-      .await?;
-      payloads.push(payload);
+    match evaluate_one_slo(pool, slo_id, now).await {
+      Ok(Some(payload)) => payloads.push(payload),
+      Ok(None) => {},
+      Err(error) => {
+        tracing::warn!(%error, %slo_id, "SLO evaluation failed; continuing with remaining SLOs");
+      },
     }
-    tx.commit().await?;
   }
 
   Ok(payloads)
@@ -939,7 +1215,7 @@ mod tests {
     assert!((eval.budget_consumed_pct - 0.0).abs() < 1e-9);
     assert_eq!(eval.exhaustion_eta_minutes, None);
     assert_eq!(eval.transition, SloAlertTransition::NoChange);
-    assert!(format_alert_payload(Uuid::nil(), "core", &slo, &eval, now).is_none());
+    assert!(format_alert_payload(Uuid::nil(), Uuid::nil(), "core", &slo, &eval, now).is_none());
   }
 
   #[test]
@@ -953,7 +1229,7 @@ mod tests {
     assert!(firing_eval.verdicts[0].firing, "14.4x fast burn must fire");
     assert_eq!(firing_eval.transition, SloAlertTransition::Firing(Severity::Critical));
 
-    let payload = format_alert_payload(Uuid::nil(), "payments", &slo, &firing_eval, now).unwrap();
+    let payload = format_alert_payload(Uuid::nil(), Uuid::nil(), "payments", &slo, &firing_eval, now).unwrap();
     assert_eq!(payload.event, SloAlertEvent::BurnRateFiring);
     assert_eq!(payload.severity, Some(Severity::Critical));
     assert!(payload.title.contains("[CRITICAL]"));
@@ -1002,7 +1278,8 @@ mod tests {
     assert!(full_recovery.verdicts.iter().all(|v| !v.firing));
     assert_eq!(full_recovery.transition, SloAlertTransition::Resolved);
 
-    let resolved = format_alert_payload(Uuid::nil(), "payments", &slo, &full_recovery, after_120m).unwrap();
+    let resolved =
+      format_alert_payload(Uuid::nil(), Uuid::nil(), "payments", &slo, &full_recovery, after_120m).unwrap();
     assert_eq!(resolved.event, SloAlertEvent::BurnRateResolved);
     assert_eq!(resolved.severity, None);
     assert!(resolved.title.contains("recovered"));
@@ -1023,7 +1300,7 @@ mod tests {
     assert_eq!(eval.active_severity, Some(Severity::Major));
     assert_eq!(eval.transition, SloAlertTransition::Firing(Severity::Major));
 
-    let payload = format_alert_payload(Uuid::nil(), "search", &slo, &eval, now).unwrap();
+    let payload = format_alert_payload(Uuid::nil(), Uuid::nil(), "search", &slo, &eval, now).unwrap();
     assert!(payload.title.contains("[MAJOR]"));
     assert_eq!(payload.firing_rules.len(), 2);
   }
@@ -1189,5 +1466,73 @@ mod tests {
       },
     ];
     assert_eq!(previous_firing_severity(&rules, &states), Some(Severity::Major));
+  }
+
+  #[test]
+  fn notification_body_and_transition_filtering_cover_firing_steady_and_resolved() {
+    let now = hour_ts();
+    let slo = SloDefinition::new("Checkout API", 99.9, SliKind::Availability);
+    let slo_id = Uuid::now_v7();
+    let project_id = Uuid::now_v7();
+
+    // Firing transition: None -> Critical
+    let outage = build_history(now, 1, 24 * 60, |age_min| u64::from(age_min <= 10));
+    let firing_eval = evaluate_slo(&slo, &outage, now, None);
+    let firing_payload = format_alert_payload(slo_id, project_id, "checkout", &slo, &firing_eval, now).unwrap();
+    assert_eq!(firing_payload.window_days, slo.window_days);
+    assert!(firing_payload.burn_rate >= 14.4);
+
+    let firing_body = firing_payload.notification_body();
+    assert_eq!(firing_body["type"], "slo.burn_rate.firing");
+    assert_eq!(firing_body["data"]["sloId"], slo_id.to_string());
+    assert_eq!(firing_body["data"]["projectId"], project_id.to_string());
+    assert_eq!(firing_body["data"]["sloName"], "Checkout API");
+    assert_eq!(firing_body["data"]["state"], "firing");
+    assert_eq!(firing_body["data"]["severity"], "critical");
+    assert_eq!(firing_body["data"]["targetPct"], 99.9);
+    assert_eq!(firing_body["data"]["windowDays"], slo.window_days);
+    assert_eq!(firing_body["data"]["window"], format!("{}d", slo.window_days));
+    assert!(firing_body["data"]["burnRate"].as_f64().unwrap() >= 14.4);
+    assert!(firing_body["data"]["budgetRemainingPct"].as_f64().is_some());
+
+    assert_eq!(
+      route_filter_for_transition(firing_payload.event, firing_payload.severity, None),
+      ("opened", "critical")
+    );
+
+    // Steady state: Critical -> Critical produces NoChange and no notification payload.
+    let steady_eval = evaluate_slo(&slo, &outage, now, Some(Severity::Critical));
+    assert_eq!(steady_eval.transition, SloAlertTransition::NoChange);
+    assert!(format_alert_payload(slo_id, project_id, "checkout", &slo, &steady_eval, now).is_none());
+
+    // Escalation: Major -> Critical produces a new Firing(Critical) transition.
+    let escalated_eval = evaluate_slo(&slo, &outage, now, Some(Severity::Major));
+    assert_eq!(
+      escalated_eval.transition,
+      SloAlertTransition::Firing(Severity::Critical)
+    );
+    assert!(format_alert_payload(slo_id, project_id, "checkout", &slo, &escalated_eval, now).is_some());
+
+    // Resolved transition: Critical -> None preserves previous severity for route matching.
+    let clean = build_history(now, 10, 24 * 60, |_| 0);
+    let resolved_eval = evaluate_slo(&slo, &clean, now, Some(Severity::Critical));
+    let resolved_payload = format_alert_payload(slo_id, project_id, "checkout", &slo, &resolved_eval, now).unwrap();
+    let resolved_body = resolved_payload.notification_body();
+    assert_eq!(resolved_body["type"], "slo.burn_rate.resolved");
+    assert_eq!(resolved_body["data"]["state"], "resolved");
+    assert_eq!(resolved_body["data"]["burnRate"], 0.0);
+    assert_eq!(resolved_body["data"]["window"], format!("{}d", slo.window_days));
+    assert_eq!(
+      route_filter_for_transition(
+        resolved_payload.event,
+        resolved_payload.severity,
+        Some(Severity::Critical)
+      ),
+      ("resolved", "critical")
+    );
+    assert_eq!(
+      route_filter_for_transition(resolved_payload.event, resolved_payload.severity, None),
+      ("resolved", "major")
+    );
   }
 }

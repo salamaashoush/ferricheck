@@ -62,14 +62,16 @@ fn place(message: &Message) -> String {
 pub fn text_of(message: &Message, code: &str) -> String {
   let title = clipped(&message.title, 200);
   let link = message.respond_url.as_deref().unwrap_or(&message.url);
-  match message.event.as_str() {
-    "acknowledged" => format!("ferricheck: acknowledged, {title} ({})", place(message)),
-    "resolved" => format!("ferricheck: resolved, {title} ({})", place(message)),
-    _ => format!(
+  if message.event == "acknowledged" {
+    format!("ferricheck: acknowledged, {title} ({})", place(message))
+  } else if message.is_resolved() {
+    format!("ferricheck: resolved, {title} ({})", place(message))
+  } else {
+    format!(
       "ferricheck {}: {title} ({}). Reply {code} to acknowledge. {link}",
       message.severity.to_uppercase(),
       place(message),
-    ),
+    )
   }
 }
 

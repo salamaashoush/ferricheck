@@ -505,6 +505,132 @@ async fn send_one(state: &AppState, row: &Claimed) -> (Option<Value>, Result<Rec
   (request, result)
 }
 
+fn build_slo_message(
+  organization: (String, String),
+  project: Option<(String, String)>,
+  event: &str,
+  created_at: chrono::DateTime<chrono::Utc>,
+  payload: &Value,
+  link: impl Fn(&str) -> String,
+) -> Message {
+  let data = payload.get("data").unwrap_or(payload);
+  let slo_id = data.get("sloId").and_then(Value::as_str).unwrap_or("unknown");
+  let slo_name = data.get("sloName").and_then(Value::as_str).unwrap_or("SLO");
+  let target_pct = data.get("targetPct").and_then(Value::as_f64).unwrap_or(99.9);
+  let burn_rate = data.get("burnRate").and_then(Value::as_f64).unwrap_or(0.0);
+  let budget_remaining = data.get("budgetRemainingPct").and_then(Value::as_f64).unwrap_or(0.0);
+  let severity = match data.get("severity").and_then(Value::as_str) {
+    Some("page" | "critical") => "critical",
+    Some("ticket" | "major") => "major",
+    _ => "minor",
+  };
+  let resolved = channels::is_resolved_event(event);
+  let title = if resolved {
+    format!("SLO burn rate recovered: {slo_name}")
+  } else {
+    format!("SLO burn rate alert: {slo_name} ({burn_rate:.1}x burn)")
+  };
+  let cause = Some(format!(
+    "Target {target_pct:.3}%, burn rate {burn_rate:.2}x, error budget remaining {budget_remaining:.1}%"
+  ));
+  let path = match project.as_ref() {
+    Some((_, project_slug)) => format!("/{}/{project_slug}/slos", organization.1),
+    None => format!("/{}", organization.1),
+  };
+  Message {
+    event: event.to_owned(),
+    incident_id: None,
+    title,
+    severity: severity.to_owned(),
+    check_name: Some(slo_name.to_owned()),
+    check_id: None,
+    project: project.map(|(name, _)| name),
+    organization: organization.0,
+    error: None,
+    cause,
+    opened_at: created_at,
+    resolved_at: resolved.then(chrono::Utc::now),
+    url: link(&path),
+    location: None,
+    tunnel: None,
+    suite: None,
+    dedup_key: Some(format!("slo:{slo_id}")),
+    respond_url: None,
+  }
+}
+
+async fn slo_message(
+  state: &AppState,
+  org: Uuid,
+  event: &str,
+  created_at: chrono::DateTime<chrono::Utc>,
+  payload: &Value,
+) -> anyhow::Result<Message> {
+  let organization: (String, String) = sqlx::query_as("SELECT name, slug FROM organizations WHERE id = $1")
+    .bind(org)
+    .fetch_one(&state.db)
+    .await?;
+  let data = payload.get("data").unwrap_or(payload);
+  let project_id = data
+    .get("projectId")
+    .and_then(Value::as_str)
+    .and_then(|s| Uuid::parse_str(s).ok());
+  let project: Option<(String, String)> = match project_id {
+    Some(id) => {
+      sqlx::query_as("SELECT name, slug FROM projects WHERE id = $1")
+        .bind(id)
+        .fetch_optional(&state.db)
+        .await?
+    },
+    None => None,
+  };
+  Ok(build_slo_message(
+    organization,
+    project,
+    event,
+    created_at,
+    payload,
+    |path| state.config.link(path),
+  ))
+}
+
+async fn build_row_payload(state: &AppState, row: &Claimed) -> Result<Payload, Failure> {
+  Ok(match (row.incident_id, row.event.as_str()) {
+    (Some(incident), _) => Payload::Incident(Box::new(
+      build_message(state, incident, &row.event)
+        .await
+        .map_err(|e| failed(&e))?,
+    )),
+    (
+      None,
+      platform::OFFLINE
+      | platform::RECOVERED
+      | platform::OUTDATED
+      | platform::TUNNEL_OFFLINE
+      | platform::TUNNEL_RECOVERED
+      | platform::CHANNEL_FAILING
+      | platform::SCHEDULE_LEFT
+      | platform::PLATFORM_DEGRADED
+      | platform::PLATFORM_RECOVERED
+      | crate::engine::suites::FAILED
+      | crate::engine::suites::RECOVERED,
+    ) => Payload::Incident(Box::new(
+      platform::message(state, row.org_id, &row.event, row.created_at, row.payload.clone())
+        .await
+        .map_err(|e| failed(&e))?,
+    )),
+    (None, "slo.burn_rate.firing" | "slo.burn_rate.resolved") => Payload::Incident(Box::new(
+      slo_message(state, row.org_id, &row.event, row.created_at, &row.payload)
+        .await
+        .map_err(|e| failed(&e))?,
+    )),
+    (None, "test") => Payload::Incident(Box::new(
+      <Message as serde::Deserialize>::deserialize(&row.payload).map_err(|e| failed(&e))?,
+    )),
+    (None, _) => Payload::Event(row.payload.clone()),
+  })
+}
+
 async fn deliver_row(state: &AppState, row: &Claimed, request: &mut Option<Value>) -> Result<Receipt, Failure> {
   let config: ChannelConfig = match row.channel_id {
     Some(channel_id) => {
@@ -536,35 +662,7 @@ async fn deliver_row(state: &AppState, row: &Claimed, request: &mut Option<Value
       None => platform::admins(state, row.org_id).await.map_err(|e| failed(&e))?,
     },
   };
-  let payload = match (row.incident_id, row.event.as_str()) {
-    (Some(incident), _) => Payload::Incident(Box::new(
-      build_message(state, incident, &row.event)
-        .await
-        .map_err(|e| failed(&e))?,
-    )),
-    (
-      None,
-      platform::OFFLINE
-      | platform::RECOVERED
-      | platform::OUTDATED
-      | platform::TUNNEL_OFFLINE
-      | platform::TUNNEL_RECOVERED
-      | platform::CHANNEL_FAILING
-      | platform::SCHEDULE_LEFT
-      | platform::PLATFORM_DEGRADED
-      | platform::PLATFORM_RECOVERED
-      | crate::engine::suites::FAILED
-      | crate::engine::suites::RECOVERED,
-    ) => Payload::Incident(Box::new(
-      platform::message(state, row.org_id, &row.event, row.created_at, row.payload.clone())
-        .await
-        .map_err(|e| failed(&e))?,
-    )),
-    (None, "test") => Payload::Incident(Box::new(
-      <Message as serde::Deserialize>::deserialize(&row.payload).map_err(|e| failed(&e))?,
-    )),
-    (None, _) => Payload::Event(row.payload.clone()),
-  };
+  let payload = build_row_payload(state, row).await?;
   let payload = with_respond_link(state, row, &config, payload).await?;
   *request = Some(logged(state, &payload));
   let emailed_instead = match personal(state, row, &payload).await {
@@ -921,4 +1019,84 @@ async fn push_person(state: &AppState, user: Uuid, message: &Message) -> Result<
     }
   }
   last
+}
+
+#[cfg(test)]
+mod tests {
+  use chrono::Utc;
+  use ferricheck_core::Severity;
+
+  use super::*;
+  use crate::engine::slos::{SloAlertEvent, SloAlertPayload};
+
+  #[test]
+  fn slo_alert_payload_round_trips_through_slo_message() {
+    let now = Utc::now();
+    let slo_id = Uuid::now_v7();
+    let project_id = Uuid::now_v7();
+    let firing = SloAlertPayload {
+      event: SloAlertEvent::BurnRateFiring,
+      slo_id,
+      slo_name: "Checkout Availability".to_owned(),
+      project_id,
+      project: "payments".to_owned(),
+      severity: Some(Severity::Critical),
+      title: "[CRITICAL] SLO \"Checkout Availability\" burning error budget at 18.5x".to_owned(),
+      summary: "Burning fast".to_owned(),
+      target_pct: 99.95,
+      attainment_pct: 98.1,
+      burn_rate: 18.5,
+      budget_remaining_pct: 42.3,
+      budget_consumed_pct: 57.7,
+      window_days: 28,
+      exhaustion_eta_minutes: Some(90.0),
+      firing_rules: Vec::new(),
+      evaluated_at: now,
+    };
+
+    let body = firing.notification_body();
+    let data = body.get("data").unwrap();
+    assert_eq!(data["projectId"].as_str(), Some(project_id.to_string().as_str()));
+
+    let msg = build_slo_message(
+      ("Acme".to_owned(), "acme".to_owned()),
+      Some(("Payments".to_owned(), "payments".to_owned())),
+      firing.event.as_str(),
+      now,
+      &body,
+      |path| format!("https://app.example.com{path}"),
+    );
+    assert_eq!(msg.dedup_key.as_deref(), Some(format!("slo:{slo_id}").as_str()));
+    assert_eq!(msg.check_name.as_deref(), Some("Checkout Availability"));
+    assert_eq!(msg.severity, "critical");
+    assert_eq!(msg.title, "SLO burn rate alert: Checkout Availability (18.5x burn)");
+    assert_eq!(
+      msg.cause.as_deref(),
+      Some("Target 99.950%, burn rate 18.50x, error budget remaining 42.3%")
+    );
+    assert_eq!(msg.url, "https://app.example.com/acme/payments/slos");
+    assert_eq!(msg.resolved_at, None);
+
+    let resolved = SloAlertPayload {
+      event: SloAlertEvent::BurnRateResolved,
+      severity: None,
+      burn_rate: 0.0,
+      ..firing
+    };
+    let resolved_msg = build_slo_message(
+      ("Acme".to_owned(), "acme".to_owned()),
+      Some(("Payments".to_owned(), "payments".to_owned())),
+      resolved.event.as_str(),
+      now,
+      &resolved.notification_body(),
+      |path| format!("https://app.example.com{path}"),
+    );
+    assert!(resolved_msg.is_resolved());
+    assert!(resolved_msg.resolved_at.is_some());
+    assert_eq!(
+      resolved_msg.dedup_key.as_deref(),
+      Some(format!("slo:{slo_id}").as_str())
+    );
+    assert_eq!(resolved_msg.url, "https://app.example.com/acme/payments/slos");
+  }
 }

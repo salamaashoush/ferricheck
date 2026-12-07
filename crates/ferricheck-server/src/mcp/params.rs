@@ -1140,6 +1140,89 @@ pub struct WaitFor {
   pub timeout_seconds: Option<u32>,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct CreateSlo {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// Display name for the SLO (1 to 128 characters).
+  pub name: String,
+  /// Optional description of the objective.
+  pub description: Option<String>,
+  /// Check ids in this project covered by the SLO; omit or leave empty for none.
+  #[serde(default)]
+  pub check_ids: Vec<String>,
+  /// SLI mode: `availability` (default) or `latency_budget`.
+  pub sli_kind: Option<String>,
+  /// Required positive threshold in milliseconds when `sli_kind` is `latency_budget`.
+  pub latency_threshold_ms: Option<u32>,
+  /// Target attainment percentage strictly between 0 and 100 (e.g. `99.9`).
+  pub target_pct: f64,
+  /// Rolling compliance window in days (1 to 90; default 28).
+  pub window_days: Option<u16>,
+  /// Minimum judged runs in a rule's long window before alerting (default 20).
+  pub min_runs_for_alert: Option<u32>,
+  /// Whether the SLO is actively evaluated (default true).
+  pub enabled: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ListChangeEvents {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// Include events occurring at or after this RFC 3339 timestamp.
+  pub since: Option<String>,
+  /// Include events occurring at or before this RFC 3339 timestamp.
+  pub until: Option<String>,
+  /// Filter by kind: `deploy`, `config`, `feature_flag`, `incident`, or `other`.
+  pub kind: Option<String>,
+  /// Filter by environment name.
+  pub environment: Option<String>,
+  /// Maximum number of events to return (1 to 200; default 50).
+  pub limit: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct CreateChangeEvent {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// Category: `deploy` (default), `config`, `feature_flag`, `incident`, or `other`.
+  pub kind: Option<String>,
+  /// Short headline describing the change (1 to 200 characters).
+  pub title: String,
+  /// Release tag or version string (e.g. `v2.4.0`).
+  pub version: Option<String>,
+  /// Target environment name (e.g. `production`, `staging`).
+  pub environment: Option<String>,
+  /// Git commit SHA associated with the change.
+  pub commit_sha: Option<String>,
+  /// Link to the release, PR, workflow run, or ticket (`http` or `https`).
+  pub url: Option<String>,
+  /// Origin system recording the event (defaults to `mcp`).
+  pub source: Option<String>,
+  /// Optional short summary stored under `metadata.summary`.
+  pub summary: Option<String>,
+  /// Optional structured JSON object metadata (at most 16 KiB).
+  pub metadata: Option<Map<String, Value>>,
+  /// When the change occurred in RFC 3339 format (defaults to now).
+  pub occurred_at: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct RotateBotAuthKey {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// Hours any currently active signing key stays in `retiring` state before expiring (1 to 720, default 24).
+  pub grace_period_hours: Option<i64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct RevokeBotAuthKey {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// RFC 7638 JWK thumbprint or signing key UUID, from `list_bot_auth_keys`.
+  pub key_id: String,
+}
+
 pub(super) const DEFAULT_WAIT_SECONDS: u32 = 30;
 pub(super) const MAX_TOOL_WAIT_SECONDS: u32 = 120;
 /// How long `request_human` waits for a person by default, and at most.

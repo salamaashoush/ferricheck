@@ -819,7 +819,26 @@ pub struct Message {
   pub respond_url: Option<String>,
 }
 
+/// Whether `event` signals recovery/resolution of an incident or alert.
+#[must_use]
+pub(crate) fn is_resolved_event(event: &str) -> bool {
+  matches!(
+    event,
+    "resolved"
+      | "location.recovered"
+      | "tunnel.recovered"
+      | "platform.recovered"
+      | "suite.recovered"
+      | "slo.burn_rate.resolved"
+  )
+}
+
 impl Message {
+  #[must_use]
+  pub(crate) fn is_resolved(&self) -> bool {
+    is_resolved_event(&self.event)
+  }
+
   pub(crate) fn subject(&self) -> &str {
     self
       .check_name
@@ -852,6 +871,8 @@ impl Message {
       "suite.recovered" => format!("Suite passing again: {subject}"),
       "platform.degraded" => format!("ferricheck degraded: {subject}"),
       "platform.recovered" => format!("ferricheck recovered: {subject}"),
+      "slo.burn_rate.firing" => format!("SLO burn rate alert: {subject}"),
+      "slo.burn_rate.resolved" => format!("SLO burn rate recovered: {subject}"),
       "resolved" => format!("Resolved: {subject}"),
       "acknowledged" => format!("Acknowledged: {subject}"),
       "escalated" => format!("Escalated: {subject}"),
@@ -893,8 +914,10 @@ impl Message {
   }
 
   pub(crate) fn color(&self) -> &'static str {
+    if self.is_resolved() {
+      return "#16a34a";
+    }
     match self.event.as_str() {
-      "resolved" | "location.recovered" | "tunnel.recovered" => "#16a34a",
       "acknowledged" | "runner.outdated" => "#ca8a04",
       "test" => "#2563eb",
       _ => "#dc2626",

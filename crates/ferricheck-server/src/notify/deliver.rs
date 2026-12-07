@@ -315,11 +315,7 @@ pub async fn deliver(out: Outbound<'_>, config: &ChannelConfig, envelope: &Envel
     },
     ChannelConfig::Webhook { .. } => webhook(out, config, envelope, &incident_body(message)).await,
     ChannelConfig::Pagerduty { routing_key, .. } => {
-      let action = match message.event.as_str() {
-        "resolved" | "location.recovered" | "tunnel.recovered" => "resolve",
-        "acknowledged" => "acknowledge",
-        _ => "trigger",
-      };
+      let action = pagerduty_event_action(message);
       let severity = match message.severity.as_str() {
         "critical" => "critical",
         "minor" => "warning",
@@ -401,63 +397,79 @@ async fn jsm(out: Outbound<'_>, api_key: &str, message: &Message) -> Result<Rece
   let base = out.vendor("jsm", "https://api.atlassian.com", "/jsm/ops/integration/v2/alerts");
   let alias = message.dedup_key();
   let auth = format!("GenieKey {api_key}");
-  let request = match message.event.as_str() {
-    "acknowledged" => out
+  let request = if message.event == "acknowledged" {
+    out
       .http
       .post(format!("{base}/{alias}/acknowledge?identifierType=alias"))
-      .json(&json!({ "source": "ferricheck", "user": "ferricheck", "note": "Acknowledged in ferricheck" })),
-    "resolved" | "location.recovered" | "tunnel.recovered" => {
-      let note = match message.minutes_down() {
-        Some(minutes) => format!("Resolved in ferricheck after {minutes} min"),
-        None => "Resolved in ferricheck".to_owned(),
-      };
-      out
-        .http
-        .post(format!("{base}/{alias}/close?identifierType=alias"))
-        .json(&json!({ "source": "ferricheck", "user": "ferricheck", "note": note }))
-    },
+      .json(&json!({ "source": "ferricheck", "user": "ferricheck", "note": "Acknowledged in ferricheck" }))
+  } else if message.is_resolved() {
+    let note = match message.minutes_down() {
+      Some(minutes) => format!("Resolved in ferricheck after {minutes} min"),
+      None => "Resolved in ferricheck".to_owned(),
+    };
+    out
+      .http
+      .post(format!("{base}/{alias}/close?identifierType=alias"))
+      .json(&json!({ "source": "ferricheck", "user": "ferricheck", "note": note }))
+  } else {
     // A repeated create with the same alias only counts up on the open
     // alert, so escalations and reminders cannot open a second one.
-    _ => {
-      let priority = match message.severity.as_str() {
-        "critical" => "P1",
-        "minor" => "P3",
-        _ => "P2",
-      };
-      let mut details = serde_json::Map::new();
-      details.insert("url".into(), json!(message.url));
-      details.insert("organization".into(), json!(message.organization));
-      for (key, value) in [
-        ("project", &message.project),
-        ("error", &message.error),
-        ("cause", &message.cause),
-      ] {
-        if let Some(value) = value {
-          details.insert(key.into(), json!(fit(value, 1000)));
-        }
+    let priority = match message.severity.as_str() {
+      "critical" => "P1",
+      "minor" => "P3",
+      _ => "P2",
+    };
+    let mut details = serde_json::Map::new();
+    details.insert("url".into(), json!(message.url));
+    details.insert("organization".into(), json!(message.organization));
+    for (key, value) in [
+      ("project", &message.project),
+      ("error", &message.error),
+      ("cause", &message.cause),
+    ] {
+      if let Some(value) = value {
+        details.insert(key.into(), json!(fit(value, 1000)));
       }
-      out.http.post(&base).json(&json!({
-        "message": fit(&message.headline(), 130),
-        "alias": alias,
-        "description": fit(&format!("{}\n\n{}", message.body(), message.url), 15_000),
-        "priority": priority,
-        "source": "ferricheck",
-        "entity": fit(message.subject(), 512),
-        "tags": ["ferricheck", message.severity],
-        "details": details,
-      }))
-    },
+    }
+    out.http.post(&base).json(&json!({
+      "message": fit(&message.headline(), 130),
+      "alias": alias,
+      "description": fit(&format!("{}\n\n{}", message.body(), message.url), 15_000),
+      "priority": priority,
+      "source": "ferricheck",
+      "entity": fit(message.subject(), 512),
+      "tags": ["ferricheck", message.severity],
+      "details": details,
+    }))
   };
   send(request.header("authorization", auth)).await
+}
+
+fn pagerduty_event_action(message: &Message) -> &'static str {
+  if message.is_resolved() {
+    "resolve"
+  } else if message.event == "acknowledged" {
+    "acknowledge"
+  } else {
+    "trigger"
+  }
+}
+
+fn incident_io_status(message: &Message) -> Option<&'static str> {
+  if message.is_resolved() {
+    Some("resolved")
+  } else if message.event == "acknowledged" {
+    None
+  } else {
+    Some("firing")
+  }
 }
 
 /// An incident.io HTTP alert source: `firing` until `resolved`, both under
 /// the incident id as the deduplication key. It has no acknowledged state.
 async fn incident_io(out: Outbound<'_>, config_id: &str, token: &str, message: &Message) -> Result<Receipt, Failure> {
-  let status = match message.event.as_str() {
-    "resolved" | "location.recovered" | "tunnel.recovered" => "resolved",
-    "acknowledged" => return Ok(Receipt::skipped("incident.io alerts have no acknowledged state")),
-    _ => "firing",
+  let Some(status) = incident_io_status(message) else {
+    return Ok(Receipt::skipped("incident.io alerts have no acknowledged state"));
   };
   let url = out.vendor(
     "incident_io",
@@ -492,12 +504,16 @@ async fn servicenow(
   password: &str,
   message: &Message,
 ) -> Result<Receipt, Failure> {
-  let severity = match (message.event.as_str(), message.severity.as_str()) {
-    ("acknowledged", _) => return Ok(Receipt::skipped("ServiceNow alerts are acknowledged in ServiceNow")),
-    ("resolved" | "location.recovered" | "tunnel.recovered", _) => "0",
-    (_, "critical") => "1",
-    (_, "minor") => "3",
-    _ => "2",
+  let severity = if message.event == "acknowledged" {
+    return Ok(Receipt::skipped("ServiceNow alerts are acknowledged in ServiceNow"));
+  } else if message.is_resolved() {
+    "0"
+  } else {
+    match message.severity.as_str() {
+      "critical" => "1",
+      "minor" => "3",
+      _ => "2",
+    }
   };
   // additional_info takes string values only.
   let mut info = serde_json::Map::new();
@@ -612,7 +628,7 @@ async fn jira(
       let body = json!({ "body": adf(&["Acknowledged in ferricheck.".to_owned()]) });
       send(request(reqwest::Method::POST, format!("/issue/{key}/comment")).json(&body)).await
     },
-    ("resolved" | "location.recovered" | "tunnel.recovered", Some(key)) => {
+    (_, Some(key)) if message.is_resolved() => {
       if !is_valid_jira_key(key) {
         return Err(Failure::plain("invalid Jira issue key"));
       }
@@ -722,5 +738,45 @@ mod tests {
     .to_string();
     assert!(large_body.len() > EXCERPT);
     assert_eq!(parse_jira_issue_key(&large_body).as_deref(), Some("OPS-123"));
+  }
+
+  #[test]
+  fn slo_burn_rate_resolved_resolves_across_channels() {
+    let now = Utc::now();
+    let make = |event: &str| Message {
+      event: event.to_owned(),
+      incident_id: None,
+      title: "SLO burn rate recovered: Payments API".to_owned(),
+      severity: "critical".to_owned(),
+      check_name: Some("Payments API".to_owned()),
+      check_id: None,
+      project: Some("Payments".to_owned()),
+      organization: "Acme".to_owned(),
+      error: None,
+      cause: Some("Target 99.900%, burn rate 0.00x, error budget remaining 94.0%".to_owned()),
+      opened_at: now,
+      resolved_at: Some(now),
+      url: "https://app.example.com/acme/payments/slos".to_owned(),
+      location: None,
+      tunnel: None,
+      suite: None,
+      dedup_key: Some("slo:01941234".to_owned()),
+      respond_url: None,
+    };
+
+    let resolved = make("slo.burn_rate.resolved");
+    assert!(resolved.is_resolved());
+    assert_eq!(pagerduty_event_action(&resolved), "resolve");
+    assert_eq!(incident_io_status(&resolved), Some("resolved"));
+    assert_eq!(resolved.color(), "#16a34a");
+    assert_eq!(resolved.headline(), "SLO burn rate recovered: Payments API");
+    assert!(crate::notify::phone::text_of(&resolved, "1234").starts_with("ferricheck: resolved,"));
+
+    let firing = make("slo.burn_rate.firing");
+    assert!(!firing.is_resolved());
+    assert_eq!(pagerduty_event_action(&firing), "trigger");
+    assert_eq!(incident_io_status(&firing), Some("firing"));
+    assert_eq!(firing.color(), "#dc2626");
+    assert_eq!(firing.headline(), "SLO burn rate alert: Payments API");
   }
 }

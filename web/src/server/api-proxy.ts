@@ -25,6 +25,11 @@ const SCOPES: Scope[] = [
   { path: "/.well-known/oauth-authorization-server" },
 ];
 
+// Public RFC 9421 Web Bot Auth key directory served directly by the control
+// plane at `/orgs/{org}/projects/{project}/.well-known/http-message-signatures-directory`.
+const BOT_AUTH_DIRECTORY_RE = /^\/orgs\/[^/]+\/projects\/[^/]+\/\.well-known\/http-message-signatures-directory$/;
+const BOT_AUTH_DIRECTORY_SCOPE: Scope = { path: "/.well-known/http-message-signatures-directory" };
+
 /**
  * The scope a request path falls in, judged on the path with encoded
  * slashes decoded and dot segments resolved, so `/api/..%2finternal` cannot
@@ -36,6 +41,9 @@ function scopeOf(pathname: string): Scope | undefined {
     canonical = new URL(pathname.replace(/%2f/gi, "/").replace(/%5c/gi, "\\"), "http://_").pathname;
   } catch {
     return undefined;
+  }
+  if (BOT_AUTH_DIRECTORY_RE.test(canonical)) {
+    return BOT_AUTH_DIRECTORY_SCOPE;
   }
   return SCOPES.find(({ path }) => canonical === path || canonical.startsWith(`${path}/`));
 }

@@ -13,7 +13,7 @@ pub mod pricing;
 
 use std::time::{Duration, Instant};
 
-use chrono::{Datelike, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -522,7 +522,109 @@ Rules:
 - check.metric('name', number) and check.note('name', text) record what the journey measured.
 - Keep it fast and quiet: no screenshots (the runner records a trace) and no console.log.";
 
-const TRIAGE_GUIDE: &str = r"You triage a failed synthetic check for the engineer on call. You get the check's definition, the failed run's error and evidence (its steps, console, network and, when there is one, a screenshot of the page at the failing step), the last passing run for contrast, and the latest statuses, newest first.
+/// A recent project change event (deploy, config change, feature flag, or
+/// incident marker) surfaced to AI failure diagnosis and the incident agent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RecentChangeEvent {
+  pub kind: String,
+  pub title: String,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub version: Option<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub environment: Option<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub commit_sha: Option<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub url: Option<String>,
+  pub source: String,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub summary: Option<String>,
+  pub occurred_at: DateTime<Utc>,
+  pub created_at: DateTime<Utc>,
+}
+
+#[derive(sqlx::FromRow)]
+struct RecentChangeEventRow {
+  kind: String,
+  title: String,
+  version: Option<String>,
+  environment: Option<String>,
+  commit_sha: Option<String>,
+  url: Option<String>,
+  source: String,
+  metadata: Value,
+  occurred_at: DateTime<Utc>,
+  created_at: DateTime<Utc>,
+}
+
+/// Extracts a concise human-readable summary from a `change_events.metadata`
+/// object (`summary` / `description` / `message`, or compact JSON when other
+/// fields are present), scrubbing any sensitive keys before rendering.
+pub(crate) fn change_event_summary(metadata: &Value) -> Option<String> {
+  if metadata.as_object().is_none_or(serde_json::Map::is_empty) {
+    return None;
+  }
+  let mut scrubbed = metadata.clone();
+  scrub(&mut scrubbed);
+  let obj = scrubbed.as_object()?;
+  for key in ["summary", "description", "message"] {
+    if let Some(text) = obj.get(key).and_then(Value::as_str).map(str::trim)
+      && !text.is_empty()
+    {
+      return Some(ferricheck_core::text::clip(text, 500));
+    }
+  }
+  serde_json::to_string(&scrubbed)
+    .ok()
+    .map(|raw| ferricheck_core::text::clip(&raw, 500))
+}
+
+/// Loads up to 20 recent `change_events` for `(org_id, project_id)` from the
+/// last 24 hours, newest first, for failure correlation.
+pub(crate) async fn recent_change_events(db: &PgPool, org_id: Uuid, project_id: Uuid) -> Vec<RecentChangeEvent> {
+  // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
+  let rows = sqlx::query_as::<_, RecentChangeEventRow>(
+    "SELECT kind, title, version, environment, commit_sha, url, source, metadata, occurred_at, created_at
+     FROM change_events
+     WHERE org_id = $1
+       AND project_id = $2
+       AND (occurred_at >= now() - interval '24 hours' OR created_at >= now() - interval '24 hours')
+     ORDER BY occurred_at DESC, id DESC
+     LIMIT 20",
+  )
+  .bind(org_id)
+  .bind(project_id)
+  .fetch_all(db)
+  .await;
+
+  match rows {
+    Ok(rows) => rows
+      .into_iter()
+      .map(|mut row| {
+        scrub(&mut row.metadata);
+        RecentChangeEvent {
+          summary: change_event_summary(&row.metadata),
+          kind: row.kind,
+          title: row.title,
+          version: row.version,
+          environment: row.environment,
+          commit_sha: row.commit_sha,
+          url: row.url,
+          source: row.source,
+          occurred_at: row.occurred_at,
+          created_at: row.created_at,
+        }
+      })
+      .collect(),
+    Err(error) => {
+      tracing::warn!(%error, project = %project_id, "could not load recent change_events for AI context");
+      Vec::new()
+    },
+  }
+}
+
+const TRIAGE_GUIDE: &str = r"You triage a failed synthetic check for the engineer on call. You get the check's definition, the failed run's error and evidence (its steps, console, network and, when there is one, a screenshot of the page at the failing step), the last passing run for contrast, the latest statuses, newest first, and any recent project change events (deployments, config changes, feature flags) from the last 24 hours.
 
 Choose one category:
 - app_regression: the application is broken for its users. The page shows an error, a request the page depends on failed with a 5xx or an error body, content that belongs there is missing, or the journey no longer completes for anyone.
@@ -1359,6 +1461,15 @@ impl Ai {
       "additionalProperties": false
     });
     let mut evidence = serde_json::to_value(input).map_err(|e| Error::Malformed(e.to_string()))?;
+    let recent_changes = recent_change_events(&self.db, caller.org, caller.project).await;
+    if !recent_changes.is_empty()
+      && let Some(obj) = evidence.as_object_mut()
+    {
+      obj.insert(
+        "recent_change_events".to_owned(),
+        serde_json::to_value(&recent_changes).map_err(|e| Error::Malformed(e.to_string()))?,
+      );
+    }
     scrub(&mut evidence);
     let mut content = Vec::new();
     if let Some(jpeg) = screenshot {
@@ -1467,6 +1578,9 @@ fn sensitive(name: &str) -> bool {
     .filter(char::is_ascii_alphanumeric)
     .map(|c| c.to_ascii_lowercase())
     .collect();
+  if matches!(name.as_str(), "author" | "authors" | "authoredby") {
+    return false;
+  }
   [
     "auth",
     "cookie",
@@ -1602,6 +1716,30 @@ mod tests {
     assert_eq!(evidence["config"]["headers"][2]["value"], "application/json");
     assert_eq!(evidence["config"]["basicAuth"]["username"], "salama");
     assert_eq!(evidence["detail"]["exchange"]["request"]["headers"][1][1], "*/*");
+  }
+
+  #[test]
+  fn change_event_summary_redacts_sensitive_metadata_fields() {
+    let metadata = json!({
+      "deployId": "dep_42",
+      "apiKey": "sk_live_change_secret_123",
+      "token": "ghp_super_secret_token",
+      "secret": "webhook-signing-secret",
+      "password": "db-password-value",
+      "nested": { "clientKey": "private-key-material" }
+    });
+    let summary = change_event_summary(&metadata).expect("non-empty metadata");
+    for secret in [
+      "sk_live_change_secret_123",
+      "ghp_super_secret_token",
+      "webhook-signing-secret",
+      "db-password-value",
+      "private-key-material",
+    ] {
+      assert!(!summary.contains(secret), "{secret} leaked in summary: {summary}");
+    }
+    assert!(summary.contains("dep_42"), "{summary}");
+    assert!(summary.contains("[redacted]"), "{summary}");
   }
 
   fn base_config() -> crate::config::ServerConfig {
@@ -2074,5 +2212,46 @@ mod tests {
       .unwrap();
     assert!(custom.uses_egress());
     assert!(custom.is_keyless_local());
+  }
+
+  #[test]
+  fn change_event_summary_extracts_preferred_fields_and_scrubs_secrets() {
+    assert_eq!(change_event_summary(&json!({})), None);
+    assert_eq!(
+      change_event_summary(&json!({ "summary": "  Rolled out checkout v2.4  ", "pr": 42 })).as_deref(),
+      Some("Rolled out checkout v2.4")
+    );
+    assert_eq!(
+      change_event_summary(&json!({ "description": "Enabled new pricing flag" })).as_deref(),
+      Some("Enabled new pricing flag")
+    );
+    assert_eq!(
+      change_event_summary(&json!({ "pr": 99, "author": "sara" })).as_deref(),
+      Some(r#"{"author":"sara","pr":99}"#)
+    );
+
+    let event = RecentChangeEvent {
+      kind: "deploy".to_owned(),
+      title: "Release checkout v2.4".to_owned(),
+      version: Some("v2.4.0".to_owned()),
+      environment: Some("production".to_owned()),
+      commit_sha: Some("abc1234".to_owned()),
+      url: Some("https://github.com/acme/web/releases/tag/v2.4.0".to_owned()),
+      source: "github".to_owned(),
+      summary: Some("Updated payment flow".to_owned()),
+      occurred_at: Utc::now(),
+      created_at: Utc::now(),
+    };
+    let mut evidence = json!({
+      "recent_change_events": [event],
+    });
+    scrub(&mut evidence);
+    let item = &evidence["recent_change_events"][0];
+    assert_eq!(item["kind"], "deploy");
+    assert_eq!(item["title"], "Release checkout v2.4");
+    assert_eq!(item["version"], "v2.4.0");
+    assert_eq!(item["environment"], "production");
+    assert_eq!(item["summary"], "Updated payment flow");
+    assert!(item["createdAt"].is_string());
   }
 }

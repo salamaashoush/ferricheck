@@ -988,8 +988,9 @@ mod tests {
     }
   }
 
-  /// An agent connected the usual way is offered every scope a tool needs,
-  /// so no tool is out of its reach for want of being asked for.
+  /// An agent connected the usual way is offered every non-admin scope a tool
+  /// needs, so no non-admin tool is out of its reach for want of being asked
+  /// for; `admin` is never offered by default on the OAuth challenge.
   #[test]
   fn every_tool_needs_only_a_scope_the_endpoint_offers() {
     let offered = super::offered_scopes();
@@ -998,7 +999,9 @@ mod tests {
         .iter()
         .find(|(name, _, _)| *name == tool.name)
         .unwrap_or_else(|| panic!("{} has no route", tool.name));
-      if let Some(super::Need::Scope(scope)) = crate::scopes::for_route(method, path) {
+      if let Some(super::Need::Scope(scope)) = crate::scopes::for_route(method, path)
+        && scope != Scope::Admin
+      {
         assert!(
           offered.contains(&scope),
           "{} needs {scope}, which is not offered",
@@ -1014,7 +1017,7 @@ mod tests {
     ] {
       assert!(offered.contains(&scope), "{scope}");
     }
-    assert!(!offered.contains(&Scope::Admin), "no tool needs admin");
+    assert!(!offered.contains(&Scope::Admin), "admin is never offered by default");
   }
 
   /// A tool missing from the table would be hidden from every key.
@@ -1371,6 +1374,37 @@ mod tests {
     assert!(tool_allowed("control_session", Scopes::of(&[Scope::SessionsRun])));
     assert!(!tool_allowed("control_session", reader));
     assert!(!tool_allowed("get_run_context", Scopes::of(&[Scope::IncidentsWrite])));
+  }
+
+  #[test]
+  fn slo_change_event_and_bot_auth_tools_have_expected_scopes_and_toolsets() {
+    let reader = Scopes::of(&[Scope::ChecksRead]);
+    let writer = Scopes::of(&[Scope::ChecksWrite]);
+    let admin = Scopes::of(&[Scope::Admin]);
+
+    for name in ["list_slos", "get_slo", "list_change_events", "list_bot_auth_keys"] {
+      assert!(tool_allowed(name, reader), "{name} should be allowed for checks:read");
+      assert!(!tool_allowed(name, Scopes::of(&[Scope::IncidentsRead])));
+    }
+    for name in ["create_slo", "delete_slo", "create_change_event", "delete_change_event"] {
+      assert!(tool_allowed(name, writer), "{name} should be allowed for checks:write");
+      assert!(
+        !tool_allowed(name, reader),
+        "{name} must not be allowed for checks:read"
+      );
+    }
+    for name in ["rotate_bot_auth_key", "revoke_bot_auth_key"] {
+      assert!(tool_allowed(name, admin), "{name} should be allowed for admin");
+      assert!(!tool_allowed(name, writer), "{name} must require admin scope");
+    }
+
+    assert_eq!(super::toolset_of("list_slos"), Some("slos"));
+    assert_eq!(super::toolset_of("create_change_event"), Some("change_events"));
+    assert_eq!(super::toolset_of("list_bot_auth_keys"), Some("bot_auth"));
+    assert_eq!(
+      super::parse_toolsets("slos,change-events,bot-auth").unwrap(),
+      vec!["bot_auth", "change_events", "slos"]
+    );
   }
 
   #[test]

@@ -465,6 +465,23 @@ impl Driver {
     if let Some(hint) = self.route(incident).await {
       let _ = write!(brief, "\nTriage of the other open incidents: {hint}\n");
     }
+    let changes = crate::ai::recent_change_events(&self.state.db, self.org, self.project).await;
+    if !changes.is_empty() {
+      let _ = writeln!(brief, "\nRecent project change events (last 24h):");
+      for change in changes.iter().take(5) {
+        let _ = write!(brief, "- [{}] {} ({})", change.kind, change.title, change.created_at);
+        if let Some(version) = &change.version {
+          let _ = write!(brief, " version={version}");
+        }
+        if let Some(environment) = &change.environment {
+          let _ = write!(brief, " env={environment}");
+        }
+        if let Some(summary) = &change.summary {
+          let _ = write!(brief, " — {summary}");
+        }
+        let _ = writeln!(brief);
+      }
+    }
     if !row.credentials.is_empty() {
       let _ = write!(
         brief,
@@ -1201,9 +1218,12 @@ impl Driver {
     )
     .fetch_one(&self.state.db)
     .await?;
-    Ok(ToolResult::ok(
-      json!({ "checkVersions": versions, "projectChanges": deploys }).to_string(),
-    ))
+    let change_events = crate::ai::recent_change_events(&self.state.db, self.org, self.project).await;
+    Ok(ToolResult::ok(format_recent_changes_payload(
+      &versions,
+      &deploys,
+      &change_events,
+    )))
   }
 
   /// The findings go on the incident's timeline as the agent's comment.
@@ -1305,6 +1325,20 @@ impl Driver {
     tx.commit().await?;
     Ok(())
   }
+}
+
+fn format_recent_changes_payload(
+  versions: &Value,
+  deploys: &Value,
+  change_events: &[crate::ai::RecentChangeEvent],
+) -> String {
+  let mut payload = json!({
+    "checkVersions": versions,
+    "projectChanges": deploys,
+    "changeEvents": change_events,
+  });
+  crate::ai::scrub(&mut payload);
+  payload.to_string()
 }
 
 /// Whether a check the call saves was tried: a definition must have passed
@@ -1762,5 +1796,49 @@ mod tests {
     assert!(brief.contains(&tunnel.to_string()));
     assert!(brief.contains("tunnel_id"));
     assert!(brief.contains("tunnelId"));
+  }
+
+  #[test]
+  fn recent_changes_payload_scrubs_secrets_in_versions_deploys_and_change_events() {
+    let now = Utc::now();
+    let event = crate::ai::RecentChangeEvent {
+      kind: "deploy".to_owned(),
+      title: "Release v42".to_owned(),
+      version: Some("v42".to_owned()),
+      environment: Some("prod".to_owned()),
+      commit_sha: Some("abc1234".to_owned()),
+      url: None,
+      source: "api".to_owned(),
+      summary: crate::ai::change_event_summary(&json!({
+        "apiKey": "sk_live_meta_secret",
+        "token": "tok_meta_secret",
+        "secret": "sec_meta_secret",
+        "password": "pw_meta_secret",
+        "release": "v42"
+      })),
+      occurred_at: now,
+      created_at: now,
+    };
+    let rendered = format_recent_changes_payload(
+      &json!([{ "version": 1, "definition": { "basicAuth": { "username": "ops", "password": "version_pw_secret" } } }]),
+      &json!([{ "action": "deploy.completed", "data": { "apiKey": "deploy_key_secret", "token": "deploy_tok_secret" } }]),
+      &[event],
+    );
+    for secret in [
+      "sk_live_meta_secret",
+      "tok_meta_secret",
+      "sec_meta_secret",
+      "pw_meta_secret",
+      "version_pw_secret",
+      "deploy_key_secret",
+      "deploy_tok_secret",
+    ] {
+      assert!(
+        !rendered.contains(secret),
+        "{secret} leaked in recent_changes: {rendered}"
+      );
+    }
+    assert!(rendered.contains("Release v42"), "{rendered}");
+    assert!(rendered.contains("[redacted]"), "{rendered}");
   }
 }

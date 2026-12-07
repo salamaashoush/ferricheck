@@ -2532,13 +2532,14 @@ pub enum ExportFormat {
   Junit,
   Json,
   Markdown,
+  Html,
 }
 
 #[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
 #[serde(rename_all = "camelCase")]
 #[into_params(parameter_in = Query)]
 pub struct SuiteRunExportQuery {
-  /// Report format: `junit` (default), `json`, or `markdown`.
+  /// Report format: `junit` (default), `json`, `markdown`, or `html`.
   #[serde(default)]
   #[param(inline)]
   pub format: ExportFormat,
@@ -2818,10 +2819,327 @@ fn format_markdown(summary: &SuiteRunSummary, tests: &[SuiteTest]) -> String {
   out
 }
 
+/// Escapes HTML special characters to prevent XSS in text and attribute contexts.
+fn html_escape(input: &str) -> String {
+  let mut out = String::with_capacity(input.len());
+  for ch in input.chars() {
+    match ch {
+      '&' => out.push_str("&amp;"),
+      '<' => out.push_str("&lt;"),
+      '>' => out.push_str("&gt;"),
+      '"' => out.push_str("&quot;"),
+      '\'' => out.push_str("&#39;"),
+      '\0' => {},
+      other => out.push(other),
+    }
+  }
+  out
+}
+
+fn safe_http_href(raw: &str) -> Option<&str> {
+  let trimmed = raw.trim();
+  let parsed = url::Url::parse(trimmed).ok()?;
+  matches!(parsed.scheme(), "http" | "https").then_some(trimmed)
+}
+
+fn canonical_outcome(outcome: &str) -> &'static str {
+  match outcome {
+    "passed" => "passed",
+    "failed" => "failed",
+    "flaky" => "flaky",
+    "skipped" => "skipped",
+    "muted" => "muted",
+    "pending" => "pending",
+    _ => "other",
+  }
+}
+
+const HTML_REPORT_CSS: &str = "\
+:root {
+  color-scheme: light dark;
+  --bg: #f8fafc;
+  --surface: #ffffff;
+  --surface-alt: #f1f5f9;
+  --border: #e2e8f0;
+  --text: #0f172a;
+  --muted: #475569;
+  --accent: #2563eb;
+  --passed: #15803d;
+  --passed-bg: #dcfce7;
+  --failed: #b91c1c;
+  --failed-bg: #fee2e2;
+  --flaky: #b45309;
+  --flaky-bg: #fef3c7;
+  --skipped: #475569;
+  --skipped-bg: #e2e8f0;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0b1120;
+    --surface: #111827;
+    --surface-alt: #1e293b;
+    --border: #273449;
+    --text: #f1f5f9;
+    --muted: #94a3b8;
+    --accent: #60a5fa;
+    --passed: #4ade80;
+    --passed-bg: #14532d;
+    --failed: #f87171;
+    --failed-bg: #7f1d1d;
+    --flaky: #fbbf24;
+    --flaky-bg: #78350f;
+    --skipped: #cbd5e1;
+    --skipped-bg: #334155;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }
+.wrap { max-width: 1200px; margin: 0 auto; padding: 24px 20px 48px; }
+header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 20px; }
+h1 { margin: 0 0 8px; font-size: 1.5rem; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.meta { display: flex; flex-wrap: wrap; gap: 8px 16px; font-size: 0.875rem; color: var(--muted); }
+.meta code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--surface-alt); padding: 1px 6px; border-radius: 4px; }
+.run-link { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 8px; background: var(--accent); color: #ffffff; text-decoration: none; font-weight: 600; font-size: 0.875rem; }
+.run-link:hover { opacity: 0.9; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin-bottom: 20px; }
+.kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+.kpi-label { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.kpi-value { font-size: 1.5rem; font-weight: 700; margin-top: 4px; }
+.kpi-passed .kpi-value { color: var(--passed); }
+.kpi-failed .kpi-value { color: var(--failed); }
+.kpi-flaky .kpi-value { color: var(--flaky); }
+.kpi-skipped .kpi-value { color: var(--skipped); }
+.controls { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; }
+.filters { display: flex; flex-wrap: wrap; gap: 8px; }
+.filter-btn { border: 1px solid var(--border); background: var(--surface); color: var(--text); padding: 6px 12px; border-radius: 999px; font-size: 0.85rem; cursor: pointer; }
+.filter-btn.active { background: var(--accent); border-color: var(--accent); color: #ffffff; }
+.search { min-width: 220px; flex: 0 1 320px; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 0.875rem; }
+.table-wrap { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
+th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+th { background: var(--surface-alt); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+tr:last-child td { border-bottom: none; }
+tr.hidden { display: none; }
+.badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; text-transform: uppercase; }
+.badge-passed { background: var(--passed-bg); color: var(--passed); }
+.badge-failed { background: var(--failed-bg); color: var(--failed); }
+.badge-flaky { background: var(--flaky-bg); color: var(--flaky); }
+.badge-skipped, .badge-muted, .badge-pending, .badge-other { background: var(--skipped-bg); color: var(--skipped); }
+.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.file { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem; color: var(--muted); }
+.sub { font-size: 0.75rem; color: var(--muted); margin-top: 2px; }
+.err { margin: 6px 0 0; padding: 8px 10px; border-radius: 6px; background: var(--surface-alt); border: 1px solid var(--border); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.78rem; white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow: auto; }
+.empty { padding: 24px; text-align: center; color: var(--muted); }
+";
+
+const HTML_REPORT_SCRIPT: &str = "\
+(function () {
+  var active = 'all';
+  var rows = Array.prototype.slice.call(document.querySelectorAll('#results-table tbody tr[data-outcome]'));
+  var buttons = Array.prototype.slice.call(document.querySelectorAll('.filter-btn'));
+  var search = document.getElementById('test-search');
+  function apply() {
+    var q = (search && search.value ? search.value : '').trim().toLowerCase();
+    rows.forEach(function (row) {
+      var matchStatus = active === 'all' || row.getAttribute('data-outcome') === active;
+      var matchText = !q || row.textContent.toLowerCase().indexOf(q) !== -1;
+      row.classList.toggle('hidden', !(matchStatus && matchText));
+    });
+  }
+  buttons.forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      active = btn.getAttribute('data-filter') || 'all';
+      buttons.forEach(function (b) { b.classList.toggle('active', b === btn); });
+      apply();
+    });
+  });
+  if (search) { search.addEventListener('input', apply); }
+})();
+";
+
+fn append_html_test_rows(out: &mut String, tests: &[SuiteTest]) {
+  if tests.is_empty() {
+    out.push_str("<tr><td colspan=\"4\" class=\"empty\">No test results recorded for this run.</td></tr>\n");
+    return;
+  }
+  for test in tests {
+    let outcome_class = canonical_outcome(&test.outcome);
+    let outcome_text = html_escape(&test.outcome);
+    let name = html_escape(&test_display_name(test));
+    let file = match test.line {
+      Some(line) => html_escape(&format!("{}:{line}", test.file)),
+      None => html_escape(&test.file),
+    };
+    let duration = html_escape(&format_duration_human(test.duration_ms.map(i64::from)));
+    let _ = write!(
+      out,
+      "<tr data-outcome=\"{outcome_class}\">\
+       <td><span class=\"badge badge-{outcome_class}\">{outcome_text}</span></td>\
+       <td><div>{name}</div>"
+    );
+    if !test.config_project.is_empty() {
+      let _ = write!(out, "<div class=\"sub\">{}</div>", html_escape(&test.config_project));
+    }
+    if let Some(error) = test.error.as_deref().filter(|err| !err.trim().is_empty()) {
+      let _ = write!(out, "<pre class=\"err\">{}</pre>", html_escape(error));
+    }
+    let _ = writeln!(
+      out,
+      "</td><td class=\"file\">{file}</td><td class=\"num\">{duration}</td></tr>"
+    );
+  }
+}
+
+fn format_html(summary: &SuiteRunSummary, tests: &[SuiteTest]) -> String {
+  let suite_name = html_escape(&summary.suite.name);
+  let status_badge = html_escape(&summary.status);
+  let status_class = canonical_outcome(&summary.status);
+  let duration_ms = run_duration_ms(summary).or_else(|| {
+    Some(
+      tests
+        .iter()
+        .map(|test| i64::from(test.duration_ms.unwrap_or(0).max(0)))
+        .sum(),
+    )
+  });
+  let duration_label = html_escape(&format_duration_human(duration_ms));
+  let counts = &summary.counts;
+
+  let mut out = String::with_capacity(8192);
+  let _ = writeln!(
+    out,
+    "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
+     <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
+     <title>{suite_name} — {status_badge} | ferricheck report</title>\n\
+     <style>\n{HTML_REPORT_CSS}</style>\n</head>\n<body>\n<div class=\"wrap\">\n<header>\n<div>\n\
+     <h1>{suite_name} <span class=\"badge badge-{status_class}\">{status_badge}</span></h1>\n<div class=\"meta\">"
+  );
+  let _ = writeln!(
+    out,
+    "<span>Run: <code>{}</code></span>",
+    html_escape(&summary.id.to_string())
+  );
+  let _ = writeln!(out, "<span>Browser: {}</span>", html_escape(&summary.browser));
+  let _ = writeln!(out, "<span>Location: {}</span>", html_escape(&summary.location.name));
+  if let Some(branch) = summary.ci.branch.as_deref() {
+    let _ = writeln!(out, "<span>Branch: <code>{}</code></span>", html_escape(branch));
+  }
+  if let Some(commit) = summary.ci.commit.as_deref() {
+    let short: String = commit.chars().take(7).collect();
+    let _ = writeln!(out, "<span>Commit: <code>{}</code></span>", html_escape(&short));
+  }
+  if let Some(build_id) = summary.ci.build_id.as_deref() {
+    let _ = writeln!(out, "<span>Build: <code>{}</code></span>", html_escape(build_id));
+  }
+  let _ = writeln!(
+    out,
+    "<span>Created: {}</span>",
+    html_escape(&summary.created_at.to_rfc3339())
+  );
+  out.push_str("</div>\n</div>\n");
+  if let Some(href) = safe_http_href(&summary.url) {
+    let _ = writeln!(
+      out,
+      "<a class=\"run-link\" href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\">Open run in ferricheck &#8599;</a>",
+      html_escape(href),
+    );
+  }
+  let _ = writeln!(
+    out,
+    "</header>\n<section class=\"kpis\" aria-label=\"Summary\">\n\
+     <div class=\"kpi\"><div class=\"kpi-label\">Total</div><div class=\"kpi-value\">{}</div></div>\n\
+     <div class=\"kpi kpi-passed\"><div class=\"kpi-label\">Passed</div><div class=\"kpi-value\">{}</div></div>\n\
+     <div class=\"kpi kpi-failed\"><div class=\"kpi-label\">Failed</div><div class=\"kpi-value\">{}</div></div>\n\
+     <div class=\"kpi kpi-flaky\"><div class=\"kpi-label\">Flaky</div><div class=\"kpi-value\">{}</div></div>\n\
+     <div class=\"kpi kpi-skipped\"><div class=\"kpi-label\">Skipped</div><div class=\"kpi-value\">{}</div></div>\n\
+     <div class=\"kpi\"><div class=\"kpi-label\">Duration</div><div class=\"kpi-value\">{duration_label}</div></div>\n\
+     </section>\n<div class=\"controls\">\n<div class=\"filters\" role=\"group\" aria-label=\"Filter by outcome\">\n\
+     <button type=\"button\" class=\"filter-btn active\" data-filter=\"all\">All ({})</button>\n\
+     <button type=\"button\" class=\"filter-btn\" data-filter=\"failed\">Failed ({})</button>\n\
+     <button type=\"button\" class=\"filter-btn\" data-filter=\"flaky\">Flaky ({})</button>\n\
+     <button type=\"button\" class=\"filter-btn\" data-filter=\"passed\">Passed ({})</button>\n\
+     <button type=\"button\" class=\"filter-btn\" data-filter=\"skipped\">Skipped ({})</button>",
+    counts.total,
+    counts.passed,
+    counts.failed,
+    counts.flaky,
+    counts.skipped,
+    tests.len(),
+    counts.failed,
+    counts.flaky,
+    counts.passed,
+    counts.skipped,
+  );
+  if counts.muted > 0 {
+    let _ = writeln!(
+      out,
+      "<button type=\"button\" class=\"filter-btn\" data-filter=\"muted\">Muted ({})</button>",
+      counts.muted
+    );
+  }
+  out.push_str(
+    "</div>\n\
+     <input type=\"search\" id=\"test-search\" class=\"search\" placeholder=\"Filter by test, file, or error...\" aria-label=\"Filter tests\">\n\
+     </div>\n<div class=\"table-wrap\">\n<table id=\"results-table\">\n\
+     <thead><tr><th>Status</th><th>Test</th><th>File</th><th class=\"num\">Duration</th></tr></thead>\n<tbody>\n",
+  );
+  append_html_test_rows(&mut out, tests);
+  let _ = write!(
+    out,
+    "</tbody>\n</table>\n</div>\n</div>\n<script>\n{HTML_REPORT_SCRIPT}</script>\n</body>\n</html>\n"
+  );
+  out
+}
+
+const HTML_EXPORT_CSP: &str =
+  "sandbox allow-scripts; default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'";
+
+fn build_export_response(
+  id: Uuid,
+  format: ExportFormat,
+  summary: &SuiteRunSummary,
+  tests: &[SuiteTest],
+) -> ApiResult<Response> {
+  let (content_type, disposition, body) = match format {
+    ExportFormat::Junit => (
+      HeaderValue::from_static("application/xml; charset=utf-8"),
+      format!("attachment; filename=\"suite-run-{id}.xml\""),
+      format_junit(summary, tests),
+    ),
+    ExportFormat::Json => (
+      HeaderValue::from_static("application/json"),
+      format!("attachment; filename=\"suite-run-{id}.json\""),
+      format_json_report(summary, tests).map_err(anyhow::Error::from)?,
+    ),
+    ExportFormat::Markdown => (
+      HeaderValue::from_static("text/markdown; charset=utf-8"),
+      format!("inline; filename=\"suite-run-{id}.md\""),
+      format_markdown(summary, tests),
+    ),
+    ExportFormat::Html => (
+      HeaderValue::from_static("text/html; charset=utf-8"),
+      format!("inline; filename=\"suite-run-{id}.html\""),
+      format_html(summary, tests),
+    ),
+  };
+  let disposition = HeaderValue::from_str(&disposition).map_err(anyhow::Error::from)?;
+  let mut headers = HeaderMap::new();
+  headers.insert(header::CONTENT_TYPE, content_type);
+  headers.insert(header::CONTENT_DISPOSITION, disposition);
+  headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+  if matches!(format, ExportFormat::Html) {
+    headers.insert(
+      header::CONTENT_SECURITY_POLICY,
+      HeaderValue::from_static(HTML_EXPORT_CSP),
+    );
+  }
+  Ok((headers, body).into_response())
+}
+
 /// Export a suite run report.
 ///
-/// Downloads a suite run's test outcomes as `JUnit` XML, JSON, or
-/// GitHub-flavored Markdown.
+/// Downloads a suite run's test outcomes as `JUnit` XML, JSON,
+/// GitHub-flavored Markdown, or a self-contained HTML report.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/export", tag = "suites",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), SuiteRunExportQuery),
   responses((status = 200, description = "Suite run report in the requested format", content_type = "application/xml")))]
@@ -2837,34 +3155,7 @@ async fn export_suite_run(
     .pop()
     .ok_or(ApiError::NotFound("suite run"))?;
   let tests = load_run_tests(&state, id, false).await?;
-  let (content_type, disposition, body) = match query.format {
-    ExportFormat::Junit => (
-      HeaderValue::from_static("application/xml; charset=utf-8"),
-      format!("attachment; filename=\"suite-run-{id}.xml\""),
-      format_junit(&summary, &tests),
-    ),
-    ExportFormat::Json => (
-      HeaderValue::from_static("application/json"),
-      format!("attachment; filename=\"suite-run-{id}.json\""),
-      format_json_report(&summary, &tests).map_err(anyhow::Error::from)?,
-    ),
-    ExportFormat::Markdown => (
-      HeaderValue::from_static("text/markdown; charset=utf-8"),
-      format!("inline; filename=\"suite-run-{id}.md\""),
-      format_markdown(&summary, &tests),
-    ),
-  };
-  let disposition = HeaderValue::from_str(&disposition).map_err(anyhow::Error::from)?;
-  Ok(
-    (
-      [
-        (header::CONTENT_TYPE, content_type),
-        (header::CONTENT_DISPOSITION, disposition),
-      ],
-      body,
-    )
-      .into_response(),
-  )
+  build_export_response(id, query.format, &summary, &tests)
 }
 
 #[cfg(test)]
@@ -3045,6 +3336,79 @@ mod tests {
     assert!(md.contains("**Duration:** 5.250s"));
     assert!(md.contains("| Status | Test | File | Duration | Error |"));
     assert!(md.contains("| failed | checkout › pays with <card> & \"3DS\" | `checkout.spec.ts:40` | 2.500s | Expected 'ok' & <200> \\| got \"500\" |"));
+  }
+
+  #[test]
+  fn html_escape_escapes_xss_vectors() {
+    assert_eq!(
+      html_escape("<script>alert('xss' & \"1\")</script>\0"),
+      "&lt;script&gt;alert(&#39;xss&#39; &amp; &quot;1&quot;)&lt;/script&gt;"
+    );
+    assert_eq!(
+      safe_http_href("https://example.com/runs/1"),
+      Some("https://example.com/runs/1")
+    );
+    assert_eq!(safe_http_href("javascript:alert(1)"), None);
+    assert_eq!(safe_http_href("data:text/html,<script>alert(1)</script>"), None);
+  }
+
+  #[test]
+  fn html_export_renders_kpis_filters_run_link_and_escapes_xss() {
+    let mut summary = sample_summary();
+    summary.suite.name = "checkout <script>alert(1)</script> & \"e2e\"".to_owned();
+    summary.url = "https://ferricheck.example.com/orgs/acme/projects/web/suite-runs/1?a=1&b=\"2\"".to_owned();
+    let mut tests = sample_tests();
+    tests[1].error = Some("<img src=x onerror=alert('xss')>\nExpected 200".to_owned());
+
+    let html = format_html(&summary, &tests);
+    assert!(html.starts_with("<!DOCTYPE html>\n"));
+    assert!(html.contains("@media (prefers-color-scheme: dark)"));
+    assert!(html.contains("data-filter=\"failed\""));
+    assert!(html.contains("id=\"test-search\""));
+    assert!(html.contains("<div class=\"kpi-label\">Duration</div><div class=\"kpi-value\">5.250s</div>"));
+    assert!(html.contains("checkout &lt;script&gt;alert(1)&lt;/script&gt; &amp; &quot;e2e&quot;"));
+    assert!(html.contains("&lt;img src=x onerror=alert(&#39;xss&#39;)&gt;"));
+    assert!(
+      html.contains(
+        "href=\"https://ferricheck.example.com/orgs/acme/projects/web/suite-runs/1?a=1&amp;b=&quot;2&quot;\""
+      )
+    );
+    assert!(
+      !html.contains("<script>alert(1)</script>"),
+      "raw script tag must be escaped"
+    );
+    assert!(
+      !html.contains("<img src=x onerror="),
+      "raw img XSS payload must be escaped"
+    );
+    assert!(!html.contains("pays with <card>"), "test title HTML must be escaped");
+
+    // Unsafe href schemes in summary.url are omitted rather than rendered.
+    summary.url = "javascript:alert(1)".to_owned();
+    let unsafe_html = format_html(&summary, &tests);
+    assert!(!unsafe_html.contains("javascript:alert(1)"));
+  }
+
+  #[test]
+  fn html_export_sets_nosniff_and_sandbox_csp_headers() {
+    let summary = sample_summary();
+    let tests = sample_tests();
+    let html_resp = build_export_response(Uuid::nil(), ExportFormat::Html, &summary, &tests).unwrap();
+    assert_eq!(
+      html_resp.headers().get(header::X_CONTENT_TYPE_OPTIONS),
+      Some(&HeaderValue::from_static("nosniff"))
+    );
+    assert_eq!(
+      html_resp.headers().get(header::CONTENT_SECURITY_POLICY),
+      Some(&HeaderValue::from_static(HTML_EXPORT_CSP))
+    );
+
+    let json_resp = build_export_response(Uuid::nil(), ExportFormat::Json, &summary, &tests).unwrap();
+    assert_eq!(
+      json_resp.headers().get(header::X_CONTENT_TYPE_OPTIONS),
+      Some(&HeaderValue::from_static("nosniff"))
+    );
+    assert!(json_resp.headers().get(header::CONTENT_SECURITY_POLICY).is_none());
   }
 
   #[test]

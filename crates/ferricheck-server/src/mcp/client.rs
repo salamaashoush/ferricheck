@@ -837,18 +837,61 @@ pub(super) const TOOL_ROUTES: &[(&str, Method, &str)] = &[
     Method::DELETE,
     "/api/v1/orgs/{org}/projects/{project}/maintenance/{id}",
   ),
+  ("list_slos", Method::GET, "/api/v1/orgs/{org}/projects/{project}/slos"),
+  (
+    "get_slo",
+    Method::GET,
+    "/api/v1/orgs/{org}/projects/{project}/slos/{slo}/status",
+  ),
+  ("create_slo", Method::POST, "/api/v1/orgs/{org}/projects/{project}/slos"),
+  (
+    "delete_slo",
+    Method::DELETE,
+    "/api/v1/orgs/{org}/projects/{project}/slos/{slo}",
+  ),
+  (
+    "list_change_events",
+    Method::GET,
+    "/api/v1/orgs/{org}/projects/{project}/change-events",
+  ),
+  (
+    "create_change_event",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/change-events",
+  ),
+  (
+    "delete_change_event",
+    Method::DELETE,
+    "/api/v1/orgs/{org}/projects/{project}/change-events/{event}",
+  ),
+  (
+    "list_bot_auth_keys",
+    Method::GET,
+    "/api/v1/orgs/{org}/projects/{project}/bot-auth/keys",
+  ),
+  (
+    "rotate_bot_auth_key",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/bot-auth/keys/rotate",
+  ),
+  (
+    "revoke_bot_auth_key",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/bot-auth/keys/{key_id}/revoke",
+  ),
 ];
 
-/// Every scope a tool needs, in [`Scope::ALL`] order: what the endpoint's
-/// challenge and protected resource metadata name, and what an OAuth
-/// client asking for nothing in particular is offered. Read from the route
-/// table, so a new tool brings its scope with it.
+/// Every non-admin scope a tool needs, in [`Scope::ALL`] order: what the
+/// endpoint's challenge and protected resource metadata name, and what an
+/// OAuth client asking for nothing in particular is offered. Admin-only
+/// tools require an explicitly granted `admin` key or token and are never
+/// auto-offered on the default OAuth challenge.
 #[must_use]
 pub fn offered_scopes() -> Vec<Scope> {
   let needed: Vec<Scope> = TOOL_ROUTES
     .iter()
     .filter_map(|(_, method, path)| match crate::scopes::for_route(method, path) {
-      Some(Need::Scope(scope)) => Some(scope),
+      Some(Need::Scope(scope)) if scope != Scope::Admin => Some(scope),
       _ => None,
     })
     .collect();

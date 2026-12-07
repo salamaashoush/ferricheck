@@ -29,7 +29,7 @@ services:
       retries: 30
 
   server:
-    image: ${FERRICHECK_IMAGE:-ghcr.io/salamaashoush/ferricheck}:${FERRICHECK_VERSION:-latest}
+    image: ${FERRICHECK_IMAGE:-ghcr.io/salamaashoush/ferricheck}:${FERRICHECK_VERSION:-main}
     command: ["ferricheck-server", "serve", "--embedded-runner"]
     restart: unless-stopped
     depends_on:
@@ -47,6 +47,9 @@ services:
       FERRICHECK_ADMIN_EMAIL:
       FERRICHECK_ADMIN_PASSWORD:
       FERRICHECK_ALLOW_PRIVATE_EGRESS: ${FERRICHECK_ALLOW_PRIVATE_EGRESS:-false}
+      FERRICHECK_RUNNER_CONCURRENCY: ${FERRICHECK_RUNNER_CONCURRENCY:-16}
+      FERRICHECK_RUNNER_BROWSERS: ${FERRICHECK_RUNNER_BROWSERS:-2}
+      FERRICHECK_ALLOW_PRIVATE_TARGETS: ${FERRICHECK_ALLOW_PRIVATE_TARGETS:-true}
       FERRICHECK_TRUST_PROXY: ${FERRICHECK_TRUST_PROXY:-false}
       FERRICHECK_RETENTION_DAYS: ${FERRICHECK_RETENTION_DAYS:-90}
       ANTHROPIC_API_KEY:
@@ -57,6 +60,7 @@ services:
       FERRICHECK_AI_MODEL:
       FERRICHECK_AI_AGENT_MODEL:
       FERRICHECK_AI_TRIAGE_MODEL:
+      FERRICHECK_AWS_REGION:
       AWS_REGION:
       AWS_DEFAULT_REGION:
       AWS_BEARER_TOKEN_BEDROCK:
@@ -77,7 +81,7 @@ services:
       start_period: 30s
 
   web:
-    image: ${FERRICHECK_WEB_IMAGE:-ghcr.io/salamaashoush/ferricheck-web}:${FERRICHECK_VERSION:-latest}
+    image: ${FERRICHECK_WEB_IMAGE:-ghcr.io/salamaashoush/ferricheck-web}:${FERRICHECK_VERSION:-main}
     restart: unless-stopped
     depends_on:
       server:
@@ -121,6 +125,12 @@ configs:
         encode zstd gzip
         @sessions path_regexp sessions ^/(api/v1/orgs/[^/]+/projects/[^/]+/sessions/[^/]+/(cdp|mcp|socket)|runner/v1/sessions/[^/]+/socket)$
         handle @sessions {
+          reverse_proxy server:8080 {
+            header_up X-Forwarded-For {client_ip}
+          }
+        }
+        @bot_auth_directory path_regexp bot_auth_directory ^/orgs/[^/]+/projects/[^/]+/\.well-known/http-message-signatures-directory$
+        handle @bot_auth_directory {
           reverse_proxy server:8080 {
             header_up X-Forwarded-For {client_ip}
           }

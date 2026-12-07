@@ -27,6 +27,7 @@ const proxied = [
   "/.well-known/oauth-protected-resource/**",
   "/.well-known/oauth-authorization-server",
   "/.well-known/oauth-authorization-server/**",
+  "/orgs/:org/projects/:project/.well-known/http-message-signatures-directory",
 ];
 
 export default defineConfig(({ command }) => ({

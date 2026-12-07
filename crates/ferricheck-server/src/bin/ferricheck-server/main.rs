@@ -104,6 +104,23 @@ struct ServeArgs {
   embedded_runner: bool,
   #[arg(long, env = "FERRICHECK_FERRIDRIVER", default_value = "ferridriver")]
   ferridriver: std::path::PathBuf,
+  /// Jobs the embedded runner executes at once.
+  #[arg(long, env = "FERRICHECK_RUNNER_CONCURRENCY", default_value_t = 16)]
+  runner_concurrency: u32,
+  /// Browser jobs the embedded runner executes at once.
+  #[arg(long, env = "FERRICHECK_RUNNER_BROWSERS", default_value_t = 2)]
+  runner_browsers: u32,
+  /// Allow the embedded runner to reach private, loopback, and link-local
+  /// addresses (defaults to `true` for self-hosted installs).
+  #[arg(
+    long,
+    env = "FERRICHECK_ALLOW_PRIVATE_TARGETS",
+    default_value_t = true,
+    action = clap::ArgAction::Set,
+    num_args = 0..=1,
+    default_missing_value = "true"
+  )]
+  allow_private_targets: bool,
   /// The embedded runner's sandbox. Without one, `local` runs every
   /// organization's browser jobs in this process: an install for
   /// organizations its operator trusts.
@@ -125,6 +142,9 @@ async fn serve(args: ServeArgs) -> anyhow::Result<Value> {
     mut server,
     embedded_runner,
     ferridriver,
+    runner_concurrency,
+    runner_browsers,
+    allow_private_targets,
     sandbox,
     sessions,
   } = args;
@@ -146,11 +166,11 @@ async fn serve(args: ServeArgs) -> anyhow::Result<Value> {
       location_key: None,
       token: Some(token),
       name: None,
-      concurrency: 16,
-      browsers: 2,
+      concurrency: runner_concurrency,
+      browsers: runner_browsers,
       ferridriver,
       work_dir: None,
-      allow_private_targets: true,
+      allow_private_targets,
       ca_file: None,
       listen: None,
       labels: Vec::new(),
@@ -213,5 +233,49 @@ async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
       Ok(serde_json::to_value(document)?)
     },
     Command::Reference(args) => reference::run(&args, &Cli::command()),
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn serve_embedded_runner_flags_default_and_override() {
+    let base = [
+      "ferricheck-server",
+      "serve",
+      "--embedded-runner",
+      "--database-url",
+      "postgres://unused/unused",
+      "--secret-key",
+      "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+      "--storage",
+      "file:///tmp/ferricheck-test",
+    ];
+    let default_cli = Cli::try_parse_from(base).unwrap();
+    let Command::Serve(args) = default_cli.command else {
+      panic!("expected serve command");
+    };
+    assert!(args.embedded_runner);
+    assert_eq!(args.runner_concurrency, 16);
+    assert_eq!(args.runner_browsers, 2);
+    assert!(args.allow_private_targets);
+
+    let mut overridden = base.to_vec();
+    overridden.extend([
+      "--runner-concurrency",
+      "32",
+      "--runner-browsers",
+      "4",
+      "--allow-private-targets=false",
+    ]);
+    let custom_cli = Cli::try_parse_from(overridden).unwrap();
+    let Command::Serve(custom) = custom_cli.command else {
+      panic!("expected serve command");
+    };
+    assert_eq!(custom.runner_concurrency, 32);
+    assert_eq!(custom.runner_browsers, 4);
+    assert!(!custom.allow_private_targets);
   }
 }
