@@ -1624,7 +1624,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1903,8 +1903,9 @@ dependencies = [
 
 [[package]]
 name = "ferridriver-perf"
-version = "0.8.1"
-source = "git+https://github.com/salamaashoush/ferridriver?branch=main#0730861da52e97011a313b145099c026fbd4d898"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "20bd6d100ca3094fb298b8fabd1cfc5cf1dde512747b97a31dbef0914a8d43e6"
 dependencies = [
  "regex",
  "rustc-hash",
@@ -1915,8 +1916,9 @@ dependencies = [
 
 [[package]]
 name = "ferridriver-trace"
-version = "0.8.1"
-source = "git+https://github.com/salamaashoush/ferridriver?branch=main#0730861da52e97011a313b145099c026fbd4d898"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0a0224a883a78df561a087cea87573eee30c6f3b6b4d8a0c9444e9874086c5b0"
 dependencies = [
  "base64 0.23.1",
  "rustc-hash",
@@ -1927,8 +1929,9 @@ dependencies = [
 
 [[package]]
 name = "ferridriver-types"
-version = "0.8.1"
-source = "git+https://github.com/salamaashoush/ferridriver?branch=main#0730861da52e97011a313b145099c026fbd4d898"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5d122c0ffaeb59ca3c602b7b1aca6deeacf8e6067733e86d94062abdf104b22d"
 dependencies = [
  "serde",
  "serde_json",
@@ -1936,8 +1939,9 @@ dependencies = [
 
 [[package]]
 name = "ferridriver-viewer"
-version = "0.8.1"
-source = "git+https://github.com/salamaashoush/ferridriver?branch=main#0730861da52e97011a313b145099c026fbd4d898"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e361363be97bcd04dcf2d7a4217effea998c94cb45742285c07be8f161967d77"
 dependencies = [
  "bytes",
  "ferridriver-trace",
@@ -4318,7 +4322,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4828,7 +4832,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6657,7 +6661,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
