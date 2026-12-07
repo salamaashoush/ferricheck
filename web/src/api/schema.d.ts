@@ -9577,6 +9577,18 @@ export interface components {
             config: components["schemas"]["HeapConfig"];
             /** @enum {string} */
             kind: "heap";
+        } | {
+            config: components["schemas"]["McpCheckConfig"];
+            /** @enum {string} */
+            kind: "mcp";
+        } | {
+            config: components["schemas"]["LlmCheckConfig"];
+            /** @enum {string} */
+            kind: "llm";
+        } | {
+            config: components["schemas"]["WebmcpCheckConfig"];
+            /** @enum {string} */
+            kind: "webmcp";
         };
         /**
          * @description The checks in scope by status, kind and tag, before any filter but the
@@ -9656,7 +9668,7 @@ export interface components {
             version?: number | null;
         };
         /** @enum {string} */
-        CheckKind: "http" | "tcp" | "browser" | "performance" | "heartbeat" | "dns" | "ssl" | "multistep" | "accessibility" | "audit" | "heap";
+        CheckKind: "http" | "tcp" | "browser" | "performance" | "heartbeat" | "dns" | "ssl" | "multistep" | "accessibility" | "audit" | "heap" | "mcp" | "llm" | "webmcp";
         CheckMove: {
             /** Format: uuid */
             id: string;
@@ -10517,6 +10529,15 @@ export interface components {
             /** @description Where to send the browser to sign in. */
             url: string;
         };
+        /** @description One `WebMCP` tool discovered on a page. */
+        DiscoveredWebmcpTool: {
+            name: string;
+            description?: string | null;
+            readOnly?: boolean | null;
+            consequential?: boolean | null;
+            inputSchemaSha256?: string | null;
+            frameUrl?: string | null;
+        };
         DnsAnswer: {
             /** @description The server asked; absent when the runner's own resolver answered. */
             nameserver?: string | null;
@@ -10811,6 +10832,17 @@ export interface components {
             scopes: components["schemas"]["Scope"][];
             /** @description What the id token said, as the policy matched it. */
             claims: components["schemas"]["Summary"];
+        };
+        /** @description Contract expectation for one `WebMCP` tool advertised by a page. */
+        ExpectedWebmcpTool: {
+            /** @description Expected tool name. */
+            name: string;
+            /** @description Required `readOnly` annotation value, if constrained. */
+            requiredReadOnly?: boolean | null;
+            /** @description Required `consequential` annotation value, if constrained. */
+            requiredConsequential?: boolean | null;
+            /** @description Optional pinned canonical SHA-256 hex digest of the tool's `inputSchema`. */
+            expectedInputSchemaSha256?: string | null;
         };
         Export: {
             /** @description `pending`, `sent` or `failed`. */
@@ -12066,6 +12098,83 @@ export interface components {
             durationMs?: number | null;
             error?: string | null;
         };
+        /** @description Synthetic check for streaming or non-streaming LLM/AI endpoints. */
+        LlmCheckConfig: {
+            /** @description Target inference endpoint URL (supports `{{NAME}}`). */
+            url: string;
+            /** @description Provider wire format (`openai_chat`, `anthropic_messages`, or `custom_json`). */
+            providerFormat?: components["schemas"]["LlmProviderFormat"];
+            /** @description Model identifier sent in the request payload. */
+            model?: string;
+            /** @description User prompt (or raw JSON payload for `custom_json`); supports `{{NAME}}`. */
+            prompt: string;
+            /** @description Optional system prompt; supports `{{NAME}}`. */
+            system?: string | null;
+            /** @description Optional HTTP headers (e.g. `Authorization: Bearer {{OPENAI_API_KEY}}`). */
+            headers?: components["schemas"]["Header"][];
+            /** @description Whether to request and parse SSE streaming chunks (default `true`). */
+            stream?: boolean;
+            /**
+             * Format: int32
+             * @description Optional max output tokens hint sent to the provider.
+             */
+            maxTokens?: number | null;
+            /**
+             * Format: float
+             * @description Optional sampling temperature (`0.0..=2.0`).
+             */
+            temperature?: number | null;
+            /**
+             * Format: int32
+             * @description Maximum acceptable time to first token in milliseconds.
+             */
+            maxTtftMs?: number | null;
+            /**
+             * Format: double
+             * @description Minimum acceptable generation throughput in tokens per second.
+             */
+            minTokensPerSec?: number | null;
+            /**
+             * Format: int32
+             * @description Maximum idle gap between stream chunks before aborting as stalled (default `15000` ms).
+             */
+            streamStallMs?: number;
+            /**
+             * Format: int32
+             * @description Maximum acceptable total request duration in milliseconds.
+             */
+            maxTotalMs?: number | null;
+            /** @description Optional JSON Schema validating the assembled assistant output. */
+            jsonSchema?: unknown;
+            /** @description Substrings that must appear in the assembled assistant output. */
+            mustContain?: string[];
+            /** @description Substrings that must not appear in the assembled assistant output. */
+            mustNotContain?: string[];
+            /** @description Optional private CA / client certificate TLS settings. */
+            tls?: components["schemas"]["TlsOptions"];
+        };
+        /** @description Bounded summary stored in [`RunDetail::llm`] for streaming LLM checks. */
+        LlmCheckSummary: {
+            /** Format: int32 */
+            status: number;
+            /** Format: int32 */
+            ttftMs?: number | null;
+            /** Format: int32 */
+            totalMs: number;
+            /** Format: int32 */
+            outputTokens: number;
+            /** Format: double */
+            tokensPerSec?: number | null;
+            stalled?: boolean;
+            schemaValid?: boolean | null;
+            finishReason?: string | null;
+            responsePreview?: string;
+        };
+        /**
+         * @description Wire format spoken by the target LLM endpoint.
+         * @enum {string}
+         */
+        LlmProviderFormat: "openai_chat" | "anthropic_messages" | "custom_json";
         Location: {
             /** Format: uuid */
             id: string;
@@ -12465,6 +12574,64 @@ export interface components {
             durationMs?: number | null;
             /** Format: date-time */
             startedAt?: string | null;
+        };
+        /** @description Streamable-HTTP MCP server health, schema drift, and tool call check. */
+        McpCheckConfig: {
+            /** @description Streamable-HTTP MCP endpoint URL (supports `{{NAME}}`). */
+            url: string;
+            /** @description Optional HTTP headers (e.g. `Authorization: Bearer {{MCP_TOKEN}}`). */
+            headers?: components["schemas"]["Header"][];
+            /** @description Verify RFC 9728 `/.well-known/oauth-protected-resource` discovery metadata. */
+            oauthDiscovery?: boolean;
+            /** @description Tool names that must be advertised by `tools/list`. */
+            expectedTools?: string[];
+            /** @description Optional expected canonical SHA-256 hex digest of sorted `tools/list` descriptors. */
+            expectedSchemaSha256?: string | null;
+            /** @description Ordered `tools/call` assertions to execute after `initialize` + `tools/list`. */
+            toolCalls?: components["schemas"]["McpToolCallCheck"][];
+            /**
+             * Format: int32
+             * @description Optional end-to-end latency budget in milliseconds.
+             */
+            maxLatencyMs?: number | null;
+            /** @description Optional private CA / client certificate TLS settings. */
+            tls?: components["schemas"]["TlsOptions"];
+        };
+        /** @description Bounded summary stored in [`RunDetail::mcp`] for Streamable-HTTP MCP checks. */
+        McpCheckSummary: {
+            serverName?: string | null;
+            serverVersion?: string | null;
+            protocolVersion?: string | null;
+            /** Format: int32 */
+            toolCount: number;
+            schemaSha256?: string;
+            schemaDrifted?: boolean;
+            missingTools?: string[];
+            unexpectedTools?: string[];
+            callResults?: components["schemas"]["McpToolCallResult"][];
+            oauthDiscovered?: boolean | null;
+        };
+        /** @description One `tools/call` invocation and its assertions on an MCP server. */
+        McpToolCallCheck: {
+            /** @description MCP tool name to invoke. */
+            name: string;
+            /** @description JSON object passed as `params.arguments` (supports `{{NAME}}` in string values). */
+            arguments?: unknown;
+            /** @description Whether `isError: true` (or a JSON-RPC error) is the expected outcome. */
+            expectError?: boolean;
+            /** @description Deterministic assertions against the tool call result (`body`, `json_body`, `response_time`). */
+            assertions?: components["schemas"]["Assertion"][];
+        };
+        /** @description Result of one `tools/call` invocation in an MCP check. */
+        McpToolCallResult: {
+            name: string;
+            /** Format: int32 */
+            durationMs: number;
+            isError?: boolean;
+            passed: boolean;
+            error?: string | null;
+            outputPreview?: string | null;
+            assertions?: components["schemas"]["AssertionResult"][];
         };
         Me: {
             user: components["schemas"]["User"];
@@ -17187,6 +17354,9 @@ export interface components {
             notes?: components["schemas"]["ScriptNote"][];
             audit?: components["schemas"]["AuditSummary"] | null;
             heap?: components["schemas"]["HeapSummary"] | null;
+            mcp?: components["schemas"]["McpCheckSummary"] | null;
+            llm?: components["schemas"]["LlmCheckSummary"] | null;
+            webmcp?: components["schemas"]["WebmcpCheckSummary"] | null;
         };
         RunDiff: {
             /** @description Top-level steps matched by position and title. */
@@ -20630,6 +20800,67 @@ export interface components {
          * @enum {string}
          */
         WebhookEvent: "incident.opened" | "incident.acknowledged" | "incident.resolved" | "check.created" | "check.updated" | "check.deleted" | "run.failed" | "run.recovered" | "deploy.completed" | "session.started" | "session.ended" | "audit.recorded";
+        /** @description Annotation invariant violation on a discovered `WebMCP` tool. */
+        WebmcpAnnotationMismatch: {
+            tool: string;
+            field: string;
+            expected: boolean;
+            actual?: boolean | null;
+        };
+        /** @description Optional read-only `WebMCP` tool invocation and its assertions. */
+        WebmcpCallAssertion: {
+            /** @description `WebMCP` tool name to call. */
+            name: string;
+            /** @description JSON object passed as call arguments (supports `{{NAME}}` in string values). */
+            arguments?: unknown;
+            /** @description Whether an error result is expected. */
+            expectError?: boolean;
+            /** @description Deterministic assertions against the tool call result (`body`, `json_body`, `response_time`). */
+            assertions?: components["schemas"]["Assertion"][];
+        };
+        /** @description Result of one optional `WebMCP` tool invocation. */
+        WebmcpCallResult: {
+            name: string;
+            /** Format: int32 */
+            durationMs: number;
+            isError?: boolean;
+            passed: boolean;
+            error?: string | null;
+            outputPreview?: string | null;
+            assertions?: components["schemas"]["AssertionResult"][];
+        };
+        /** @description Loads a page in Chromium with `WebMCP` enabled and verifies its tool contract. */
+        WebmcpCheckConfig: {
+            /** @description Target HTTP(S) URL; may reference variables/secrets as `{{NAME}}`. */
+            url: string;
+            /** @description Whether to discover tools across all iframes (default `true`). */
+            allFrames?: boolean;
+            /** @description Tools and annotation/schema invariants expected on the page. */
+            expectedTools?: components["schemas"]["ExpectedWebmcpTool"][];
+            /** @description Fail when the page advertises any tool not listed in `expectedTools`. */
+            forbidUnlistedTools?: boolean;
+            /** @description Optional read-only tool calls to execute and assert on. */
+            toolCalls?: components["schemas"]["WebmcpCallAssertion"][];
+            /** @description Optional async JS snippet run after navigation before discovering tools (`page`, `context`, `browser` in scope). */
+            setupScript?: string | null;
+            /** @description Artifact retention policy. */
+            capture?: components["schemas"]["CapturePolicy"];
+        };
+        /** @description Bounded summary stored in [`RunDetail::webmcp`] for `WebMCP` site contract checks. */
+        WebmcpCheckSummary: {
+            url?: string;
+            discoveredTools?: components["schemas"]["DiscoveredWebmcpTool"][];
+            missingTools?: string[];
+            annotationMismatches?: components["schemas"]["WebmcpAnnotationMismatch"][];
+            schemaDrifts?: components["schemas"]["WebmcpSchemaDrift"][];
+            callResults?: components["schemas"]["WebmcpCallResult"][];
+        };
+        /** @description Input schema SHA-256 drift detected on a discovered `WebMCP` tool. */
+        WebmcpSchemaDrift: {
+            tool: string;
+            expectedSha256: string;
+            actualSha256?: string | null;
+        };
         WhoAmI: {
             /**
              * @description `user`, `api_key`, or `agent` for an OAuth token (an MCP client's, or

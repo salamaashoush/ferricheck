@@ -2676,6 +2676,60 @@
                 "kind"
               ],
               "type": "object"
+            },
+            {
+              "properties": {
+                "config": {
+                  "$ref": "#/$defs/McpCheckConfig"
+                },
+                "kind": {
+                  "enum": [
+                    "mcp"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "config",
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "config": {
+                  "$ref": "#/$defs/LlmCheckConfig"
+                },
+                "kind": {
+                  "enum": [
+                    "llm"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "config",
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "config": {
+                  "$ref": "#/$defs/WebmcpCheckConfig"
+                },
+                "kind": {
+                  "enum": [
+                    "webmcp"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "config",
+                "kind"
+              ],
+              "type": "object"
             }
           ]
         },
@@ -2871,6 +2925,40 @@
             },
             "recordType": {
               "$ref": "#/$defs/RecordType"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "ExpectedWebmcpTool": {
+          "description": "Contract expectation for one `WebMCP` tool advertised by a page.",
+          "properties": {
+            "expectedInputSchemaSha256": {
+              "description": "Optional pinned canonical SHA-256 hex digest of the tool's `inputSchema`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "description": "Expected tool name.",
+              "type": "string"
+            },
+            "requiredConsequential": {
+              "description": "Required `consequential` annotation value, if constrained.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "requiredReadOnly": {
+              "description": "Required `readOnly` annotation value, if constrained.",
+              "type": [
+                "boolean",
+                "null"
+              ]
             }
           },
           "required": [
@@ -3171,6 +3259,214 @@
               ]
             }
           },
+          "type": "object"
+        },
+        "LlmCheckConfig": {
+          "description": "Synthetic check for streaming or non-streaming LLM/AI endpoints.",
+          "properties": {
+            "headers": {
+              "description": "Optional HTTP headers (e.g. `Authorization: Bearer {{OPENAI_API_KEY}}`).",
+              "items": {
+                "$ref": "#/$defs/Header"
+              },
+              "type": "array"
+            },
+            "jsonSchema": {
+              "description": "Optional JSON Schema validating the assembled assistant output."
+            },
+            "maxTokens": {
+              "description": "Optional max output tokens hint sent to the provider.",
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxTotalMs": {
+              "description": "Maximum acceptable total request duration in milliseconds.",
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxTtftMs": {
+              "description": "Maximum acceptable time to first token in milliseconds.",
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "minTokensPerSec": {
+              "description": "Minimum acceptable generation throughput in tokens per second.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "model": {
+              "description": "Model identifier sent in the request payload.",
+              "type": "string"
+            },
+            "mustContain": {
+              "description": "Substrings that must appear in the assembled assistant output.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "mustNotContain": {
+              "description": "Substrings that must not appear in the assembled assistant output.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "prompt": {
+              "description": "User prompt (or raw JSON payload for `custom_json`); supports `{{NAME}}`.",
+              "type": "string"
+            },
+            "providerFormat": {
+              "$ref": "#/$defs/LlmProviderFormat",
+              "description": "Provider wire format (`openai_chat`, `anthropic_messages`, or `custom_json`)."
+            },
+            "stream": {
+              "description": "Whether to request and parse SSE streaming chunks (default `true`).",
+              "type": "boolean"
+            },
+            "streamStallMs": {
+              "description": "Maximum idle gap between stream chunks before aborting as stalled (default `15000` ms).",
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "system": {
+              "description": "Optional system prompt; supports `{{NAME}}`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "temperature": {
+              "description": "Optional sampling temperature (`0.0..=2.0`).",
+              "format": "float",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "tls": {
+              "$ref": "#/$defs/TlsOptions",
+              "description": "Optional private CA / client certificate TLS settings."
+            },
+            "url": {
+              "description": "Target inference endpoint URL (supports `{{NAME}}`).",
+              "type": "string"
+            }
+          },
+          "required": [
+            "url",
+            "prompt"
+          ],
+          "type": "object"
+        },
+        "LlmProviderFormat": {
+          "description": "Wire format spoken by the target LLM endpoint.",
+          "enum": [
+            "openai_chat",
+            "anthropic_messages",
+            "custom_json"
+          ],
+          "type": "string"
+        },
+        "McpCheckConfig": {
+          "description": "Streamable-HTTP MCP server health, schema drift, and tool call check.",
+          "properties": {
+            "expectedSchemaSha256": {
+              "description": "Optional expected canonical SHA-256 hex digest of sorted `tools/list` descriptors.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "expectedTools": {
+              "description": "Tool names that must be advertised by `tools/list`.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "headers": {
+              "description": "Optional HTTP headers (e.g. `Authorization: Bearer {{MCP_TOKEN}}`).",
+              "items": {
+                "$ref": "#/$defs/Header"
+              },
+              "type": "array"
+            },
+            "maxLatencyMs": {
+              "description": "Optional end-to-end latency budget in milliseconds.",
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "oauthDiscovery": {
+              "description": "Verify RFC 9728 `/.well-known/oauth-protected-resource` discovery metadata.",
+              "type": "boolean"
+            },
+            "tls": {
+              "$ref": "#/$defs/TlsOptions",
+              "description": "Optional private CA / client certificate TLS settings."
+            },
+            "toolCalls": {
+              "description": "Ordered `tools/call` assertions to execute after `initialize` + `tools/list`.",
+              "items": {
+                "$ref": "#/$defs/McpToolCallCheck"
+              },
+              "type": "array"
+            },
+            "url": {
+              "description": "Streamable-HTTP MCP endpoint URL (supports `{{NAME}}`).",
+              "type": "string"
+            }
+          },
+          "required": [
+            "url"
+          ],
+          "type": "object"
+        },
+        "McpToolCallCheck": {
+          "description": "One `tools/call` invocation and its assertions on an MCP server.",
+          "properties": {
+            "arguments": {
+              "description": "JSON object passed as `params.arguments` (supports `{{NAME}}` in string values)."
+            },
+            "assertions": {
+              "description": "Deterministic assertions against the tool call result (`body`, `json_body`, `response_time`).",
+              "items": {
+                "$ref": "#/$defs/Assertion"
+              },
+              "type": "array"
+            },
+            "expectError": {
+              "description": "Whether `isError: true` (or a JSON-RPC error) is the expected outcome.",
+              "type": "boolean"
+            },
+            "name": {
+              "description": "MCP tool name to invoke.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
           "type": "object"
         },
         "Metric": {
@@ -3660,6 +3956,79 @@
             "record"
           ],
           "type": "string"
+        },
+        "WebmcpCallAssertion": {
+          "description": "Optional read-only `WebMCP` tool invocation and its assertions.",
+          "properties": {
+            "arguments": {
+              "description": "JSON object passed as call arguments (supports `{{NAME}}` in string values)."
+            },
+            "assertions": {
+              "description": "Deterministic assertions against the tool call result (`body`, `json_body`, `response_time`).",
+              "items": {
+                "$ref": "#/$defs/Assertion"
+              },
+              "type": "array"
+            },
+            "expectError": {
+              "description": "Whether an error result is expected.",
+              "type": "boolean"
+            },
+            "name": {
+              "description": "`WebMCP` tool name to call.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "WebmcpCheckConfig": {
+          "description": "Loads a page in Chromium with `WebMCP` enabled and verifies its tool contract.",
+          "properties": {
+            "allFrames": {
+              "description": "Whether to discover tools across all iframes (default `true`).",
+              "type": "boolean"
+            },
+            "capture": {
+              "$ref": "#/$defs/CapturePolicy",
+              "description": "Artifact retention policy."
+            },
+            "expectedTools": {
+              "description": "Tools and annotation/schema invariants expected on the page.",
+              "items": {
+                "$ref": "#/$defs/ExpectedWebmcpTool"
+              },
+              "type": "array"
+            },
+            "forbidUnlistedTools": {
+              "description": "Fail when the page advertises any tool not listed in `expectedTools`.",
+              "type": "boolean"
+            },
+            "setupScript": {
+              "description": "Optional async JS snippet run after navigation before discovering tools (`page`, `context`, `browser` in scope).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "toolCalls": {
+              "description": "Optional read-only tool calls to execute and assert on.",
+              "items": {
+                "$ref": "#/$defs/WebmcpCallAssertion"
+              },
+              "type": "array"
+            },
+            "url": {
+              "description": "Target HTTP(S) URL; may reference variables/secrets as `{{NAME}}`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "url"
+          ],
+          "type": "object"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -4485,6 +4854,60 @@
                 "kind"
               ],
               "type": "object"
+            },
+            {
+              "properties": {
+                "config": {
+                  "$ref": "#/$defs/McpCheckConfig"
+                },
+                "kind": {
+                  "enum": [
+                    "mcp"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "config",
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "config": {
+                  "$ref": "#/$defs/LlmCheckConfig"
+                },
+                "kind": {
+                  "enum": [
+                    "llm"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "config",
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "config": {
+                  "$ref": "#/$defs/WebmcpCheckConfig"
+                },
+                "kind": {
+                  "enum": [
+                    "webmcp"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "config",
+                "kind"
+              ],
+              "type": "object"
             }
           ]
         },
@@ -4586,6 +5009,40 @@
             },
             "recordType": {
               "$ref": "#/$defs/RecordType"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "ExpectedWebmcpTool": {
+          "description": "Contract expectation for one `WebMCP` tool advertised by a page.",
+          "properties": {
+            "expectedInputSchemaSha256": {
+              "description": "Optional pinned canonical SHA-256 hex digest of the tool's `inputSchema`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "description": "Expected tool name.",
+              "type": "string"
+            },
+            "requiredConsequential": {
+              "description": "Required `consequential` annotation value, if constrained.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "requiredReadOnly": {
+              "description": "Required `readOnly` annotation value, if constrained.",
+              "type": [
+                "boolean",
+                "null"
+              ]
             }
           },
           "required": [
@@ -4886,6 +5343,214 @@
               ]
             }
           },
+          "type": "object"
+        },
+        "LlmCheckConfig": {
+          "description": "Synthetic check for streaming or non-streaming LLM/AI endpoints.",
+          "properties": {
+            "headers": {
+              "description": "Optional HTTP headers (e.g. `Authorization: Bearer {{OPENAI_API_KEY}}`).",
+              "items": {
+                "$ref": "#/$defs/Header"
+              },
+              "type": "array"
+            },
+            "jsonSchema": {
+              "description": "Optional JSON Schema validating the assembled assistant output."
+            },
+            "maxTokens": {
+              "description": "Optional max output tokens hint sent to the provider.",
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxTotalMs": {
+              "description": "Maximum acceptable total request duration in milliseconds.",
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxTtftMs": {
+              "description": "Maximum acceptable time to first token in milliseconds.",
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "minTokensPerSec": {
+              "description": "Minimum acceptable generation throughput in tokens per second.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "model": {
+              "description": "Model identifier sent in the request payload.",
+              "type": "string"
+            },
+            "mustContain": {
+              "description": "Substrings that must appear in the assembled assistant output.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "mustNotContain": {
+              "description": "Substrings that must not appear in the assembled assistant output.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "prompt": {
+              "description": "User prompt (or raw JSON payload for `custom_json`); supports `{{NAME}}`.",
+              "type": "string"
+            },
+            "providerFormat": {
+              "$ref": "#/$defs/LlmProviderFormat",
+              "description": "Provider wire format (`openai_chat`, `anthropic_messages`, or `custom_json`)."
+            },
+            "stream": {
+              "description": "Whether to request and parse SSE streaming chunks (default `true`).",
+              "type": "boolean"
+            },
+            "streamStallMs": {
+              "description": "Maximum idle gap between stream chunks before aborting as stalled (default `15000` ms).",
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "system": {
+              "description": "Optional system prompt; supports `{{NAME}}`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "temperature": {
+              "description": "Optional sampling temperature (`0.0..=2.0`).",
+              "format": "float",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "tls": {
+              "$ref": "#/$defs/TlsOptions",
+              "description": "Optional private CA / client certificate TLS settings."
+            },
+            "url": {
+              "description": "Target inference endpoint URL (supports `{{NAME}}`).",
+              "type": "string"
+            }
+          },
+          "required": [
+            "url",
+            "prompt"
+          ],
+          "type": "object"
+        },
+        "LlmProviderFormat": {
+          "description": "Wire format spoken by the target LLM endpoint.",
+          "enum": [
+            "openai_chat",
+            "anthropic_messages",
+            "custom_json"
+          ],
+          "type": "string"
+        },
+        "McpCheckConfig": {
+          "description": "Streamable-HTTP MCP server health, schema drift, and tool call check.",
+          "properties": {
+            "expectedSchemaSha256": {
+              "description": "Optional expected canonical SHA-256 hex digest of sorted `tools/list` descriptors.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "expectedTools": {
+              "description": "Tool names that must be advertised by `tools/list`.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "headers": {
+              "description": "Optional HTTP headers (e.g. `Authorization: Bearer {{MCP_TOKEN}}`).",
+              "items": {
+                "$ref": "#/$defs/Header"
+              },
+              "type": "array"
+            },
+            "maxLatencyMs": {
+              "description": "Optional end-to-end latency budget in milliseconds.",
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "oauthDiscovery": {
+              "description": "Verify RFC 9728 `/.well-known/oauth-protected-resource` discovery metadata.",
+              "type": "boolean"
+            },
+            "tls": {
+              "$ref": "#/$defs/TlsOptions",
+              "description": "Optional private CA / client certificate TLS settings."
+            },
+            "toolCalls": {
+              "description": "Ordered `tools/call` assertions to execute after `initialize` + `tools/list`.",
+              "items": {
+                "$ref": "#/$defs/McpToolCallCheck"
+              },
+              "type": "array"
+            },
+            "url": {
+              "description": "Streamable-HTTP MCP endpoint URL (supports `{{NAME}}`).",
+              "type": "string"
+            }
+          },
+          "required": [
+            "url"
+          ],
+          "type": "object"
+        },
+        "McpToolCallCheck": {
+          "description": "One `tools/call` invocation and its assertions on an MCP server.",
+          "properties": {
+            "arguments": {
+              "description": "JSON object passed as `params.arguments` (supports `{{NAME}}` in string values)."
+            },
+            "assertions": {
+              "description": "Deterministic assertions against the tool call result (`body`, `json_body`, `response_time`).",
+              "items": {
+                "$ref": "#/$defs/Assertion"
+              },
+              "type": "array"
+            },
+            "expectError": {
+              "description": "Whether `isError: true` (or a JSON-RPC error) is the expected outcome.",
+              "type": "boolean"
+            },
+            "name": {
+              "description": "MCP tool name to invoke.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
           "type": "object"
         },
         "Metric": {
@@ -5404,6 +6069,79 @@
             "record"
           ],
           "type": "string"
+        },
+        "WebmcpCallAssertion": {
+          "description": "Optional read-only `WebMCP` tool invocation and its assertions.",
+          "properties": {
+            "arguments": {
+              "description": "JSON object passed as call arguments (supports `{{NAME}}` in string values)."
+            },
+            "assertions": {
+              "description": "Deterministic assertions against the tool call result (`body`, `json_body`, `response_time`).",
+              "items": {
+                "$ref": "#/$defs/Assertion"
+              },
+              "type": "array"
+            },
+            "expectError": {
+              "description": "Whether an error result is expected.",
+              "type": "boolean"
+            },
+            "name": {
+              "description": "`WebMCP` tool name to call.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "WebmcpCheckConfig": {
+          "description": "Loads a page in Chromium with `WebMCP` enabled and verifies its tool contract.",
+          "properties": {
+            "allFrames": {
+              "description": "Whether to discover tools across all iframes (default `true`).",
+              "type": "boolean"
+            },
+            "capture": {
+              "$ref": "#/$defs/CapturePolicy",
+              "description": "Artifact retention policy."
+            },
+            "expectedTools": {
+              "description": "Tools and annotation/schema invariants expected on the page.",
+              "items": {
+                "$ref": "#/$defs/ExpectedWebmcpTool"
+              },
+              "type": "array"
+            },
+            "forbidUnlistedTools": {
+              "description": "Fail when the page advertises any tool not listed in `expectedTools`.",
+              "type": "boolean"
+            },
+            "setupScript": {
+              "description": "Optional async JS snippet run after navigation before discovering tools (`page`, `context`, `browser` in scope).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "toolCalls": {
+              "description": "Optional read-only tool calls to execute and assert on.",
+              "items": {
+                "$ref": "#/$defs/WebmcpCallAssertion"
+              },
+              "type": "array"
+            },
+            "url": {
+              "description": "Target HTTP(S) URL; may reference variables/secrets as `{{NAME}}`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "url"
+          ],
+          "type": "object"
         }
       },
       "allOf": [
@@ -8962,6 +9700,60 @@
                 "kind"
               ],
               "type": "object"
+            },
+            {
+              "properties": {
+                "config": {
+                  "$ref": "#/$defs/McpCheckConfig"
+                },
+                "kind": {
+                  "enum": [
+                    "mcp"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "config",
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "config": {
+                  "$ref": "#/$defs/LlmCheckConfig"
+                },
+                "kind": {
+                  "enum": [
+                    "llm"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "config",
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "config": {
+                  "$ref": "#/$defs/WebmcpCheckConfig"
+                },
+                "kind": {
+                  "enum": [
+                    "webmcp"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "config",
+                "kind"
+              ],
+              "type": "object"
             }
           ]
         },
@@ -9144,6 +9936,40 @@
             },
             "recordType": {
               "$ref": "#/$defs/RecordType"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "ExpectedWebmcpTool": {
+          "description": "Contract expectation for one `WebMCP` tool advertised by a page.",
+          "properties": {
+            "expectedInputSchemaSha256": {
+              "description": "Optional pinned canonical SHA-256 hex digest of the tool's `inputSchema`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "description": "Expected tool name.",
+              "type": "string"
+            },
+            "requiredConsequential": {
+              "description": "Required `consequential` annotation value, if constrained.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "requiredReadOnly": {
+              "description": "Required `readOnly` annotation value, if constrained.",
+              "type": [
+                "boolean",
+                "null"
+              ]
             }
           },
           "required": [
@@ -9444,6 +10270,214 @@
               ]
             }
           },
+          "type": "object"
+        },
+        "LlmCheckConfig": {
+          "description": "Synthetic check for streaming or non-streaming LLM/AI endpoints.",
+          "properties": {
+            "headers": {
+              "description": "Optional HTTP headers (e.g. `Authorization: Bearer {{OPENAI_API_KEY}}`).",
+              "items": {
+                "$ref": "#/$defs/Header"
+              },
+              "type": "array"
+            },
+            "jsonSchema": {
+              "description": "Optional JSON Schema validating the assembled assistant output."
+            },
+            "maxTokens": {
+              "description": "Optional max output tokens hint sent to the provider.",
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxTotalMs": {
+              "description": "Maximum acceptable total request duration in milliseconds.",
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxTtftMs": {
+              "description": "Maximum acceptable time to first token in milliseconds.",
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "minTokensPerSec": {
+              "description": "Minimum acceptable generation throughput in tokens per second.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "model": {
+              "description": "Model identifier sent in the request payload.",
+              "type": "string"
+            },
+            "mustContain": {
+              "description": "Substrings that must appear in the assembled assistant output.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "mustNotContain": {
+              "description": "Substrings that must not appear in the assembled assistant output.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "prompt": {
+              "description": "User prompt (or raw JSON payload for `custom_json`); supports `{{NAME}}`.",
+              "type": "string"
+            },
+            "providerFormat": {
+              "$ref": "#/$defs/LlmProviderFormat",
+              "description": "Provider wire format (`openai_chat`, `anthropic_messages`, or `custom_json`)."
+            },
+            "stream": {
+              "description": "Whether to request and parse SSE streaming chunks (default `true`).",
+              "type": "boolean"
+            },
+            "streamStallMs": {
+              "description": "Maximum idle gap between stream chunks before aborting as stalled (default `15000` ms).",
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "system": {
+              "description": "Optional system prompt; supports `{{NAME}}`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "temperature": {
+              "description": "Optional sampling temperature (`0.0..=2.0`).",
+              "format": "float",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "tls": {
+              "$ref": "#/$defs/TlsOptions",
+              "description": "Optional private CA / client certificate TLS settings."
+            },
+            "url": {
+              "description": "Target inference endpoint URL (supports `{{NAME}}`).",
+              "type": "string"
+            }
+          },
+          "required": [
+            "url",
+            "prompt"
+          ],
+          "type": "object"
+        },
+        "LlmProviderFormat": {
+          "description": "Wire format spoken by the target LLM endpoint.",
+          "enum": [
+            "openai_chat",
+            "anthropic_messages",
+            "custom_json"
+          ],
+          "type": "string"
+        },
+        "McpCheckConfig": {
+          "description": "Streamable-HTTP MCP server health, schema drift, and tool call check.",
+          "properties": {
+            "expectedSchemaSha256": {
+              "description": "Optional expected canonical SHA-256 hex digest of sorted `tools/list` descriptors.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "expectedTools": {
+              "description": "Tool names that must be advertised by `tools/list`.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "headers": {
+              "description": "Optional HTTP headers (e.g. `Authorization: Bearer {{MCP_TOKEN}}`).",
+              "items": {
+                "$ref": "#/$defs/Header"
+              },
+              "type": "array"
+            },
+            "maxLatencyMs": {
+              "description": "Optional end-to-end latency budget in milliseconds.",
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "oauthDiscovery": {
+              "description": "Verify RFC 9728 `/.well-known/oauth-protected-resource` discovery metadata.",
+              "type": "boolean"
+            },
+            "tls": {
+              "$ref": "#/$defs/TlsOptions",
+              "description": "Optional private CA / client certificate TLS settings."
+            },
+            "toolCalls": {
+              "description": "Ordered `tools/call` assertions to execute after `initialize` + `tools/list`.",
+              "items": {
+                "$ref": "#/$defs/McpToolCallCheck"
+              },
+              "type": "array"
+            },
+            "url": {
+              "description": "Streamable-HTTP MCP endpoint URL (supports `{{NAME}}`).",
+              "type": "string"
+            }
+          },
+          "required": [
+            "url"
+          ],
+          "type": "object"
+        },
+        "McpToolCallCheck": {
+          "description": "One `tools/call` invocation and its assertions on an MCP server.",
+          "properties": {
+            "arguments": {
+              "description": "JSON object passed as `params.arguments` (supports `{{NAME}}` in string values)."
+            },
+            "assertions": {
+              "description": "Deterministic assertions against the tool call result (`body`, `json_body`, `response_time`).",
+              "items": {
+                "$ref": "#/$defs/Assertion"
+              },
+              "type": "array"
+            },
+            "expectError": {
+              "description": "Whether `isError: true` (or a JSON-RPC error) is the expected outcome.",
+              "type": "boolean"
+            },
+            "name": {
+              "description": "MCP tool name to invoke.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
           "type": "object"
         },
         "Metric": {
@@ -9933,6 +10967,79 @@
             "record"
           ],
           "type": "string"
+        },
+        "WebmcpCallAssertion": {
+          "description": "Optional read-only `WebMCP` tool invocation and its assertions.",
+          "properties": {
+            "arguments": {
+              "description": "JSON object passed as call arguments (supports `{{NAME}}` in string values)."
+            },
+            "assertions": {
+              "description": "Deterministic assertions against the tool call result (`body`, `json_body`, `response_time`).",
+              "items": {
+                "$ref": "#/$defs/Assertion"
+              },
+              "type": "array"
+            },
+            "expectError": {
+              "description": "Whether an error result is expected.",
+              "type": "boolean"
+            },
+            "name": {
+              "description": "`WebMCP` tool name to call.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "WebmcpCheckConfig": {
+          "description": "Loads a page in Chromium with `WebMCP` enabled and verifies its tool contract.",
+          "properties": {
+            "allFrames": {
+              "description": "Whether to discover tools across all iframes (default `true`).",
+              "type": "boolean"
+            },
+            "capture": {
+              "$ref": "#/$defs/CapturePolicy",
+              "description": "Artifact retention policy."
+            },
+            "expectedTools": {
+              "description": "Tools and annotation/schema invariants expected on the page.",
+              "items": {
+                "$ref": "#/$defs/ExpectedWebmcpTool"
+              },
+              "type": "array"
+            },
+            "forbidUnlistedTools": {
+              "description": "Fail when the page advertises any tool not listed in `expectedTools`.",
+              "type": "boolean"
+            },
+            "setupScript": {
+              "description": "Optional async JS snippet run after navigation before discovering tools (`page`, `context`, `browser` in scope).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "toolCalls": {
+              "description": "Optional read-only tool calls to execute and assert on.",
+              "items": {
+                "$ref": "#/$defs/WebmcpCallAssertion"
+              },
+              "type": "array"
+            },
+            "url": {
+              "description": "Target HTTP(S) URL; may reference variables/secrets as `{{NAME}}`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "url"
+          ],
+          "type": "object"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -13797,6 +14904,60 @@
                 "kind"
               ],
               "type": "object"
+            },
+            {
+              "properties": {
+                "config": {
+                  "$ref": "#/$defs/McpCheckConfig"
+                },
+                "kind": {
+                  "enum": [
+                    "mcp"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "config",
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "config": {
+                  "$ref": "#/$defs/LlmCheckConfig"
+                },
+                "kind": {
+                  "enum": [
+                    "llm"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "config",
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "config": {
+                  "$ref": "#/$defs/WebmcpCheckConfig"
+                },
+                "kind": {
+                  "enum": [
+                    "webmcp"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "config",
+                "kind"
+              ],
+              "type": "object"
             }
           ]
         },
@@ -13898,6 +15059,40 @@
             },
             "recordType": {
               "$ref": "#/$defs/RecordType"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "ExpectedWebmcpTool": {
+          "description": "Contract expectation for one `WebMCP` tool advertised by a page.",
+          "properties": {
+            "expectedInputSchemaSha256": {
+              "description": "Optional pinned canonical SHA-256 hex digest of the tool's `inputSchema`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "description": "Expected tool name.",
+              "type": "string"
+            },
+            "requiredConsequential": {
+              "description": "Required `consequential` annotation value, if constrained.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "requiredReadOnly": {
+              "description": "Required `readOnly` annotation value, if constrained.",
+              "type": [
+                "boolean",
+                "null"
+              ]
             }
           },
           "required": [
@@ -14198,6 +15393,214 @@
               ]
             }
           },
+          "type": "object"
+        },
+        "LlmCheckConfig": {
+          "description": "Synthetic check for streaming or non-streaming LLM/AI endpoints.",
+          "properties": {
+            "headers": {
+              "description": "Optional HTTP headers (e.g. `Authorization: Bearer {{OPENAI_API_KEY}}`).",
+              "items": {
+                "$ref": "#/$defs/Header"
+              },
+              "type": "array"
+            },
+            "jsonSchema": {
+              "description": "Optional JSON Schema validating the assembled assistant output."
+            },
+            "maxTokens": {
+              "description": "Optional max output tokens hint sent to the provider.",
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxTotalMs": {
+              "description": "Maximum acceptable total request duration in milliseconds.",
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxTtftMs": {
+              "description": "Maximum acceptable time to first token in milliseconds.",
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "minTokensPerSec": {
+              "description": "Minimum acceptable generation throughput in tokens per second.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "model": {
+              "description": "Model identifier sent in the request payload.",
+              "type": "string"
+            },
+            "mustContain": {
+              "description": "Substrings that must appear in the assembled assistant output.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "mustNotContain": {
+              "description": "Substrings that must not appear in the assembled assistant output.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "prompt": {
+              "description": "User prompt (or raw JSON payload for `custom_json`); supports `{{NAME}}`.",
+              "type": "string"
+            },
+            "providerFormat": {
+              "$ref": "#/$defs/LlmProviderFormat",
+              "description": "Provider wire format (`openai_chat`, `anthropic_messages`, or `custom_json`)."
+            },
+            "stream": {
+              "description": "Whether to request and parse SSE streaming chunks (default `true`).",
+              "type": "boolean"
+            },
+            "streamStallMs": {
+              "description": "Maximum idle gap between stream chunks before aborting as stalled (default `15000` ms).",
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "system": {
+              "description": "Optional system prompt; supports `{{NAME}}`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "temperature": {
+              "description": "Optional sampling temperature (`0.0..=2.0`).",
+              "format": "float",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "tls": {
+              "$ref": "#/$defs/TlsOptions",
+              "description": "Optional private CA / client certificate TLS settings."
+            },
+            "url": {
+              "description": "Target inference endpoint URL (supports `{{NAME}}`).",
+              "type": "string"
+            }
+          },
+          "required": [
+            "url",
+            "prompt"
+          ],
+          "type": "object"
+        },
+        "LlmProviderFormat": {
+          "description": "Wire format spoken by the target LLM endpoint.",
+          "enum": [
+            "openai_chat",
+            "anthropic_messages",
+            "custom_json"
+          ],
+          "type": "string"
+        },
+        "McpCheckConfig": {
+          "description": "Streamable-HTTP MCP server health, schema drift, and tool call check.",
+          "properties": {
+            "expectedSchemaSha256": {
+              "description": "Optional expected canonical SHA-256 hex digest of sorted `tools/list` descriptors.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "expectedTools": {
+              "description": "Tool names that must be advertised by `tools/list`.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "headers": {
+              "description": "Optional HTTP headers (e.g. `Authorization: Bearer {{MCP_TOKEN}}`).",
+              "items": {
+                "$ref": "#/$defs/Header"
+              },
+              "type": "array"
+            },
+            "maxLatencyMs": {
+              "description": "Optional end-to-end latency budget in milliseconds.",
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "oauthDiscovery": {
+              "description": "Verify RFC 9728 `/.well-known/oauth-protected-resource` discovery metadata.",
+              "type": "boolean"
+            },
+            "tls": {
+              "$ref": "#/$defs/TlsOptions",
+              "description": "Optional private CA / client certificate TLS settings."
+            },
+            "toolCalls": {
+              "description": "Ordered `tools/call` assertions to execute after `initialize` + `tools/list`.",
+              "items": {
+                "$ref": "#/$defs/McpToolCallCheck"
+              },
+              "type": "array"
+            },
+            "url": {
+              "description": "Streamable-HTTP MCP endpoint URL (supports `{{NAME}}`).",
+              "type": "string"
+            }
+          },
+          "required": [
+            "url"
+          ],
+          "type": "object"
+        },
+        "McpToolCallCheck": {
+          "description": "One `tools/call` invocation and its assertions on an MCP server.",
+          "properties": {
+            "arguments": {
+              "description": "JSON object passed as `params.arguments` (supports `{{NAME}}` in string values)."
+            },
+            "assertions": {
+              "description": "Deterministic assertions against the tool call result (`body`, `json_body`, `response_time`).",
+              "items": {
+                "$ref": "#/$defs/Assertion"
+              },
+              "type": "array"
+            },
+            "expectError": {
+              "description": "Whether `isError: true` (or a JSON-RPC error) is the expected outcome.",
+              "type": "boolean"
+            },
+            "name": {
+              "description": "MCP tool name to invoke.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
           "type": "object"
         },
         "Metric": {
@@ -14798,6 +16201,79 @@
             "record"
           ],
           "type": "string"
+        },
+        "WebmcpCallAssertion": {
+          "description": "Optional read-only `WebMCP` tool invocation and its assertions.",
+          "properties": {
+            "arguments": {
+              "description": "JSON object passed as call arguments (supports `{{NAME}}` in string values)."
+            },
+            "assertions": {
+              "description": "Deterministic assertions against the tool call result (`body`, `json_body`, `response_time`).",
+              "items": {
+                "$ref": "#/$defs/Assertion"
+              },
+              "type": "array"
+            },
+            "expectError": {
+              "description": "Whether an error result is expected.",
+              "type": "boolean"
+            },
+            "name": {
+              "description": "`WebMCP` tool name to call.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "WebmcpCheckConfig": {
+          "description": "Loads a page in Chromium with `WebMCP` enabled and verifies its tool contract.",
+          "properties": {
+            "allFrames": {
+              "description": "Whether to discover tools across all iframes (default `true`).",
+              "type": "boolean"
+            },
+            "capture": {
+              "$ref": "#/$defs/CapturePolicy",
+              "description": "Artifact retention policy."
+            },
+            "expectedTools": {
+              "description": "Tools and annotation/schema invariants expected on the page.",
+              "items": {
+                "$ref": "#/$defs/ExpectedWebmcpTool"
+              },
+              "type": "array"
+            },
+            "forbidUnlistedTools": {
+              "description": "Fail when the page advertises any tool not listed in `expectedTools`.",
+              "type": "boolean"
+            },
+            "setupScript": {
+              "description": "Optional async JS snippet run after navigation before discovering tools (`page`, `context`, `browser` in scope).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "toolCalls": {
+              "description": "Optional read-only tool calls to execute and assert on.",
+              "items": {
+                "$ref": "#/$defs/WebmcpCallAssertion"
+              },
+              "type": "array"
+            },
+            "url": {
+              "description": "Target HTTP(S) URL; may reference variables/secrets as `{{NAME}}`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "url"
+          ],
+          "type": "object"
         }
       },
       "properties": {
@@ -16654,6 +18130,48 @@
           ],
           "type": "string"
         },
+        "DiscoveredWebmcpTool": {
+          "description": "One `WebMCP` tool discovered on a page.",
+          "properties": {
+            "consequential": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "description": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "frameUrl": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "inputSchemaSha256": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "readOnly": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
         "DnsAnswer": {
           "properties": {
             "nameserver": {
@@ -17288,6 +18806,170 @@
           ],
           "type": "object"
         },
+        "LlmCheckSummary": {
+          "description": "Bounded summary stored in [`RunDetail::llm`] for streaming LLM checks.",
+          "properties": {
+            "finishReason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "outputTokens": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "responsePreview": {
+              "type": "string"
+            },
+            "schemaValid": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "stalled": {
+              "type": "boolean"
+            },
+            "status": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "tokensPerSec": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "totalMs": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "ttftMs": {
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "status",
+            "totalMs",
+            "outputTokens"
+          ],
+          "type": "object"
+        },
+        "McpCheckSummary": {
+          "description": "Bounded summary stored in [`RunDetail::mcp`] for Streamable-HTTP MCP checks.",
+          "properties": {
+            "callResults": {
+              "items": {
+                "$ref": "#/$defs/McpToolCallResult"
+              },
+              "type": "array"
+            },
+            "missingTools": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "oauthDiscovered": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "protocolVersion": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "schemaDrifted": {
+              "type": "boolean"
+            },
+            "schemaSha256": {
+              "type": "string"
+            },
+            "serverName": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "serverVersion": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "toolCount": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "unexpectedTools": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "toolCount"
+          ],
+          "type": "object"
+        },
+        "McpToolCallResult": {
+          "description": "Result of one `tools/call` invocation in an MCP check.",
+          "properties": {
+            "assertions": {
+              "items": {
+                "$ref": "#/$defs/AssertionResult"
+              },
+              "type": "array"
+            },
+            "durationMs": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "error": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "isError": {
+              "type": "boolean"
+            },
+            "name": {
+              "type": "string"
+            },
+            "outputPreview": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "passed": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "durationMs",
+            "passed"
+          ],
+          "type": "object"
+        },
         "PageError": {
           "properties": {
             "atMs": {
@@ -17630,11 +19312,33 @@
               },
               "type": "array"
             },
+            "llm": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/LlmCheckSummary",
+                  "description": "Streaming LLM / AI endpoint synthetic checks."
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "log": {
               "description": "Executor output, trimmed.",
               "type": [
                 "string",
                 "null"
+              ]
+            },
+            "mcp": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/McpCheckSummary",
+                  "description": "Streamable-HTTP MCP server synthetic checks."
+                },
+                {
+                  "type": "null"
+                }
               ]
             },
             "metrics": {
@@ -17725,6 +19429,17 @@
               "oneOf": [
                 {
                   "$ref": "#/$defs/WebVitals"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "webmcp": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/WebmcpCheckSummary",
+                  "description": "`WebMCP` site contract checks."
                 },
                 {
                   "type": "null"
@@ -18599,6 +20314,136 @@
           "required": [
             "requests",
             "transferBytes"
+          ],
+          "type": "object"
+        },
+        "WebmcpAnnotationMismatch": {
+          "description": "Annotation invariant violation on a discovered `WebMCP` tool.",
+          "properties": {
+            "actual": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "expected": {
+              "type": "boolean"
+            },
+            "field": {
+              "type": "string"
+            },
+            "tool": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "tool",
+            "field",
+            "expected"
+          ],
+          "type": "object"
+        },
+        "WebmcpCallResult": {
+          "description": "Result of one optional `WebMCP` tool invocation.",
+          "properties": {
+            "assertions": {
+              "items": {
+                "$ref": "#/$defs/AssertionResult"
+              },
+              "type": "array"
+            },
+            "durationMs": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "error": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "isError": {
+              "type": "boolean"
+            },
+            "name": {
+              "type": "string"
+            },
+            "outputPreview": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "passed": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "durationMs",
+            "passed"
+          ],
+          "type": "object"
+        },
+        "WebmcpCheckSummary": {
+          "description": "Bounded summary stored in [`RunDetail::webmcp`] for `WebMCP` site contract checks.",
+          "properties": {
+            "annotationMismatches": {
+              "items": {
+                "$ref": "#/$defs/WebmcpAnnotationMismatch"
+              },
+              "type": "array"
+            },
+            "callResults": {
+              "items": {
+                "$ref": "#/$defs/WebmcpCallResult"
+              },
+              "type": "array"
+            },
+            "discoveredTools": {
+              "items": {
+                "$ref": "#/$defs/DiscoveredWebmcpTool"
+              },
+              "type": "array"
+            },
+            "missingTools": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "schemaDrifts": {
+              "items": {
+                "$ref": "#/$defs/WebmcpSchemaDrift"
+              },
+              "type": "array"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "WebmcpSchemaDrift": {
+          "description": "Input schema SHA-256 drift detected on a discovered `WebMCP` tool.",
+          "properties": {
+            "actualSha256": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "expectedSha256": {
+              "type": "string"
+            },
+            "tool": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "tool",
+            "expectedSha256"
           ],
           "type": "object"
         }
@@ -20040,6 +21885,48 @@
           ],
           "type": "object"
         },
+        "DiscoveredWebmcpTool": {
+          "description": "One `WebMCP` tool discovered on a page.",
+          "properties": {
+            "consequential": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "description": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "frameUrl": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "inputSchemaSha256": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "readOnly": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
         "DnsAnswer": {
           "properties": {
             "nameserver": {
@@ -20504,6 +22391,170 @@
           ],
           "type": "object"
         },
+        "LlmCheckSummary": {
+          "description": "Bounded summary stored in [`RunDetail::llm`] for streaming LLM checks.",
+          "properties": {
+            "finishReason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "outputTokens": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "responsePreview": {
+              "type": "string"
+            },
+            "schemaValid": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "stalled": {
+              "type": "boolean"
+            },
+            "status": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "tokensPerSec": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "totalMs": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "ttftMs": {
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "status",
+            "totalMs",
+            "outputTokens"
+          ],
+          "type": "object"
+        },
+        "McpCheckSummary": {
+          "description": "Bounded summary stored in [`RunDetail::mcp`] for Streamable-HTTP MCP checks.",
+          "properties": {
+            "callResults": {
+              "items": {
+                "$ref": "#/$defs/McpToolCallResult"
+              },
+              "type": "array"
+            },
+            "missingTools": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "oauthDiscovered": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "protocolVersion": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "schemaDrifted": {
+              "type": "boolean"
+            },
+            "schemaSha256": {
+              "type": "string"
+            },
+            "serverName": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "serverVersion": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "toolCount": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "unexpectedTools": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "toolCount"
+          ],
+          "type": "object"
+        },
+        "McpToolCallResult": {
+          "description": "Result of one `tools/call` invocation in an MCP check.",
+          "properties": {
+            "assertions": {
+              "items": {
+                "$ref": "#/$defs/AssertionResult"
+              },
+              "type": "array"
+            },
+            "durationMs": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "error": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "isError": {
+              "type": "boolean"
+            },
+            "name": {
+              "type": "string"
+            },
+            "outputPreview": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "passed": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "durationMs",
+            "passed"
+          ],
+          "type": "object"
+        },
         "PageError": {
           "properties": {
             "atMs": {
@@ -20846,11 +22897,33 @@
               },
               "type": "array"
             },
+            "llm": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/LlmCheckSummary",
+                  "description": "Streaming LLM / AI endpoint synthetic checks."
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "log": {
               "description": "Executor output, trimmed.",
               "type": [
                 "string",
                 "null"
+              ]
+            },
+            "mcp": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/McpCheckSummary",
+                  "description": "Streamable-HTTP MCP server synthetic checks."
+                },
+                {
+                  "type": "null"
+                }
               ]
             },
             "metrics": {
@@ -20941,6 +23014,17 @@
               "oneOf": [
                 {
                   "$ref": "#/$defs/WebVitals"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "webmcp": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/WebmcpCheckSummary",
+                  "description": "`WebMCP` site contract checks."
                 },
                 {
                   "type": "null"
@@ -21844,6 +23928,136 @@
           "required": [
             "requests",
             "transferBytes"
+          ],
+          "type": "object"
+        },
+        "WebmcpAnnotationMismatch": {
+          "description": "Annotation invariant violation on a discovered `WebMCP` tool.",
+          "properties": {
+            "actual": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "expected": {
+              "type": "boolean"
+            },
+            "field": {
+              "type": "string"
+            },
+            "tool": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "tool",
+            "field",
+            "expected"
+          ],
+          "type": "object"
+        },
+        "WebmcpCallResult": {
+          "description": "Result of one optional `WebMCP` tool invocation.",
+          "properties": {
+            "assertions": {
+              "items": {
+                "$ref": "#/$defs/AssertionResult"
+              },
+              "type": "array"
+            },
+            "durationMs": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "error": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "isError": {
+              "type": "boolean"
+            },
+            "name": {
+              "type": "string"
+            },
+            "outputPreview": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "passed": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "durationMs",
+            "passed"
+          ],
+          "type": "object"
+        },
+        "WebmcpCheckSummary": {
+          "description": "Bounded summary stored in [`RunDetail::webmcp`] for `WebMCP` site contract checks.",
+          "properties": {
+            "annotationMismatches": {
+              "items": {
+                "$ref": "#/$defs/WebmcpAnnotationMismatch"
+              },
+              "type": "array"
+            },
+            "callResults": {
+              "items": {
+                "$ref": "#/$defs/WebmcpCallResult"
+              },
+              "type": "array"
+            },
+            "discoveredTools": {
+              "items": {
+                "$ref": "#/$defs/DiscoveredWebmcpTool"
+              },
+              "type": "array"
+            },
+            "missingTools": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "schemaDrifts": {
+              "items": {
+                "$ref": "#/$defs/WebmcpSchemaDrift"
+              },
+              "type": "array"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "WebmcpSchemaDrift": {
+          "description": "Input schema SHA-256 drift detected on a discovered `WebMCP` tool.",
+          "properties": {
+            "actualSha256": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "expectedSha256": {
+              "type": "string"
+            },
+            "tool": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "tool",
+            "expectedSha256"
           ],
           "type": "object"
         }
@@ -38385,6 +40599,60 @@
                 "kind"
               ],
               "type": "object"
+            },
+            {
+              "properties": {
+                "config": {
+                  "$ref": "#/$defs/McpCheckConfig"
+                },
+                "kind": {
+                  "enum": [
+                    "mcp"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "config",
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "config": {
+                  "$ref": "#/$defs/LlmCheckConfig"
+                },
+                "kind": {
+                  "enum": [
+                    "llm"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "config",
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "config": {
+                  "$ref": "#/$defs/WebmcpCheckConfig"
+                },
+                "kind": {
+                  "enum": [
+                    "webmcp"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "config",
+                "kind"
+              ],
+              "type": "object"
             }
           ]
         },
@@ -38455,6 +40723,40 @@
             },
             "recordType": {
               "$ref": "#/$defs/RecordType"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "ExpectedWebmcpTool": {
+          "description": "Contract expectation for one `WebMCP` tool advertised by a page.",
+          "properties": {
+            "expectedInputSchemaSha256": {
+              "description": "Optional pinned canonical SHA-256 hex digest of the tool's `inputSchema`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "description": "Expected tool name.",
+              "type": "string"
+            },
+            "requiredConsequential": {
+              "description": "Required `consequential` annotation value, if constrained.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "requiredReadOnly": {
+              "description": "Required `readOnly` annotation value, if constrained.",
+              "type": [
+                "boolean",
+                "null"
+              ]
             }
           },
           "required": [
@@ -38755,6 +41057,214 @@
               ]
             }
           },
+          "type": "object"
+        },
+        "LlmCheckConfig": {
+          "description": "Synthetic check for streaming or non-streaming LLM/AI endpoints.",
+          "properties": {
+            "headers": {
+              "description": "Optional HTTP headers (e.g. `Authorization: Bearer {{OPENAI_API_KEY}}`).",
+              "items": {
+                "$ref": "#/$defs/Header"
+              },
+              "type": "array"
+            },
+            "jsonSchema": {
+              "description": "Optional JSON Schema validating the assembled assistant output."
+            },
+            "maxTokens": {
+              "description": "Optional max output tokens hint sent to the provider.",
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxTotalMs": {
+              "description": "Maximum acceptable total request duration in milliseconds.",
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxTtftMs": {
+              "description": "Maximum acceptable time to first token in milliseconds.",
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "minTokensPerSec": {
+              "description": "Minimum acceptable generation throughput in tokens per second.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "model": {
+              "description": "Model identifier sent in the request payload.",
+              "type": "string"
+            },
+            "mustContain": {
+              "description": "Substrings that must appear in the assembled assistant output.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "mustNotContain": {
+              "description": "Substrings that must not appear in the assembled assistant output.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "prompt": {
+              "description": "User prompt (or raw JSON payload for `custom_json`); supports `{{NAME}}`.",
+              "type": "string"
+            },
+            "providerFormat": {
+              "$ref": "#/$defs/LlmProviderFormat",
+              "description": "Provider wire format (`openai_chat`, `anthropic_messages`, or `custom_json`)."
+            },
+            "stream": {
+              "description": "Whether to request and parse SSE streaming chunks (default `true`).",
+              "type": "boolean"
+            },
+            "streamStallMs": {
+              "description": "Maximum idle gap between stream chunks before aborting as stalled (default `15000` ms).",
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "system": {
+              "description": "Optional system prompt; supports `{{NAME}}`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "temperature": {
+              "description": "Optional sampling temperature (`0.0..=2.0`).",
+              "format": "float",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "tls": {
+              "$ref": "#/$defs/TlsOptions",
+              "description": "Optional private CA / client certificate TLS settings."
+            },
+            "url": {
+              "description": "Target inference endpoint URL (supports `{{NAME}}`).",
+              "type": "string"
+            }
+          },
+          "required": [
+            "url",
+            "prompt"
+          ],
+          "type": "object"
+        },
+        "LlmProviderFormat": {
+          "description": "Wire format spoken by the target LLM endpoint.",
+          "enum": [
+            "openai_chat",
+            "anthropic_messages",
+            "custom_json"
+          ],
+          "type": "string"
+        },
+        "McpCheckConfig": {
+          "description": "Streamable-HTTP MCP server health, schema drift, and tool call check.",
+          "properties": {
+            "expectedSchemaSha256": {
+              "description": "Optional expected canonical SHA-256 hex digest of sorted `tools/list` descriptors.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "expectedTools": {
+              "description": "Tool names that must be advertised by `tools/list`.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "headers": {
+              "description": "Optional HTTP headers (e.g. `Authorization: Bearer {{MCP_TOKEN}}`).",
+              "items": {
+                "$ref": "#/$defs/Header"
+              },
+              "type": "array"
+            },
+            "maxLatencyMs": {
+              "description": "Optional end-to-end latency budget in milliseconds.",
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "oauthDiscovery": {
+              "description": "Verify RFC 9728 `/.well-known/oauth-protected-resource` discovery metadata.",
+              "type": "boolean"
+            },
+            "tls": {
+              "$ref": "#/$defs/TlsOptions",
+              "description": "Optional private CA / client certificate TLS settings."
+            },
+            "toolCalls": {
+              "description": "Ordered `tools/call` assertions to execute after `initialize` + `tools/list`.",
+              "items": {
+                "$ref": "#/$defs/McpToolCallCheck"
+              },
+              "type": "array"
+            },
+            "url": {
+              "description": "Streamable-HTTP MCP endpoint URL (supports `{{NAME}}`).",
+              "type": "string"
+            }
+          },
+          "required": [
+            "url"
+          ],
+          "type": "object"
+        },
+        "McpToolCallCheck": {
+          "description": "One `tools/call` invocation and its assertions on an MCP server.",
+          "properties": {
+            "arguments": {
+              "description": "JSON object passed as `params.arguments` (supports `{{NAME}}` in string values)."
+            },
+            "assertions": {
+              "description": "Deterministic assertions against the tool call result (`body`, `json_body`, `response_time`).",
+              "items": {
+                "$ref": "#/$defs/Assertion"
+              },
+              "type": "array"
+            },
+            "expectError": {
+              "description": "Whether `isError: true` (or a JSON-RPC error) is the expected outcome.",
+              "type": "boolean"
+            },
+            "name": {
+              "description": "MCP tool name to invoke.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
           "type": "object"
         },
         "Metric": {
@@ -39191,6 +41701,79 @@
             "record"
           ],
           "type": "string"
+        },
+        "WebmcpCallAssertion": {
+          "description": "Optional read-only `WebMCP` tool invocation and its assertions.",
+          "properties": {
+            "arguments": {
+              "description": "JSON object passed as call arguments (supports `{{NAME}}` in string values)."
+            },
+            "assertions": {
+              "description": "Deterministic assertions against the tool call result (`body`, `json_body`, `response_time`).",
+              "items": {
+                "$ref": "#/$defs/Assertion"
+              },
+              "type": "array"
+            },
+            "expectError": {
+              "description": "Whether an error result is expected.",
+              "type": "boolean"
+            },
+            "name": {
+              "description": "`WebMCP` tool name to call.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "WebmcpCheckConfig": {
+          "description": "Loads a page in Chromium with `WebMCP` enabled and verifies its tool contract.",
+          "properties": {
+            "allFrames": {
+              "description": "Whether to discover tools across all iframes (default `true`).",
+              "type": "boolean"
+            },
+            "capture": {
+              "$ref": "#/$defs/CapturePolicy",
+              "description": "Artifact retention policy."
+            },
+            "expectedTools": {
+              "description": "Tools and annotation/schema invariants expected on the page.",
+              "items": {
+                "$ref": "#/$defs/ExpectedWebmcpTool"
+              },
+              "type": "array"
+            },
+            "forbidUnlistedTools": {
+              "description": "Fail when the page advertises any tool not listed in `expectedTools`.",
+              "type": "boolean"
+            },
+            "setupScript": {
+              "description": "Optional async JS snippet run after navigation before discovering tools (`page`, `context`, `browser` in scope).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "toolCalls": {
+              "description": "Optional read-only tool calls to execute and assert on.",
+              "items": {
+                "$ref": "#/$defs/WebmcpCallAssertion"
+              },
+              "type": "array"
+            },
+            "url": {
+              "description": "Target HTTP(S) URL; may reference variables/secrets as `{{NAME}}`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "url"
+          ],
+          "type": "object"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -40957,6 +43540,60 @@
                 "kind"
               ],
               "type": "object"
+            },
+            {
+              "properties": {
+                "config": {
+                  "$ref": "#/$defs/McpCheckConfig"
+                },
+                "kind": {
+                  "enum": [
+                    "mcp"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "config",
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "config": {
+                  "$ref": "#/$defs/LlmCheckConfig"
+                },
+                "kind": {
+                  "enum": [
+                    "llm"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "config",
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "config": {
+                  "$ref": "#/$defs/WebmcpCheckConfig"
+                },
+                "kind": {
+                  "enum": [
+                    "webmcp"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "config",
+                "kind"
+              ],
+              "type": "object"
             }
           ]
         },
@@ -41058,6 +43695,40 @@
             },
             "recordType": {
               "$ref": "#/$defs/RecordType"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "ExpectedWebmcpTool": {
+          "description": "Contract expectation for one `WebMCP` tool advertised by a page.",
+          "properties": {
+            "expectedInputSchemaSha256": {
+              "description": "Optional pinned canonical SHA-256 hex digest of the tool's `inputSchema`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "description": "Expected tool name.",
+              "type": "string"
+            },
+            "requiredConsequential": {
+              "description": "Required `consequential` annotation value, if constrained.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "requiredReadOnly": {
+              "description": "Required `readOnly` annotation value, if constrained.",
+              "type": [
+                "boolean",
+                "null"
+              ]
             }
           },
           "required": [
@@ -41358,6 +44029,214 @@
               ]
             }
           },
+          "type": "object"
+        },
+        "LlmCheckConfig": {
+          "description": "Synthetic check for streaming or non-streaming LLM/AI endpoints.",
+          "properties": {
+            "headers": {
+              "description": "Optional HTTP headers (e.g. `Authorization: Bearer {{OPENAI_API_KEY}}`).",
+              "items": {
+                "$ref": "#/$defs/Header"
+              },
+              "type": "array"
+            },
+            "jsonSchema": {
+              "description": "Optional JSON Schema validating the assembled assistant output."
+            },
+            "maxTokens": {
+              "description": "Optional max output tokens hint sent to the provider.",
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxTotalMs": {
+              "description": "Maximum acceptable total request duration in milliseconds.",
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxTtftMs": {
+              "description": "Maximum acceptable time to first token in milliseconds.",
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "minTokensPerSec": {
+              "description": "Minimum acceptable generation throughput in tokens per second.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "model": {
+              "description": "Model identifier sent in the request payload.",
+              "type": "string"
+            },
+            "mustContain": {
+              "description": "Substrings that must appear in the assembled assistant output.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "mustNotContain": {
+              "description": "Substrings that must not appear in the assembled assistant output.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "prompt": {
+              "description": "User prompt (or raw JSON payload for `custom_json`); supports `{{NAME}}`.",
+              "type": "string"
+            },
+            "providerFormat": {
+              "$ref": "#/$defs/LlmProviderFormat",
+              "description": "Provider wire format (`openai_chat`, `anthropic_messages`, or `custom_json`)."
+            },
+            "stream": {
+              "description": "Whether to request and parse SSE streaming chunks (default `true`).",
+              "type": "boolean"
+            },
+            "streamStallMs": {
+              "description": "Maximum idle gap between stream chunks before aborting as stalled (default `15000` ms).",
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "system": {
+              "description": "Optional system prompt; supports `{{NAME}}`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "temperature": {
+              "description": "Optional sampling temperature (`0.0..=2.0`).",
+              "format": "float",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "tls": {
+              "$ref": "#/$defs/TlsOptions",
+              "description": "Optional private CA / client certificate TLS settings."
+            },
+            "url": {
+              "description": "Target inference endpoint URL (supports `{{NAME}}`).",
+              "type": "string"
+            }
+          },
+          "required": [
+            "url",
+            "prompt"
+          ],
+          "type": "object"
+        },
+        "LlmProviderFormat": {
+          "description": "Wire format spoken by the target LLM endpoint.",
+          "enum": [
+            "openai_chat",
+            "anthropic_messages",
+            "custom_json"
+          ],
+          "type": "string"
+        },
+        "McpCheckConfig": {
+          "description": "Streamable-HTTP MCP server health, schema drift, and tool call check.",
+          "properties": {
+            "expectedSchemaSha256": {
+              "description": "Optional expected canonical SHA-256 hex digest of sorted `tools/list` descriptors.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "expectedTools": {
+              "description": "Tool names that must be advertised by `tools/list`.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "headers": {
+              "description": "Optional HTTP headers (e.g. `Authorization: Bearer {{MCP_TOKEN}}`).",
+              "items": {
+                "$ref": "#/$defs/Header"
+              },
+              "type": "array"
+            },
+            "maxLatencyMs": {
+              "description": "Optional end-to-end latency budget in milliseconds.",
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "oauthDiscovery": {
+              "description": "Verify RFC 9728 `/.well-known/oauth-protected-resource` discovery metadata.",
+              "type": "boolean"
+            },
+            "tls": {
+              "$ref": "#/$defs/TlsOptions",
+              "description": "Optional private CA / client certificate TLS settings."
+            },
+            "toolCalls": {
+              "description": "Ordered `tools/call` assertions to execute after `initialize` + `tools/list`.",
+              "items": {
+                "$ref": "#/$defs/McpToolCallCheck"
+              },
+              "type": "array"
+            },
+            "url": {
+              "description": "Streamable-HTTP MCP endpoint URL (supports `{{NAME}}`).",
+              "type": "string"
+            }
+          },
+          "required": [
+            "url"
+          ],
+          "type": "object"
+        },
+        "McpToolCallCheck": {
+          "description": "One `tools/call` invocation and its assertions on an MCP server.",
+          "properties": {
+            "arguments": {
+              "description": "JSON object passed as `params.arguments` (supports `{{NAME}}` in string values)."
+            },
+            "assertions": {
+              "description": "Deterministic assertions against the tool call result (`body`, `json_body`, `response_time`).",
+              "items": {
+                "$ref": "#/$defs/Assertion"
+              },
+              "type": "array"
+            },
+            "expectError": {
+              "description": "Whether `isError: true` (or a JSON-RPC error) is the expected outcome.",
+              "type": "boolean"
+            },
+            "name": {
+              "description": "MCP tool name to invoke.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
           "type": "object"
         },
         "Metric": {
@@ -41876,6 +44755,79 @@
             "record"
           ],
           "type": "string"
+        },
+        "WebmcpCallAssertion": {
+          "description": "Optional read-only `WebMCP` tool invocation and its assertions.",
+          "properties": {
+            "arguments": {
+              "description": "JSON object passed as call arguments (supports `{{NAME}}` in string values)."
+            },
+            "assertions": {
+              "description": "Deterministic assertions against the tool call result (`body`, `json_body`, `response_time`).",
+              "items": {
+                "$ref": "#/$defs/Assertion"
+              },
+              "type": "array"
+            },
+            "expectError": {
+              "description": "Whether an error result is expected.",
+              "type": "boolean"
+            },
+            "name": {
+              "description": "`WebMCP` tool name to call.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "WebmcpCheckConfig": {
+          "description": "Loads a page in Chromium with `WebMCP` enabled and verifies its tool contract.",
+          "properties": {
+            "allFrames": {
+              "description": "Whether to discover tools across all iframes (default `true`).",
+              "type": "boolean"
+            },
+            "capture": {
+              "$ref": "#/$defs/CapturePolicy",
+              "description": "Artifact retention policy."
+            },
+            "expectedTools": {
+              "description": "Tools and annotation/schema invariants expected on the page.",
+              "items": {
+                "$ref": "#/$defs/ExpectedWebmcpTool"
+              },
+              "type": "array"
+            },
+            "forbidUnlistedTools": {
+              "description": "Fail when the page advertises any tool not listed in `expectedTools`.",
+              "type": "boolean"
+            },
+            "setupScript": {
+              "description": "Optional async JS snippet run after navigation before discovering tools (`page`, `context`, `browser` in scope).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "toolCalls": {
+              "description": "Optional read-only tool calls to execute and assert on.",
+              "items": {
+                "$ref": "#/$defs/WebmcpCallAssertion"
+              },
+              "type": "array"
+            },
+            "url": {
+              "description": "Target HTTP(S) URL; may reference variables/secrets as `{{NAME}}`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "url"
+          ],
+          "type": "object"
         }
       },
       "allOf": [
@@ -43650,6 +46602,48 @@
           ],
           "type": "string"
         },
+        "DiscoveredWebmcpTool": {
+          "description": "One `WebMCP` tool discovered on a page.",
+          "properties": {
+            "consequential": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "description": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "frameUrl": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "inputSchemaSha256": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "readOnly": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
         "DnsAnswer": {
           "properties": {
             "nameserver": {
@@ -44284,6 +47278,170 @@
           ],
           "type": "object"
         },
+        "LlmCheckSummary": {
+          "description": "Bounded summary stored in [`RunDetail::llm`] for streaming LLM checks.",
+          "properties": {
+            "finishReason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "outputTokens": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "responsePreview": {
+              "type": "string"
+            },
+            "schemaValid": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "stalled": {
+              "type": "boolean"
+            },
+            "status": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "tokensPerSec": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "totalMs": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "ttftMs": {
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "status",
+            "totalMs",
+            "outputTokens"
+          ],
+          "type": "object"
+        },
+        "McpCheckSummary": {
+          "description": "Bounded summary stored in [`RunDetail::mcp`] for Streamable-HTTP MCP checks.",
+          "properties": {
+            "callResults": {
+              "items": {
+                "$ref": "#/$defs/McpToolCallResult"
+              },
+              "type": "array"
+            },
+            "missingTools": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "oauthDiscovered": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "protocolVersion": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "schemaDrifted": {
+              "type": "boolean"
+            },
+            "schemaSha256": {
+              "type": "string"
+            },
+            "serverName": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "serverVersion": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "toolCount": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "unexpectedTools": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "toolCount"
+          ],
+          "type": "object"
+        },
+        "McpToolCallResult": {
+          "description": "Result of one `tools/call` invocation in an MCP check.",
+          "properties": {
+            "assertions": {
+              "items": {
+                "$ref": "#/$defs/AssertionResult"
+              },
+              "type": "array"
+            },
+            "durationMs": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "error": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "isError": {
+              "type": "boolean"
+            },
+            "name": {
+              "type": "string"
+            },
+            "outputPreview": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "passed": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "durationMs",
+            "passed"
+          ],
+          "type": "object"
+        },
         "PageError": {
           "properties": {
             "atMs": {
@@ -44626,11 +47784,33 @@
               },
               "type": "array"
             },
+            "llm": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/LlmCheckSummary",
+                  "description": "Streaming LLM / AI endpoint synthetic checks."
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "log": {
               "description": "Executor output, trimmed.",
               "type": [
                 "string",
                 "null"
+              ]
+            },
+            "mcp": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/McpCheckSummary",
+                  "description": "Streamable-HTTP MCP server synthetic checks."
+                },
+                {
+                  "type": "null"
+                }
               ]
             },
             "metrics": {
@@ -44721,6 +47901,17 @@
               "oneOf": [
                 {
                   "$ref": "#/$defs/WebVitals"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "webmcp": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/WebmcpCheckSummary",
+                  "description": "`WebMCP` site contract checks."
                 },
                 {
                   "type": "null"
@@ -45595,6 +48786,136 @@
           "required": [
             "requests",
             "transferBytes"
+          ],
+          "type": "object"
+        },
+        "WebmcpAnnotationMismatch": {
+          "description": "Annotation invariant violation on a discovered `WebMCP` tool.",
+          "properties": {
+            "actual": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "expected": {
+              "type": "boolean"
+            },
+            "field": {
+              "type": "string"
+            },
+            "tool": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "tool",
+            "field",
+            "expected"
+          ],
+          "type": "object"
+        },
+        "WebmcpCallResult": {
+          "description": "Result of one optional `WebMCP` tool invocation.",
+          "properties": {
+            "assertions": {
+              "items": {
+                "$ref": "#/$defs/AssertionResult"
+              },
+              "type": "array"
+            },
+            "durationMs": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "error": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "isError": {
+              "type": "boolean"
+            },
+            "name": {
+              "type": "string"
+            },
+            "outputPreview": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "passed": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "durationMs",
+            "passed"
+          ],
+          "type": "object"
+        },
+        "WebmcpCheckSummary": {
+          "description": "Bounded summary stored in [`RunDetail::webmcp`] for `WebMCP` site contract checks.",
+          "properties": {
+            "annotationMismatches": {
+              "items": {
+                "$ref": "#/$defs/WebmcpAnnotationMismatch"
+              },
+              "type": "array"
+            },
+            "callResults": {
+              "items": {
+                "$ref": "#/$defs/WebmcpCallResult"
+              },
+              "type": "array"
+            },
+            "discoveredTools": {
+              "items": {
+                "$ref": "#/$defs/DiscoveredWebmcpTool"
+              },
+              "type": "array"
+            },
+            "missingTools": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "schemaDrifts": {
+              "items": {
+                "$ref": "#/$defs/WebmcpSchemaDrift"
+              },
+              "type": "array"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "WebmcpSchemaDrift": {
+          "description": "Input schema SHA-256 drift detected on a discovered `WebMCP` tool.",
+          "properties": {
+            "actualSha256": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "expectedSha256": {
+              "type": "string"
+            },
+            "tool": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "tool",
+            "expectedSha256"
           ],
           "type": "object"
         }
