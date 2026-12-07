@@ -25,6 +25,7 @@ pub mod sandbox;
 pub mod session;
 #[cfg(feature = "shutdown")]
 pub mod shutdown;
+pub mod slo;
 pub mod stats;
 pub mod suite;
 pub mod text;

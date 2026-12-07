@@ -13,6 +13,7 @@ pub mod public_locations;
 pub mod record;
 pub mod results;
 pub mod scheduler;
+pub mod slos;
 pub mod suites;
 pub mod tunnels;
 pub mod visual;
