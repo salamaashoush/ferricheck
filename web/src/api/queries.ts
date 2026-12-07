@@ -2072,3 +2072,67 @@ export const visualBaselinesQuery = (org: string, project: string, branch?: stri
         }),
       ),
   });
+
+export const slosQuery = (org: string, project: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "projects", project, "slos"],
+    queryFn: () =>
+      loadItems(
+        api.GET("/api/v1/orgs/{org}/projects/{project}/slos", {
+          params: { path: { org, project } },
+        }),
+      ),
+  });
+
+export const sloStatusQuery = (org: string, project: string, slo: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "projects", project, "slos", slo, "status"],
+    queryFn: () =>
+      load(
+        api.GET("/api/v1/orgs/{org}/projects/{project}/slos/{slo}/status", {
+          params: { path: { org, project, slo } },
+        }),
+      ),
+    refetchInterval: 30_000,
+  });
+
+export const botAuthKeysQuery = (org: string, project: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "projects", project, "bot-auth", "keys"],
+    queryFn: () =>
+      load(
+        api.GET("/api/v1/orgs/{org}/projects/{project}/bot-auth/keys", {
+          params: { path: { org, project } },
+        }),
+      ),
+  });
+
+export const changeEventsQuery = (
+  org: string,
+  project: string,
+  filter: { kind?: Schemas["ChangeEventKind"]; environment?: string; limit?: number } = {},
+) =>
+  queryOptions({
+    queryKey: [
+      ...keys.org(org),
+      "projects",
+      project,
+      "change-events",
+      filter.kind ?? "all",
+      filter.environment ?? "all",
+      filter.limit ?? 100,
+    ],
+    queryFn: () =>
+      loadItems(
+        api.GET("/api/v1/orgs/{org}/projects/{project}/change-events", {
+          params: {
+            path: { org, project },
+            query: {
+              ...(filter.kind ? { kind: filter.kind } : {}),
+              ...(filter.environment ? { environment: filter.environment } : {}),
+              limit: filter.limit ?? 100,
+            },
+          },
+        }),
+      ),
+  });

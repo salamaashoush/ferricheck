@@ -49,6 +49,10 @@ test("All projects goes to the organization level of the same section", () => {
   expect(switchedPath("/acme/web/checks", "acme", "web", null)).toBe("/acme/checks");
   expect(switchedPath("/acme/web/incidents/0193-abc", "acme", "web", null)).toBe("/acme/incidents");
   expect(switchedPath("/acme/web/sessions/0193-abc/steps", "acme", "web", null)).toBe("/acme/sessions");
+  expect(switchedPath("/acme/web/slos", "acme", "web", null)).toBe("/acme");
+  expect(switchedPath("/acme/web/change-events", "acme", "web", null)).toBe("/acme");
+  expect(switchedPath("/acme/web/slos", "acme", "web", "payments")).toBe("/acme/payments/slos");
+  expect(switchedPath("/acme/web/change-events", "acme", "web", "payments")).toBe("/acme/payments/change-events");
 });
 
 test("a page that is no section lands on the overview", () => {

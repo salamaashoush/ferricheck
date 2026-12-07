@@ -54,6 +54,7 @@ const ICONS: Record<SettingsKind, Record<string, LucideIcon>> = {
     access: ShieldCheck,
     agent: Sparkles,
     audit: ScrollText,
+    "bot-auth": KeyRound,
     ci: Workflow,
     "share-links": Link2,
   },

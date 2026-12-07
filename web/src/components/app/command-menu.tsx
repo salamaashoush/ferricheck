@@ -89,6 +89,7 @@ import {
   allowed,
   entryLabel,
   entryPath,
+  entryVisibleAt,
   settingsPath,
   switchedPath,
   tabPath,
@@ -368,8 +369,10 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
   const reachable = hasQuery ? projects : projects.filter((p) => !p.archivedAt);
   const ordered = [...reachable.filter((p) => recent.has(p.id)), ...reachable.filter((p) => !recent.has(p.id))];
   const organizations = me.data?.organizations ?? [];
-  const pages = [...SIDEBAR, ...FOOT].filter((entry) => entry.key !== "settings" && allowed(entry.gate, rights));
   const inProject = Boolean(project);
+  const pages = [...SIDEBAR, ...FOOT].filter(
+    (entry) => entry.key !== "settings" && entryVisibleAt(entry, inProject) && allowed(entry.gate, rights),
+  );
   const scope = project?.name ?? organization.name;
   const names = new Map(projects.map((p) => [p.slug, p.name]));
   const pastedUrl = detectPastedUrl(query);

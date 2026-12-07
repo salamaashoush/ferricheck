@@ -50,7 +50,7 @@ import {
   SidebarRail,
 } from "#/components/ui/sidebar";
 import { useGateRights } from "#/hooks/use-rights";
-import { FOOT, SIDEBAR, SIDEBAR_GROUP_LABELS, allowed, entryLabel, entryPath } from "#/lib/navigation";
+import { FOOT, SIDEBAR, SIDEBAR_GROUP_LABELS, allowed, entryLabel, entryPath, entryVisibleAt } from "#/lib/navigation";
 import type { Entry } from "#/lib/navigation";
 import { sectionOf } from "#/lib/trail";
 
@@ -179,7 +179,7 @@ function Sections({ org, project }: { org: string; project?: Schemas["Project"] 
   const incidents = project
     ? project.counts.openIncidents
     : projects.reduce((sum, p) => sum + p.counts.openIncidents, 0);
-  const entries = SIDEBAR.filter((entry) => allowed(entry.gate, rights));
+  const entries = SIDEBAR.filter((entry) => entryVisibleAt(entry, Boolean(project)) && allowed(entry.gate, rights));
   const groups: { id: number; label?: string; entries: Entry[] }[] = [];
   for (const entry of entries) {
     const last = groups.at(-1);

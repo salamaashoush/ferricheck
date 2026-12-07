@@ -35,7 +35,13 @@ function savedInput(settings: Settings): Body {
     tracePropagation: settings.tracePropagation,
     traceState: settings.traceState ?? null,
     traceUrlTemplate: settings.traceUrlTemplate ?? null,
-    otlp: settings.otlp ? { endpoint: settings.otlp.endpoint } : null,
+    otlp: settings.otlp
+      ? {
+          endpoint: settings.otlp.endpoint,
+          otlpExportMetrics: settings.otlp.otlpExportMetrics,
+          otlpExportStepSpans: settings.otlp.otlpExportStepSpans,
+        }
+      : null,
   };
 }
 
@@ -123,6 +129,8 @@ const exportOf = (settings: Settings) => ({
   endpoint: settings.otlp?.endpoint ?? "",
   headers: [] as Header[],
   clearHeaders: false,
+  otlpExportMetrics: settings.otlp?.otlpExportMetrics ?? false,
+  otlpExportStepSpans: settings.otlp?.otlpExportStepSpans ?? true,
 });
 
 function OpenTelemetryExport({ org, settings }: { org: string; settings: Settings }) {
@@ -138,6 +146,8 @@ function OpenTelemetryExport({ org, settings }: { org: string; settings: Setting
         ? {
             endpoint: draft.endpoint.trim(),
             headers: replaced ? Object.fromEntries(given.map((h) => [h.name.trim(), h.value])) : undefined,
+            otlpExportMetrics: draft.otlpExportMetrics,
+            otlpExportStepSpans: draft.otlpExportStepSpans,
           }
         : null,
     });
@@ -169,6 +179,36 @@ function OpenTelemetryExport({ org, settings }: { org: string; settings: Setting
               A base URL gets <code>/v1/traces</code> added, as <code>OTEL_EXPORTER_OTLP_ENDPOINT</code> would.
             </FieldDescription>
           </Field>
+          <div className="flex flex-col gap-3">
+            <Field orientation="horizontal">
+              <Switch
+                id="otlp-export-metrics"
+                checked={draft.otlpExportMetrics}
+                onCheckedChange={(otlpExportMetrics) => update({ otlpExportMetrics })}
+              />
+              <div className="flex flex-col gap-0.5">
+                <FieldLabel htmlFor="otlp-export-metrics">
+                  Export OTLP metrics (<code className="font-mono type-meta">POST /v1/metrics</code>)
+                </FieldLabel>
+                <FieldDescription>
+                  Send run status, duration, and synthetic health metrics beside traces.
+                </FieldDescription>
+              </div>
+            </Field>
+            <Field orientation="horizontal">
+              <Switch
+                id="otlp-export-step-spans"
+                checked={draft.otlpExportStepSpans}
+                onCheckedChange={(otlpExportStepSpans) => update({ otlpExportStepSpans })}
+              />
+              <div className="flex flex-col gap-0.5">
+                <FieldLabel htmlFor="otlp-export-step-spans">Export step-level child spans</FieldLabel>
+                <FieldDescription>
+                  Include child spans for each step inside multistep, browser, and suite runs.
+                </FieldDescription>
+              </div>
+            </Field>
+          </div>
           <FieldSet>
             <FieldLegend variant="label">Headers</FieldLegend>
             <FieldDescription>
