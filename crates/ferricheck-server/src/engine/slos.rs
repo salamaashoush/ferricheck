@@ -7,15 +7,21 @@
 //! within a minute of an outage and clear immediately upon recovery without
 //! double-counting the current hour.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::{self, Write as _};
 
 use chrono::{DateTime, Duration, TimeZone as _, Utc};
-use ferricheck_core::slo::{BurnRateVerdict, SliKind, SloAlertTransition, SloDefinition, SloEvaluation, WindowCounts};
+use ferricheck_core::slo::{
+  BurnRateRule, BurnRateVerdict, SliKind, SloAlertTransition, SloDefinition, SloEvaluation, WindowCounts,
+};
 use ferricheck_core::stats::{BUCKET_BOUNDS_MS, bucket_of};
 use ferricheck_core::{RunStatus, Severity};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
+use sqlx::{PgPool, Postgres};
 use uuid::Uuid;
+
+use crate::events::{EventKind, publish};
 
 /// Hourly aggregate matching a row of `check_stats_hourly`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -429,6 +435,445 @@ impl fmt::Display for SloAlertPayload {
   }
 }
 
+/// Truncates `ts` down to the start of its UTC hour.
+#[must_use]
+pub fn hour_floor(ts: DateTime<Utc>) -> DateTime<Utc> {
+  let secs = ts.timestamp().div_euclid(3_600) * 3_600;
+  Utc.timestamp_opt(secs, 0).single().unwrap_or(ts)
+}
+
+/// Persisted Service Level Objective row from the `slos` table.
+#[derive(Debug, Clone)]
+pub struct SloRow {
+  pub id: Uuid,
+  pub org_id: Uuid,
+  pub project_id: Uuid,
+  pub name: String,
+  pub description: String,
+  pub check_ids: Vec<Uuid>,
+  pub sli_kind: String,
+  pub latency_threshold_ms: Option<i32>,
+  pub target_pct: f64,
+  pub window_days: i32,
+  pub burn_rate_rules: serde_json::Value,
+  pub min_runs_for_alert: i32,
+  pub enabled: bool,
+  pub created_at: DateTime<Utc>,
+  pub updated_at: DateTime<Utc>,
+}
+
+impl SloRow {
+  /// Parses the persisted `sli_kind` + `latency_threshold_ms` into a core [`SliKind`].
+  #[must_use]
+  pub fn parse_sli_kind(&self) -> SliKind {
+    match self.sli_kind.as_str() {
+      "latency_budget" => {
+        let threshold_ms = self
+          .latency_threshold_ms
+          .and_then(|ms| u32::try_from(ms).ok())
+          .filter(|&ms| ms > 0)
+          .unwrap_or(1);
+        SliKind::LatencyBudget { threshold_ms }
+      },
+      _ => SliKind::Availability,
+    }
+  }
+
+  /// Parses the persisted JSONB `burn_rate_rules` array.
+  #[must_use]
+  pub fn parse_burn_rate_rules(&self) -> Vec<BurnRateRule> {
+    serde_json::from_value(self.burn_rate_rules.clone()).unwrap_or_default()
+  }
+
+  /// Builds the core [`SloDefinition`] used by the pure evaluation engine.
+  #[must_use]
+  pub fn to_definition(&self) -> SloDefinition {
+    SloDefinition {
+      name: self.name.clone(),
+      target_pct: self.target_pct,
+      window_days: u16::try_from(self.window_days.clamp(1, 365)).unwrap_or(28),
+      sli_kind: self.parse_sli_kind(),
+      burn_rate_rules: self.parse_burn_rate_rules(),
+      min_runs_for_alert: u64::try_from(self.min_runs_for_alert.max(1)).unwrap_or(20),
+    }
+  }
+}
+
+/// Persisted burn-rate alert state for one rule of an SLO (`slo_alert_states`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SloAlertState {
+  pub rule_name: String,
+  pub firing: bool,
+  pub fired_at: Option<DateTime<Utc>>,
+  pub resolved_at: Option<DateTime<Utc>>,
+  pub last_burn_rate_long: Option<f64>,
+  pub last_burn_rate_short: Option<f64>,
+  pub updated_at: DateTime<Utc>,
+}
+
+const fn severity_rank(severity: Severity) -> u8 {
+  match severity {
+    Severity::Critical => 3,
+    Severity::Major => 2,
+    Severity::Minor => 1,
+  }
+}
+
+fn previous_firing_severity(rules: &[BurnRateRule], states: &[SloAlertState]) -> Option<Severity> {
+  let severity_by_rule: HashMap<&str, Severity> =
+    rules.iter().map(|rule| (rule.name.as_str(), rule.severity)).collect();
+  let mut highest: Option<Severity> = None;
+  for state in states {
+    if !state.firing {
+      continue;
+    }
+    if let Some(&candidate) = severity_by_rule.get(state.rule_name.as_str()) {
+      highest = match highest {
+        Some(existing) if severity_rank(existing) >= severity_rank(candidate) => Some(existing),
+        _ => Some(candidate),
+      };
+    }
+  }
+  highest
+}
+
+/// Loads all persisted [`SloAlertState`] rows for `slo_id`, ordered by rule name.
+pub async fn load_slo_alert_states<'e, E>(executor: E, slo_id: Uuid) -> Result<Vec<SloAlertState>, sqlx::Error>
+where
+  E: sqlx::Executor<'e, Database = Postgres>,
+{
+  sqlx::query_as!(
+    SloAlertState,
+    "SELECT rule_name, firing, fired_at, resolved_at, last_burn_rate_long, last_burn_rate_short, updated_at
+     FROM slo_alert_states
+     WHERE slo_id = $1
+     ORDER BY rule_name",
+    slo_id,
+  )
+  .fetch_all(executor)
+  .await
+}
+
+/// Loads historical hourly rollups (`check_stats_hourly`) and recent minute
+/// buckets (from `runs`) for `check_ids` over the full window required by `def`,
+/// aligned on a UTC hour boundary so the current hour is never double-counted.
+pub async fn load_slo_history(
+  pool: &PgPool,
+  check_ids: &[Uuid],
+  def: &SloDefinition,
+  now: DateTime<Utc>,
+) -> Result<BucketedHistory, sqlx::Error> {
+  if check_ids.is_empty() {
+    return Ok(BucketedHistory::default());
+  }
+
+  let max_rule_minutes = def
+    .burn_rate_rules
+    .iter()
+    .map(|rule| i64::from(rule.long_window_minutes))
+    .max()
+    .unwrap_or(0);
+  let full_window = Duration::days(i64::from(def.window_days));
+  let max_window = full_window.max(Duration::minutes(max_rule_minutes));
+  let hourly_since = hour_floor(now - max_window);
+  let recent_since = hour_floor(now - Duration::hours(24)).max(hourly_since);
+
+  let hourly = if hourly_since < recent_since {
+    let rows = sqlx::query!(
+      r#"SELECT hour,
+                coalesce(sum(runs), 0)::bigint AS "runs!",
+                coalesce(sum(failures), 0)::bigint AS "failures!",
+                coalesce(sum(maintenance_runs), 0)::bigint AS "maintenance_runs!",
+                coalesce(sum(maintenance_failures), 0)::bigint AS "maintenance_failures!",
+                coalesce(histogram_sum(histogram), '{}') AS "histogram!"
+         FROM check_stats_hourly
+         WHERE check_id = ANY($1)
+           AND hour >= $2
+           AND hour < $3
+         GROUP BY hour
+         ORDER BY hour"#,
+      check_ids,
+      hourly_since,
+      recent_since,
+    )
+    .fetch_all(pool)
+    .await?;
+
+    rows
+      .into_iter()
+      .map(|row| HourlyBucket {
+        hour: row.hour,
+        runs: u64::try_from(row.runs).unwrap_or(0),
+        failures: u64::try_from(row.failures).unwrap_or(0),
+        maintenance_runs: u64::try_from(row.maintenance_runs).unwrap_or(0),
+        maintenance_failures: u64::try_from(row.maintenance_failures).unwrap_or(0),
+        histogram: row
+          .histogram
+          .into_iter()
+          .map(|count| u32::try_from(count).unwrap_or(0))
+          .collect(),
+        slow_runs: None,
+      })
+      .collect()
+  } else {
+    Vec::new()
+  };
+
+  let run_id_floor = crate::engine::history::uuid_floor(recent_since - Duration::hours(1));
+  let recent_rows = sqlx::query!(
+    r#"SELECT r.started_at, r.status, r.duration_ms, r.in_maintenance
+       FROM runs r
+       WHERE r.check_id = ANY($1)
+         AND r.id >= $2
+         AND r.started_at >= $3
+         AND r.started_at < $4
+         AND coalesce(r.error_cause, '') <> 'platform'
+         AND NOT EXISTS (SELECT 1 FROM runs retry WHERE retry.retry_of = r.id)
+       ORDER BY r.started_at"#,
+    check_ids,
+    run_id_floor,
+    recent_since,
+    now,
+  )
+  .fetch_all(pool)
+  .await?;
+
+  let samples: Vec<RunSample> = recent_rows
+    .into_iter()
+    .map(|row| RunSample {
+      started_at: row.started_at,
+      status: row.status.parse::<RunStatus>().unwrap_or(RunStatus::Error),
+      duration_ms: u32::try_from(row.duration_ms).unwrap_or(0),
+      in_maintenance: row.in_maintenance,
+    })
+    .collect();
+  let minutes = bucket_samples(&samples, def.sli_kind);
+
+  Ok(BucketedHistory::new(hourly, minutes).with_recent_since(recent_since))
+}
+
+/// Evaluates `slo` at `now` against `check_stats_hourly`, recent `runs`, and
+/// the SLO's currently persisted `slo_alert_states`.
+pub async fn evaluate_slo_from_db(
+  pool: &PgPool,
+  slo: &SloRow,
+  now: DateTime<Utc>,
+) -> Result<SloEvaluation, sqlx::Error> {
+  let def = slo.to_definition();
+  let states = load_slo_alert_states(pool, slo.id).await?;
+  let previous_firing = previous_firing_severity(&def.burn_rate_rules, &states);
+  let history = load_slo_history(pool, &slo.check_ids, &def, now).await?;
+  Ok(evaluate_slo(&def, &history, now, previous_firing))
+}
+
+/// Persists firing and resolved burn-rate rule transitions into
+/// `slo_alert_states` within an existing transaction.
+pub async fn sync_slo_alert_states_in_tx(
+  tx: &mut sqlx::Transaction<'_, Postgres>,
+  slo_id: Uuid,
+  evaluation: &SloEvaluation,
+  now: DateTime<Utc>,
+) -> Result<Vec<SloAlertState>, sqlx::Error> {
+  let active_names: Vec<String> = evaluation
+    .verdicts
+    .iter()
+    .map(|verdict| verdict.rule_name.clone())
+    .collect();
+
+  sqlx::query!(
+    "DELETE FROM slo_alert_states
+     WHERE slo_id = $1 AND NOT (rule_name = ANY($2))",
+    slo_id,
+    &active_names,
+  )
+  .execute(&mut **tx)
+  .await?;
+
+  for verdict in &evaluation.verdicts {
+    let fired_at = verdict.firing.then_some(now);
+    sqlx::query!(
+      r#"INSERT INTO slo_alert_states (
+           slo_id, rule_name, firing, fired_at, resolved_at, last_burn_rate_long, last_burn_rate_short, updated_at
+         )
+         VALUES ($1, $2, $3, $4, NULL, $5, $6, $7)
+         ON CONFLICT (slo_id, rule_name) DO UPDATE SET
+           firing = EXCLUDED.firing,
+           fired_at = CASE
+             WHEN EXCLUDED.firing AND NOT slo_alert_states.firing THEN EXCLUDED.updated_at
+             ELSE slo_alert_states.fired_at
+           END,
+           resolved_at = CASE
+             WHEN NOT EXCLUDED.firing AND slo_alert_states.firing THEN EXCLUDED.updated_at
+             WHEN EXCLUDED.firing THEN NULL
+             ELSE slo_alert_states.resolved_at
+           END,
+           last_burn_rate_long = EXCLUDED.last_burn_rate_long,
+           last_burn_rate_short = EXCLUDED.last_burn_rate_short,
+           updated_at = EXCLUDED.updated_at"#,
+      slo_id,
+      verdict.rule_name,
+      verdict.firing,
+      fired_at,
+      verdict.long_burn_rate,
+      verdict.short_burn_rate,
+      now,
+    )
+    .execute(&mut **tx)
+    .await?;
+  }
+
+  load_slo_alert_states(&mut **tx, slo_id).await
+}
+
+/// Persists firing and resolved transitions from `evaluation` into
+/// `slo_alert_states` in its own transaction and returns the updated states.
+pub async fn sync_slo_alert_states(
+  pool: &PgPool,
+  slo_id: Uuid,
+  evaluation: &SloEvaluation,
+  now: DateTime<Utc>,
+) -> Result<Vec<SloAlertState>, sqlx::Error> {
+  let mut tx = pool.begin().await?;
+  let states = sync_slo_alert_states_in_tx(&mut tx, slo_id, evaluation, now).await?;
+  tx.commit().await?;
+  Ok(states)
+}
+
+/// Loads one project SLO by id, evaluates it live against `check_stats_hourly`
+/// and recent `runs`, and returns its row, evaluation, and current alert states.
+pub async fn evaluate_project_slo(
+  pool: &PgPool,
+  project_id: Uuid,
+  slo_id: Uuid,
+  now: DateTime<Utc>,
+) -> Result<Option<(SloRow, SloEvaluation, Vec<SloAlertState>)>, sqlx::Error> {
+  let row = sqlx::query_as!(
+    SloRow,
+    "SELECT id, org_id, project_id, name, description, check_ids, sli_kind, latency_threshold_ms,
+            target_pct, window_days, burn_rate_rules, min_runs_for_alert, enabled, created_at, updated_at
+     FROM slos
+     WHERE id = $1 AND project_id = $2",
+    slo_id,
+    project_id,
+  )
+  .fetch_optional(pool)
+  .await?;
+  let Some(row) = row else {
+    return Ok(None);
+  };
+  let def = row.to_definition();
+  let states = load_slo_alert_states(pool, row.id).await?;
+  let previous_firing = previous_firing_severity(&def.burn_rate_rules, &states);
+  let history = load_slo_history(pool, &row.check_ids, &def, now).await?;
+  let evaluation = evaluate_slo(&def, &history, now, previous_firing);
+  Ok(Some((row, evaluation, states)))
+}
+
+struct EnabledSloClaim {
+  id: Uuid,
+  org_id: Uuid,
+  project_id: Uuid,
+  project_slug: String,
+  name: String,
+  description: String,
+  check_ids: Vec<Uuid>,
+  sli_kind: String,
+  latency_threshold_ms: Option<i32>,
+  target_pct: f64,
+  window_days: i32,
+  burn_rate_rules: serde_json::Value,
+  min_runs_for_alert: i32,
+  enabled: bool,
+  created_at: DateTime<Utc>,
+  updated_at: DateTime<Utc>,
+}
+
+impl EnabledSloClaim {
+  fn into_parts(self) -> (SloRow, String) {
+    let slug = self.project_slug;
+    let row = SloRow {
+      id: self.id,
+      org_id: self.org_id,
+      project_id: self.project_id,
+      name: self.name,
+      description: self.description,
+      check_ids: self.check_ids,
+      sli_kind: self.sli_kind,
+      latency_threshold_ms: self.latency_threshold_ms,
+      target_pct: self.target_pct,
+      window_days: self.window_days,
+      burn_rate_rules: self.burn_rate_rules,
+      min_runs_for_alert: self.min_runs_for_alert,
+      enabled: self.enabled,
+      created_at: self.created_at,
+      updated_at: self.updated_at,
+    };
+    (row, slug)
+  }
+}
+
+/// Periodic evaluator hook: evaluates every enabled SLO across active projects,
+/// claiming each row with `FOR UPDATE SKIP LOCKED` so concurrent replicas never
+/// emit duplicate alert transitions, persists updated `slo_alert_states`, and
+/// returns alert payloads for any firing or resolved transitions.
+pub async fn evaluate_all_slos(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<SloAlertPayload>, sqlx::Error> {
+  let ids = sqlx::query_scalar!(
+    "SELECT s.id
+     FROM slos s
+     JOIN projects p ON p.id = s.project_id
+     WHERE s.enabled AND p.deleted_at IS NULL
+     ORDER BY s.id"
+  )
+  .fetch_all(pool)
+  .await?;
+
+  let mut payloads = Vec::new();
+  for slo_id in ids {
+    let mut tx = pool.begin().await?;
+    let claimed = sqlx::query_as!(
+      EnabledSloClaim,
+      r#"SELECT s.id, s.org_id, s.project_id, p.slug AS project_slug, s.name, s.description, s.check_ids,
+                s.sli_kind, s.latency_threshold_ms, s.target_pct, s.window_days, s.burn_rate_rules,
+                s.min_runs_for_alert, s.enabled, s.created_at, s.updated_at
+         FROM slos s
+         JOIN projects p ON p.id = s.project_id
+         WHERE s.id = $1 AND s.enabled AND p.deleted_at IS NULL
+         FOR UPDATE OF s SKIP LOCKED"#,
+      slo_id,
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some(claimed) = claimed else {
+      tx.rollback().await?;
+      continue;
+    };
+    let (row, project_slug) = claimed.into_parts();
+    let def = row.to_definition();
+    let states = load_slo_alert_states(&mut *tx, row.id).await?;
+    let previous_firing = previous_firing_severity(&def.burn_rate_rules, &states);
+    let history = load_slo_history(pool, &row.check_ids, &def, now).await?;
+    let evaluation = evaluate_slo(&def, &history, now, previous_firing);
+    sync_slo_alert_states_in_tx(&mut tx, row.id, &evaluation, now).await?;
+
+    if let Some(payload) = format_alert_payload(row.id, &project_slug, &def, &evaluation, now) {
+      publish(
+        &mut *tx,
+        row.org_id,
+        Some(row.project_id),
+        EventKind::AlertingUpdated,
+        json!({ "sloId": row.id, "event": payload.event.as_str() }),
+      )
+      .await?;
+      payloads.push(payload);
+    }
+    tx.commit().await?;
+  }
+
+  Ok(payloads)
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -683,5 +1128,66 @@ mod tests {
     assert_eq!(format_duration_minutes(150.0), "2h 30m");
     assert_eq!(format_duration_minutes(1_500.0), "1d 1h");
     assert_eq!(format_duration_minutes(0.0), "0m");
+  }
+
+  #[test]
+  fn slo_row_conversion_and_previous_firing_severity() {
+    let now = hour_ts();
+    assert_eq!(hour_floor(now + Duration::minutes(47)), now);
+
+    let rules = BurnRateRule::sre_defaults();
+    let row = SloRow {
+      id: Uuid::nil(),
+      org_id: Uuid::nil(),
+      project_id: Uuid::nil(),
+      name: "Checkout latency".to_owned(),
+      description: String::new(),
+      check_ids: vec![],
+      sli_kind: "latency_budget".to_owned(),
+      latency_threshold_ms: Some(750),
+      target_pct: 99.5,
+      window_days: 28,
+      burn_rate_rules: serde_json::to_value(&rules).unwrap(),
+      min_runs_for_alert: 25,
+      enabled: true,
+      created_at: now,
+      updated_at: now,
+    };
+    let def = row.to_definition();
+    assert_eq!(def.sli_kind, SliKind::LatencyBudget { threshold_ms: 750 });
+    assert_eq!(def.window_days, 28);
+    assert_eq!(def.min_runs_for_alert, 25);
+    assert_eq!(def.burn_rate_rules.len(), 3);
+
+    let states = vec![
+      SloAlertState {
+        rule_name: "slow_burn".to_owned(),
+        firing: true,
+        fired_at: Some(now),
+        resolved_at: None,
+        last_burn_rate_long: Some(4.0),
+        last_burn_rate_short: Some(4.0),
+        updated_at: now,
+      },
+      SloAlertState {
+        rule_name: "medium_burn".to_owned(),
+        firing: true,
+        fired_at: Some(now),
+        resolved_at: None,
+        last_burn_rate_long: Some(7.0),
+        last_burn_rate_short: Some(7.0),
+        updated_at: now,
+      },
+      SloAlertState {
+        rule_name: "fast_burn".to_owned(),
+        firing: false,
+        fired_at: None,
+        resolved_at: Some(now),
+        last_burn_rate_long: Some(1.0),
+        last_burn_rate_short: Some(0.0),
+        updated_at: now,
+      },
+    ];
+    assert_eq!(previous_firing_severity(&rules, &states), Some(Severity::Major));
   }
 }
