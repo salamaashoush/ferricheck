@@ -1,7 +1,7 @@
 import { createFormHook, createFormHookContexts } from "@tanstack/react-form";
 import type { AnyFieldApi, AnyFormApi } from "@tanstack/react-form";
 import { Calendar as CalendarIcon, ChevronDown, Eye, EyeOff } from "lucide-react";
-import { Suspense, lazy, useEffect, useId, useState, type ComponentProps, type ReactNode } from "react";
+import { Suspense, lazy, useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { cn } from "cn";
 import { ApiError, errorMessage } from "#/api/client";
 import { calendarDay } from "#/lib/format";
@@ -260,10 +260,50 @@ function SubmitButton({ children, ...props }: ComponentProps<typeof Button>) {
   );
 }
 
+export type CollapsibleSummary = ReactNode | readonly (string | false | null | undefined)[];
+
+/** Counts fields matching any exact name or nested prefix (`name.` or `name[`) that currently have errors. */
+export function sectionErrorCount(
+  fieldMeta: Record<string, { errors?: unknown[] } | undefined>,
+  fields: readonly string[],
+): number {
+  let count = 0;
+  for (const [name, meta] of Object.entries(fieldMeta)) {
+    if (!meta?.errors?.length) continue;
+    if (fields.some((f) => name === f || name.startsWith(`${f}.`) || name.startsWith(`${f}[`))) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+/** Renders a collapsible section's collapsed summary as quiet chips or a single truncated muted line. */
+export function renderSummary(summary: CollapsibleSummary | undefined): ReactNode {
+  if (Array.isArray(summary)) {
+    const items = summary.filter((item): item is string => typeof item === "string" && item.length > 0);
+    if (items.length === 0) return null;
+    return (
+      <span className="flex flex-wrap items-center gap-1.5">
+        {items.map((item, i) => (
+          <span
+            key={i}
+            className="inline-flex items-center rounded-sm border bg-sunken px-1.5 py-0.5 type-label font-normal text-muted-foreground"
+          >
+            {item}
+          </span>
+        ))}
+      </span>
+    );
+  }
+  if (!summary) return null;
+  return <span className="block truncate type-meta text-muted-foreground">{summary}</span>;
+}
+
 /**
  * A titled group of fields on a full-page form: a bordered card with its
  * heading and description inside, the fields, and an optional footer strip
- * for actions that belong to this group alone.
+ * for actions that belong to this group alone. Opt-in `collapsible` turns
+ * the header into a toggle with a collapsed summary and error auto-expand.
  */
 export function FormSection({
   title,
@@ -273,6 +313,13 @@ export function FormSection({
   hint,
   tone,
   id,
+  collapsible = false,
+  defaultOpen = true,
+  open: controlledOpen,
+  onOpenChange,
+  summary,
+  invalid,
+  expandSignal,
 }: {
   title: ReactNode;
   description?: ReactNode;
@@ -283,39 +330,169 @@ export function FormSection({
   actions?: ReactNode;
   /** Helper text at the start of the footer. */
   hint?: ReactNode;
-  /** `bad` marks a section whose actions destroy data. */
+  /** `bad` marks a section whose actions destroy data; never collapsible. */
   tone?: "bad";
+  /** Allows collapsing the card to its header and optional summary. Ignored when `tone="bad"`. */
+  collapsible?: boolean;
+  /** Initial open state when uncontrolled. Defaults to `true`. */
+  defaultOpen?: boolean;
+  /** Controlled open state. */
+  open?: boolean;
+  /** Called when the open state changes. */
+  onOpenChange?: (open: boolean) => void;
+  /** Summary chips or muted line shown under the title while collapsed. */
+  summary?: CollapsibleSummary;
+  /** Marks the section as invalid; auto-expands on transition and shows a badge while collapsed. */
+  invalid?: boolean | number;
+  /** Changing signal (such as submit count) that re-expands a collapsed section while invalid. */
+  expandSignal?: number;
 }) {
+  const autoId = useId();
+  const canCollapse = Boolean(collapsible) && tone !== "bad";
+  const hasError = typeof invalid === "number" ? invalid > 0 : Boolean(invalid);
+
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen);
+  const isControlled = controlledOpen !== undefined;
+  const isOpen = canCollapse ? (isControlled ? controlledOpen : uncontrolledOpen) : true;
+
+  const setOpen = (next: boolean) => {
+    if (!isControlled) setUncontrolledOpen(next);
+    onOpenChange?.(next);
+  };
+
+  // Render-phase auto-expand for uncontrolled state when errors appear or repeat-submit fires.
+  const [prevInvalid, setPrevInvalid] = useState(hasError);
+  const [prevSignal, setPrevSignal] = useState(expandSignal);
+  if (hasError !== prevInvalid || expandSignal !== prevSignal) {
+    const shouldExpand = canCollapse && hasError && (!prevInvalid || expandSignal !== prevSignal);
+    setPrevInvalid(hasError);
+    setPrevSignal(expandSignal);
+    if (shouldExpand && !isControlled && !uncontrolledOpen) {
+      setUncontrolledOpen(true);
+    }
+  }
+
+  const setOpenRef = useRef(setOpen);
+  const onOpenChangeRef = useRef(onOpenChange);
+  useEffect(() => {
+    setOpenRef.current = setOpen;
+    onOpenChangeRef.current = onOpenChange;
+  });
+
+  // Notify controlled parents (and onOpenChange listeners) outside render when auto-expanding.
+  const effectPrevRef = useRef({ hasError, expandSignal, isOpen });
+  useEffect(() => {
+    const prev = effectPrevRef.current;
+    effectPrevRef.current = { hasError, expandSignal, isOpen };
+    if (!canCollapse) return;
+    if (hasError && !prev.isOpen && (!prev.hasError || expandSignal !== prev.expandSignal)) {
+      onOpenChangeRef.current?.(true);
+    }
+  }, [canCollapse, hasError, expandSignal, isOpen]);
+
+  // Expand automatically when a SectionIndex anchor or initial URL hash targets this section.
+  useEffect(() => {
+    if (!canCollapse || !id) return;
+    const expandIfTargeted = () => {
+      if (window.location.hash === `#${id}`) setOpenRef.current(true);
+    };
+    expandIfTargeted();
+    window.addEventListener("hashchange", expandIfTargeted);
+    return () => window.removeEventListener("hashchange", expandIfTargeted);
+  }, [canCollapse, id]);
+
+  if (!canCollapse) {
+    return (
+      <section
+        id={id}
+        aria-labelledby={id ? `${id}-title` : undefined}
+        className={cn(
+          "@container mt-6 scroll-mt-20 overflow-clip rounded-lg border bg-card first:mt-0",
+          tone === "bad" && "border-bad/40",
+        )}
+      >
+        <div className="flex flex-col gap-5 p-6">
+          <div className="flex flex-col gap-1">
+            <h2 id={id ? `${id}-title` : undefined} className="type-heading">
+              {title}
+            </h2>
+            {description && <p className="max-w-[72ch] text-muted-foreground">{description}</p>}
+          </div>
+          {children}
+        </div>
+        {(actions || hint) && (
+          <div
+            className={cn(
+              "flex min-h-14 flex-wrap items-center justify-end gap-x-4 gap-y-2 border-t bg-sunken px-6 py-3",
+              tone === "bad" && "border-bad/40 bg-bad-subtle",
+            )}
+          >
+            {hint && <div className="mr-auto text-muted-foreground">{hint}</div>}
+            {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+          </div>
+        )}
+      </section>
+    );
+  }
+
+  const titleId = id ? `${id}-title` : `${autoId}-title`;
+  const summaryId = `${autoId}-summary`;
+  const renderedSummary = renderSummary(summary);
+
   return (
     <section
       id={id}
-      aria-labelledby={id ? `${id}-title` : undefined}
+      aria-labelledby={titleId}
       className={cn(
         "@container mt-6 scroll-mt-20 overflow-clip rounded-lg border bg-card first:mt-0",
-        tone === "bad" && "border-bad/40",
+        hasError && !isOpen && "border-bad/40",
       )}
     >
-      {/* Fields keep the form's measure in a wide form; a part that needs the width carries data-wide. */}
-      <div className="flex flex-col gap-5 p-6 [&>*:not([data-wide])]:max-w-[42rem]">
-        <div className="flex flex-col gap-1">
-          <h2 id={id ? `${id}-title` : undefined} className="type-heading">
-            {title}
-          </h2>
-          {description && <p className="max-w-[72ch] text-muted-foreground">{description}</p>}
+      <Collapsible open={isOpen} onOpenChange={setOpen}>
+        <div className="relative flex items-center justify-between gap-4 px-6 py-4 transition-colors duration-(--duration-fast) hover:bg-muted/50">
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+              <h2 id={titleId} className="type-heading">
+                <CollapsibleTrigger
+                  type="button"
+                  aria-describedby={!isOpen && renderedSummary ? summaryId : undefined}
+                  className="text-left focus-visible:outline-none after:absolute after:inset-0 after:cursor-pointer focus-visible:after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset"
+                >
+                  {title}
+                </CollapsibleTrigger>
+              </h2>
+              {hasError && !isOpen && (
+                <span className="inline-flex items-center gap-1.5 rounded-sm bg-bad-subtle px-1.5 py-0.5 type-label text-bad-foreground">
+                  <span aria-hidden className="size-1.5 rounded-full bg-bad" />
+                  {typeof invalid === "number" && invalid > 1 ? `${invalid} errors` : "Needs attention"}
+                </span>
+              )}
+            </div>
+            {isOpen && description && <p className="max-w-[72ch] text-muted-foreground">{description}</p>}
+            {!isOpen && renderedSummary && (
+              <div id={summaryId} className="min-w-0">
+                {renderedSummary}
+              </div>
+            )}
+          </div>
+          <ChevronDown
+            aria-hidden
+            className={cn(
+              "size-4 shrink-0 text-faint transition-transform duration-(--duration-base) ease-(--ease-standard) motion-reduce:transition-none",
+              isOpen && "rotate-180",
+            )}
+          />
         </div>
-        {children}
-      </div>
-      {(actions || hint) && (
-        <div
-          className={cn(
-            "flex min-h-14 flex-wrap items-center justify-end gap-x-4 gap-y-2 border-t bg-sunken px-6 py-3",
-            tone === "bad" && "border-bad/40 bg-bad-subtle",
+        <CollapsibleContent forceMount className="data-[state=closed]:hidden">
+          <div className="flex flex-col gap-5 border-t px-6 py-5">{children}</div>
+          {(actions || hint) && (
+            <div className="flex min-h-14 flex-wrap items-center justify-end gap-x-4 gap-y-2 border-t bg-sunken px-6 py-3">
+              {hint && <div className="mr-auto text-muted-foreground">{hint}</div>}
+              {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+            </div>
           )}
-        >
-          {hint && <div className="mr-auto text-muted-foreground">{hint}</div>}
-          {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
-        </div>
-      )}
+        </CollapsibleContent>
+      </Collapsible>
     </section>
   );
 }
@@ -330,29 +507,57 @@ export function OptionGroup({
   title,
   summary,
   invalid = false,
+  expandSignal,
+  defaultOpen = false,
   children,
 }: {
   title: string;
-  summary: string;
-  invalid?: boolean;
+  summary?: string | ReactNode;
+  invalid?: boolean | number;
+  expandSignal?: number;
+  defaultOpen?: boolean;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
-  const [wasInvalid, setWasInvalid] = useState(invalid);
-  if (invalid !== wasInvalid) {
-    setWasInvalid(invalid);
-    if (invalid) setOpen(true);
+  const hasError = typeof invalid === "number" ? invalid > 0 : Boolean(invalid);
+  const [open, setOpen] = useState(defaultOpen);
+  const [wasInvalid, setWasInvalid] = useState(hasError);
+  const [prevSignal, setPrevSignal] = useState(expandSignal);
+  if (hasError !== wasInvalid || expandSignal !== prevSignal) {
+    const shouldExpand = hasError && (!wasInvalid || expandSignal !== prevSignal);
+    setWasInvalid(hasError);
+    setPrevSignal(expandSignal);
+    if (shouldExpand) setOpen(true);
   }
   return (
-    <Collapsible open={open} onOpenChange={setOpen} className="rounded-md border">
-      <CollapsibleTrigger className="group flex w-full items-center justify-between gap-3 rounded-md px-3 py-2.5 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
-        <span className="flex min-w-0 flex-col">
-          <span className="type-label">{title}</span>
-          <span className="truncate text-muted-foreground">{summary}</span>
+    <Collapsible
+      open={open}
+      onOpenChange={setOpen}
+      className={cn("overflow-clip rounded-md border", hasError && !open && "border-bad/40")}
+    >
+      <CollapsibleTrigger
+        type="button"
+        className="group flex w-full items-center justify-between gap-3 rounded-md px-3 py-2.5 text-left transition-colors duration-(--duration-fast) hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
+      >
+        <span className="flex min-w-0 flex-col gap-0.5">
+          <span className="flex flex-wrap items-center gap-2">
+            <span className="type-label">{title}</span>
+            {hasError && !open && (
+              <span className="inline-flex items-center gap-1.5 rounded-sm bg-bad-subtle px-1.5 py-0.5 type-label text-bad-foreground">
+                <span aria-hidden className="size-1.5 rounded-full bg-bad" />
+                {typeof invalid === "number" && invalid > 1 ? `${invalid} errors` : "Needs attention"}
+              </span>
+            )}
+          </span>
+          {summary &&
+            (typeof summary === "string" ? (
+              <span className="truncate text-muted-foreground">{summary}</span>
+            ) : (
+              <span className="min-w-0 text-muted-foreground">{summary}</span>
+            ))}
         </span>
         <ChevronDown
           aria-hidden
-          className="size-4 shrink-0 text-muted-foreground transition-transform duration-(--duration-base) group-data-[state=open]:rotate-180 motion-reduce:transition-none"
+          className="size-4 shrink-0 text-faint transition-transform duration-(--duration-base) ease-(--ease-standard) group-data-[state=open]:rotate-180 motion-reduce:transition-none"
         />
       </CollapsibleTrigger>
       <CollapsibleContent forceMount className="flex flex-col gap-5 border-t px-3 py-4 data-[state=closed]:hidden">

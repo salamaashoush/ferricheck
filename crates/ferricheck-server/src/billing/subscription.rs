@@ -58,20 +58,17 @@ fn time(value: &Value) -> Option<DateTime<Utc>> {
 /// pinned API version and the subscription's own in earlier ones.
 #[must_use]
 pub fn snapshot(subscription: &Value, catalogue: &Catalogue) -> Option<Snapshot> {
-  let items: Vec<(String, String)> = subscription["items"]["data"]
-    .as_array()
-    .map(|items| {
-      items
-        .iter()
-        .filter_map(|item| {
-          Some((
-            item["id"].as_str()?.to_owned(),
-            item["price"]["id"].as_str()?.to_owned(),
-          ))
-        })
-        .collect()
-    })
-    .unwrap_or_default();
+  let items: Vec<(String, String)> = subscription["items"]["data"].as_array().map_or_default(|items| {
+    items
+      .iter()
+      .filter_map(|item| {
+        Some((
+          item["id"].as_str()?.to_owned(),
+          item["price"]["id"].as_str()?.to_owned(),
+        ))
+      })
+      .collect()
+  });
   let first = &subscription["items"]["data"][0];
   let period = |field: &str| time(&first[field]).or_else(|| time(&subscription[field]));
   let period_end = period("current_period_end");

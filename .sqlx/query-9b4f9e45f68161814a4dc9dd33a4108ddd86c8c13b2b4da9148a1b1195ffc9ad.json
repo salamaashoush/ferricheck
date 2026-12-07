@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT CASE\n                WHEN EXISTS (SELECT 1 FROM projects WHERE org_id = $1 AND deleted_at IS NOT NULL)\n                THEN coalesce((SELECT array_agg(id ORDER BY id) FROM projects WHERE org_id = $1 AND deleted_at IS NULL), '{}')\n              END AS \"live: Vec<Uuid>\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "live: Vec<Uuid>",
+        "type_info": "UuidArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "9b4f9e45f68161814a4dc9dd33a4108ddd86c8c13b2b4da9148a1b1195ffc9ad"
+}

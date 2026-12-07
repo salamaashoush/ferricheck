@@ -306,10 +306,7 @@ fn describe(project: &Value, out: Output) {
     text(&project["url"]),
   ];
   if let Some(at) = project["archivedAt"].as_str() {
-    let by = project["archivedBy"]
-      .as_str()
-      .map(|by| format!(" by {by}"))
-      .unwrap_or_default();
+    let by = project["archivedBy"].as_str().map_or_default(|by| format!(" by {by}"));
     lines.push(format!("Archived{by} on {at}: nothing in it runs or changes."));
   }
   let aliases: Vec<&str> = project["aliases"]

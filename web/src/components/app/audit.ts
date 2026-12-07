@@ -56,8 +56,10 @@ const NOUN: Record<string, string> = {
   staff: "staff",
   status_page: "status page",
   suite: "suite",
+  suite_test: "suite test",
   suites: "suite run",
   test: "test",
+  tests: "tests",
   trust_policy: "CI trust policy",
   tunnel: "tunnel",
   user: "account",
@@ -123,6 +125,8 @@ const LABEL: Record<string, string> = {
   "member.role_changed": "Changed member's role",
   "notification.replayed": "Replayed notification",
   "oidc.exchanged": "Exchanged a CI token",
+  "organization.ai_provider_set": "Configured AI provider",
+  "organization.ai_provider_removed": "Removed AI provider override",
   "organization.anthropic_key_set": "Stored the Anthropic API key",
   "organization.anthropic_key_removed": "Removed the Anthropic API key",
   "organization.data_controls_updated": "Changed data controls",
@@ -137,6 +141,7 @@ const LABEL: Record<string, string> = {
   "run.recovered": "Run recovered",
   "runner.outdated": "Runner out of date",
   "session.connect_url": "Opened browser session",
+  "session.tunnel_updated": "Updated session tunnel",
   "sso.signed_in": "Signed in with SSO",
   "status_page.components_set": "Changed status page components",
   "status_page.notice_created": "Posted status notice",
@@ -145,8 +150,13 @@ const LABEL: Record<string, string> = {
   "suites.started": "Started suite run",
   "suites.cancelled": "Cancelled suite run",
   "suite.updated": "Changed suite settings",
+  "suite_test.triaged": "Triaged suite test",
+  "suite_test.triage_cleared": "Cleared suite test triage",
+  "suite_test.triaged_bulk": "Triaged suite tests in bulk",
+  "suite_test.triage_cleared_bulk": "Cleared suite test triage in bulk",
   "test.muted": "Muted test",
   "test.unmuted": "Unmuted test",
+  "tests.muted_bulk": "Muted tests in bulk",
   "tunnel.token_rotated": "Rotated tunnel token",
   "visual.merge": "Merged baselines",
   "visual.merged": "Merged baselines",
@@ -330,9 +340,11 @@ function projectRoute(prefix: string, id: string): { to: string; params: Record<
     case "run":
       return { to: "/$org/$project/runs/$runId", params: { runId: id } };
     case "suite":
+    case "tests":
       return { to: "/$org/$project/suites/$suiteId", params: { suiteId: id } };
     // A run's and a test's pages sit under their suite, which the entry does not name.
     case "suites":
+    case "suite_test":
       return { to: "/$org/go/$kind/$id", params: { kind: "suite_run", id } };
     case "test":
       return { to: "/$org/go/$kind/$id", params: { kind: "test", id } };
@@ -395,8 +407,10 @@ function singleQuery(org: string, project: string | null | undefined, prefix: st
       case "run":
         return runQuery(org, project, id);
       case "suites":
+      case "suite_test":
         return suiteRunQuery(org, project, id);
       case "suite":
+      case "tests":
         return suiteQuery(org, project, id);
       default:
         return undefined;
@@ -421,6 +435,7 @@ function nameOf(prefix: string, record: unknown): string | undefined {
     case "run":
       return `Run of ${r.checkName as string}`;
     case "suites":
+    case "suite_test":
       return suiteRunName(record as Schemas["SuiteRunSummary"]);
     default:
       return r.name as string | undefined;

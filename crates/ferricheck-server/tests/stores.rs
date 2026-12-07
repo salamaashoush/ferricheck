@@ -169,8 +169,7 @@ async fn aws(seen: Seen) -> String {
           }
           let token = url::form_urlencoded::parse(&body)
             .find(|(name, _)| name == "WebIdentityToken")
-            .map(|(_, value)| value.into_owned())
-            .unwrap_or_default();
+            .map_or_default(|(_, value)| value.into_owned());
           seen.lock().unwrap().push(token);
           (
             StatusCode::OK,
@@ -224,8 +223,7 @@ impl Asked {
   fn form(&self, name: &str) -> String {
     url::form_urlencoded::parse(&self.body)
       .find(|(key, _)| key == name)
-      .map(|(_, value)| value.into_owned())
-      .unwrap_or_default()
+      .map_or_default(|(_, value)| value.into_owned())
   }
 
   fn json(&self) -> Value {
@@ -336,8 +334,7 @@ async fn onepassword() -> String {
       }
       let filter: String = url::form_urlencoded::parse(asked.query.as_bytes())
         .find(|(key, _)| key == "filter")
-        .map(|(_, value)| value.into_owned())
-        .unwrap_or_default();
+        .map_or_default(|(_, value)| value.into_owned());
       match asked.path.as_str() {
         "/v1/vaults" if filter == "name eq \"Production\"" => reply(StatusCode::OK, json!([{ "id": vault }])),
         path if path == format!("/v1/vaults/{vault}/items") && filter == "title eq \"Stripe\"" => {

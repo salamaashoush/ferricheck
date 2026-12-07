@@ -181,7 +181,7 @@ impl Actor {
         sso_org,
         second_factor,
         ..
-      } => *second_factor || (*method == SessionMethod::Sso && *sso_org == Some(org)),
+      } => session_meets_mfa(true, org, *method, *sso_org, *second_factor),
       Self::ApiKey { .. } | Self::Agent { .. } | Self::Share { .. } => true,
     }
   }
@@ -442,6 +442,10 @@ struct KeyRow {
   policy_scopes: Option<Vec<String>>,
   policy_environments: Option<Vec<Uuid>>,
   policy_conditions: Option<serde_json::Value>,
+  /// Sorted live project ids when an owner/admin key's org has deleted
+  /// projects; `None` means `Reach::Every(ProjectRole::Admin)` without a
+  /// second round trip.
+  live_projects: Option<Vec<Uuid>>,
 }
 
 /// A key is held to its own budget and to its organization's, which all of
@@ -457,7 +461,12 @@ async fn api_key(state: &AppState, token: &str) -> Result<(Actor, Vec<(String, Q
               p.id AS "policy_id?", p.provider AS "provider?", p.project_id AS "policy_project?",
               p.scopes AS "policy_scopes?",
               ARRAY(SELECT t.environment_id FROM trust_policy_environments t WHERE t.policy_id = p.id) AS "policy_environments?",
-              p.conditions AS "policy_conditions?"
+              p.conditions AS "policy_conditions?",
+              CASE WHEN k.role IN ('owner', 'admin')
+                    AND EXISTS (SELECT 1 FROM projects pr WHERE pr.org_id = k.org_id AND pr.deleted_at IS NOT NULL)
+                   THEN coalesce((SELECT array_agg(pr.id ORDER BY pr.id) FROM projects pr
+                                  WHERE pr.org_id = k.org_id AND pr.deleted_at IS NULL), '{}')
+              END AS "live_projects: Vec<Uuid>"
        FROM api_keys k
        JOIN organizations o ON o.id = k.org_id AND o.deletion_requested_at IS NULL
        LEFT JOIN org_roles cr ON cr.id = k.custom_role_id
@@ -483,7 +492,8 @@ async fn agent_key(state: &AppState, key: Uuid) -> Result<(Actor, Vec<(String, Q
               k.last_used_at, o.plan, k.oidc_claims, k.agent_run_id,
               NULL::uuid AS "policy_id?", NULL::text AS "provider?", NULL::uuid AS "policy_project?",
               NULL::text[] AS "policy_scopes?", NULL::uuid[] AS "policy_environments?",
-              NULL::jsonb AS "policy_conditions?"
+              NULL::jsonb AS "policy_conditions?",
+              NULL::uuid[] AS "live_projects: Vec<Uuid>"
        FROM api_keys k
        JOIN organizations o ON o.id = k.org_id AND o.deletion_requested_at IS NULL
        LEFT JOIN org_roles cr ON cr.id = k.custom_role_id
@@ -517,7 +527,12 @@ async fn key_now(state: &AppState, org: Uuid, key: Uuid) -> Result<Option<Actor>
               p.id AS "policy_id?", p.provider AS "provider?", p.project_id AS "policy_project?",
               p.scopes AS "policy_scopes?",
               ARRAY(SELECT t.environment_id FROM trust_policy_environments t WHERE t.policy_id = p.id) AS "policy_environments?",
-              p.conditions AS "policy_conditions?"
+              p.conditions AS "policy_conditions?",
+              CASE WHEN k.role IN ('owner', 'admin')
+                    AND EXISTS (SELECT 1 FROM projects pr WHERE pr.org_id = k.org_id AND pr.deleted_at IS NOT NULL)
+                   THEN coalesce((SELECT array_agg(pr.id ORDER BY pr.id) FROM projects pr
+                                  WHERE pr.org_id = k.org_id AND pr.deleted_at IS NULL), '{}')
+              END AS "live_projects: Vec<Uuid>"
        FROM api_keys k
        JOIN organizations o ON o.id = k.org_id AND o.deletion_requested_at IS NULL
        LEFT JOIN org_roles cr ON cr.id = k.custom_role_id
@@ -759,17 +774,37 @@ impl Holder {
     }))
   }
 
-  /// A signed-in person's standing in the project, with their session and
-  /// the allowlist, in one query: the inputs the reach queries read, put
-  /// together by the same rules (`access::standing_in`).
+  /// A signed-in person's standing in the project, with their session, MFA
+  /// policy and the allowlist, in one query: the inputs the reach queries
+  /// read, put together by the same rules (`access::standing_in`).
   async fn person_standing(
     &self,
     state: &AppState,
     user: Uuid,
     address: Option<String>,
   ) -> Result<Option<(ProjectRole, ProjectActions, Scopes)>, ApiError> {
-    let row = sqlx::query!(
-      r#"WITH groups AS (
+    #[derive(sqlx::FromRow)]
+    #[allow(clippy::struct_excessive_bools)]
+    struct PersonStandingRow {
+      role: Option<String>,
+      require_mfa: bool,
+      live: bool,
+      session_method: Option<String>,
+      session_sso_org: Option<Uuid>,
+      session_second_factor: bool,
+      has_mfa_session: bool,
+      admits: bool,
+      default_access: Option<String>,
+      custom: Vec<String>,
+      roles: Vec<String>,
+      groups: Vec<String>,
+      extra: Vec<String>,
+    }
+
+    // Static SQL with bound parameters; enforces organizations.require_mfa on
+    // long-lived connections consistently with `person_access`.
+    let row: PersonStandingRow = sqlx::query_as(
+      "WITH groups AS (
            SELECT g AS name FROM sso_identities i, unnest(i.groups) g WHERE i.org_id = $1 AND i.user_id = $2
            UNION
            SELECT sg.display_name FROM scim_groups sg JOIN scim_group_members gm ON gm.group_id = sg.id
@@ -788,24 +823,46 @@ impl Holder {
          )
          SELECT (SELECT m.role FROM memberships m JOIN organizations o ON o.id = m.org_id
                  WHERE m.org_id = $1 AND m.user_id = $2 AND m.suspended_at IS NULL
-                   AND o.deletion_requested_at IS NULL) AS "role?",
-                ($4::uuid IS NULL OR EXISTS (SELECT 1 FROM sessions WHERE id = $4 AND expires_at > now())) AS "live!",
-                org_network_admits($1, $5::text::inet) AS "admits!",
+                   AND o.deletion_requested_at IS NULL) AS role,
+                coalesce((SELECT o.require_mfa FROM organizations o
+                          WHERE o.id = $1 AND o.deletion_requested_at IS NULL), false) AS require_mfa,
+                ($4::uuid IS NULL OR EXISTS (SELECT 1 FROM sessions WHERE id = $4 AND expires_at > now())) AS live,
+                (SELECT s.method FROM sessions s WHERE s.id = $4 AND s.expires_at > now()) AS session_method,
+                (SELECT s.sso_org_id FROM sessions s WHERE s.id = $4 AND s.expires_at > now()) AS session_sso_org,
+                coalesce((SELECT s.second_factor FROM sessions s WHERE s.id = $4 AND s.expires_at > now()), false)
+                  AS session_second_factor,
+                ($4::uuid IS NULL AND EXISTS (
+                  SELECT 1 FROM sessions s
+                  WHERE s.user_id = $2 AND s.expires_at > now()
+                    AND (s.second_factor OR (s.method = 'sso' AND s.sso_org_id = $1))
+                )) AS has_mfa_session,
+                org_network_admits($1, $5::text::inet) AS admits,
                 (SELECT p.default_access FROM projects p WHERE p.id = $3 AND p.org_id = $1 AND p.deleted_at IS NULL)
-                  AS "default_access?",
-                coalesce((SELECT array_agg(DISTINCT a) FROM held, unnest(held.project_actions) a), '{}') AS "custom!",
-                coalesce((SELECT array_agg(role) FROM here), '{}') AS "roles!",
-                coalesce((SELECT array_agg(group_name) FROM here), '{}') AS "groups!",
-                coalesce((SELECT array_agg(extra) FROM here), '{}') AS "extra!""#,
-      self.org,
-      user,
-      self.project,
-      self.session,
-      address,
+                  AS default_access,
+                coalesce((SELECT array_agg(DISTINCT a) FROM held, unnest(held.project_actions) a), '{}') AS custom,
+                coalesce((SELECT array_agg(role) FROM here), '{}') AS roles,
+                coalesce((SELECT array_agg(group_name) FROM here), '{}') AS groups,
+                coalesce((SELECT array_agg(extra) FROM here), '{}') AS extra",
     )
+    .bind(self.org)
+    .bind(user)
+    .bind(self.project)
+    .bind(self.session)
+    .bind(address)
     .fetch_one(&state.db)
     .await?;
-    if !row.live || !(self.network_exempt || row.admits) {
+    if !row.live
+      || !(self.network_exempt || row.admits)
+      || !person_mfa_allowed(
+        self.org,
+        row.require_mfa,
+        self.session,
+        row.session_method.as_deref(),
+        row.session_sso_org,
+        row.session_second_factor,
+        row.has_mfa_session,
+      )
+    {
       return Ok(None);
     }
     let (Some(role), Some(default)) = (row.role, row.default_access) else {
@@ -822,6 +879,43 @@ impl Holder {
       )?
       .map(|(role, extra)| (role, extra, Scopes::EVERYTHING)),
     )
+  }
+}
+
+/// Whether a session satisfies an organization's two-factor policy.
+fn session_meets_mfa(
+  require_mfa: bool,
+  org: Uuid,
+  method: SessionMethod,
+  sso_org: Option<Uuid>,
+  second_factor: bool,
+) -> bool {
+  !require_mfa || second_factor || (method == SessionMethod::Sso && sso_org == Some(org))
+}
+
+/// Evaluates an organization's `require_mfa` policy for [`Holder::person_standing`]:
+/// when a session id is pinned, that exact session must meet MFA; when a
+/// session-less connect URL is held for a user, the user must hold an active
+/// MFA-verified or same-org SSO session.
+fn person_mfa_allowed(
+  org: Uuid,
+  require_mfa: bool,
+  session: Option<Uuid>,
+  session_method: Option<&str>,
+  session_sso_org: Option<Uuid>,
+  session_second_factor: bool,
+  has_mfa_session: bool,
+) -> bool {
+  if !require_mfa {
+    return true;
+  }
+  if session.is_some() {
+    let Some(method) = session_method.map(SessionMethod::parse) else {
+      return false;
+    };
+    session_meets_mfa(true, org, method, session_sso_org, session_second_factor)
+  } else {
+    has_mfa_session
   }
 }
 
@@ -963,7 +1057,7 @@ async fn key_actor(state: &AppState, row: KeyRow) -> Result<(Actor, Vec<(String,
         .await;
     });
   }
-  let limits = crate::plans::limits(&row.plan);
+  let limits = state.effective_limits(&row.plan);
   let buckets = vec![
     (
       format!("key:{}", row.id),
@@ -1004,6 +1098,7 @@ async fn key_actor(state: &AppState, row: KeyRow) -> Result<(Actor, Vec<(String,
       .ok_or(ApiError::Unauthenticated)?;
       Reach::one(project, ProjectRole::Member)
     },
+    None if role.at_least(Role::Admin) => access::reach_from_live(ProjectRole::Admin, row.live_projects),
     None => access::key_reach_among(&state.db, row.org_id, row.id, role, custom, access::Among::Live).await?,
   };
   let explicit = row.scopes.as_deref().map(parse_scopes).transpose()?;
@@ -1245,8 +1340,7 @@ pub async fn agent_standings(state: &AppState, actor: &Actor, slug: Option<&str>
       Err(AgentRefusal::Policy(reason))
     } else {
       let member: Role = row.role.parse()?;
-      let custom = access::person_custom(&state.db, row.id, *user_id).await?;
-      let reach = access::person_reach_among(&state.db, row.id, *user_id, member, custom, access::Among::Live).await?;
+      let (custom, reach) = access::person_standing(&state.db, row.id, *user_id, member, access::Among::Live).await?;
       let scopes = carried
         .intersection(Scopes::of(&parse_scopes(&row.scopes)?))
         .intersection(access::role_scopes(member, &reach, custom))
@@ -1451,8 +1545,7 @@ impl OrgAccess {
     self
       .reach
       .grant_in(project)
-      .map(|(role, extra)| self.can_with(role, extra))
-      .unwrap_or_default()
+      .map_or_default(|(role, extra)| self.can_with(role, extra))
   }
 
   /// The actions `role` allows in a project under this credential's
@@ -1603,9 +1696,8 @@ impl OrgAccess {
         .await?;
         if let Some(role) = role {
           let role: Role = role.parse()?;
-          let custom = access::person_custom(&state.db, self.org_id, user).await?;
-          let reach =
-            access::person_reach_among(&state.db, self.org_id, user, role, custom, access::Among::Live).await?;
+          let (custom, reach) =
+            access::person_standing(&state.db, self.org_id, user, role, access::Among::Live).await?;
           self.role = lower(role, self.scopes.role());
           self.reach = reach.capped(access::scope_cap(self.scopes));
           self.custom = custom;
@@ -1714,10 +1806,44 @@ async fn person_access(
   let address = ip.map(|ip| ip.to_canonical().to_string());
   let row = sqlx::query!(
     r#"SELECT o.id, o.require_mfa, o.members_create_projects, m.role AS "role?",
-                org_network_admits(o.id, $3::text::inet) AS "network_ok!"
-         FROM organizations o
-         LEFT JOIN memberships m ON m.org_id = o.id AND m.user_id = $2 AND m.suspended_at IS NULL
-         WHERE o.slug = $1 AND o.deletion_requested_at IS NULL"#,
+              org_network_admits(o.id, $3::text::inet) AS "network_ok!",
+              CASE
+                WHEN (m.role IS NULL OR m.role IN ('owner', 'admin'))
+                 AND EXISTS (SELECT 1 FROM projects p WHERE p.org_id = o.id AND p.deleted_at IS NOT NULL)
+                THEN coalesce((SELECT array_agg(p.id ORDER BY p.id) FROM projects p
+                               WHERE p.org_id = o.id AND p.deleted_at IS NULL), '{}')
+              END AS "live_projects: Vec<Uuid>",
+              coalesce((
+                SELECT array_agg(DISTINCT a) FROM (
+                  SELECT r.org_actions FROM org_roles r WHERE r.id = m.custom_role_id
+                  UNION ALL
+                  SELECT r.org_actions FROM group_roles gr JOIN org_roles r ON r.id = gr.custom_role_id
+                  WHERE gr.org_id = o.id AND gr.group_name IN (
+                    SELECT g FROM sso_identities i, unnest(i.groups) g WHERE i.org_id = o.id AND i.user_id = $2
+                    UNION
+                    SELECT sg.display_name FROM scim_groups sg JOIN scim_group_members gm ON gm.group_id = sg.id
+                    WHERE sg.org_id = o.id AND gm.user_id = $2
+                  )
+                ) held, unnest(held.org_actions) a
+                WHERE m.role IS NOT NULL AND m.role <> 'owner'
+              ), '{}') AS "custom_org!",
+              coalesce((
+                SELECT array_agg(DISTINCT a) FROM (
+                  SELECT r.project_actions FROM org_roles r WHERE r.id = m.custom_role_id
+                  UNION ALL
+                  SELECT r.project_actions FROM group_roles gr JOIN org_roles r ON r.id = gr.custom_role_id
+                  WHERE gr.org_id = o.id AND gr.group_name IN (
+                    SELECT g FROM sso_identities i, unnest(i.groups) g WHERE i.org_id = o.id AND i.user_id = $2
+                    UNION
+                    SELECT sg.display_name FROM scim_groups sg JOIN scim_group_members gm ON gm.group_id = sg.id
+                    WHERE sg.org_id = o.id AND gm.user_id = $2
+                  )
+                ) held, unnest(held.project_actions) a
+                WHERE m.role IS NOT NULL AND m.role <> 'owner'
+              ), '{}') AS "custom_project!"
+       FROM organizations o
+       LEFT JOIN memberships m ON m.org_id = o.id AND m.user_id = $2 AND m.suspended_at IS NULL
+       WHERE o.slug = $1 AND o.deletion_requested_at IS NULL"#,
     slug,
     user_id,
     address,
@@ -1738,15 +1864,24 @@ async fn person_access(
     return Err(ApiError::MfaRequired);
   }
   let (role, reach, custom) = match role {
+    Some(role) if role.at_least(Role::Admin) => (
+      role,
+      access::reach_from_live(ProjectRole::Admin, row.live_projects),
+      if role == Role::Owner {
+        Custom::NONE
+      } else {
+        Custom::of(&row.custom_org, &row.custom_project)
+      },
+    ),
     Some(role) => {
-      let custom = access::person_custom(&state.db, row.id, user_id).await?;
+      let custom = Custom::of(&row.custom_org, &row.custom_project);
       let reach = access::person_reach_among(&state.db, row.id, user_id, role, custom, access::Among::Live).await?;
       (role, reach, custom)
     },
     // Staff can look, never touch.
     None => (
       Role::Viewer,
-      access::every(&state.db, row.id, ProjectRole::Viewer).await?,
+      access::reach_from_live(ProjectRole::Viewer, row.live_projects),
       Custom::NONE,
     ),
   };
@@ -1881,7 +2016,7 @@ pub async fn warnings(mut request: axum::extract::Request, next: axum::middlewar
   let noted = Warnings::default();
   request.extensions_mut().insert(noted.clone());
   let mut response = next.run(request).await;
-  let noted = noted.0.lock().map(|list| list.clone()).unwrap_or_default();
+  let noted = noted.0.lock().map_or_default(|list| list.clone());
   for warning in noted {
     if let Ok(value) = axum::http::HeaderValue::from_str(&warning) {
       response.headers_mut().append(WARNING_HEADER, value);
@@ -1957,12 +2092,12 @@ pub async fn reached_projects(
   if named.is_empty() {
     return Ok(None);
   }
-  let mut ids = Vec::with_capacity(named.len());
-  for name in named {
-    if let Some(id) = reached_project(state, access, Some(name)).await? {
-      ids.push(id);
-    }
-  }
+  let resolved = if named.len() == 1 {
+    vec![reached_project(state, access, Some(&named[0])).await?]
+  } else {
+    futures::future::try_join_all(named.iter().map(|name| reached_project(state, access, Some(name)))).await?
+  };
+  let mut ids: Vec<Uuid> = resolved.into_iter().flatten().collect();
   ids.sort_unstable();
   ids.dedup();
   Ok(Some(ids))
@@ -2068,7 +2203,7 @@ async fn agent_access(
     .ok_or(ApiError::NotFound("organization"))?;
   let standing = org.held?;
   route_scope(parts, standing.scopes)?;
-  let limits = crate::plans::limits(&standing.plan);
+  let limits = state.effective_limits(&standing.plan);
   let decision = limiter::take(
     &state.db,
     &[
@@ -2252,4 +2387,108 @@ pub fn forwarded_for(headers: &axum::http::HeaderMap) -> Option<std::net::IpAddr
     .trim()
     .parse()
     .ok()
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn holder_person_standing_enforces_require_mfa_consistently_with_session_auth() {
+    let org = Uuid::now_v7();
+    let other_org = Uuid::now_v7();
+    let session = Some(Uuid::now_v7());
+
+    // When require_mfa is false, password sessions without 2FA are allowed.
+    assert!(person_mfa_allowed(
+      org,
+      false,
+      session,
+      Some("password"),
+      None,
+      false,
+      false
+    ));
+
+    // When require_mfa is true, password/OAuth sessions without second_factor are denied.
+    assert!(!person_mfa_allowed(
+      org,
+      true,
+      session,
+      Some("password"),
+      None,
+      false,
+      false
+    ));
+    assert!(!person_mfa_allowed(
+      org,
+      true,
+      session,
+      Some("oauth"),
+      None,
+      false,
+      false
+    ));
+
+    // A second factor satisfies require_mfa regardless of login method.
+    assert!(person_mfa_allowed(
+      org,
+      true,
+      session,
+      Some("password"),
+      None,
+      true,
+      false
+    ));
+    assert!(person_mfa_allowed(
+      org,
+      true,
+      session,
+      Some("passkey"),
+      None,
+      true,
+      false
+    ));
+
+    // SSO satisfies require_mfa only for the organization whose IdP signed the session in.
+    assert!(person_mfa_allowed(
+      org,
+      true,
+      session,
+      Some("sso"),
+      Some(org),
+      false,
+      false
+    ));
+    assert!(!person_mfa_allowed(
+      org,
+      true,
+      session,
+      Some("sso"),
+      Some(other_org),
+      false,
+      false
+    ));
+
+    // A missing/expired session fails closed when require_mfa is true.
+    assert!(!person_mfa_allowed(org, true, session, None, None, false, false));
+
+    // Session-less connect tokens require an active MFA/same-org-SSO session when require_mfa is true.
+    assert!(!person_mfa_allowed(org, true, None, None, None, false, false));
+    assert!(person_mfa_allowed(org, true, None, None, None, false, true));
+
+    // Consistency with Actor::meets_mfa.
+    let user = |method: SessionMethod, sso_org: Option<Uuid>, second_factor: bool| Actor::User {
+      user_id: Uuid::now_v7(),
+      session_id: Uuid::now_v7(),
+      is_staff: false,
+      method,
+      sso_org,
+      second_factor,
+    };
+    assert!(!user(SessionMethod::Password, None, false).meets_mfa(org));
+    assert!(user(SessionMethod::Password, None, true).meets_mfa(org));
+    assert!(user(SessionMethod::Sso, Some(org), false).meets_mfa(org));
+    assert!(!user(SessionMethod::Sso, Some(other_org), false).meets_mfa(org));
+  }
 }

@@ -429,18 +429,18 @@ async fn saml_metadata_of(state: &AppState, org: Uuid, input: &ConnectionInput) 
         format!("the metadata URL answered {}", response.status()),
       ));
     }
-    let bytes = response
-      .bytes()
+    let bytes = crate::egress::Egress::read_limited(response, crate::saml::MAX_METADATA)
       .await
-      .map_err(|e| ApiError::invalid("samlMetadataUrl", format!("could not read the metadata: {e}")))?;
-    if bytes.len() > crate::saml::MAX_METADATA {
-      return Err(ApiError::invalid(
-        "samlMetadataUrl",
-        "the metadata is larger than 512 KiB",
-      ));
-    }
-    let xml = String::from_utf8(bytes.to_vec())
-      .map_err(|_| ApiError::invalid("samlMetadataUrl", "the metadata is not UTF-8 text"))?;
+      .map_err(|e| match e {
+        crate::egress::ReadError::TooLarge { .. } => {
+          ApiError::invalid("samlMetadataUrl", "the metadata is larger than 512 KiB")
+        },
+        crate::egress::ReadError::Request(err) => {
+          ApiError::invalid("samlMetadataUrl", format!("could not read the metadata: {err}"))
+        },
+      })?;
+    let xml =
+      String::from_utf8(bytes).map_err(|_| ApiError::invalid("samlMetadataUrl", "the metadata is not UTF-8 text"))?;
     return Ok((Some(url.to_owned()), xml));
   }
   if let Some(xml) = uploaded {
@@ -1449,11 +1449,7 @@ struct Jit {
 /// of the organization's verified domains, else created when the
 /// organization provisions just in time.
 async fn account_for(state: &AppState, org: Uuid, jit: Jit, identity: &Identity, client: &Client) -> ApiResult<Uuid> {
-  let domain = identity
-    .email
-    .rsplit_once('@')
-    .map(|(_, domain)| domain)
-    .unwrap_or_default();
+  let domain = identity.email.rsplit_once('@').map_or_default(|(_, domain)| domain);
   let owned = sqlx::query_scalar!(
     r#"SELECT EXISTS (SELECT 1 FROM org_domains WHERE org_id = $1 AND domain = $2 AND verified_at IS NOT NULL) AS "e!""#,
     org,

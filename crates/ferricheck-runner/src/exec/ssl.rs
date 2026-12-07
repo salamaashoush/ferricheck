@@ -101,7 +101,7 @@ pub async fn run(config: &SslConfig, secrets: &Secrets, timeout: Duration, ctx: 
   let probe = handshake(&host, config.port, &name, ctx, material.as_ref(), &reached);
   let result = tokio::time::timeout(timeout, probe).await;
   let total = elapsed_ms(started);
-  let reached = reached.lock().map(|r| *r).unwrap_or_default();
+  let reached = reached.lock().map_or_default(|r| *r);
   let timings = Timings {
     dns: reached.dns,
     connect: reached.connect,

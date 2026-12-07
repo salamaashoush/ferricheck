@@ -642,7 +642,7 @@ struct Candidate {
 
 impl Candidate {
   fn conditions(&self) -> ApiResult<Vec<Condition>> {
-    Ok(serde_json::from_value(self.conditions.clone()).map_err(anyhow::Error::from)?)
+    Ok(<Vec<Condition> as serde::Deserialize>::deserialize(&self.conditions).map_err(anyhow::Error::from)?)
   }
 
   fn provider(&self) -> CiProvider {

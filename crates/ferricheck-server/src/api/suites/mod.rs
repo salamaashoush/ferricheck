@@ -7,6 +7,8 @@
 mod runs;
 mod tests;
 
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
 use crate::api::types::Page;
 use crate::events::EventKind;
 use axum::extract::State;
@@ -18,10 +20,10 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
-pub use runs::{SuiteCi, SuiteRun, SuiteRunSummary};
+pub use runs::{SuiteCi, SuiteRun, SuiteRunSummary, SuiteRunTestsPage};
 pub(crate) use runs::{labels_of, location_for};
 pub(crate) use tests::chain_tests;
-pub use tests::{SuiteAttempt, SuiteTest};
+pub use tests::{SuiteAttempt, SuiteTest, TestTriage, TriageCategory, TriageSummary};
 
 use crate::access::ProjectAction;
 use crate::api::audit;
@@ -37,6 +39,8 @@ pub fn router() -> OpenApiRouter<AppState> {
     .routes(routes!(list_suites))
     .routes(routes!(list_org_suites))
     .routes(routes!(get_suite, update_suite))
+    .routes(routes!(suite_trends))
+    .routes(routes!(suite_matrix))
     .merge(runs::router())
     .merge(tests::router())
 }
@@ -533,4 +537,547 @@ async fn update_suite(
   .await?;
   tx.commit().await?;
   Ok(Json(load_suite(&state, &access, id).await?))
+}
+
+#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+#[serde(rename_all = "camelCase")]
+#[into_params(parameter_in = Query)]
+pub struct SuiteTrendsQuery {
+  /// How many days back, 1 to 90; 30 by default.
+  pub days: Option<i64>,
+  /// Only runs on this branch; every branch when omitted.
+  pub branch: Option<String>,
+}
+
+/// Daily aggregated health and duration percentiles for a suite.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SuiteTrendPoint {
+  pub date: DateTime<Utc>,
+  pub runs: i64,
+  pub passed: i64,
+  pub failed: i64,
+  pub flaky_tests: i64,
+  pub pass_rate: f64,
+  pub p50_duration_ms: Option<i64>,
+  pub p95_duration_ms: Option<i64>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SuiteTrends {
+  pub items: Vec<SuiteTrendPoint>,
+}
+
+#[derive(sqlx::FromRow)]
+struct TrendRow {
+  day: DateTime<Utc>,
+  runs: i64,
+  passed: i64,
+  failed: i64,
+  flaky_tests: i64,
+  p50_duration_ms: Option<i64>,
+  p95_duration_ms: Option<i64>,
+}
+
+async fn ensure_suite(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<()> {
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  let exists = sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM suites WHERE id = $1 AND project_id = $2)")
+    .bind(id)
+    .bind(access.project_id)
+    .fetch_one(&state.db)
+    .await?;
+  if exists {
+    Ok(())
+  } else {
+    Err(ApiError::NotFound("suite"))
+  }
+}
+
+/// Get suite observability trends.
+///
+/// Daily pass rate, run counts, flaky test totals, and p50/p95 duration
+/// over settled runs of a suite.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/suites/{id}/trends", tag = "suites",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), SuiteTrendsQuery),
+  responses((status = 200, body = SuiteTrends)))]
+async fn suite_trends(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
+  Query(query): Query<SuiteTrendsQuery>,
+) -> ApiResult<Json<SuiteTrends>> {
+  let (_, _, id) = path;
+  ensure_suite(&state, &access, id).await?;
+  let days = i32::try_from(query.days.unwrap_or(30).clamp(1, 90)).unwrap_or(30);
+  let branch = query
+    .branch
+    .as_deref()
+    .map(str::trim)
+    .filter(|branch| !branch.is_empty());
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  let rows = sqlx::query_as::<_, TrendRow>(
+    "SELECT date_trunc('day', coalesce(r.started_at, r.created_at), 'UTC') AS day,
+            count(*) AS runs,
+            count(*) FILTER (WHERE r.status = 'passed') AS passed,
+            count(*) FILTER (WHERE r.status = 'failed') AS failed,
+            coalesce(sum(r.flaky), 0)::bigint AS flaky_tests,
+            (percentile_cont(0.5) WITHIN GROUP (
+               ORDER BY extract(epoch FROM (r.finished_at - coalesce(r.started_at, r.created_at))) * 1000
+            ) FILTER (WHERE r.finished_at IS NOT NULL))::bigint AS p50_duration_ms,
+            (percentile_cont(0.95) WITHIN GROUP (
+               ORDER BY extract(epoch FROM (r.finished_at - coalesce(r.started_at, r.created_at))) * 1000
+            ) FILTER (WHERE r.finished_at IS NOT NULL))::bigint AS p95_duration_ms
+     FROM suite_runs r
+     WHERE r.suite_id = $1
+       AND r.status IN ('passed', 'failed')
+       AND coalesce(r.started_at, r.created_at) >= now() - make_interval(days => $2)
+       AND ($3::text IS NULL OR r.branch = $3)
+     GROUP BY 1
+     ORDER BY 1 ASC",
+  )
+  .bind(id)
+  .bind(days)
+  .bind(branch)
+  .fetch_all(&state.db)
+  .await?;
+  let items = rows
+    .into_iter()
+    .map(|row| {
+      let judged = row.passed + row.failed;
+      let pass_rate = if judged == 0 {
+        0.0
+      } else {
+        ratio(row.passed) / ratio(judged)
+      };
+      SuiteTrendPoint {
+        date: row.day,
+        runs: row.runs,
+        passed: row.passed,
+        failed: row.failed,
+        flaky_tests: row.flaky_tests,
+        pass_rate,
+        p50_duration_ms: row.p50_duration_ms,
+        p95_duration_ms: row.p95_duration_ms,
+      }
+    })
+    .collect();
+  Ok(Json(SuiteTrends { items }))
+}
+
+#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+#[serde(rename_all = "camelCase")]
+#[into_params(parameter_in = Query)]
+pub struct SuiteMatrixQuery {
+  /// CI build id whose runs form the matrix.
+  pub build_id: Option<String>,
+  /// Commit SHA (exact or prefix) whose runs form the matrix.
+  pub commit: Option<String>,
+  /// Reference run whose build id or commit selects sibling runs in the suite.
+  pub run_id: Option<Uuid>,
+}
+
+/// One sibling run participating in a cross-browser matrix.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MatrixRun {
+  pub id: Uuid,
+  pub browser: String,
+  pub status: String,
+  pub passed: i64,
+  pub failed: i64,
+  pub flaky: i64,
+  pub skipped: i64,
+  pub duration_ms: Option<i64>,
+  pub started_at: Option<DateTime<Utc>>,
+}
+
+/// One test's outcome in a single matrix column.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MatrixCell {
+  pub column: String,
+  pub run_id: Uuid,
+  pub test_id: Uuid,
+  pub status: String,
+  pub duration_ms: Option<i32>,
+  pub flaky: bool,
+}
+
+/// One test across the matrix's browser/project columns.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MatrixRow {
+  pub file: String,
+  pub title_path: Vec<String>,
+  pub cells: Vec<MatrixCell>,
+}
+
+/// Cross-browser comparison of sibling runs in a suite.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SuiteMatrix {
+  pub runs: Vec<MatrixRun>,
+  pub columns: Vec<String>,
+  pub rows: Vec<MatrixRow>,
+}
+
+#[derive(sqlx::FromRow)]
+struct MatrixSeedRow {
+  id: Uuid,
+  build_id: Option<String>,
+  commit_sha: Option<String>,
+}
+
+#[derive(sqlx::FromRow)]
+struct MatrixRunRow {
+  id: Uuid,
+  browser: String,
+  status: String,
+  passed: i64,
+  failed: i64,
+  flaky: i64,
+  skipped: i64,
+  duration_ms: Option<i64>,
+  started_at: Option<DateTime<Utc>>,
+}
+
+#[derive(sqlx::FromRow)]
+struct MatrixResultRow {
+  suite_run_id: Uuid,
+  test_id: Uuid,
+  file: String,
+  title_path: Vec<String>,
+  config_project: String,
+  failed_once: bool,
+  latest_status: String,
+  duration_ms: Option<i32>,
+  settled: bool,
+}
+
+fn column_label(browser: &str, config_project: &str) -> String {
+  let trimmed = config_project.trim();
+  if trimmed.is_empty() || trimmed.eq_ignore_ascii_case(browser) {
+    browser.to_owned()
+  } else {
+    format!("{browser} · {trimmed}")
+  }
+}
+
+fn build_matrix(runs: Vec<MatrixRun>, results: Vec<MatrixResultRow>) -> SuiteMatrix {
+  let browser_by_run: HashMap<Uuid, &str> = runs.iter().map(|run| (run.id, run.browser.as_str())).collect();
+  let mut columns: BTreeSet<String> = BTreeSet::new();
+  let mut rows_map: BTreeMap<(String, Vec<String>), BTreeMap<String, MatrixCell>> = BTreeMap::new();
+  let mut runs_with_results: BTreeSet<Uuid> = BTreeSet::new();
+
+  for result in results {
+    let Some(&browser) = browser_by_run.get(&result.suite_run_id) else {
+      continue;
+    };
+    runs_with_results.insert(result.suite_run_id);
+    let column = column_label(browser, &result.config_project);
+    columns.insert(column.clone());
+    let flaky = result.latest_status == "passed" && result.failed_once;
+    let status = match result.latest_status.as_str() {
+      "passed" if result.failed_once => "flaky",
+      "passed" => "passed",
+      "skipped" => "skipped",
+      _ if result.settled => "failed",
+      _ => "pending",
+    };
+    let entry = rows_map.entry((result.file, result.title_path)).or_default();
+    // Runs are ordered newest first, so keep the newest cell per (row, column).
+    entry.entry(column.clone()).or_insert(MatrixCell {
+      column,
+      run_id: result.suite_run_id,
+      test_id: result.test_id,
+      status: status.to_owned(),
+      duration_ms: result.duration_ms,
+      flaky,
+    });
+  }
+
+  for run in &runs {
+    if !runs_with_results.contains(&run.id) {
+      columns.insert(run.browser.clone());
+    }
+  }
+
+  let rows = rows_map
+    .into_iter()
+    .map(|((file, title_path), cells)| MatrixRow {
+      file,
+      title_path,
+      cells: cells.into_values().collect(),
+    })
+    .collect();
+
+  SuiteMatrix {
+    runs,
+    columns: columns.into_iter().collect(),
+    rows,
+  }
+}
+
+fn escape_like_prefix(text: &str) -> String {
+  format!(
+    "{}%",
+    text.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
+  )
+}
+
+struct MatrixScope {
+  build_id: Option<String>,
+  commit_prefix: Option<String>,
+  single_run: Option<Uuid>,
+}
+
+async fn resolve_matrix_scope(
+  state: &AppState,
+  project_id: Uuid,
+  suite_id: Uuid,
+  query: &SuiteMatrixQuery,
+) -> ApiResult<Option<MatrixScope>> {
+  let mut build_id = query
+    .build_id
+    .as_deref()
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .map(str::to_owned);
+  let mut commit = query
+    .commit
+    .as_deref()
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .map(str::to_owned);
+  let mut single_run: Option<Uuid> = None;
+
+  if let Some(run_id) = query.run_id {
+    // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+    let seed = sqlx::query_as::<_, MatrixSeedRow>(
+      "SELECT id, build_id, commit_sha FROM suite_runs WHERE id = $1 AND suite_id = $2 AND project_id = $3",
+    )
+    .bind(run_id)
+    .bind(suite_id)
+    .bind(project_id)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or(ApiError::NotFound("suite run"))?;
+    if build_id.is_none() && commit.is_none() {
+      if seed.build_id.is_some() {
+        build_id = seed.build_id;
+      } else if seed.commit_sha.is_some() {
+        commit = seed.commit_sha;
+      } else {
+        single_run = Some(seed.id);
+      }
+    }
+  } else if build_id.is_none() && commit.is_none() {
+    // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+    let latest = sqlx::query_as::<_, MatrixSeedRow>(
+      "SELECT id, build_id, commit_sha FROM suite_runs WHERE suite_id = $1 AND project_id = $2 ORDER BY id DESC LIMIT 1",
+    )
+    .bind(suite_id)
+    .bind(project_id)
+    .fetch_optional(&state.db)
+    .await?;
+    let Some(latest) = latest else {
+      return Ok(None);
+    };
+    if latest.build_id.is_some() {
+      build_id = latest.build_id;
+    } else if latest.commit_sha.is_some() {
+      commit = latest.commit_sha;
+    } else {
+      single_run = Some(latest.id);
+    }
+  }
+
+  Ok(Some(MatrixScope {
+    build_id,
+    commit_prefix: commit.as_deref().map(escape_like_prefix),
+    single_run,
+  }))
+}
+
+/// Get a suite's cross-browser matrix.
+///
+/// Compares test outcomes across sibling browser runs sharing a build,
+/// commit, or reference run.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/suites/{id}/matrix", tag = "suites",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), SuiteMatrixQuery),
+  responses((status = 200, body = SuiteMatrix)))]
+async fn suite_matrix(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
+  Query(query): Query<SuiteMatrixQuery>,
+) -> ApiResult<Json<SuiteMatrix>> {
+  let (_, _, id) = path;
+  ensure_suite(&state, &access, id).await?;
+  let Some(scope) = resolve_matrix_scope(&state, access.project_id, id, &query).await? else {
+    return Ok(Json(SuiteMatrix {
+      runs: Vec::new(),
+      columns: Vec::new(),
+      rows: Vec::new(),
+    }));
+  };
+
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  let run_rows = sqlx::query_as::<_, MatrixRunRow>(
+    "SELECT r.id,
+            r.browser,
+            r.status,
+            r.passed::bigint AS passed,
+            r.failed::bigint AS failed,
+            r.flaky::bigint AS flaky,
+            r.skipped::bigint AS skipped,
+            CASE WHEN r.finished_at IS NOT NULL
+                 THEN (extract(epoch FROM (r.finished_at - coalesce(r.started_at, r.created_at))) * 1000)::bigint
+            END AS duration_ms,
+            r.started_at
+     FROM suite_runs r
+     WHERE r.suite_id = $1
+       AND r.project_id = $2
+       AND ($3::text IS NULL OR r.build_id = $3)
+       AND ($4::text IS NULL OR r.commit_sha LIKE $4)
+       AND ($5::uuid IS NULL OR r.id = $5)
+     ORDER BY r.browser ASC, r.id DESC
+     LIMIT 50",
+  )
+  .bind(id)
+  .bind(access.project_id)
+  .bind(scope.build_id.as_deref())
+  .bind(scope.commit_prefix.as_deref())
+  .bind(scope.single_run)
+  .fetch_all(&state.db)
+  .await?;
+
+  if run_rows.is_empty() {
+    return Ok(Json(SuiteMatrix {
+      runs: Vec::new(),
+      columns: Vec::new(),
+      rows: Vec::new(),
+    }));
+  }
+
+  let run_ids: Vec<Uuid> = run_rows.iter().map(|row| row.id).collect();
+  let runs: Vec<MatrixRun> = run_rows
+    .into_iter()
+    .map(|row| MatrixRun {
+      id: row.id,
+      browser: row.browser,
+      status: row.status,
+      passed: row.passed,
+      failed: row.failed,
+      flaky: row.flaky,
+      skipped: row.skipped,
+      duration_ms: row.duration_ms,
+      started_at: row.started_at,
+    })
+    .collect();
+
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  let result_rows = sqlx::query_as::<_, MatrixResultRow>(
+    "SELECT tr.suite_run_id,
+            tr.test_id,
+            t.file,
+            t.title_path,
+            t.config_project,
+            bool_or(tr.status IN ('failed', 'timed_out')) AS failed_once,
+            (array_agg(tr.status ORDER BY tr.delivery DESC, tr.attempt DESC, tr.seq DESC))[1] AS latest_status,
+            (array_agg(tr.duration_ms ORDER BY tr.delivery DESC, tr.attempt DESC, tr.seq DESC))[1] AS duration_ms,
+            bool_or(tr.final) AS settled
+     FROM test_results tr
+     JOIN tests t ON t.id = tr.test_id
+     WHERE tr.suite_run_id = ANY($1)
+     GROUP BY tr.suite_run_id, tr.test_id, t.file, t.title_path, t.config_project
+     ORDER BY t.file, t.title_path, tr.suite_run_id DESC",
+  )
+  .bind(&run_ids)
+  .fetch_all(&state.db)
+  .await?;
+
+  Ok(Json(build_matrix(runs, result_rows)))
+}
+
+#[cfg(test)]
+mod unit_tests {
+  use super::*;
+
+  #[test]
+  fn column_label_combines_distinct_browser_and_project() {
+    assert_eq!(column_label("chromium", ""), "chromium");
+    assert_eq!(column_label("chromium", "Chromium"), "chromium");
+    assert_eq!(column_label("chromium", "mobile"), "chromium · mobile");
+    assert_eq!(column_label("firefox", "desktop"), "firefox · desktop");
+  }
+
+  #[test]
+  fn build_matrix_aligns_tests_across_browsers_and_marks_flaky() {
+    let run_chrome = Uuid::from_u128(1);
+    let run_firefox = Uuid::from_u128(2);
+    let test_a = Uuid::from_u128(10);
+    let test_b = Uuid::from_u128(11);
+    let runs = vec![
+      MatrixRun {
+        id: run_chrome,
+        browser: "chromium".to_owned(),
+        status: "passed".to_owned(),
+        passed: 1,
+        failed: 0,
+        flaky: 0,
+        skipped: 0,
+        duration_ms: Some(1200),
+        started_at: None,
+      },
+      MatrixRun {
+        id: run_firefox,
+        browser: "firefox".to_owned(),
+        status: "failed".to_owned(),
+        passed: 0,
+        failed: 1,
+        flaky: 0,
+        skipped: 0,
+        duration_ms: Some(1800),
+        started_at: None,
+      },
+    ];
+    let results = vec![
+      MatrixResultRow {
+        suite_run_id: run_chrome,
+        test_id: test_a,
+        file: "login.spec.ts".to_owned(),
+        title_path: vec!["auth".to_owned(), "logs in".to_owned()],
+        config_project: String::new(),
+        failed_once: true,
+        latest_status: "passed".to_owned(),
+        duration_ms: Some(600),
+        settled: true,
+      },
+      MatrixResultRow {
+        suite_run_id: run_firefox,
+        test_id: test_b,
+        file: "login.spec.ts".to_owned(),
+        title_path: vec!["auth".to_owned(), "logs in".to_owned()],
+        config_project: "mobile".to_owned(),
+        failed_once: true,
+        latest_status: "failed".to_owned(),
+        duration_ms: Some(900),
+        settled: true,
+      },
+    ];
+
+    let matrix = build_matrix(runs, results);
+    assert_eq!(matrix.columns, vec!["chromium", "firefox · mobile"]);
+    assert_eq!(matrix.rows.len(), 1);
+    assert_eq!(matrix.rows[0].file, "login.spec.ts");
+    assert_eq!(matrix.rows[0].cells.len(), 2);
+    assert_eq!(matrix.rows[0].cells[0].column, "chromium");
+    assert_eq!(matrix.rows[0].cells[0].status, "flaky");
+    assert!(matrix.rows[0].cells[0].flaky);
+    assert_eq!(matrix.rows[0].cells[1].column, "firefox · mobile");
+    assert_eq!(matrix.rows[0].cells[1].status, "failed");
+    assert!(!matrix.rows[0].cells[1].flaky);
+  }
 }

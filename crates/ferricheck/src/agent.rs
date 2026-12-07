@@ -205,10 +205,7 @@ async fn decide(args: DecideArgs, decision: &str, out: Output) -> anyhow::Result
     "{}: {}{}",
     action["summary"].as_str().unwrap_or_default(),
     action["status"].as_str().unwrap_or_default(),
-    action["error"]
-      .as_str()
-      .map(|error| format!(" ({error})"))
-      .unwrap_or_default(),
+    action["error"].as_str().map_or_default(|error| format!(" ({error})")),
   ));
   Ok(run)
 }
@@ -232,10 +229,7 @@ fn describe(run: &Value, out: Output) {
     run["kind"].as_str().unwrap_or("agent"),
     run["id"].as_str().unwrap_or_default(),
     run["status"].as_str().unwrap_or_default(),
-    run["stopReason"]
-      .as_str()
-      .map(|why| format!(", {why}"))
-      .unwrap_or_default(),
+    run["stopReason"].as_str().map_or_default(|why| format!(", {why}")),
     run["used"]["turns"].as_i64().unwrap_or(0),
     cost / 1_000_000,
     cost % 1_000_000 / 100,

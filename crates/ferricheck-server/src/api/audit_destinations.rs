@@ -286,7 +286,7 @@ async fn create_destination(
   sqlx::query!("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", access.org_id)
     .fetch_one(&mut *tx)
     .await?;
-  let max = crate::api::data::effective(&mut *tx, access.org_id)
+  let max = crate::api::data::effective_for(&state, &mut *tx, access.org_id)
     .await?
     .max_audit_destinations;
   let held = sqlx::query_scalar!(
@@ -383,7 +383,7 @@ fn edited(
       "a destination keeps its kind; add another",
     ));
   }
-  let was: DestinationConfig = serde_json::from_value(before.clone()).map_err(anyhow::Error::from)?;
+  let was = <DestinationConfig as serde::Deserialize>::deserialize(before).map_err(anyhow::Error::from)?;
   if target(&was) != target(&config) && !secret_given {
     return Err(ApiError::invalid(
       "secret",

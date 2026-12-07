@@ -1,10 +1,10 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";
-import { ChevronRight } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import { keys, locationInstallQuery, locationKeysQuery, locationQuery, orgQuery, runnersQuery } from "#/api/queries";
 import type { Location, LocationKey, Runner } from "#/api/queries";
+import { Disclosure } from "#/components/app/disclosure";
 import { InstallTabs, installCommands, keyExpired, keySuffix, plural } from "#/components/app/locations";
 import type { InstallOptions } from "#/components/app/locations";
 import { Page, PageHeader } from "#/components/app/page";
@@ -15,7 +15,6 @@ import { PageSkeleton } from "#/components/app/skeletons";
 import { StatusDot } from "#/components/app/status";
 import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "#/components/ui/collapsible";
 import { Field, FieldDescription, FieldError, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
@@ -34,7 +33,12 @@ export const Route = createFileRoute("/_app/$org/locations/$locationId/runners/n
   component: AddRunner,
 });
 
-const BROWSERS: Record<string, string> = { chromium: "Chromium", firefox: "Firefox", webkit: "WebKit" };
+const BROWSERS: Record<string, string> = {
+  chromium: "Chromium",
+  firefox: "Firefox",
+  webkit: "WebKit",
+  lightpanda: "Lightpanda",
+};
 
 /** A key name no key here has yet: `default` first, then the location's ID and a number. */
 function nextKeyName(location: Location, existing: LocationKey[]): string {
@@ -71,33 +75,61 @@ function joinedSince(runners: Runner[] | undefined, key: string, before: Map<str
 
 function Troubleshooting() {
   return (
-    <Collapsible className="pl-[18px]">
-      <CollapsibleTrigger className="group inline-flex items-center gap-1 rounded-sm font-medium text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
-        <ChevronRight className="size-4 transition-transform group-data-[state=open]:rotate-90" />
-        It does not connect
-      </CollapsibleTrigger>
-      <CollapsibleContent>
-        <ul className="mt-2 flex max-w-[72ch] list-disc flex-col gap-1.5 pl-5 type-prose text-muted-foreground">
+    <Disclosure label="It does not connect" className="pl-[18px]">
+      <ul className="flex max-w-[72ch] list-disc flex-col gap-1.5 pl-5 type-prose text-muted-foreground">
+        <li>
+          <span className="text-foreground">Does not know this location key:</span> the key was mistyped. Check the
+          secret it reads, or create another key.
+        </li>
+        <li>
+          <span className="text-foreground">The location key was revoked</span> or has expired: create another key and
+          start the runner with it.
+        </li>
+        <li>
+          <span className="text-foreground">Cannot reach the server:</span> the runner needs outbound HTTPS to the
+          address in <code className="font-mono type-meta">FERRICHECK_URL</code>, through a proxy with{" "}
+          <code className="font-mono type-meta">HTTPS_PROXY</code> if the network has one.
+        </li>
+        <li>
+          <span className="text-foreground">Certificate errors</span> behind a proxy that inspects TLS: give the runner
+          your company&apos;s CA with <code className="font-mono type-meta">FERRICHECK_CA_FILE</code>.
+        </li>
+      </ul>
+    </Disclosure>
+  );
+}
+
+function BareMetalWaylandDisclosure() {
+  return (
+    <Disclosure label="Optional: enable native Wayland live sessions on Linux (wlandr)">
+      <div className="flex max-w-[72ch] flex-col gap-2 pl-[18px] type-prose text-muted-foreground">
+        <p>
+          Official Docker and Kubernetes runner images already bundle{" "}
+          <code className="font-mono type-meta">wlandr</code> with no extra container privileges. On a bare-metal Linux
+          host, install the static <code className="font-mono type-meta">wlandr</code> binary on{" "}
+          <code className="font-mono type-meta">PATH</code> (such as{" "}
+          <code className="font-mono type-meta">/usr/local/bin/wlandr</code>) or point the runner at it with{" "}
+          <code className="font-mono type-meta">--wlandr</code> or{" "}
+          <code className="font-mono type-meta">FERRICHECK_WLANDR</code>:
+        </p>
+        <ul className="flex list-disc flex-col gap-1.5 pl-5">
           <li>
-            <span className="text-foreground">Does not know this location key:</span> the key was mistyped. Check the
-            secret it reads, or create another key.
+            On startup, the runner runs <code className="font-mono type-meta">wlandr --version</code> and advertises
+            Wayland (<code className="font-mono type-meta">wland</code>) support when{" "}
+            <code className="font-mono type-meta">profile:session</code> and{" "}
+            <code className="font-mono type-meta">http</code> are present.
           </li>
           <li>
-            <span className="text-foreground">The location key was revoked</span> or has expired: create another key and
-            start the runner with it.
+            No display server, GPU, or elevated privileges are required;{" "}
+            <code className="font-mono type-meta">wlandr</code> runs headless as the runner&apos;s user.
           </li>
           <li>
-            <span className="text-foreground">Cannot reach the server:</span> the runner needs outbound HTTPS to the
-            address in <code className="font-mono type-meta">FERRICHECK_URL</code>, through a proxy with{" "}
-            <code className="font-mono type-meta">HTTPS_PROXY</code> if the network has one.
-          </li>
-          <li>
-            <span className="text-foreground">Certificate errors</span> behind a proxy that inspects TLS: give the
-            runner your company&apos;s CA with <code className="font-mono type-meta">FERRICHECK_CA_FILE</code>.
+            macOS and Windows runners, as well as Linux hosts without{" "}
+            <code className="font-mono type-meta">wlandr</code>, automatically fall back to browser Screencast.
           </li>
         </ul>
-      </CollapsibleContent>
-    </Collapsible>
+      </div>
+    </Disclosure>
   );
 }
 
@@ -113,6 +145,7 @@ function Connection({
   onAnother: () => void;
 }) {
   const caps = runner?.capabilities;
+  const wlandrVersion = caps?.wlandr?.trim();
   return (
     <SettingsCard
       id="connection"
@@ -151,6 +184,7 @@ function Connection({
                 : caps && !caps.browsersProbed
                   ? "looking for browsers"
                   : "no browser found",
+              wlandrVersion && `Wayland (wland) ${wlandrVersion}`,
               plural(runner.slots, "job slot"),
               caps && plural(caps.slots.browser.total, "browser slot"),
               caps?.isolation === "sandbox" && "sandboxed",
@@ -363,6 +397,13 @@ function AddRunner() {
           id="options"
           title="Options"
           description="How much each runner takes on and what it may reach. They change the commands below; nothing is saved."
+          collapsible
+          defaultOpen={false}
+          summary={[
+            `${options.concurrency} concurrent`,
+            plural(options.browsers, "browser"),
+            options.labels.trim() || "No labels",
+          ]}
         >
           <div className="grid gap-5 sm:grid-cols-2">
             <Field>
@@ -476,7 +517,13 @@ function AddRunner() {
             )
           }
         >
-          <InstallTabs commands={commands} />
+          <InstallTabs
+            commands={commands}
+            extras={{
+              systemd: <BareMetalWaylandDisclosure />,
+              binary: <BareMetalWaylandDisclosure />,
+            }}
+          />
         </SettingsCard>
 
         {watched && <Connection org={org} locationId={locationId} runner={joined} onAnother={() => void watch()} />}

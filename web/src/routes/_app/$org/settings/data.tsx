@@ -16,6 +16,7 @@ import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Switch } from "#/components/ui/switch";
+import { useServerMeta } from "#/lib/meta";
 
 export const Route = createFileRoute("/_app/$org/settings/data")({
   loader: ({ context, params }) =>
@@ -102,6 +103,7 @@ function useSaveControls<T extends Partial<Controls>>(
 }
 
 function Retention({ org, settings, admin }: { org: string; settings: Settings; admin: boolean }) {
+  const { plans } = useServerMeta();
   const { controls, plan, effective } = settings;
   const { draft, update, dirty, commit } = useDraft(daysOf(controls));
   const save = useSaveControls<Days>(org, controls, "Retention saved", (saved) => commit(daysOf(saved)));
@@ -118,7 +120,17 @@ function Retention({ org, settings, admin }: { org: string; settings: Settings; 
   return (
     <SettingsCard
       title="Retention"
-      description="Anything older is deleted every hour. Blank keeps the plan's maximum."
+      description={
+        plans
+          ? "Anything older is deleted every hour. Blank keeps the plan's maximum."
+          : "Anything older is deleted every hour. Blank keeps the server limit."
+      }
+      collapsible
+      summary={[
+        `Runs ${draft.runRetentionDays ?? limitOf.runRetentionDays}d`,
+        `Artifacts ${draft.artifactRetentionDays ?? limitOf.artifactRetentionDays}d`,
+        `Audit ${draft.auditRetentionDays ?? limitOf.auditRetentionDays}d`,
+      ]}
       hint={admin ? undefined : READ_ONLY}
       readOnly={!admin}
       save={{ dirty, pending: save.isPending, onSave: () => save.mutate(draft) }}
@@ -145,7 +157,7 @@ function Retention({ org, settings, admin }: { org: string; settings: Settings; 
           <FieldDescription>
             {hint}
             {key === "runRetentionDays" && ` Every run is kept for the first ${effective.runDetailDays} days.`} Now{" "}
-            {nowOf[key]} days; your plan allows {limitOf[key]}.
+            {nowOf[key]} days; {plans ? `your plan allows ${limitOf[key]}` : `maximum allowed is ${limitOf[key]}`}.
           </FieldDescription>
         </Field>
       ))}
@@ -154,13 +166,21 @@ function Retention({ org, settings, admin }: { org: string; settings: Settings; 
 }
 
 function CaptureLimits({ org, settings, admin }: { org: string; settings: Settings; admin: boolean }) {
+  const { plans } = useServerMeta();
   const { controls, plan } = settings;
   const { draft, update, dirty, commit } = useDraft(captureOf(controls));
   const save = useSaveControls<Capture>(org, controls, "Capture limits saved", (saved) => commit(captureOf(saved)));
+  const labelOf = (value: Allowance | null, max: Allowance) =>
+    ALLOWANCES.find((a) => a.value === (value ?? max))?.label ?? value ?? max;
   return (
     <SettingsCard
       title="Capture"
       description="The most any check may keep, tests included. Checks asking for more are refused when saved, and held to it when they run."
+      collapsible
+      summary={[
+        `Traces: ${labelOf(draft.traceCapture, plan.trace)}`,
+        `Video: ${labelOf(draft.videoCapture, plan.video)}`,
+      ]}
       hint={admin ? undefined : READ_ONLY}
       readOnly={!admin}
       save={{ dirty, pending: save.isPending, onSave: () => save.mutate(draft) }}
@@ -185,7 +205,8 @@ function CaptureLimits({ org, settings, admin }: { org: string; settings: Settin
             </SelectTrigger>
             <SelectContent>
               <SelectItem value={PLAN}>
-                As the plan allows ({ALLOWANCES.find((a) => a.value === max)?.label.toLowerCase()})
+                {plans ? "As the plan allows" : "Maximum allowed"} (
+                {ALLOWANCES.find((a) => a.value === max)?.label.toLowerCase()})
               </SelectItem>
               {ALLOWANCES.filter((a) => RANK[a.value] <= RANK[max]).map((a) => (
                 <SelectItem key={a.value} value={a.value}>
@@ -222,6 +243,8 @@ function SessionReplays({ org, settings, admin }: { org: string; settings: Setti
     <SettingsCard
       title="Browser sessions"
       description="A session's replay is its frames, the pages it visited, its console and its network, without bodies, kept as long as the session (30 days)."
+      collapsible
+      summary={[keeping ? "Replays on" : "Replays off"]}
       hint={admin ? undefined : READ_ONLY}
       readOnly={!admin}
     >
@@ -252,6 +275,8 @@ function Encryption({ org }: { org: string }) {
     <SettingsCard
       title="Encryption"
       description="Secret variables, browser files, channel settings and other credentials are encrypted with a key of this organization's own. Rotate it if you think it may have leaked."
+      collapsible
+      summary={[data.rotation ? "Rotating key" : data.keyCreatedAt ? "Active key" : "No key yet"]}
       hint={
         data.rotation
           ? `Moving ${plural(data.rotation.valuesLeft, "value")} to the new key.`
@@ -286,6 +311,7 @@ function Encryption({ org }: { org: string }) {
 
 function Data() {
   const { org } = Route.useParams();
+  const { plans } = useServerMeta();
   const { data: settings } = useSuspenseQuery(dataControlsQuery(org));
   const { data: organization } = useSuspenseQuery(orgQuery(org));
   const admin = organization.can.includes("organization.edit");
@@ -293,7 +319,11 @@ function Data() {
     <>
       <PageHeader
         title="Data"
-        description="What ferricheck keeps for this organization and for how long, within what your plan allows."
+        description={
+          plans
+            ? "What ferricheck keeps for this organization and for how long, within what your plan allows."
+            : "What ferricheck keeps for this organization and for how long, within the server limit."
+        }
       />
       <Retention org={org} settings={settings} admin={admin} />
       <CaptureLimits org={org} settings={settings} admin={admin} />
@@ -302,6 +332,8 @@ function Data() {
       <SettingsCard
         title="Export"
         description="Everything the organization holds, as JSON Lines: checks and their history, alerting, incidents, status pages, members, keys, runs and the audit log. Secret values, tokens and channel credentials stay out."
+        collapsible
+        summary={["JSON Lines"]}
         hint={admin ? undefined : "Only owners and admins can download it."}
         actions={
           admin && (

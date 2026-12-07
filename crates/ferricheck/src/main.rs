@@ -8,6 +8,7 @@
 mod agent;
 mod alerting;
 mod audit_destinations;
+mod checks;
 mod ci;
 mod credentials;
 mod deploy;
@@ -27,6 +28,7 @@ mod remote;
 mod roles;
 mod run;
 mod runners;
+mod runs;
 mod session;
 mod share;
 mod skills;
@@ -123,6 +125,7 @@ enum Command {
   /// fail when any fails.
   #[command(after_help = "Examples:
   ferricheck test
+  ferricheck test --local --json
   ferricheck test 'checks/*.test.ts' --env BASE_URL=https://staging.example.com
   ferricheck test --tag smoke --reporter junit > ferricheck.xml")]
   Test(trial::TestArgs),
@@ -171,6 +174,19 @@ enum Command {
   #[command(after_help = "Examples:
   ferricheck visual merge --project storefront --branch feature/checkout")]
   Visual(visual::VisualArgs),
+  /// List, inspect, pause, resume, delete and trigger a project's checks.
+  #[command(after_help = "Examples:
+  ferricheck checks list --project storefront
+  ferricheck checks pause 0192a3b4-0000-7000-8000-000000000000
+  ferricheck checks trigger 0192a3b4-0000-7000-8000-000000000000")]
+  Checks(checks::ChecksArgs),
+  /// List and inspect check runs, their root-cause context diffs and
+  /// captured network logs.
+  #[command(after_help = "Examples:
+  ferricheck runs list --project storefront --status failures
+  ferricheck runs context 0192a3b4-0000-7000-8000-000000000000
+  ferricheck runs network 0192a3b4-0000-7000-8000-000000000000 --failed-only")]
+  Runs(runs::RunsArgs),
   /// List, show, create, rename, archive, delete and restore projects.
   #[command(after_help = "Examples:
   ferricheck projects list
@@ -324,6 +340,8 @@ async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
     Command::Share(args) => share::run(args, out).await,
     Command::Agent(args) => agent::run(args, out).await,
     Command::Visual(args) => visual::run(args, out).await,
+    Command::Checks(args) => checks::run(args, out).await,
+    Command::Runs(args) => runs::run(args, out).await,
     Command::Projects(args) => projects::run(args, out).await,
     Command::Routes(args) => alerting::routes(args, out).await,
     Command::Maintenance(args) => alerting::maintenance(args, out).await,

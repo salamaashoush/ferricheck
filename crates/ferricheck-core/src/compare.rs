@@ -176,14 +176,12 @@ fn http(now: &RunDetail, before: &RunDetail) -> Option<HttpDiff> {
     return None;
   }
   let headers = |detail: Option<&crate::protocol::ResponseSummary>| {
-    detail
-      .map(|r| {
-        r.headers
-          .iter()
-          .map(|(k, v)| (k.to_ascii_lowercase(), v.clone()))
-          .collect::<std::collections::BTreeMap<_, _>>()
-      })
-      .unwrap_or_default()
+    detail.map_or_default(|r| {
+      r.headers
+        .iter()
+        .map(|(k, v)| (k.to_ascii_lowercase(), v.clone()))
+        .collect::<std::collections::BTreeMap<_, _>>()
+    })
   };
   let (h_now, h_before) = (headers(response), headers(previous));
   let mut diff = HttpDiff {

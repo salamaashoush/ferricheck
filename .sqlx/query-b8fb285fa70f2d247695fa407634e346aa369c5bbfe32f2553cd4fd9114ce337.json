@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO org_observability (org_id, trace_propagation, trace_state, trace_url_template, otlp_endpoint,\n                                      otlp_headers, otlp_export_metrics, otlp_export_step_spans, updated_at)\n       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())\n       ON CONFLICT (org_id) DO UPDATE SET\n         trace_propagation = EXCLUDED.trace_propagation, trace_state = EXCLUDED.trace_state,\n         trace_url_template = EXCLUDED.trace_url_template, otlp_endpoint = EXCLUDED.otlp_endpoint,\n         otlp_headers = EXCLUDED.otlp_headers, otlp_export_metrics = EXCLUDED.otlp_export_metrics,\n         otlp_export_step_spans = EXCLUDED.otlp_export_step_spans, updated_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bool",
+        "Text",
+        "Text",
+        "Text",
+        "Bytea",
+        "Bool",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b8fb285fa70f2d247695fa407634e346aa369c5bbfe32f2553cd4fd9114ce337"
+}

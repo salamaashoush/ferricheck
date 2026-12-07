@@ -11,6 +11,7 @@ import { Button } from "#/components/ui/button";
 import { FieldGroup } from "#/components/ui/field";
 import { Spinner } from "#/components/ui/spinner";
 import { ProviderButtons } from "#/components/app/providers";
+import { useServerMeta } from "#/lib/meta";
 import { landing, remember } from "#/lib/session";
 import { dismissed, getPasskey, passkeysSupported } from "#/lib/webauthn";
 
@@ -26,6 +27,8 @@ function Login() {
   const { redirect, error: providerError } = Route.useSearch();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const meta = useServerMeta();
+  const showSignup = meta.signup !== "invite" || meta.needsSetup;
   const [failure, setFailure] = useState<Failure | undefined>(
     providerError ? { title: "Couldn't sign in", message: providerError } : undefined,
   );
@@ -151,12 +154,14 @@ function Login() {
                 label="Password"
                 autoComplete="current-password"
                 aside={
-                  <Link
-                    to="/forgot-password"
-                    className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-                  >
-                    Forgot password?
-                  </Link>
+                  meta.email ? (
+                    <Link
+                      to="/forgot-password"
+                      className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                    >
+                      Forgot password?
+                    </Link>
+                  ) : undefined
                 }
               />
             )}
@@ -190,16 +195,18 @@ function Login() {
           </div>
         </FieldGroup>
       </form>
-      <p className="text-center text-muted-foreground">
-        New to ferricheck?{" "}
-        <Link
-          to="/signup"
-          search={{ redirect }}
-          className="font-medium text-foreground underline-offset-4 hover:underline"
-        >
-          Create an account
-        </Link>
-      </p>
+      {showSignup && (
+        <p className="text-center text-muted-foreground">
+          New to ferricheck?{" "}
+          <Link
+            to="/signup"
+            search={{ redirect }}
+            className="font-medium text-foreground underline-offset-4 hover:underline"
+          >
+            Create an account
+          </Link>
+        </p>
+      )}
     </div>
   );
 }

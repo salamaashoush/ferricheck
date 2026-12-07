@@ -63,10 +63,13 @@ pub fn ctx(allow_private: bool, proxies: Proxies) -> Context {
     tls: http::TlsConfigs::new(&[]).unwrap(),
     proxies: Arc::new(proxies),
     ferridriver: "ferridriver".into(),
+    wlandr: "wlandr".into(),
     work_dir: std::env::temp_dir(),
     egress: None,
     sandbox: None,
     session_switches: Arc::default(),
+    worker_pool: None,
+    bot_auth: None,
   }
 }
 

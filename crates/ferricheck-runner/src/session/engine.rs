@@ -9,20 +9,27 @@
 //! the replay. Every value a script needs is bound as an argument rather
 //! than written into it.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use base64::Engine as _;
+use bytes::Bytes;
 use ferricheck_core::Viewport;
-use ferricheck_core::recording::{PageList, PageTab, Picker, RecorderCommand};
+use ferricheck_core::recording::{EmulationState, PageList, PageTab, Picker, RecorderCommand, SetEmulation};
 use ferricheck_core::session::encode_tagged_frame;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot, watch};
+use tokio::time::Instant;
 
-use super::cdp::{Input, Request};
+use super::cdp::{AppliedEmulation, Input, Request};
 use super::evidence::{FrameTap, Observer, Tab};
 
-/// How often the tab shown is screenshot while it is watched.
-const FRAME_INTERVAL: Duration = Duration::from_millis(400);
+/// Adaptive screenshot interval when falling back to scripted/MCP screenshots:
+/// 80 ms while input is active, backing off to 300 ms when idle.
+const FRAME_INTERVAL_ACTIVE: Duration = Duration::from_millis(80);
+const FRAME_INTERVAL_IDLE: Duration = Duration::from_millis(300);
+const ACTIVE_WINDOW: Duration = Duration::from_secs(2);
 /// How often the tabs, and for a replay what their pages logged, are read.
 const TABS_INTERVAL: Duration = Duration::from_secs(1);
 /// How long one call to the MCP server may take; a screenshot or a script
@@ -41,6 +48,138 @@ pub(crate) const GET_STATE: &str = "return await context.storageState();";
 
 const OPEN: &str = "await page.goto(args[0], { waitUntil: 'commit' });
 return true;";
+
+const SET_EXTRA_HEADERS: &str = "const [headers] = args;
+if (typeof context.setExtraHTTPHeaders === 'function') {
+  await context.setExtraHTTPHeaders(headers);
+  return true;
+}
+if (typeof page.setExtraHTTPHeaders === 'function') {
+  await page.setExtraHTTPHeaders(headers);
+  return true;
+}
+return false;";
+
+/// Browser chrome navigation on the watched tab or opening a new tab.
+const CHROME: &str = "const [action, url, index] = args;
+const tab = context.pages()[index] ?? page;
+if (action === 'navigate') {
+  await tab.goto(url, { waitUntil: 'commit' });
+  return { ok: true };
+}
+if (action === 'back') {
+  if (typeof tab.goBack === 'function') {
+    await tab.goBack({ waitUntil: 'commit' }).catch(() => null);
+  } else {
+    await tab.evaluate(() => history.back()).catch(() => null);
+  }
+  return { ok: true };
+}
+if (action === 'forward') {
+  if (typeof tab.goForward === 'function') {
+    await tab.goForward({ waitUntil: 'commit' }).catch(() => null);
+  } else {
+    await tab.evaluate(() => history.forward()).catch(() => null);
+  }
+  return { ok: true };
+}
+if (action === 'reload') {
+  if (typeof tab.reload === 'function') {
+    await tab.reload({ waitUntil: 'commit' });
+  } else {
+    await tab.evaluate(() => location.reload());
+  }
+  return { ok: true };
+}
+if (action === 'new_tab') {
+  if (typeof context.newPage !== 'function') {
+    return { ok: false, notice: 'opening a new tab is not supported on this browser' };
+  }
+  const created = await context.newPage();
+  if (url) {
+    await created.goto(url, { waitUntil: 'commit' });
+  }
+  return { ok: true };
+}
+if (action === 'close_page') {
+  const pages = context.pages();
+  if (pages.length <= 1) {
+    return { ok: false, notice: 'Cannot close the last remaining tab' };
+  }
+  const target = pages[index];
+  if (!target) {
+    return { ok: false, notice: 'no open tab matches that id' };
+  }
+  await target.close();
+  return { ok: true };
+}
+return { ok: false, notice: 'unsupported navigation action' };";
+
+/// Mid-session emulation overrides for non-Chromium engines, reporting any
+/// unsupported capabilities without failing the session.
+const EMULATE: &str = "const [patch, index] = args;
+const tab = context.pages()[index] ?? page;
+const applied = {};
+const unsupported = [];
+if (patch.viewport) {
+  try {
+    if (typeof tab.setViewportSize === 'function') {
+      await tab.setViewportSize({ width: patch.viewport.width, height: patch.viewport.height });
+      applied.viewport = true;
+    } else {
+      unsupported.push('viewport');
+    }
+  } catch (e) {
+    unsupported.push('viewport');
+  }
+}
+if (patch.colorScheme) {
+  try {
+    if (typeof tab.emulateMedia === 'function') {
+      await tab.emulateMedia({ colorScheme: patch.colorScheme });
+      applied.colorScheme = true;
+    } else {
+      unsupported.push('colorScheme');
+    }
+  } catch (e) {
+    unsupported.push('colorScheme');
+  }
+}
+if (patch.clearGeolocation) {
+  try {
+    if (typeof context.setGeolocation === 'function') {
+      await context.setGeolocation(null);
+      applied.clearGeolocation = true;
+    } else {
+      unsupported.push('geolocation');
+    }
+  } catch (e) {
+    unsupported.push('geolocation');
+  }
+} else if (patch.geolocation) {
+  try {
+    if (typeof context.grantPermissions === 'function') {
+      await context.grantPermissions(['geolocation']).catch(() => null);
+    }
+    if (typeof context.setGeolocation === 'function') {
+      await context.setGeolocation({
+        latitude: patch.geolocation.latitude,
+        longitude: patch.geolocation.longitude,
+        accuracy: patch.geolocation.accuracy ?? 100,
+      });
+      applied.geolocation = true;
+    } else {
+      unsupported.push('geolocation');
+    }
+  } catch (e) {
+    unsupported.push('geolocation');
+  }
+}
+if (patch.screen) unsupported.push('device screen');
+if (patch.userAgent) unsupported.push('user agent');
+if (patch.locale) unsupported.push('locale');
+if (patch.timezone) unsupported.push('timezone');
+return { applied, unsupported };";
 
 const TABS: &str = "return await Promise.all(context.pages().map(async (tab) => ({
   url: tab.url(),
@@ -164,6 +303,7 @@ const read = async (r, index) => {
 };
 const tabs = context.pages();
 const out = { console: [], requests: [], cursor: { pages: [], pending: [] } };
+const toRead = [];
 for (let index = 0; index < tabs.length; index++) {
   const tab = tabs[index];
   const seen = before.pages[index] ?? {};
@@ -177,13 +317,14 @@ for (let index = 0; index < tabs.length; index++) {
     out.console.push({ page: index, level: 'error', text: threw(e), url: '', line: 0, at: 0 });
   }
   const requests = tab.requests();
-  for (const r of after(requests, seen.requests, asked)) out.requests.push(await read(r, index));
+  for (const r of after(requests, seen.requests, asked)) toRead.push(read(r, index));
   out.cursor.pages.push({ console: mark(messages, said), errors: mark(errors, threw), requests: mark(requests, asked) });
 }
 for (const pending of before.pending) {
   const r = tabs[pending.page]?.requests().find((r) => asked(r) === pending.key);
-  if (r) out.requests.push(await read(r, pending.page));
+  if (r) toRead.push(read(r, pending.page));
 }
+out.requests = await Promise.all(toRead);
 out.cursor.pending = out.requests.filter((r) => !r.done).map((r) => ({ page: r.page, key: r.key }));
 return out;";
 
@@ -487,6 +628,59 @@ pub(crate) struct Watching<'a> {
   pub tap: Option<FrameTap>,
   /// Where the tabs and what their pages logged go: the replay.
   pub observer: Option<Observer>,
+  /// The session host that launched the browser, when present: unlocks native
+  /// `screencast` frame/tab streaming and zero-QuickJS `input`/`page.select`.
+  pub host: Option<&'a super::ferridriver::Session>,
+  /// Initial emulation overrides configured on the session.
+  pub emulation: AppliedEmulation,
+  /// Rendered extra HTTP headers configured on the session.
+  pub extra_headers: Arc<Vec<(String, String)>>,
+}
+
+/// Opens a dedicated second `Link::Host` connection for `LOGS` polling so 1 s
+/// log reads never stall user input on the primary connection.
+async fn spawn_logs_poller(
+  link: &Link,
+  host: Option<&super::ferridriver::Session>,
+  observer: Option<Observer>,
+) -> Option<mpsc::Sender<oneshot::Sender<()>>> {
+  if !matches!(link, Link::Host(_)) {
+    return None;
+  }
+  let (host, observer) = (host?, observer?);
+  let mut conn = match host.connect().await {
+    Ok(conn) => conn,
+    Err(error) => {
+      tracing::debug!(error = %format!("{error:#}"), "could not open dedicated logs connection; sharing primary");
+      return None;
+    },
+  };
+  let (flush_tx, mut flush_rx) = mpsc::channel::<oneshot::Sender<()>>(4);
+  tokio::spawn(async move {
+    let mut cursor = Value::Null;
+    let mut tick = tokio::time::interval(TABS_INTERVAL);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+      let reply = tokio::select! {
+        _ = tick.tick() => None,
+        asked = flush_rx.recv() => match asked {
+          Some(reply) => Some(reply),
+          None => return,
+        },
+      };
+      match conn.run(LOGS, json!([cursor])).await {
+        Ok(mut read) => {
+          observer.logs(&read);
+          cursor = read["cursor"].take();
+        },
+        Err(error) => tracing::debug!(error = %format!("{error:#}"), "could not read what the pages logged"),
+      }
+      if let Some(reply) = reply {
+        let _ = reply.send(());
+      }
+    }
+  });
+  Some(flush_tx)
 }
 
 /// Starts watching the browser behind `link`, opening the page to watch
@@ -494,16 +688,57 @@ pub(crate) struct Watching<'a> {
 /// view runs as long as either handle it answers is held.
 pub(crate) async fn watch(
   mut link: Link,
-  (frames, pages): (watch::Sender<Option<Vec<u8>>>, watch::Sender<PageList>),
+  (frames, pages): (watch::Sender<Option<bytes::Bytes>>, watch::Sender<PageList>),
   watching: Watching<'_>,
   done: oneshot::Sender<anyhow::Result<()>>,
 ) -> anyhow::Result<(Input, Scripts)> {
+  if watching.emulation.color_scheme.is_some() || watching.emulation.geolocation.is_some() {
+    let initial = SetEmulation {
+      color_scheme: watching.emulation.color_scheme,
+      geolocation: watching.emulation.geolocation,
+      ..SetEmulation::default()
+    };
+    if let Err(error) = link.run(EMULATE, json!([initial, 0])).await {
+      tracing::debug!(error = %format!("{error:#}"), "could not apply initial engine emulation");
+    }
+  }
+  if !watching.extra_headers.is_empty() {
+    let headers: serde_json::Map<String, Value> = watching
+      .extra_headers
+      .iter()
+      .map(|(name, value)| (name.clone(), Value::String(value.clone())))
+      .collect();
+    if let Err(error) = link.run(SET_EXTRA_HEADERS, json!([Value::Object(headers)])).await {
+      tracing::debug!(error = %format!("{error:#}"), "could not apply initial engine extra HTTP headers");
+    }
+  }
   if let Some(url) = watching.url {
     link
       .run(OPEN, json!([url]))
       .await
       .map_err(|error| anyhow::anyhow!("could not open {url}: {error:#}"))?;
   }
+  let watched_flag = Arc::new(AtomicBool::new(false));
+  let native_cast = match watching.host {
+    Some(host) => match host
+      .screencast(
+        frames.clone(),
+        pages.clone(),
+        watching.tap.clone(),
+        watching.observer.clone(),
+        Arc::clone(&watched_flag),
+      )
+      .await
+    {
+      Ok(cast) => Some((cast, watched_flag)),
+      Err(error) => {
+        tracing::debug!(error = %format!("{error:#}"), "falling back to scripted screenshots");
+        None
+      },
+    },
+    None => None,
+  };
+  let logs_flush = spawn_logs_poller(&link, watching.host, watching.observer.clone()).await;
   let (requests, received) = mpsc::channel(64);
   let (scripts, calls) = mpsc::channel(16);
   let mut view = View {
@@ -512,6 +747,9 @@ pub(crate) async fn watch(
     pages,
     tap: watching.tap,
     observer: watching.observer,
+    logs_flush,
+    native_cast,
+    emulation: watching.emulation,
     tabs: Vec::new(),
     active: 0,
     watched: None,
@@ -520,18 +758,29 @@ pub(crate) async fn watch(
     picked: None,
     cursor: Value::Null,
     failures: 0,
+    last_activity: Instant::now(),
   };
-  view.refresh().await;
+  if view.native_cast.is_none() {
+    view.refresh().await;
+  }
   tokio::spawn(view.run(received, calls, done));
-  Ok((Input(requests), Scripts(scripts)))
+  Ok((Input::from_sender(requests), Scripts(scripts)))
 }
 
 struct View {
   link: Link,
-  frames: watch::Sender<Option<Vec<u8>>>,
+  frames: watch::Sender<Option<bytes::Bytes>>,
   pages: watch::Sender<PageList>,
   tap: Option<FrameTap>,
   observer: Option<Observer>,
+  /// Flush channel for the dedicated `Link::Host` logs-polling connection;
+  /// when `Some`, `View::run` never runs `LOGS` on `self.link`.
+  logs_flush: Option<mpsc::Sender<oneshot::Sender<()>>>,
+  /// Native session-host screencast stream + viewer-active flag; when `Some`,
+  /// frames and tab updates arrive via push instead of scripted polling.
+  native_cast: Option<(super::ferridriver::Screencast, Arc<AtomicBool>)>,
+  /// Mutable emulation state for the session.
+  emulation: AppliedEmulation,
   /// Each tab's URL and title, in the order they opened.
   tabs: Vec<(String, String)>,
   /// The tab scripts and the MCP server's tools act on.
@@ -547,11 +796,29 @@ struct View {
   /// Where the last read of the pages' logs ended.
   cursor: Value,
   failures: u32,
+  /// When user input last arrived, driving adaptive `Link::Mcp` frame cadence.
+  last_activity: Instant,
 }
 
 impl View {
   fn shown(&self) -> usize {
+    if self.native_cast.is_some() {
+      let current = self.pages.borrow();
+      return current
+        .watched
+        .as_deref()
+        .and_then(|id| current.pages.iter().position(|tab| tab.id == id))
+        .unwrap_or(0);
+    }
     self.watched.unwrap_or(self.active)
+  }
+
+  fn frame_interval(&self) -> Duration {
+    if self.last_activity.elapsed() < ACTIVE_WINDOW {
+      FRAME_INTERVAL_ACTIVE
+    } else {
+      FRAME_INTERVAL_IDLE
+    }
   }
 
   async fn run(
@@ -560,20 +827,56 @@ impl View {
     mut calls: mpsc::Receiver<Call>,
     done: oneshot::Sender<anyhow::Result<()>>,
   ) {
+    let mut stream_ended = self.native_cast.as_mut().and_then(|(cast, _)| cast.take_ended());
     let (mut viewing, mut scripting) = (true, true);
-    let mut frame_tick = tokio::time::interval(FRAME_INTERVAL);
-    frame_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut next_frame = Instant::now() + self.frame_interval();
     let mut tabs_tick = tokio::time::interval(TABS_INTERVAL);
     tabs_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut deferred: Option<Request> = None;
     while viewing || scripting {
       if self.failures >= GONE_AFTER {
         let _ = done.send(Err(anyhow::anyhow!("the session's browser stopped answering")));
         return;
       }
+      if let Some(request) = deferred.take() {
+        let (request, next) = coalesce_request(request, &mut requests);
+        deferred = next;
+        self.request(request).await;
+        continue;
+      }
+      let poll_frames = self.native_cast.is_none() && viewing && (self.viewers || self.tap.is_some());
+      let poll_tabs = viewing && (self.native_cast.is_none() || (self.observer.is_some() && self.logs_flush.is_none()));
+      let watch_stream = viewing && stream_ended.is_some();
+      let ended = async {
+        match &mut stream_ended {
+          Some(rx) => rx.await.unwrap_or(Ok(())),
+          None => std::future::pending().await,
+        }
+      };
       tokio::select! {
+        biased;
+        result = ended, if watch_stream => {
+          let unsupported = result.as_ref().is_err_and(|error| {
+            let message = format!("{error:#}");
+            message.contains("not supported") || message.contains("Unsupported")
+          });
+          if unsupported {
+            tracing::debug!(error = ?result, "native screencast unsupported; falling back to scripted screenshots");
+            self.native_cast = None;
+            stream_ended = None;
+            self.refresh().await;
+          } else {
+            let _ = done.send(result);
+            return;
+          }
+        },
         request = requests.recv(), if viewing => match request {
           None => viewing = false,
-          Some(request) => self.request(request).await,
+          Some(request) => {
+            let (request, next) = coalesce_request(request, &mut requests);
+            deferred = next;
+            self.request(request).await;
+          },
         },
         call = calls.recv(), if scripting => match call {
           None => scripting = false,
@@ -581,44 +884,71 @@ impl View {
             let _ = answer.send(self.link.run(source, args).await);
           },
         },
-        _ = frame_tick.tick(), if viewing && (self.viewers || self.tap.is_some()) => self.capture().await,
-        _ = tabs_tick.tick(), if viewing => {
-          self.refresh().await;
-          self.logs().await;
+        () = tokio::time::sleep_until(next_frame), if poll_frames => {
+          self.capture().await;
+          next_frame = Instant::now() + self.frame_interval();
+        },
+        _ = tabs_tick.tick(), if poll_tabs => {
+          if self.native_cast.is_none() {
+            self.refresh().await;
+          }
+          if self.logs_flush.is_none() {
+            self.logs().await;
+          }
         },
       }
     }
   }
 
   async fn request(&mut self, request: Request) {
+    if !matches!(request, Request::View(_, _) | Request::LastFrame(_)) {
+      self.last_activity = Instant::now();
+    }
     match request {
       Request::Dispatch(command, answer) => {
-        let result = match input_of(&command, &mut self.held) {
-          Some(Value::Array(mut input)) => {
-            input.push(json!(self.shown()));
-            self.link.run(INPUT, Value::Array(input)).await.map(|_| ())
+        let result = match &mut self.link {
+          Link::Host(connection) => connection.dispatch(&command, None).await,
+          Link::Mcp(_) => match input_of(&command, &mut self.held) {
+            Some(Value::Array(mut input)) => {
+              input.push(json!(self.shown()));
+              self.link.run(INPUT, Value::Array(input)).await.map(|_| ())
+            },
+            _ => Ok(()),
           },
-          _ => Ok(()),
         };
         let _ = answer.send(result);
       },
-      Request::View(width, height) => self.viewers = width > 0 && height > 0,
-      Request::LastFrame(answer) => {
-        self.capture().await;
-        self.refresh().await;
-        self.logs().await;
-        let _ = answer.send(());
-      },
-      Request::Select(id) => {
-        if let Ok(index) = id.parse::<usize>()
-          && index < self.tabs.len()
-        {
-          self.watched = Some(index);
-          self.report();
-          if self.viewers {
-            self.capture().await;
+      Request::View(width, height) => {
+        self.viewers = width > 0 && height > 0;
+        if let Some((_, watched)) = &self.native_cast {
+          watched.store(self.viewers, Ordering::Relaxed);
+          if !self.viewers {
+            self.frames.send_replace(None);
           }
         }
+      },
+      Request::WlandActive(_) => {},
+      Request::LastFrame(answer) => {
+        if self.native_cast.is_none() {
+          self.capture().await;
+          self.refresh().await;
+        }
+        if let Some(flush) = &self.logs_flush {
+          let (tx, rx) = oneshot::channel();
+          if flush.send(tx).await.is_ok() {
+            let _ = tokio::time::timeout(CALL_TIMEOUT, rx).await;
+          }
+        } else {
+          self.logs().await;
+        }
+        let _ = answer.send(());
+      },
+      Request::Select(id, done) => {
+        self.select_tab(&id).await;
+        let _ = done.send(());
+      },
+      Request::ClosePage(page, answer) => {
+        let _ = answer.send(self.close_page(&page).await);
       },
       Request::PickerAt(x, y, answer) => {
         let index = self.shown();
@@ -633,14 +963,181 @@ impl View {
         self.picked = picker.as_ref().map(|_| (index, x, y));
         let _ = answer.send(picker);
       },
-      Request::Pick(choice) => {
+      Request::Pick(choice, done) => {
         if let Some((index, x, y)) = self.picked.take()
           && let Err(error) = self.link.run(PICK, json!([index, x, y, choice])).await
         {
           tracing::debug!(error = %format!("{error:#}"), "could not choose an option");
         }
+        let _ = done.send(());
+      },
+      Request::Navigate(url, answer) => {
+        let _ = answer.send(self.chrome("navigate", Some(&url)).await);
+      },
+      Request::GoBack(answer) => {
+        let _ = answer.send(self.chrome("back", None).await);
+      },
+      Request::GoForward(answer) => {
+        let _ = answer.send(self.chrome("forward", None).await);
+      },
+      Request::Reload(answer) => {
+        let _ = answer.send(self.chrome("reload", None).await);
+      },
+      Request::NewTab(url, answer) => {
+        let result = self.chrome("new_tab", url.as_deref()).await;
+        let _ = answer.send(result);
+      },
+      Request::SetEmulation(patch, answer) => {
+        let _ = answer.send(Ok(self.emulate(&patch).await));
       },
     }
+  }
+
+  async fn chrome(&mut self, action: &str, url: Option<&str>) -> anyhow::Result<()> {
+    let index = self.shown();
+    let result = self.link.run(CHROME, json!([action, url, index])).await?;
+    if result["ok"] == false {
+      let notice = result["notice"]
+        .as_str()
+        .unwrap_or("this browser does not support that navigation action");
+      anyhow::bail!("{notice}");
+    }
+    if action == "new_tab" {
+      self.watched = None;
+    }
+    if self.native_cast.is_none() {
+      self.refresh().await;
+      if self.viewers {
+        self.capture().await;
+      }
+    }
+    Ok(())
+  }
+
+  async fn select_tab(&mut self, id: &str) {
+    if self.native_cast.is_some()
+      && let Link::Host(connection) = &mut self.link
+    {
+      if let Err(error) = connection.select_page(id).await {
+        tracing::debug!(error = %format!("{error:#}"), "could not select tab");
+      }
+    } else if let Ok(index) = id.parse::<usize>()
+      && index < self.tabs.len()
+    {
+      self.watched = Some(index);
+      self.report();
+      if self.viewers {
+        self.capture().await;
+      }
+    }
+  }
+
+  async fn close_page(&mut self, page: &str) -> anyhow::Result<()> {
+    if self.native_cast.is_some() {
+      let current = self.pages.borrow().clone();
+      if current.pages.len() <= 1 {
+        anyhow::bail!("Cannot close the last remaining tab");
+      }
+      let Some(index) = current
+        .pages
+        .iter()
+        .position(|tab| tab.id == page)
+        .or_else(|| page.parse::<usize>().ok().filter(|&i| i < current.pages.len()))
+      else {
+        anyhow::bail!("no open tab matches {page}");
+      };
+      let was_watched = current.watched.as_deref() == Some(current.pages[index].id.as_str());
+      let next_id = if index > 0 {
+        current.pages[index - 1].id.clone()
+      } else {
+        current.pages[index + 1].id.clone()
+      };
+      let result = self.link.run(CHROME, json!(["close_page", null, index])).await?;
+      if result["ok"] == false {
+        let notice = result["notice"]
+          .as_str()
+          .unwrap_or("Cannot close the last remaining tab");
+        anyhow::bail!("{notice}");
+      }
+      if was_watched && let Link::Host(connection) = &mut self.link {
+        let _ = connection.select_page(&next_id).await;
+      }
+      return Ok(());
+    }
+    if self.tabs.len() <= 1 {
+      anyhow::bail!("Cannot close the last remaining tab");
+    }
+    let Some(index) = page.parse::<usize>().ok().filter(|&i| i < self.tabs.len()) else {
+      anyhow::bail!("no open tab matches {page}");
+    };
+    let prev_watched = self.shown();
+    let result = self.link.run(CHROME, json!(["close_page", null, index])).await?;
+    if result["ok"] == false {
+      let notice = result["notice"]
+        .as_str()
+        .unwrap_or("Cannot close the last remaining tab");
+      anyhow::bail!("{notice}");
+    }
+    if prev_watched == index {
+      self.watched = Some(index.saturating_sub(1));
+    } else if prev_watched > index {
+      self.watched = Some(prev_watched - 1);
+    }
+    self.refresh().await;
+    if self.viewers {
+      self.capture().await;
+    }
+    Ok(())
+  }
+
+  async fn emulate(&mut self, patch: &SetEmulation) -> (EmulationState, Option<String>) {
+    let index = self.shown();
+    let outcome = match self.link.run(EMULATE, json!([patch, index])).await {
+      Ok(value) => value,
+      Err(error) => {
+        return (
+          self.emulation.to_state(),
+          Some(format!("emulation change is not supported on this browser: {error:#}")),
+        );
+      },
+    };
+    let applied = &outcome["applied"];
+    if applied["viewport"] == true
+      && let Some(viewport) = patch.viewport
+    {
+      self.emulation.viewport = Some(viewport);
+      if let Some(device) = &patch.device {
+        self.emulation.device = (!device.is_empty()).then(|| device.clone());
+      }
+    }
+    if applied["colorScheme"] == true
+      && let Some(scheme) = patch.color_scheme
+    {
+      self.emulation.color_scheme = Some(scheme);
+    }
+    if applied["clearGeolocation"] == true {
+      self.emulation.geolocation = None;
+    } else if applied["geolocation"] == true
+      && let Some(geo) = patch.geolocation
+    {
+      self.emulation.geolocation = Some(geo);
+    }
+    if applied["viewport"] == true && self.native_cast.is_none() && self.viewers {
+      self.capture().await;
+    }
+    let unsupported: Vec<&str> = outcome["unsupported"]
+      .as_array()
+      .into_iter()
+      .flatten()
+      .filter_map(Value::as_str)
+      .collect();
+    let notice = (!unsupported.is_empty()).then(|| {
+      format!(
+        "some emulation settings are not supported mid-session on this browser: {}",
+        unsupported.join(", ")
+      )
+    });
+    (self.emulation.to_state(), notice)
   }
 
   async fn capture(&mut self) {
@@ -649,10 +1146,13 @@ impl View {
       Ok(jpeg) => {
         self.failures = 0;
         if let Some(viewport) = jpeg_size(&jpeg) {
+          let jpeg_bytes = Bytes::from(jpeg);
           if let Some(tap) = &self.tap {
-            tap(viewport, &jpeg);
+            tap(viewport, jpeg_bytes.clone());
           }
-          self.frames.send_replace(Some(encode_tagged_frame(viewport, &jpeg)));
+          self
+            .frames
+            .send_replace(Some(Bytes::from(encode_tagged_frame(viewport, &jpeg_bytes))));
         }
       },
       Err(error) => {
@@ -723,6 +1223,57 @@ impl View {
       }
       changed
     });
+  }
+}
+
+/// Coalesces any consecutive `MouseMove` or nearby `MouseWheel` requests
+/// already queued in `requests` so `Link::Host` / `Link::Mcp` only executes
+/// the merged gesture while preserving strict ordering before discrete events.
+fn coalesce_request(first: Request, requests: &mut mpsc::Receiver<Request>) -> (Request, Option<Request>) {
+  let Request::Dispatch(mut cmd, mut ans) = first else {
+    return (first, None);
+  };
+  if !matches!(
+    cmd,
+    RecorderCommand::MouseMove { .. } | RecorderCommand::MouseWheel { .. }
+  ) {
+    return (Request::Dispatch(cmd, ans), None);
+  }
+  loop {
+    let Ok(next) = requests.try_recv() else {
+      return (Request::Dispatch(cmd, ans), None);
+    };
+    match (&mut cmd, next) {
+      (
+        RecorderCommand::MouseMove { x, y },
+        Request::Dispatch(RecorderCommand::MouseMove { x: nx, y: ny }, next_ans),
+      ) => {
+        *x = nx;
+        *y = ny;
+        let _ = ans.send(Ok(()));
+        ans = next_ans;
+      },
+      (
+        RecorderCommand::MouseWheel { x, y, delta_x, delta_y },
+        Request::Dispatch(
+          RecorderCommand::MouseWheel {
+            x: nx,
+            y: ny,
+            delta_x: ndx,
+            delta_y: ndy,
+          },
+          next_ans,
+        ),
+      ) if (*x - nx).abs() <= 2.0 && (*y - ny).abs() <= 2.0 => {
+        *x = nx;
+        *y = ny;
+        *delta_x += ndx;
+        *delta_y += ndy;
+        let _ = ans.send(Ok(()));
+        ans = next_ans;
+      },
+      (_, other) => return (Request::Dispatch(cmd, ans), Some(other)),
+    }
   }
 }
 

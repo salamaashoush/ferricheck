@@ -70,8 +70,7 @@ async fn stream(
           if !shown {
             continue;
           }
-          let data = serde_json::to_string(&event.data).unwrap_or_else(|_| "{}".to_owned());
-          yield Ok(Event::default().event(event.kind.as_str()).data(data));
+          yield Ok(Event::default().event(event.kind.as_str()).data(event.data_json()));
         },
         Ok(_) => {},
         Err(RecvError::Lagged(_)) => yield Ok(Event::default().event("resync").data("{}")),

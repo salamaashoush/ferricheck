@@ -101,7 +101,9 @@ async fn row_for(
   {
     return Ok(Some((row.id, row.ack_code, row.sid)));
   }
-  let limit = crate::api::data::effective(&state.db, page.org).await?.max_phone_pages;
+  let limit = crate::api::data::effective_for(state, &state.db, page.org)
+    .await?
+    .max_phone_pages;
   let today = chrono::Utc::now().date_naive();
   let month = today.with_day(1).unwrap_or(today);
   let mut tx = state.db.begin().await?;

@@ -101,12 +101,14 @@ export function DevicePicker({ value, onChange }: { value: string; onChange: (de
 const STYLES: { value: ScriptStyle; label: string }[] = [
   { value: "script", label: "Plain script" },
   { value: "test", label: "Test file" },
+  { value: "bdd", label: "Gherkin (.feature)" },
 ];
 
 const BROWSERS: { value: BrowserName; label: string }[] = [
   { value: "chromium", label: "Chromium" },
   { value: "firefox", label: "Firefox" },
   { value: "webkit", label: "WebKit" },
+  { value: "lightpanda", label: "Lightpanda" },
 ];
 
 export const BrowserFields = withForm({
@@ -116,13 +118,13 @@ export const BrowserFields = withForm({
     project: "",
     variables: [] as readonly string[],
     secretNames: [] as readonly string[],
-    scriptExtensions: { test: [], script: [] } as Record<ScriptStyle, Extension>,
+    scriptExtensions: { test: [], script: [], bdd: [] } as Record<ScriptStyle, Extension>,
     onRun: undefined as (() => void) | undefined,
     record: undefined as ReactNode,
   },
   render: function BrowserFields({ form, org, project, variables, secretNames, scriptExtensions, onRun, record }) {
     return (
-      <FieldGroup data-wide className="[&>*:not([data-wide])]:max-w-[42rem]">
+      <FieldGroup>
         <div className="grid gap-4 @xl:grid-cols-[auto_1fr]">
           <form.Field name="browser.browsers">
             {(field) => (
@@ -166,7 +168,7 @@ export const BrowserFields = withForm({
           {(style) => (
             <form.Field name="browser.script">
               {(field) => (
-                <Field data-wide>
+                <Field>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="flex items-center gap-3">
                       <FieldLabel htmlFor="script">Script</FieldLabel>
@@ -186,37 +188,54 @@ export const BrowserFields = withForm({
                     </span>
                     <span className="flex items-center gap-3">
                       <span className="type-meta text-faint">
-                        {onRun ? "⌘↵ runs a test" : "Playwright's API, run by ferridriver"}
+                        {onRun
+                          ? "⌘↵ runs a test"
+                          : style.state.value === "bdd"
+                            ? "Gherkin scenarios, run by ferridriver-bdd"
+                            : "Playwright's API, run by ferridriver"}
                       </span>
                       {record}
                     </span>
                   </div>
                   <CodeEditor
                     id="script"
-                    aria-label="Script"
-                    language="typescript"
+                    aria-label={style.state.value === "bdd" ? "Gherkin feature" : "Script"}
+                    language={style.state.value === "bdd" ? "gherkin" : "typescript"}
                     value={field.state.value}
                     onChange={field.handleChange}
-                    variables={variables}
-                    secrets={secretNames}
+                    variables={style.state.value === "bdd" ? [] : variables}
+                    secrets={style.state.value === "bdd" ? [] : secretNames}
                     extensions={scriptExtensions[style.state.value]}
                     onRun={onRun}
                     aria-invalid={field.state.meta.errors.length > 0}
                     className="h-[30rem]"
                   />
                   <FieldDescription>
-                    {style.state.value === "script" ? (
+                    {style.state.value === "bdd" ? (
                       <>
-                        The steps alone, as you would paste them: <code>page</code>, <code>expect</code> and{" "}
-                        <code>test.step()</code> are in scope and every call is a step of the run.
+                        Declarative Gherkin <code>.feature</code> scenarios run directly by <code>ferridriver-bdd</code>
+                        . Built-in steps (<code>Given</code>, <code>When</code>, <code>Then</code>, <code>And</code>)
+                        work out of the box—type after a step keyword for suggestions. Inject variables and secrets with{" "}
+                        <code>{"{{VAR}}"}</code> placeholders (type <code>{"{{"}</code> to list them); secret values are
+                        automatically redacted from run evidence.
                       </>
                     ) : (
-                      <>Playwright specs run unchanged, each test a result of the run.</>
-                    )}{" "}
-                    Read secrets and variables with <code>process.env.NAME</code>; type <code>process.env.</code> to
-                    list them. Record numbers and notes on the run with <code>check.metric()</code> and{" "}
-                    <code>check.note()</code>. For a sign-in behind an authenticator app, store its key as a secret and
-                    fill <code>totp(process.env.MFA_SECRET)</code>, imported from <code>@ferridriver/test</code>.
+                      <>
+                        {style.state.value === "script" ? (
+                          <>
+                            The steps alone, as you would paste them: <code>page</code>, <code>expect</code> and{" "}
+                            <code>test.step()</code> are in scope and every call is a step of the run.
+                          </>
+                        ) : (
+                          <>Playwright specs run unchanged, each test a result of the run.</>
+                        )}{" "}
+                        Read secrets and variables with <code>process.env.NAME</code>; type <code>process.env.</code> to
+                        list them. Record numbers and notes on the run with <code>check.metric()</code> and{" "}
+                        <code>check.note()</code>. For a sign-in behind an authenticator app, store its key as a secret
+                        and fill <code>totp(process.env.MFA_SECRET)</code>, imported from <code>@ferridriver/test</code>
+                        .
+                      </>
+                    )}
                   </FieldDescription>
                   <Errors meta={field.state.meta} />
                 </Field>
@@ -339,21 +358,24 @@ function ModeSelect({
   );
 }
 
-/** When a run keeps its trace and video, for browser, performance and accessibility checks. */
+export type CaptureKind = "browser" | "performance" | "accessibility" | "audit" | "heap" | "webmcp";
+
+const TRACE_DESCRIPTION: Record<CaptureKind, string> = {
+  browser: "Steps and their timings are read from every run either way.",
+  performance: "The DevTools performance trace.",
+  accessibility: "The page's Playwright trace, with the DOM the audit read.",
+  audit: "The Chromium trace captured alongside the Lighthouse and security audit.",
+  heap: "The Chromium trace captured alongside the heap snapshot run.",
+  webmcp: "The Chromium trace captured during WebMCP discovery and tool calls.",
+};
+
+/** When a run keeps its trace and video, for browser-backed checks. */
 export const CaptureFields = withForm({
   defaultValues: defaults([]),
-  props: { kind: "browser" as "browser" | "performance" | "accessibility" },
+  props: { kind: "browser" as CaptureKind },
   render: function CaptureFields({ form, kind }) {
     return (
-      <form.Field
-        name={
-          kind === "browser"
-            ? "browser.capture"
-            : kind === "performance"
-              ? "performance.capture"
-              : "accessibility.capture"
-        }
-      >
+      <form.Field name={`${kind}.capture`}>
         {(field) => {
           const policy = field.state.value;
           const invalid = field.state.meta.errors.length > 0;
@@ -368,13 +390,7 @@ export const CaptureFields = withForm({
                     invalid={invalid}
                     onChange={(trace) => field.handleChange({ ...policy, trace })}
                   />
-                  <FieldDescription>
-                    {kind === "browser"
-                      ? "Steps and their timings are read from every run either way."
-                      : kind === "performance"
-                        ? "The DevTools performance trace."
-                        : "The page's Playwright trace, with the DOM the audit read."}
-                  </FieldDescription>
+                  <FieldDescription>{TRACE_DESCRIPTION[kind]}</FieldDescription>
                 </Field>
                 {kind === "browser" && (
                   <Field>

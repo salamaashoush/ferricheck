@@ -61,7 +61,11 @@ try {
 }
 // Content rendered after load is part of what people use.
 await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
-const accessibility = await page.checkAccessibility({ tags: options.tags });
+const a11yOptions = { tags: options.tags };
+if (options.include && options.include.length) a11yOptions.include = options.include;
+if (options.exclude && options.exclude.length) a11yOptions.exclude = options.exclude;
+if (options.disableRules && options.disableRules.length) a11yOptions.disableRules = options.disableRules;
+const accessibility = await page.checkAccessibility(a11yOptions);
 const quality = options.quality ? await page.checkPageQuality() : null;
 const landed = page.url();
 await page.screenshot({ path: 'screenshot.jpeg', type: 'jpeg', quality: 70 }).catch(() => {});
@@ -96,6 +100,7 @@ struct Loaded {
 
 /// `AccessibilityReport` in ferridriver's `index.d.ts`.
 #[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
 struct RawReport {
   #[serde(default)]
   violations: Vec<RawRule>,
@@ -103,6 +108,8 @@ struct RawReport {
   incomplete: Vec<RawRule>,
   #[serde(default)]
   engine: String,
+  #[serde(default)]
+  lighthouse_score: Option<u8>,
 }
 
 #[derive(Deserialize)]
@@ -134,12 +141,27 @@ struct RawNode {
 
 /// `PageQualityReport` in ferridriver's `index.d.ts`.
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct RawQuality {
   #[serde(default)]
   audits: Vec<RawAudit>,
+  #[serde(default)]
+  scores: Option<RawQualityScores>,
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawQualityScores {
+  #[serde(default)]
+  seo: Option<u8>,
+  #[serde(default)]
+  best_practices: Option<u8>,
+  #[serde(default)]
+  security: Option<u8>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct RawAudit {
   id: String,
   category: String,
@@ -150,6 +172,10 @@ struct RawAudit {
   explanation: Option<String>,
   #[serde(default)]
   items: Vec<RawItem>,
+  #[serde(default)]
+  score_display_mode: Option<String>,
+  #[serde(default)]
+  help_url: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -175,7 +201,7 @@ pub async fn run(
   // audit's URL.
   let url = secrets.render(&config.url);
   if let Err(error) = allowed_target(&url, ctx).await {
-    return Outcome::failed(0, error, RunDetail::default());
+    return Outcome::failed(0, secrets.redact(&error), RunDetail::default());
   }
   let dir = job_dir(ctx, job);
   let files = match async {
@@ -188,17 +214,8 @@ pub async fn run(
     Ok(files) => files,
     Err(error) => return Outcome::platform_error(0, format!("Could not prepare the run: {error}")),
   };
-  let options = json!({
-    "device": config.device,
-    "viewport": config.viewport,
-    "tags": config.tags,
-    "quality": config.page_quality.is_some(),
-    "trace": capture.trace != Keep::Never,
-    "timeout": u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
-    "proxy": ctx.egress.as_ref().map(crate::egress::Settings::context_proxy),
-  })
-  .to_string();
-  let mut child = command(ctx, &dir, &Secrets::default());
+  let options = script_options(config, timeout, ctx.egress.as_ref(), capture).to_string();
+  let mut child = command(ctx, &dir, secrets);
   child.args([
     "run",
     "--no-inherit",
@@ -210,17 +227,17 @@ pub async fn run(
   ]);
   let finished = match run_child(child, timeout + Duration::from_secs(30), MAX_OUTPUT).await {
     Ok(finished) => finished,
-    Err((cause, error)) => return Outcome::error_from(cause, elapsed_ms(started), error),
+    Err((cause, error)) => return Outcome::error_from(cause, elapsed_ms(started), secrets.redact(&error)),
   };
   let duration = elapsed_ms(started);
   let loaded = match read_output(&finished.stdout, &finished.stderr) {
     Ok(loaded) => loaded,
-    Err(unjudged) => return unjudged.outcome(duration),
+    Err(unjudged) => return unjudged.outcome(duration, secrets),
   };
   if let Some(error) = loaded.load_error {
     return Outcome::failed(
       duration,
-      format!("Could not load the page: {error}"),
+      secrets.redact(&format!("Could not load the page: {error}")),
       RunDetail::default(),
     );
   }
@@ -228,7 +245,8 @@ pub async fn run(
     config,
     loaded.accessibility.unwrap_or_default(),
     loaded.quality,
-    loaded.url,
+    &loaded.url,
+    secrets,
   );
   let judged = if loaded.status >= 400 {
     Some(format!("The page answered {}", loaded.status))
@@ -247,6 +265,26 @@ pub async fn run(
   outcome
 }
 
+fn script_options(
+  config: &AccessibilityConfig,
+  timeout: Duration,
+  egress: Option<&crate::egress::Settings>,
+  capture: CaptureDirective,
+) -> serde_json::Value {
+  json!({
+    "device": config.device,
+    "viewport": config.viewport,
+    "tags": config.tags,
+    "include": config.include,
+    "exclude": config.exclude,
+    "disableRules": config.disable_rules,
+    "quality": config.page_quality.is_some(),
+    "trace": capture.trace != Keep::Never,
+    "timeout": u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
+    "proxy": egress.map(crate::egress::Settings::context_proxy),
+  })
+}
+
 /// Why a run has nothing to judge.
 #[derive(Debug)]
 enum Unjudged {
@@ -257,10 +295,10 @@ enum Unjudged {
 }
 
 impl Unjudged {
-  fn outcome(self, duration_ms: u32) -> Outcome {
+  fn outcome(self, duration_ms: u32, secrets: &Secrets) -> Outcome {
     match self {
-      Self::Platform(error) => Outcome::platform_error(duration_ms, error),
-      Self::Failed(error) => Outcome::failed(duration_ms, error, RunDetail::default()),
+      Self::Platform(error) => Outcome::platform_error(duration_ms, secrets.redact(&error)),
+      Self::Failed(error) => Outcome::failed(duration_ms, secrets.redact(&error), RunDetail::default()),
     }
   }
 }
@@ -297,7 +335,8 @@ fn audit(
   config: &AccessibilityConfig,
   report: RawReport,
   quality: Option<RawQuality>,
-  url: String,
+  url: &str,
+  secrets: &Secrets,
 ) -> AccessibilityAudit {
   let ignored = |id: &str| config.ignore_rules.iter().any(|rule| rule == id);
   let mut skipped = Vec::new();
@@ -306,7 +345,7 @@ fn audit(
     if ignored(&rule.id) {
       skipped.push(rule.id);
     } else if violations.len() < MAX_RULES {
-      violations.push(violation(rule));
+      violations.push(violation(rule, secrets));
     }
   }
   sort_violations(&mut violations);
@@ -319,20 +358,30 @@ fn audit(
       impact: rule.impact.as_deref().and_then(Impact::parse),
       node_count: count(rule.nodes.len()),
       id: rule.id,
-      help: rule.help,
-      help_url: rule.help_url,
+      help: secrets.redact(&rule.help),
+      help_url: secrets.redact(&rule.help_url),
     })
     .collect();
   AccessibilityAudit {
     engine: report.engine,
-    url,
+    url: secrets.redact(url),
     tags: config.tags.clone(),
     counts: ImpactCounts::of(&violations),
     violations,
     ignored: skipped,
     needs_review,
-    page_quality: quality
-      .map(|quality| PageQualityResult::scored(quality.audits.into_iter().map(page_audit).collect())),
+    page_quality: quality.map(|quality| {
+      let audits: Vec<PageQualityAudit> = quality
+        .audits
+        .into_iter()
+        .map(|entry| page_audit(entry, secrets))
+        .collect();
+      match quality.scores {
+        Some(scores) => PageQualityResult::with_scores(audits, scores.seo, scores.best_practices, scores.security),
+        None => PageQualityResult::scored(audits),
+      }
+    }),
+    lighthouse_score: report.lighthouse_score,
   }
 }
 
@@ -340,7 +389,7 @@ fn count(len: usize) -> u32 {
   u32::try_from(len).unwrap_or(u32::MAX)
 }
 
-fn violation(rule: RawRule) -> AccessibilityViolation {
+fn violation(rule: RawRule, secrets: &Secrets) -> AccessibilityViolation {
   AccessibilityViolation {
     impact: rule.impact.as_deref().and_then(Impact::parse),
     node_count: count(rule.nodes.len()),
@@ -352,10 +401,10 @@ fn violation(rule: RawRule) -> AccessibilityViolation {
         target: node
           .target
           .iter()
-          .map(|selector| clip(selector, MAX_SNIPPET_CHARS))
+          .map(|selector| clip(&secrets.redact_cow(selector), MAX_SNIPPET_CHARS))
           .collect(),
-        html: clip(&node.html, MAX_SNIPPET_CHARS),
-        failure_summary: clip(&node.failure_summary, MAX_SUMMARY_CHARS),
+        html: clip(&secrets.redact_cow(&node.html), MAX_SNIPPET_CHARS),
+        failure_summary: clip(&secrets.redact_cow(&node.failure_summary), MAX_SUMMARY_CHARS),
       })
       .collect(),
     tags: rule
@@ -365,14 +414,14 @@ fn violation(rule: RawRule) -> AccessibilityViolation {
       .take(MAX_TAGS)
       .collect(),
     id: rule.id,
-    help: rule.help,
-    help_url: rule.help_url,
+    help: secrets.redact(&rule.help),
+    help_url: secrets.redact(&rule.help_url),
   }
 }
 
-fn page_audit(audit: RawAudit) -> PageQualityAudit {
+fn page_audit(audit: RawAudit, secrets: &Secrets) -> PageQualityAudit {
   PageQualityAudit {
-    category: if audit.category == "seo" {
+    category: if audit.category.eq_ignore_ascii_case("seo") {
       QualityCategory::Seo
     } else {
       QualityCategory::BestPractices
@@ -383,15 +432,23 @@ fn page_audit(audit: RawAudit) -> PageQualityAudit {
       .into_iter()
       .take(MAX_ITEMS_PER_AUDIT)
       .map(|item| PageQualityItem {
-        selector: clip(&item.selector, MAX_SNIPPET_CHARS),
-        snippet: clip(&item.snippet, MAX_SNIPPET_CHARS),
-        detail: clip(&item.detail, MAX_SNIPPET_CHARS),
+        selector: clip(&secrets.redact_cow(&item.selector), MAX_SNIPPET_CHARS),
+        snippet: clip(&secrets.redact_cow(&item.snippet), MAX_SNIPPET_CHARS),
+        detail: clip(&secrets.redact_cow(&item.detail), MAX_SNIPPET_CHARS),
       })
       .collect(),
     id: audit.id,
-    title: audit.title,
+    title: secrets.redact(&audit.title),
     passed: audit.passed,
-    explanation: audit.explanation.filter(|text| !text.is_empty()),
+    explanation: audit
+      .explanation
+      .filter(|text| !text.is_empty())
+      .map(|text| secrets.redact(&text)),
+    score_display_mode: audit.score_display_mode.filter(|mode| !mode.is_empty()),
+    help_url: audit
+      .help_url
+      .filter(|url| !url.is_empty())
+      .map(|url| secrets.redact(&url)),
   }
 }
 
@@ -435,10 +492,20 @@ mod tests {
     config
   }
 
+  fn audit_plain(config: &AccessibilityConfig, loaded: Loaded) -> AccessibilityAudit {
+    audit(
+      config,
+      loaded.accessibility.unwrap(),
+      loaded.quality,
+      &loaded.url,
+      &Secrets::default(),
+    )
+  }
+
   fn unjudged(stdout: &str, stderr: &str) -> Outcome {
     match read_output(stdout, stderr) {
       Ok(_) => panic!("nothing to judge"),
-      Err(unjudged) => unjudged.outcome(0),
+      Err(unjudged) => unjudged.outcome(0, &Secrets::default()),
     }
   }
 
@@ -493,7 +560,7 @@ mod tests {
     })
     .to_string();
     let loaded = read_output(&output, "").unwrap();
-    let found = audit(&config, loaded.accessibility.unwrap(), loaded.quality, loaded.url);
+    let found = audit_plain(&config, loaded);
     let ids: Vec<&str> = found.violations.iter().map(|v| v.id.as_str()).collect();
     assert_eq!(ids, ["image-alt", "color-contrast"]);
     assert_eq!(found.ignored, ["region"]);
@@ -512,6 +579,262 @@ mod tests {
     assert_eq!(
       config.judge(&found).unwrap(),
       "1 critical violation, over the limit of 0; 1 serious violation, over the limit of 0"
+    );
+  }
+
+  #[test]
+  fn preserves_pr31_24_audit_scores_metadata_and_lighthouse_score() {
+    let config = config(&json!({
+      "url": "https://example.com/",
+      "include": ["#main"],
+      "exclude": [".ads"],
+      "disableRules": ["region"],
+      "pageQuality": { "seo": 80, "bestPractices": 90 }
+    }));
+    // Full 24-audit Lighthouse 13.7.0 payload matching ferridriver PR #31:
+    // 11 SEO (10 binary with weighted `is-crawlable` failed -> official score 69, plus 1 informative `structured-data`),
+    // 8 binary Best Practices (all passed -> 100), plus 5 informative security headers (3 passed -> 60).
+    let audits = vec![
+      json!({ "id": "doctype", "category": "best-practices", "title": "Page has doctype", "passed": true, "scoreDisplayMode": "binary", "helpUrl": "https://developer.chrome.com/docs/lighthouse/best-practices/doctype/" }),
+      json!({ "id": "charset", "category": "best-practices", "title": "Charset declared", "passed": true, "scoreDisplayMode": "binary" }),
+      json!({ "id": "viewport", "category": "best-practices", "title": "Has viewport", "passed": true, "scoreDisplayMode": "binary" }),
+      json!({ "id": "document-title", "category": "seo", "title": "Has title", "passed": true, "scoreDisplayMode": "binary" }),
+      json!({ "id": "meta-description", "category": "seo", "title": "Has description", "passed": true, "scoreDisplayMode": "binary" }),
+      json!({ "id": "canonical", "category": "seo", "title": "Valid canonical", "passed": true, "scoreDisplayMode": "not-applicable" }),
+      json!({ "id": "hreflang", "category": "seo", "title": "Valid hreflang", "passed": true, "scoreDisplayMode": "not-applicable" }),
+      json!({ "id": "crawlable-anchors", "category": "seo", "title": "Links crawlable", "passed": true, "scoreDisplayMode": "binary" }),
+      json!({ "id": "link-text", "category": "seo", "title": "Descriptive link text", "passed": true, "scoreDisplayMode": "binary" }),
+      json!({ "id": "image-alt", "category": "seo", "title": "Images have alt", "passed": true, "scoreDisplayMode": "binary" }),
+      json!({ "id": "image-aspect-ratio", "category": "best-practices", "title": "Aspect ratio", "passed": true, "scoreDisplayMode": "binary" }),
+      json!({ "id": "image-size-responsive", "category": "best-practices", "title": "Responsive images", "passed": true, "scoreDisplayMode": "binary" }),
+      json!({ "id": "paste-preventing-inputs", "category": "best-practices", "title": "Allows pasting", "passed": true, "scoreDisplayMode": "binary" }),
+      json!({ "id": "is-on-https", "category": "best-practices", "title": "Uses HTTPS", "passed": true, "scoreDisplayMode": "binary" }),
+      json!({ "id": "errors-in-console", "category": "best-practices", "title": "No console errors", "passed": true, "scoreDisplayMode": "binary" }),
+      json!({ "id": "structured-data", "category": "seo", "title": "Structured data", "passed": false, "scoreDisplayMode": "informative", "helpUrl": "https://developer.chrome.com/docs/lighthouse/seo/structured-data/" }),
+      json!({ "id": "http-status-code", "category": "seo", "title": "HTTP 200", "passed": true, "scoreDisplayMode": "binary" }),
+      json!({ "id": "is-crawlable", "category": "seo", "title": "Blocked from indexing", "passed": false, "scoreDisplayMode": "binary", "helpUrl": "https://developer.chrome.com/docs/lighthouse/seo/is-crawlable/" }),
+      json!({ "id": "robots-txt", "category": "seo", "title": "Valid robots.txt", "passed": true, "scoreDisplayMode": "not-applicable" }),
+      json!({ "id": "csp-xss", "category": "best-practices", "title": "CSP", "passed": true, "scoreDisplayMode": "informative" }),
+      json!({ "id": "has-hsts", "category": "best-practices", "title": "HSTS", "passed": true, "scoreDisplayMode": "informative" }),
+      json!({ "id": "origin-isolation", "category": "best-practices", "title": "COOP", "passed": true, "scoreDisplayMode": "informative" }),
+      json!({ "id": "clickjacking-mitigation", "category": "best-practices", "title": "XFO/CSP", "passed": false, "scoreDisplayMode": "informative" }),
+      json!({ "id": "trusted-types-xss", "category": "best-practices", "title": "Trusted Types", "passed": false, "scoreDisplayMode": "informative" }),
+    ];
+    assert_eq!(audits.len(), 24);
+    let output = json!({
+      "status": "ok",
+      "value": {
+        "status": 200,
+        "url": "https://example.com/",
+        "accessibility": {
+          "engine": "axe-core/4.12.1",
+          "lighthouseScore": 94,
+          "violations": [],
+          "incomplete": [],
+          "passes": [],
+          "inapplicable": []
+        },
+        "quality": {
+          "audits": audits,
+          "scores": { "seo": 60, "bestPractices": 100, "security": 60 },
+          "summary": { "passed": 14, "failed": 1, "informative": 6, "notApplicable": 3 }
+        }
+      }
+    })
+    .to_string();
+
+    let loaded = read_output(&output, "").unwrap();
+    let found = audit_plain(&config, loaded);
+    assert_eq!(found.lighthouse_score, Some(94));
+
+    let pq = found.page_quality.as_ref().unwrap();
+    assert_eq!(pq.audits.len(), 24);
+    // Weighted official SEO score (60) is preserved instead of unweighted 6/7 = 86%.
+    assert_eq!(
+      (pq.seo, pq.best_practices, pq.security),
+      (Some(60), Some(100), Some(60))
+    );
+    let crawlable = pq.audits.iter().find(|a| a.id == "is-crawlable").unwrap();
+    assert_eq!(crawlable.score_display_mode.as_deref(), Some("binary"));
+    assert_eq!(
+      crawlable.help_url.as_deref(),
+      Some("https://developer.chrome.com/docs/lighthouse/seo/is-crawlable/")
+    );
+    assert_eq!(config.judge(&found).unwrap(), "SEO score 60 under the minimum of 80");
+
+    // Without explicit `scores`, fallback excludes informative + not-applicable audits cleanly.
+    let fallback_output = json!({
+      "status": "ok",
+      "value": {
+        "status": 200,
+        "url": "https://example.com/",
+        "accessibility": { "engine": "axe-core/4.12.1", "violations": [] },
+        "quality": { "audits": audits }
+      }
+    })
+    .to_string();
+    let loaded_fallback = read_output(&fallback_output, "").unwrap();
+    let found_fallback = audit_plain(&config, loaded_fallback);
+    assert_eq!(found_fallback.lighthouse_score, None);
+    let pq_fallback = found_fallback.page_quality.as_ref().unwrap();
+    // 6 of 7 binary SEO audits passed -> 86; 8 of 8 binary BP audits passed -> 100; 3 of 5 security -> 60.
+    assert_eq!(
+      (pq_fallback.seo, pq_fallback.best_practices, pq_fallback.security),
+      (Some(86), Some(100), Some(60))
+    );
+  }
+
+  #[test]
+  fn forwards_include_exclude_and_disable_rules_to_script_options() {
+    let config = config(&json!({
+      "url": "https://example.com/",
+      "include": ["#main", "article"],
+      "exclude": [".cookie-banner"],
+      "disableRules": ["color-contrast"]
+    }));
+    let opts = script_options(&config, Duration::from_secs(30), None, CaptureDirective::default());
+    assert_eq!(opts["include"], json!(["#main", "article"]));
+    assert_eq!(opts["exclude"], json!([".cookie-banner"]));
+    assert_eq!(opts["disableRules"], json!(["color-contrast"]));
+    assert!(SCRIPT.contains("a11yOptions.include"));
+    assert!(SCRIPT.contains("a11yOptions.exclude"));
+    assert!(SCRIPT.contains("a11yOptions.disableRules"));
+  }
+
+  #[test]
+  fn redacts_secrets_in_audit_url_and_unjudged_errors() {
+    use ferricheck_core::protocol::EnvVar;
+    let secrets = Secrets::new(vec![EnvVar {
+      name: "ACCESS_TOKEN".into(),
+      value: "s3cr3t-token-xyz".into(),
+      secret: true,
+    }]);
+    let config = config(&json!({ "url": "https://example.com/?token={{ACCESS_TOKEN}}" }));
+    let found = audit(
+      &config,
+      RawReport {
+        violations: vec![RawRule {
+          id: "image-alt".into(),
+          impact: Some("critical".into()),
+          help: "alt".into(),
+          help_url: String::new(),
+          tags: vec![],
+          nodes: vec![RawNode {
+            target: vec!["img".into()],
+            html: "<img src=\"/p?t=s3cr3t-token-xyz\">".into(),
+            failure_summary: "failed with s3cr3t-token-xyz".into(),
+          }],
+        }],
+        ..RawReport::default()
+      },
+      None,
+      "https://example.com/?token=s3cr3t-token-xyz",
+      &secrets,
+    );
+    assert!(!found.url.contains("s3cr3t-token-xyz"), "{}", found.url);
+    assert!(found.url.contains("<secret>ACCESS_TOKEN</secret>"), "{}", found.url);
+    assert!(!found.violations[0].nodes[0].html.contains("s3cr3t-token-xyz"));
+    assert!(
+      !found.violations[0].nodes[0]
+        .failure_summary
+        .contains("s3cr3t-token-xyz")
+    );
+
+    let failed = Unjudged::Failed("navigation failed for https://example.com/?t=s3cr3t-token-xyz".to_owned())
+      .outcome(10, &secrets);
+    let err = failed.error.unwrap();
+    assert!(!err.contains("s3cr3t-token-xyz"), "{err}");
+    assert!(err.contains("<secret>ACCESS_TOKEN</secret>"), "{err}");
+  }
+
+  #[test]
+  fn security_header_audits_are_preserved_redacted_and_enforced_by_minimum() {
+    use ferricheck_core::accessibility::SECURITY_AUDIT_IDS;
+    use ferricheck_core::protocol::EnvVar;
+
+    let secrets = Secrets::new(vec![EnvVar {
+      name: "CSP_REPORT_TOKEN".into(),
+      value: "s3cr3t-csp-token".into(),
+      secret: true,
+    }]);
+    let config = config(&json!({
+      "url": "https://example.com/",
+      "pageQuality": { "seo": 80, "bestPractices": 90, "security": 80 }
+    }));
+    let sec_audit = |id: &str, title: &str, passed: bool| {
+      json!({
+        "id": id,
+        "category": "best-practices",
+        "title": title,
+        "passed": passed,
+        "scoreDisplayMode": "informative",
+        "helpUrl": format!("https://developer.chrome.com/docs/lighthouse/best-practices/{id}/"),
+      })
+    };
+    let output = json!({
+      "status": "ok",
+      "value": {
+        "status": 200,
+        "url": "https://example.com/",
+        "accessibility": { "engine": "axe-core/4.12.1", "violations": [] },
+        "quality": {
+          "scores": { "seo": 92, "bestPractices": 100, "security": 60 },
+          "audits": [
+            {
+              "id": "csp-xss",
+              "category": "best-practices",
+              "title": "Ensure CSP is effective against XSS attacks (s3cr3t-csp-token)",
+              "passed": false,
+              "explanation": "report-uri https://collector.example/?t=s3cr3t-csp-token allows unsafe-inline",
+              "scoreDisplayMode": "informative",
+              "helpUrl": "https://developer.chrome.com/docs/lighthouse/best-practices/csp-xss/?k=s3cr3t-csp-token",
+              "items": [{
+                "selector": "",
+                "snippet": "Content-Security-Policy: script-src 'unsafe-inline'; report-uri https://collector.example/?t=s3cr3t-csp-token",
+                "detail": "Effective script-src allows unsafe directive(s): 'unsafe-inline' (s3cr3t-csp-token)"
+              }]
+            },
+            sec_audit("has-hsts", "Has a strong HSTS policy", true),
+            sec_audit("origin-isolation", "Proper origin isolation with COOP", true),
+            sec_audit("clickjacking-mitigation", "Mitigate clickjacking with XFO or CSP", true),
+            sec_audit("trusted-types-xss", "Mitigate DOM XSS with Trusted Types", false),
+          ]
+        }
+      }
+    })
+    .to_string();
+
+    let loaded = read_output(&output, "").unwrap();
+    let found = audit(
+      &config,
+      loaded.accessibility.unwrap(),
+      loaded.quality,
+      &loaded.url,
+      &secrets,
+    );
+    let pq = found.page_quality.as_ref().unwrap();
+    assert_eq!(
+      (pq.seo, pq.best_practices, pq.security),
+      (Some(92), Some(100), Some(60))
+    );
+    for id in SECURITY_AUDIT_IDS {
+      let entry = pq.audits.iter().find(|a| a.id == id).unwrap();
+      assert!(entry.is_security_audit());
+      assert_eq!(entry.score_display_mode.as_deref(), Some("informative"));
+      assert!(entry.help_url.is_some());
+    }
+    let csp = pq.audits.iter().find(|a| a.id == "csp-xss").unwrap();
+    assert!(!csp.title.contains("s3cr3t-csp-token"));
+    assert!(csp.title.contains("<secret>CSP_REPORT_TOKEN</secret>"));
+    assert!(!csp.explanation.as_deref().unwrap().contains("s3cr3t-csp-token"));
+    assert!(!csp.help_url.as_deref().unwrap().contains("s3cr3t-csp-token"));
+    assert!(!csp.items[0].snippet.contains("s3cr3t-csp-token"));
+    assert!(csp.items[0].snippet.contains("<secret>CSP_REPORT_TOKEN</secret>"));
+    assert!(!csp.items[0].detail.contains("s3cr3t-csp-token"));
+
+    assert_eq!(
+      config.judge(&found).unwrap(),
+      "security score 60 under the minimum of 80"
     );
   }
 }

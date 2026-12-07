@@ -1,7 +1,7 @@
 import { Link, Outlet, createFileRoute } from "@tanstack/react-router";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { ArrowRight } from "lucide-react";
-import { suiteQuery } from "#/api/queries";
+import { suiteQuery, suiteTrendsQuery } from "#/api/queries";
 import type { Suite } from "#/api/queries";
 import { DetailTabs } from "#/components/app/detail-tabs";
 import { InlineAlert } from "#/components/app/inline-alert";
@@ -9,7 +9,7 @@ import { Page, PageHeader, Section } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { StatStrip } from "#/components/app/stat";
 import { StatusBadge, StatusDot } from "#/components/app/status";
-import { suiteStatus, suiteStatusLabel } from "#/components/app/suites";
+import { SuiteTrendsStrip, suiteStatus, suiteStatusLabel } from "#/components/app/suites";
 import { Timestamp } from "#/components/app/time";
 import { count, ms, percent } from "#/lib/format";
 import { suiteRunName } from "#/lib/suites";
@@ -77,6 +77,7 @@ function Condition({ org, project, suite }: { org: string; project: string; suit
 function SuiteDetail() {
   const { org, project, suiteId } = Route.useParams();
   const { data: suite } = useSuspenseQuery(suiteQuery(org, project, suiteId));
+  const trends = useQuery(suiteTrendsQuery(org, project, suiteId, 30, suite.defaultBranch ?? undefined));
   const status = suiteStatus(suite);
   const on = suite.defaultBranch ? `on ${suite.defaultBranch}` : "on every branch";
   return (
@@ -121,6 +122,7 @@ function SuiteDetail() {
               { label: "Runs", value: count(suite.runs), sub: `${on}, 30 days` },
             ]}
           />
+          {trends.data && trends.data.items.length > 0 && <SuiteTrendsStrip points={trends.data.items} />}
         </div>
       </Section>
       <DetailTabs

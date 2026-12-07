@@ -178,7 +178,7 @@ pub(crate) async fn task(state: &AppState, id: Uuid) -> anyhow::Result<SessionTa
     .and_then(|url| url::Url::parse(url).ok())
     .and_then(|url| url.host_str().map(str::to_owned))
     .unwrap_or_else(|| "page".to_owned());
-  let limits = crate::api::data::effective(&state.db, row.org_id).await?;
+  let limits = crate::api::data::effective_for(state, &state.db, row.org_id).await?;
   let replay = row.record.then(|| ReplayLimits {
     max_bytes: limits.max_video_bytes(),
     frame_interval_ms: FRAME_INTERVAL_MS,
@@ -189,17 +189,17 @@ pub(crate) async fn task(state: &AppState, id: Uuid) -> anyhow::Result<SessionTa
     .map(serde_json::from_value)
     .transpose()
     .context("the session's proxy could not be read")?;
+  let emulation = super::load_emulation(&state.db, &[id])
+    .await?
+    .remove(&id)
+    .unwrap_or_default();
   Ok(SessionTask {
     session_id: id,
     kind: row.kind.parse()?,
     url: row.url,
     recorder: row.recorder,
     title: format!("recorded on {host}"),
-    style: if row.script_style == "script" {
-      ScriptStyle::Script
-    } else {
-      ScriptStyle::Test
-    },
+    style: row.script_style.parse().unwrap_or(ScriptStyle::Test),
     viewport,
     user_agent: device
       .map(|device| device.user_agent.clone())
@@ -209,6 +209,10 @@ pub(crate) async fn task(state: &AppState, id: Uuid) -> anyhow::Result<SessionTa
       mobile: device.is_mobile,
       touch: device.has_touch,
     }),
+    color_scheme: emulation.color_scheme,
+    locale: emulation.locale,
+    timezone: emulation.timezone,
+    geolocation: emulation.geolocation,
     max_seconds: u32::try_from(row.max_seconds).unwrap_or(900),
     idle_seconds: u32::try_from(row.idle_seconds).unwrap_or(300),
     extendable_to: limits.max_session_seconds,
@@ -219,6 +223,8 @@ pub(crate) async fn task(state: &AppState, id: Uuid) -> anyhow::Result<SessionTa
     proxy,
     save_profile: row.profile_id.is_some() && row.profile_write,
     browser: row.browser.parse()?,
+    extra_headers: emulation.extra_headers,
+    display: emulation.display,
   })
 }
 

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO notifications (org_id, event, payload) VALUES ($1, 'otlp.metrics', $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0631239c790b4df11f95442d3ae240073243777e97aa946885f0063aec5442b1"
+}

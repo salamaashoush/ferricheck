@@ -15,6 +15,17 @@ use crate::check::{ConfigError, Viewport, http_url};
 pub const DEFAULT_TAGS: &[&str] = &["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
 const MAX_TAGS: usize = 20;
 const MAX_IGNORED: usize = 100;
+const MAX_SELECTORS: usize = 50;
+const MAX_SELECTOR_LEN: usize = 512;
+
+/// Lighthouse Trust-and-Safety advisory header audit ids (`ferridriver-audits`).
+pub const SECURITY_AUDIT_IDS: [&str; 5] = [
+  "csp-xss",
+  "has-hsts",
+  "origin-isolation",
+  "clickjacking-mitigation",
+  "trusted-types-xss",
+];
 
 /// Rules kept in a run; axe-core has about a hundred, so this cuts nothing
 /// in practice and still bounds a misbehaving page.
@@ -100,8 +111,8 @@ fn default_tags() -> Vec<String> {
   DEFAULT_TAGS.iter().map(|tag| (*tag).to_owned()).collect()
 }
 
-/// The lowest page-quality scores a run may have, each a percentage of the
-/// category's audits that passed. One left out is reported, not judged.
+/// The lowest page-quality scores a run may have (0–100 per Lighthouse category
+/// and the advisory security header score). One left out is reported, not judged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
@@ -110,6 +121,9 @@ pub struct PageQualityMinimums {
   pub seo: Option<u8>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub best_practices: Option<u8>,
+  /// Minimum advisory 0–100 score across the five Trust-and-Safety security header audits.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub security: Option<u8>,
 }
 
 /// Loads a page in Chromium and audits it with axe-core.
@@ -131,6 +145,15 @@ pub struct AccessibilityConfig {
   /// Rule ids whose violations are reported as ignored and never judged.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub ignore_rules: Vec<String>,
+  /// CSS selectors to restrict the audit to; empty audits the whole document.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub include: Vec<String>,
+  /// CSS selectors of subtrees to leave out of the audit.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub exclude: Vec<String>,
+  /// Specific axe-core rule ids disabled before running the audit.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub disable_rules: Vec<String>,
   /// Defaults to no critical and no serious violations.
   #[serde(default = "default_limits")]
   pub max_violations: ImpactLimits,
@@ -201,8 +224,37 @@ impl AccessibilityConfig {
         format!("{bad} is not an axe-core rule id such as color-contrast"),
       ));
     }
+    for (field, selectors) in [("include", &mut self.include), ("exclude", &mut self.exclude)] {
+      normalize(selectors);
+      if selectors.len() > MAX_SELECTORS {
+        return Err(invalid(field, format!("at most {MAX_SELECTORS} selectors")));
+      }
+      if selectors
+        .iter()
+        .any(|selector| selector.len() > MAX_SELECTOR_LEN || selector.chars().any(char::is_control))
+      {
+        return Err(invalid(
+          field,
+          format!("a CSS selector is one line of at most {MAX_SELECTOR_LEN} characters"),
+        ));
+      }
+    }
+    normalize(&mut self.disable_rules);
+    if self.disable_rules.len() > MAX_IGNORED {
+      return Err(invalid("disableRules", format!("at most {MAX_IGNORED} rules")));
+    }
+    if let Some(bad) = self
+      .disable_rules
+      .iter()
+      .find(|rule| !is_name(rule, b"-") || rule.bytes().any(|b| b.is_ascii_uppercase()))
+    {
+      return Err(invalid(
+        "disableRules",
+        format!("{bad} is not an axe-core rule id such as color-contrast"),
+      ));
+    }
     if let Some(minimums) = self.page_quality
-      && [minimums.seo, minimums.best_practices]
+      && [minimums.seo, minimums.best_practices, minimums.security]
         .into_iter()
         .flatten()
         .any(|score| score > 100)
@@ -233,6 +285,7 @@ impl AccessibilityConfig {
       for (label, minimum, score) in [
         ("SEO", minimums.seo, quality.seo),
         ("best practices", minimums.best_practices, quality.best_practices),
+        ("security", minimums.security, quality.security),
       ] {
         if let (Some(minimum), Some(score)) = (minimum, score)
           && score < minimum
@@ -366,12 +419,49 @@ pub struct PageQualityAudit {
   pub item_count: u32,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub items: Vec<PageQualityItem>,
+  /// Lighthouse display mode (`binary`, `informative`, `not-applicable`, or `manual`).
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub score_display_mode: Option<String>,
+  /// Documentation URL explaining how to resolve failures.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub help_url: Option<String>,
 }
 
-/// The page-quality audits and a score per category: the percentage of
-/// the category's audits that applied to the page and passed. Lighthouse
-/// weighs its audits; these are counted equally, so the two scores are
-/// close but not the same number.
+impl PageQualityAudit {
+  /// Whether this audit belongs in the binary category score denominator.
+  ///
+  /// `informative`, `not-applicable` / `notApplicable`, and `manual` audits are
+  /// excluded so advisory or non-applicable Lighthouse audits never skew scores.
+  #[must_use]
+  pub fn is_scored(&self) -> bool {
+    !self.score_display_mode.as_deref().is_some_and(|mode| {
+      mode.eq_ignore_ascii_case("informative")
+        || mode.eq_ignore_ascii_case("not-applicable")
+        || mode.eq_ignore_ascii_case("notApplicable")
+        || mode.eq_ignore_ascii_case("manual")
+    })
+  }
+
+  /// Whether this audit is advisory (`informative`).
+  #[must_use]
+  pub fn is_informative(&self) -> bool {
+    self
+      .score_display_mode
+      .as_deref()
+      .is_some_and(|mode| mode.eq_ignore_ascii_case("informative"))
+  }
+
+  /// Whether this audit is one of Lighthouse's five Trust-and-Safety security header checks.
+  #[must_use]
+  pub fn is_security_audit(&self) -> bool {
+    SECURITY_AUDIT_IDS.contains(&self.id.as_str())
+  }
+}
+
+/// The page-quality audits and 0–100 Lighthouse category scores.
+///
+/// Preserves ferridriver's official weighted category scores when present, and
+/// falls back to computing unweighted scores over binary audits otherwise.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
@@ -380,26 +470,70 @@ pub struct PageQualityResult {
   pub seo: Option<u8>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub best_practices: Option<u8>,
+  /// Advisory 0–100 score across the five security header checks.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub security: Option<u8>,
   pub audits: Vec<PageQualityAudit>,
 }
 
 impl PageQualityResult {
+  /// Preserve official weighted category scores reported by ferridriver.
+  ///
+  /// When `security` is absent from `scores` but informative security header
+  /// audits are present, computes the advisory security score as a fallback.
+  #[must_use]
+  pub fn with_scores(
+    audits: Vec<PageQualityAudit>,
+    seo: Option<u8>,
+    best_practices: Option<u8>,
+    security: Option<u8>,
+  ) -> Self {
+    let security = security.or_else(|| compute_security_score(&audits));
+    Self {
+      seo: seo.map(|s| s.min(100)),
+      best_practices: best_practices.map(|s| s.min(100)),
+      security: security.map(|s| s.min(100)),
+      audits,
+    }
+  }
+
+  /// Fallback category scoring when ferridriver does not emit explicit `scores`.
+  ///
+  /// Excludes `informative`, `not-applicable` / `notApplicable`, and `manual`
+  /// audits from the SEO and best-practices denominators.
   #[must_use]
   pub fn scored(audits: Vec<PageQualityAudit>) -> Self {
     let score = |category: QualityCategory| {
-      let ran: Vec<&PageQualityAudit> = audits.iter().filter(|a| a.category == category).collect();
+      let ran: Vec<&PageQualityAudit> = audits
+        .iter()
+        .filter(|a| a.category == category && a.is_scored())
+        .collect();
       if ran.is_empty() {
         return None;
       }
       let passed = ran.iter().filter(|a| a.passed).count();
       u8::try_from((passed * 100 + ran.len() / 2) / ran.len()).ok()
     };
+    let security = compute_security_score(&audits);
     Self {
       seo: score(QualityCategory::Seo),
       best_practices: score(QualityCategory::BestPractices),
+      security,
       audits,
     }
   }
+}
+
+fn compute_security_score(audits: &[PageQualityAudit]) -> Option<u8> {
+  let security_audits: Vec<&PageQualityAudit> = audits
+    .iter()
+    .filter(|a| a.is_informative() && a.is_security_audit())
+    .collect();
+  if security_audits.is_empty() {
+    return None;
+  }
+  let passed = security_audits.iter().filter(|a| a.passed).count();
+  u8::try_from((passed * 100 + security_audits.len() / 2) / security_audits.len()).ok()
 }
 
 /// What an accessibility run found.
@@ -424,6 +558,9 @@ pub struct AccessibilityAudit {
   pub needs_review: Vec<AccessibilityReview>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub page_quality: Option<PageQualityResult>,
+  /// Weighted 0–100 Lighthouse 13.7.0 accessibility category score.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub lighthouse_score: Option<u8>,
 }
 
 /// Rule order for a report: worst impact first, then most elements.
@@ -578,6 +715,10 @@ mod tests {
         serde_json::json!({ "url": "https://example.com/", "pageQuality": { "bestPractices": 101 } }),
         "config.pageQuality",
       ),
+      (
+        serde_json::json!({ "url": "https://example.com/", "pageQuality": { "security": 101 } }),
+        "config.pageQuality",
+      ),
     ];
     for (value, field) in bad {
       let error = config(&value).unwrap_err();
@@ -610,6 +751,7 @@ mod tests {
     found.page_quality = Some(PageQualityResult {
       seo: Some(75),
       best_practices: Some(40),
+      security: None,
       audits: vec![],
     });
     assert_eq!(
@@ -617,11 +759,32 @@ mod tests {
       "SEO score 75 under the minimum of 90",
       "a category without a minimum is reported, not judged"
     );
+
+    // Enforcing minimum security score alongside SEO and best practices.
+    let strict = config(&serde_json::json!({
+      "url": "https://example.com/",
+      "pageQuality": { "seo": 80, "bestPractices": 90, "security": 80 }
+    }))
+    .unwrap();
+    let strict_rules = a11y(&strict);
+    let mut clean = audit(vec![]);
+    clean.page_quality = Some(PageQualityResult {
+      seo: Some(85),
+      best_practices: Some(95),
+      security: Some(60),
+      audits: vec![],
+    });
+    assert_eq!(
+      strict_rules.judge(&clean).unwrap(),
+      "security score 60 under the minimum of 80"
+    );
+    clean.page_quality.as_mut().unwrap().security = Some(80);
+    assert_eq!(strict_rules.judge(&clean), None);
   }
 
   #[test]
   fn scores_count_the_audits_that_applied() {
-    let audit = |id: &str, category, passed| PageQualityAudit {
+    let audit = |id: &str, category, passed, mode: Option<&str>| PageQualityAudit {
       id: id.into(),
       category,
       title: String::new(),
@@ -629,14 +792,130 @@ mod tests {
       explanation: None,
       item_count: 0,
       items: vec![],
+      score_display_mode: mode.map(str::to_owned),
+      help_url: None,
     };
     let result = PageQualityResult::scored(vec![
-      audit("meta-description", QualityCategory::Seo, false),
-      audit("canonical", QualityCategory::Seo, true),
-      audit("link-text", QualityCategory::Seo, true),
+      audit("meta-description", QualityCategory::Seo, false, None),
+      audit("canonical", QualityCategory::Seo, true, Some("binary")),
+      audit("link-text", QualityCategory::Seo, true, Some("binary")),
+      audit("structured-data", QualityCategory::Seo, false, Some("informative")),
+      audit("hreflang", QualityCategory::Seo, true, Some("not-applicable")),
+      audit("robots-txt", QualityCategory::Seo, true, Some("notApplicable")),
+      audit("manual-check", QualityCategory::Seo, false, Some("manual")),
+      audit("doctype", QualityCategory::BestPractices, true, Some("binary")),
+      audit("csp-xss", QualityCategory::BestPractices, false, Some("informative")),
+      audit("has-hsts", QualityCategory::BestPractices, true, Some("informative")),
     ]);
+    // 2 of 3 binary SEO audits passed -> 67; informative/N/A/manual excluded.
     assert_eq!(result.seo, Some(67));
-    assert_eq!(result.best_practices, None);
+    // Only binary `doctype` counts for Best Practices -> 100; security advisories excluded.
+    assert_eq!(result.best_practices, Some(100));
+    // 1 of 2 informative security header audits passed -> 50.
+    assert_eq!(result.security, Some(50));
+  }
+
+  #[test]
+  fn with_scores_preserves_official_weighted_scores_and_legacy_json_deserializes() {
+    let audit = PageQualityAudit {
+      id: "is-crawlable".into(),
+      category: QualityCategory::Seo,
+      title: "Page isn't blocked from indexing".into(),
+      passed: false,
+      explanation: Some("Blocked by robots meta".into()),
+      item_count: 0,
+      items: vec![],
+      score_display_mode: Some("binary".into()),
+      help_url: Some("https://developer.chrome.com/docs/lighthouse/seo/is-crawlable/".into()),
+    };
+    let result = PageQualityResult::with_scores(vec![audit], Some(58), Some(92), Some(80));
+    assert_eq!(
+      (result.seo, result.best_practices, result.security),
+      (Some(58), Some(92), Some(80))
+    );
+    assert_eq!(
+      result.audits[0].help_url.as_deref(),
+      Some("https://developer.chrome.com/docs/lighthouse/seo/is-crawlable/")
+    );
+
+    // Persisted pre-PR #31 JSON without scoreDisplayMode, helpUrl, security, or lighthouseScore still deserializes.
+    let legacy_json = serde_json::json!({
+      "engine": "axe-core/4.12.1",
+      "url": "https://example.com/",
+      "counts": { "critical": 0, "serious": 0, "moderate": 0, "minor": 0 },
+      "violations": [],
+      "pageQuality": {
+        "seo": 100,
+        "bestPractices": 100,
+        "audits": [
+          { "id": "doctype", "category": "best_practices", "title": "Doctype", "passed": true, "itemCount": 0 }
+        ]
+      }
+    });
+    let parsed: AccessibilityAudit = serde_json::from_value(legacy_json).unwrap();
+    assert_eq!(parsed.lighthouse_score, None);
+    let pq = parsed.page_quality.unwrap();
+    assert_eq!((pq.seo, pq.best_practices, pq.security), (Some(100), Some(100), None));
+    assert_eq!(pq.audits[0].score_display_mode, None);
+    assert_eq!(pq.audits[0].help_url, None);
+
+    // When explicit `scores` omits `security`, `with_scores` derives it from the informative security audits.
+    let security_audits: Vec<PageQualityAudit> = SECURITY_AUDIT_IDS
+      .iter()
+      .enumerate()
+      .map(|(idx, id)| PageQualityAudit {
+        id: (*id).into(),
+        category: QualityCategory::BestPractices,
+        title: (*id).into(),
+        passed: idx < 4,
+        explanation: None,
+        item_count: 0,
+        items: vec![],
+        score_display_mode: Some("informative".into()),
+        help_url: None,
+      })
+      .collect();
+    let derived = PageQualityResult::with_scores(security_audits, Some(92), Some(100), None);
+    assert_eq!(
+      (derived.seo, derived.best_practices, derived.security),
+      (Some(92), Some(100), Some(80))
+    );
+  }
+
+  #[test]
+  fn validates_include_exclude_and_disable_rules() {
+    let checked = config(&serde_json::json!({
+      "url": "https://example.com/",
+      "include": [" main ", "#app", "main", ""],
+      "exclude": [".ads ", ".ads"],
+      "disableRules": ["color-contrast", " color-contrast "]
+    }))
+    .unwrap();
+    let cfg = a11y(&checked);
+    assert_eq!(cfg.include, ["main", "#app"]);
+    assert_eq!(cfg.exclude, [".ads"]);
+    assert_eq!(cfg.disable_rules, ["color-contrast"]);
+
+    let bad_disable = config(&serde_json::json!({
+      "url": "https://example.com/",
+      "disableRules": ["Color-Contrast"]
+    }))
+    .unwrap_err();
+    assert_eq!(bad_disable.field().as_deref(), Some("config.disableRules"));
+
+    let bad_include = config(&serde_json::json!({
+      "url": "https://example.com/",
+      "include": ["main\n#app"]
+    }))
+    .unwrap_err();
+    assert_eq!(bad_include.field().as_deref(), Some("config.include"));
+
+    let bad_exclude = config(&serde_json::json!({
+      "url": "https://example.com/",
+      "exclude": [".ads\t.banner"]
+    }))
+    .unwrap_err();
+    assert_eq!(bad_exclude.field().as_deref(), Some("config.exclude"));
   }
 
   #[test]

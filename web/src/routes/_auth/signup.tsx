@@ -6,8 +6,10 @@ import { api, unwrap } from "#/api/client";
 import { AuthHeader } from "#/components/app/auth-header";
 import { clearServerErrors, placeError, retireServerError, useAppForm } from "#/components/app/form";
 import { InlineAlert } from "#/components/app/inline-alert";
+import { Button } from "#/components/ui/button";
 import { FieldGroup } from "#/components/ui/field";
 import { ProviderButtons } from "#/components/app/providers";
+import { useServerMeta } from "#/lib/meta";
 import { landing, remember } from "#/lib/session";
 
 export const Route = createFileRoute("/_auth/signup")({
@@ -26,6 +28,7 @@ function Signup() {
   const { redirect, invitation } = Route.useSearch();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const meta = useServerMeta();
   const [error, setError] = useState<string>();
   // An invitation names the address it went to, which is the only one that
   // may accept it, so the person is not asked to type it again.
@@ -67,6 +70,24 @@ function Signup() {
   useEffect(() => {
     if (address) form.setFieldValue("email", address);
   }, [address, form]);
+  if (meta.signup === "invite" && !meta.needsSetup && !invitation) {
+    return (
+      <div className="flex flex-col gap-6">
+        <AuthHeader
+          title="Sign-ups are by invitation only"
+          description="Ask an administrator to invite you, then open the link from your invitation to create an account."
+        />
+        <InlineAlert tone="info" title="Invitation required">
+          New accounts on this server require an invitation link. If you already have an account, sign in below.
+        </InlineAlert>
+        <Button className="w-full" asChild>
+          <Link to="/login" search={{ redirect }}>
+            Sign in
+          </Link>
+        </Button>
+      </div>
+    );
+  }
   return (
     <div className="flex flex-col gap-6">
       <AuthHeader
@@ -80,7 +101,9 @@ function Signup() {
         description={
           invitation
             ? "Create your account with the address the invitation was sent to."
-            : "Free for up to 20 checks. No credit card needed."
+            : meta.plans
+              ? "Free for up to 20 checks. No credit card needed."
+              : "Create your account to start monitoring."
         }
       />
       <form

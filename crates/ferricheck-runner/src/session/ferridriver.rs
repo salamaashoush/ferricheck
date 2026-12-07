@@ -10,19 +10,27 @@
 //! controls each get a connection of their own.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use ferricheck_core::recording::{RecordedStep, RecorderCommand, RecorderMode, RunnerEvent, is_secret_name};
-use ferricheck_core::session::{RecordedSecret, SessionTask};
+use base64::Engine as _;
+use bytes::{BufMut as _, Bytes, BytesMut};
+use ferricheck_core::Viewport;
+use ferricheck_core::recording::{
+  FRAME_HEADER, PageList, PageTab, RecordedStep, RecorderCommand, RecorderMode, RunnerEvent, is_secret_name,
+};
+use ferricheck_core::session::{FRAME_TAG, RecordedSecret, SessionTask};
 use serde::Deserialize;
 use serde_json::json;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use uuid::Uuid;
 
 use super::Shared;
+use super::evidence::{FrameTap, Observer, Tab};
 use crate::exec::Context;
 use crate::exec::browser::{Ferridriver, command, first_lines, job_dir, run_child};
 use crate::secrets::Secrets;
@@ -78,8 +86,8 @@ pub(crate) enum Bind<'a> {
 
 /// The host's ferridriver config: the page it opens takes the session's
 /// viewport, as a check's would.
-pub(super) fn host_config(task: &SessionTask) -> serde_json::Value {
-  let mut browser = json!({ "headless": true });
+pub(super) fn host_config(task: &SessionTask, extra_headers: &[(String, String)], headed: bool) -> serde_json::Value {
+  let mut browser = json!({ "headless": !headed });
   if let Some(viewport) = task.viewport {
     browser["viewport"] = json!({ "width": viewport.width, "height": viewport.height });
   }
@@ -92,6 +100,13 @@ pub(super) fn host_config(task: &SessionTask) -> serde_json::Value {
   }
   if let Some(agent) = &task.user_agent {
     browser["userAgent"] = json!(agent);
+  }
+  if !extra_headers.is_empty() {
+    let headers: serde_json::Map<String, serde_json::Value> = extra_headers
+      .iter()
+      .map(|(name, value)| (name.clone(), json!(value)))
+      .collect();
+    browser["extraHTTPHeaders"] = serde_json::Value::Object(headers);
   }
   json!({ "mcp": { "browser": browser } })
 }
@@ -132,13 +147,20 @@ impl Session {
     ctx: &Context,
     job: Uuid,
     task: &SessionTask,
+    extra_headers: &[(String, String)],
     registry: &Path,
     bind: Bind<'_>,
+    wayland_dir: Option<&Path>,
   ) -> anyhow::Result<Self> {
     let dir = job_dir(ctx, job);
     let registry = registry.to_path_buf();
+    let headed = wayland_dir.is_some();
     tokio::fs::create_dir_all(&dir).await?;
-    tokio::fs::write(dir.join("recorder.json"), host_config(task).to_string()).await?;
+    tokio::fs::write(
+      dir.join("recorder.json"),
+      host_config(task, extra_headers, headed).to_string(),
+    )
+    .await?;
     let mut session = Self {
       ctx: ctx.clone(),
       registry,
@@ -169,6 +191,10 @@ impl Session {
       },
       Bind::Launch => {
         open.args(["--browser", task.browser.as_str()]);
+        if let Some(runtime_dir) = wayland_dir {
+          open.arg("--headed");
+          super::served::apply_wayland_env(&mut open, runtime_dir);
+        }
         // Every context leaves through the job's proxy; the variable keeps
         // its credentials off the command line and out of the config file.
         if let Some(egress) = &ctx.egress {
@@ -224,6 +250,105 @@ impl Session {
     let controls = self.connect().await?;
     let stream = self.connect().await?;
     Ok(start_recording(controls, stream, task.clone(), recorded, updates, done).await)
+  }
+
+  /// Streams native screencast frames and push page-list updates from the
+  /// session host (`WebKit` `Screencast.startScreencast`, Firefox `BiDi` ~15 fps
+  /// + navigation captures, Chromium CDP screencast) until dropped.
+  pub(crate) async fn screencast(
+    &self,
+    frames: watch::Sender<Option<Bytes>>,
+    pages: watch::Sender<PageList>,
+    tap: Option<FrameTap>,
+    observer: Option<Observer>,
+    watched: Arc<AtomicBool>,
+  ) -> anyhow::Result<Screencast> {
+    let mut connection = self.connect().await?;
+    connection.send("screencast", json!({ "quality": 70 })).await?;
+    let (ended_tx, ended) = oneshot::channel();
+    let task = tokio::spawn(async move {
+      let mut reason = Ok(());
+      loop {
+        match connection.read().await {
+          Ok(Some(ServerFrame::Event {
+            payload:
+              EventPayload::Frame {
+                data,
+                viewport_width,
+                viewport_height,
+              },
+          })) => {
+            let is_watched = watched.load(Ordering::Relaxed);
+            if !is_watched && tap.is_none() {
+              continue;
+            }
+            let viewport = Viewport {
+              width: viewport_width,
+              height: viewport_height,
+            };
+            let header_len = 1 + FRAME_HEADER;
+            let est = base64::decoded_len_estimate(data.len());
+            let mut buf = BytesMut::with_capacity(header_len + est);
+            buf.put_u8(FRAME_TAG);
+            buf.put_u32(viewport.width);
+            buf.put_u32(viewport.height);
+            buf.resize(header_len + est, 0);
+            if let Ok(written) =
+              base64::engine::general_purpose::STANDARD.decode_slice(data.as_bytes(), &mut buf[header_len..])
+            {
+              buf.truncate(header_len + written);
+              let tagged = buf.freeze();
+              if let Some(tap) = &tap {
+                tap(viewport, tagged.slice(header_len..));
+              }
+              if is_watched {
+                frames.send_replace(Some(tagged));
+              }
+            }
+          },
+          Ok(Some(ServerFrame::Event {
+            payload: EventPayload::Pages { pages: listed },
+          })) => {
+            if let Some(observer) = &observer {
+              let read: Vec<Tab<'_>> = listed
+                .iter()
+                .map(|entry| Tab {
+                  url: &entry.url,
+                  title: &entry.title,
+                })
+                .collect();
+              observer.tabs(&read);
+            }
+            let list = page_list(&listed);
+            pages.send_if_modified(|current| {
+              let changed = *current != list;
+              if changed {
+                *current = list;
+              }
+              changed
+            });
+          },
+          Ok(Some(ServerFrame::Response { ok: false, error, .. })) => {
+            reason = Err(anyhow::anyhow!(
+              "{}",
+              error.unwrap_or_else(|| "the browser's screencast stopped".to_owned())
+            ));
+            break;
+          },
+          Ok(Some(ServerFrame::Response { ok: true, .. }) | None) => break,
+          Ok(Some(ServerFrame::Event { .. })) => {},
+          Err(error) => {
+            reason = Err(error);
+            break;
+          },
+        }
+      }
+      let _ = ended_tx.send(reason);
+    });
+    Ok(Screencast {
+      task: task.abort_handle(),
+      ended: Some(ended),
+    })
   }
 
   /// Closes the browser, killing the session's host if it does not go.
@@ -315,9 +440,66 @@ enum ServerFrame {
   },
 }
 
+/// A live native screencast task against a ferridriver session host; dropping
+/// it aborts the stream and closes its dedicated connection.
+pub(crate) struct Screencast {
+  task: tokio::task::AbortHandle,
+  ended: Option<oneshot::Receiver<anyhow::Result<()>>>,
+}
+
+impl Screencast {
+  /// Resolves when the screencast stream exits (browser closed or failed).
+  pub(crate) fn take_ended(&mut self) -> Option<oneshot::Receiver<anyhow::Result<()>>> {
+    self.ended.take()
+  }
+}
+
+impl Drop for Screencast {
+  fn drop(&mut self) {
+    self.task.abort();
+  }
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct PageEntry {
+  pub(crate) page: String,
+  pub(crate) url: String,
+  #[serde(default)]
+  pub(crate) title: String,
+  #[serde(default)]
+  pub(crate) selected: bool,
+}
+
+fn page_list(entries: &[PageEntry]) -> PageList {
+  let watched = entries
+    .iter()
+    .find(|entry| entry.selected)
+    .or_else(|| entries.first())
+    .map(|entry| entry.page.clone());
+  PageList {
+    pages: entries
+      .iter()
+      .map(|entry| PageTab {
+        id: entry.page.clone(),
+        title: entry.title.clone(),
+        url: entry.url.clone(),
+      })
+      .collect(),
+    watched,
+  }
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 enum EventPayload {
+  Frame {
+    data: String,
+    viewport_width: u32,
+    viewport_height: u32,
+  },
+  Pages {
+    pages: Vec<PageEntry>,
+  },
   Recorded {
     action: serde_json::Value,
     code: String,
@@ -343,6 +525,7 @@ enum EventPayload {
 pub(crate) struct Connection {
   reader: BufReader<OwnedReadHalf>,
   writer: OwnedWriteHalf,
+  buf: Vec<u8>,
   next: u64,
 }
 
@@ -360,6 +543,7 @@ impl Connection {
     let mut connection = Self {
       reader: BufReader::new(reader),
       writer,
+      buf: Vec::with_capacity(64 * 1024),
       next: 0,
     };
     let reply = connection.call("session.auth", json!({ "token": token })).await?;
@@ -383,18 +567,22 @@ impl Connection {
   }
 
   async fn read(&mut self) -> anyhow::Result<Option<ServerFrame>> {
-    let mut frame = Vec::new();
+    const MAX_KEPT_BUF: usize = 2 * 1024 * 1024;
+    self.buf.clear();
+    if self.buf.capacity() > MAX_KEPT_BUF {
+      self.buf.shrink_to(64 * 1024);
+    }
     let read = (&mut self.reader)
       .take(u64::try_from(MAX_SESSION_FRAME).unwrap_or(u64::MAX))
-      .read_until(0, &mut frame)
+      .read_until(0, &mut self.buf)
       .await?;
     if read == 0 {
       return Ok(None);
     }
-    if frame.pop() != Some(0) {
+    if self.buf.pop() != Some(0) {
       anyhow::bail!("the browser's session sent an unterminated or oversized frame");
     }
-    Ok(Some(serde_json::from_slice(&frame)?))
+    Ok(Some(serde_json::from_slice(&self.buf)?))
   }
 
   /// Sends a command and waits for its response, passing over events.
@@ -450,6 +638,33 @@ impl Connection {
     }
   }
 
+  /// Selects `page` (target id) on the bound context, bringing it to front so
+  /// subsequent `input` commands and the active screencast follow it.
+  pub(crate) async fn select_page(&mut self, page: &str) -> anyhow::Result<Vec<PageEntry>> {
+    let reply = tokio::time::timeout(COMMAND_TIMEOUT, self.call("page.select", json!({ "page": page })))
+      .await
+      .map_err(|_| anyhow::anyhow!("the browser did not answer in time"))??;
+    if !reply.ok {
+      anyhow::bail!("{}", reply.error.unwrap_or_else(|| "page.select failed".to_owned()));
+    }
+    Ok(serde_json::from_str(&reply.text)?)
+  }
+
+  /// Records an explicit address-bar navigation on the active recorder.
+  pub(crate) async fn record_navigate(&mut self, url: &str) -> anyhow::Result<()> {
+    let reply = tokio::time::timeout(COMMAND_TIMEOUT, self.call("recorder.navigate", json!({ "url": url })))
+      .await
+      .map_err(|_| anyhow::anyhow!("the browser did not answer in time"))??;
+    if reply.ok {
+      Ok(())
+    } else {
+      anyhow::bail!(
+        "{}",
+        reply.error.unwrap_or_else(|| "recorder.navigate failed".to_owned())
+      );
+    }
+  }
+
   /// Stops the recorder and returns what it wrote: the spec, its actions
   /// and the secrets the spec reads.
   pub(crate) async fn stop_recorder(&mut self) -> anyhow::Result<Recorded> {
@@ -502,7 +717,16 @@ fn session_call(command: &RecorderCommand) -> Option<(&'static str, serde_json::
     | RecorderCommand::FillSecret { .. }
     | RecorderCommand::View { .. }
     | RecorderCommand::SelectPage { .. }
-    | RecorderCommand::Pick { .. } => None,
+    | RecorderCommand::ClosePage { .. }
+    | RecorderCommand::Pick { .. }
+    | RecorderCommand::Navigate { .. }
+    | RecorderCommand::GoBack
+    | RecorderCommand::GoForward
+    | RecorderCommand::Reload
+    | RecorderCommand::NewTab { .. }
+    | RecorderCommand::SetEmulation(_)
+    | RecorderCommand::SetTunnel { .. }
+    | RecorderCommand::Ping { .. } => None,
   }
 }
 
@@ -510,11 +734,12 @@ fn session_call(command: &RecorderCommand) -> Option<(&'static str, serde_json::
 /// field becomes `process.env.NAME` in the steps, and only the `secret`
 /// event carries it.
 fn start_args(task: &SessionTask) -> serde_json::Value {
-  let target = match task.style {
-    ferricheck_core::ScriptStyle::Test => "test",
-    ferricheck_core::ScriptStyle::Script => "plain",
+  let (language, target) = match task.style {
+    ferricheck_core::ScriptStyle::Test => ("ts", "test"),
+    ferricheck_core::ScriptStyle::Script => ("ts", "plain"),
+    ferricheck_core::ScriptStyle::Bdd => ("gherkin", "script"),
   };
-  json!({ "language": "ts", "target": target, "title": task.title, "url": task.url, "secrets": "env" })
+  json!({ "language": language, "target": target, "title": task.title, "url": task.url, "secrets": "env" })
 }
 
 /// Starts recording on `stream` and answers `controls` once the recorder
@@ -603,7 +828,7 @@ async fn recorder(
             continue;
           };
           let mut history = history.lock();
-          history.mode = mode;
+          history.set_mode(mode);
           history.sequence += 1;
           (history.sequence, RunnerEvent::Mode { mode })
         },
@@ -732,8 +957,6 @@ mod tests {
 
   #[test]
   fn reads_the_session_events_it_relays() {
-    // The live view's frames come from the runner's own DevTools
-    // connection, so the session's are passed over.
     let frame: ServerFrame = serde_json::from_value(json!({
       "type": "event", "id": 1, "event": "frame", "data": "/9j/", "timestamp_ms": 1_730_000_000_500_u64,
       "viewport_width": 390, "viewport_height": 844,
@@ -742,9 +965,30 @@ mod tests {
     assert!(matches!(
       frame,
       ServerFrame::Event {
-        payload: EventPayload::Other
+        payload: EventPayload::Frame {
+          viewport_width: 390,
+          viewport_height: 844,
+          ..
+        }
       }
     ));
+    let pages: ServerFrame = serde_json::from_value(json!({
+      "type": "event", "id": 1, "event": "pages",
+      "pages": [
+        { "page": "p1", "url": "https://a.test/", "title": "A", "selected": false },
+        { "page": "p2", "url": "https://b.test/", "title": "B", "selected": true },
+      ]
+    }))
+    .unwrap();
+    let ServerFrame::Event {
+      payload: EventPayload::Pages { pages },
+    } = pages
+    else {
+      panic!("expected pages event");
+    };
+    let list = page_list(&pages);
+    assert_eq!(list.watched.as_deref(), Some("p2"));
+    assert_eq!(list.pages.len(), 2);
     let recorded: ServerFrame = serde_json::from_value(json!({
       "type": "event", "id": 1, "event": "recorded",
       "action": { "type": "click", "selector": "internal:role=button[name=\"Go\"i]", "locator": "getByRole('button', { name: 'Go' })" },
@@ -917,5 +1161,35 @@ mod tests {
     );
     assert_eq!(endpoint_address("ws://127.0.0.1:9300"), Some("127.0.0.1:9300"));
     assert_eq!(endpoint_address("/tmp/session.sock"), None);
+  }
+
+  #[test]
+  fn start_args_maps_bdd_to_gherkin_script() {
+    let task: SessionTask = serde_json::from_value(json!({
+      "sessionId": Uuid::nil(), "kind": "ferridriver", "url": "https://shop.example.com/", "recorder": true,
+      "style": "bdd", "maxSeconds": 900, "idleSeconds": 300,
+    }))
+    .unwrap();
+    let args = start_args(&task);
+    assert_eq!(args["language"], "gherkin");
+    assert_eq!(args["target"], "script");
+  }
+
+  #[test]
+  fn host_config_includes_extra_http_headers_and_headed_flag() {
+    let task: SessionTask = serde_json::from_value(json!({
+      "sessionId": Uuid::nil(), "kind": "ferridriver", "maxSeconds": 900, "idleSeconds": 300,
+    }))
+    .unwrap();
+    let without = host_config(&task, &[], false);
+    assert_eq!(without["mcp"]["browser"]["headless"], true);
+    assert!(without["mcp"]["browser"].get("extraHTTPHeaders").is_none());
+
+    let with = host_config(&task, &[("X-WAF-Bypass".into(), "token-value".into())], true);
+    assert_eq!(with["mcp"]["browser"]["headless"], false);
+    assert_eq!(
+      with["mcp"]["browser"]["extraHTTPHeaders"]["X-WAF-Bypass"],
+      "token-value"
+    );
   }
 }

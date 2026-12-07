@@ -651,13 +651,19 @@ impl TakenRow {
 /// the claim answers with its jobs as JSON. Locking then walks a window of the ranking and
 /// skips rows another claim holds, so concurrent claims share the head of
 /// the queue instead of colliding on it.
+#[allow(clippy::too_many_lines)]
 async fn take(state: &AppState, runner: RunnerAuth, capabilities: &Capabilities, room: Room) -> ApiResult<Vec<Taken>> {
   let (tokens, hashes) = job_tokens(room.cpu);
   let (kinds, browsers) = offered_to(capabilities);
   let window = i64::from(room.cpu) * 4 + 64;
-  let caps = SharedCaps::of_every_plan();
-  let rows = sqlx::query_scalar!(
-    r#"WITH held AS (SELECT * FROM held_at($1)),
+  let caps = SharedCaps::for_state(state);
+  let wland_capable = capabilities
+    .wlandr
+    .as_deref()
+    .is_some_and(|version| !version.trim().is_empty());
+  // Static SQL with bound parameters only; kept as runtime query so SQLX_OFFLINE stays green until `just prepare`.
+  let rows = sqlx::query_scalar::<_, serde_json::Value>(
+    r"WITH held AS (SELECT * FROM held_at($1)),
        candidates AS (
          SELECT c.* FROM claim_candidates_kept($1, $2, $4, $9, $10, $11, $12, $6, $5, $13, $14) c
          -- A paused location or runner, or a draining one, is offered nothing;
@@ -665,6 +671,10 @@ async fn take(state: &AppState, runner: RunnerAuth, capabilities: &Capabilities,
          WHERE NOT EXISTS (SELECT 1 FROM locations l WHERE l.id = $1
                            AND (l.paused_at IS NOT NULL OR l.deleted_at IS NOT NULL))
            AND NOT EXISTS (SELECT 1 FROM runners r WHERE r.id = $3 AND coalesce(r.paused_at, r.drain_at) IS NOT NULL)
+           -- Mixed-runner pool safety: sessions explicitly requesting Wayland only go to wland-capable runners.
+           AND ($18 OR c.kind <> 'session' OR NOT EXISTS (
+                 SELECT 1 FROM jobs j WHERE j.id = c.id AND j.payload->>'display' = 'wayland'
+               ))
        ),
        due AS (
          SELECT c.id, c.org_id, c.kind, c.resource, c.tier, c.due_by,
@@ -724,25 +734,26 @@ async fn take(state: &AppState, runner: RunnerAuth, capabilities: &Capabilities,
          RETURNING j.id, j.kind, j.resource, j.browser, j.browsers, j.labels, j.isolation, t.n AS token,
                    extract(epoch FROM now() - j.scheduled_at)::float8 AS waited
        )
-       SELECT coalesce(jsonb_agg(taken), '[]') AS "taken!" FROM taken"#,
-    runner.location,
-    runner.org,
-    runner.runner,
-    &kinds as &[&str],
-    i64::from(room.cpu),
-    i64::from(room.browser.min(room.cpu)),
-    OFFER_TIMEOUT.as_secs_f64(),
-    &hashes,
-    &browsers as &[&str],
-    &capabilities.labels,
-    capabilities.isolation.as_str(),
-    capabilities.slots.browser.total > 0,
-    window,
-    QUEUE_AGING.as_secs_f64(),
-    &caps.plans as &[&str],
-    &caps.cpu,
-    &caps.browser,
+       SELECT coalesce(jsonb_agg(taken), '[]') AS taken FROM taken",
   )
+  .bind(runner.location)
+  .bind(runner.org)
+  .bind(runner.runner)
+  .bind(&kinds as &[&str])
+  .bind(i64::from(room.cpu))
+  .bind(i64::from(room.browser.min(room.cpu)))
+  .bind(OFFER_TIMEOUT.as_secs_f64())
+  .bind(&hashes)
+  .bind(&browsers as &[&str])
+  .bind(&capabilities.labels)
+  .bind(capabilities.isolation.as_str())
+  .bind(capabilities.slots.browser.total > 0)
+  .bind(window)
+  .bind(QUEUE_AGING.as_secs_f64())
+  .bind(&caps.plans as &[&str])
+  .bind(&caps.cpu)
+  .bind(&caps.browser)
+  .bind(wland_capable)
   .persistent(false)
   .fetch_one(&state.claims)
   .await?;
@@ -790,14 +801,23 @@ struct SharedCaps {
 }
 
 impl SharedCaps {
-  fn of_every_plan() -> Self {
-    Self {
-      plans: Plan::ALL.iter().map(|plan| plan.as_str()).collect(),
-      cpu: Plan::ALL.iter().map(|plan| plan.limits().max_concurrent_jobs).collect(),
-      browser: Plan::ALL
-        .iter()
-        .map(|plan| plan.limits().max_concurrent_browser_jobs)
-        .collect(),
+  fn for_state(state: &AppState) -> Self {
+    if state.config.plans_active() {
+      Self {
+        plans: Plan::ALL.iter().map(|plan| plan.as_str()).collect(),
+        cpu: Plan::ALL.iter().map(|plan| plan.limits().max_concurrent_jobs).collect(),
+        browser: Plan::ALL
+          .iter()
+          .map(|plan| plan.limits().max_concurrent_browser_jobs)
+          .collect(),
+      }
+    } else {
+      let limits = crate::plans::unrestricted(state.config.retention_days);
+      Self {
+        plans: Plan::ALL.iter().map(|plan| plan.as_str()).collect(),
+        cpu: vec![limits.max_concurrent_jobs; Plan::ALL.len()],
+        browser: vec![limits.max_concurrent_browser_jobs; Plan::ALL.len()],
+      }
     }
   }
 }
@@ -1163,7 +1183,7 @@ async fn build_all(state: &AppState, ids: &[Uuid]) -> ApiResult<Vec<Job>> {
   for row in rows {
     // A job run without its location's CA or client certificate would fail
     // for a reason that looks like the target's.
-    let built = match serde_json::from_value::<TlsOptions>(row.location_tls.clone()) {
+    let built = match <TlsOptions as serde::Deserialize>::deserialize(&row.location_tls) {
       Ok(location_tls) => build_job(state, &row, &location_tls).await,
       Err(error) => Err(anyhow::Error::from(error).context("the location's TLS settings could not be read")),
     };
@@ -1299,7 +1319,7 @@ async fn task_for(state: &AppState, kind: JobKind, row: &Claimed) -> anyhow::Res
         .payload
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("trial without payload"))?;
-      let config: CheckConfig = serde_json::from_value(payload["config"].clone())?;
+      let config = <CheckConfig as serde::Deserialize>::deserialize(&payload["config"])?;
       let spec = CheckSpec {
         check_id: None,
         config,
@@ -1315,7 +1335,8 @@ async fn task_for(state: &AppState, kind: JobKind, row: &Claimed) -> anyhow::Res
         environment: id("environmentId"),
         variables: match &payload["variables"] {
           serde_json::Value::Null => BTreeMap::new(),
-          variables => serde_json::from_value(variables.clone()).context("the test's variables could not be read")?,
+          variables => <BTreeMap<String, String> as serde::Deserialize>::deserialize(variables)
+            .context("the test's variables could not be read")?,
         },
         overrides: crate::api::checks::trial_env(state, row.org_id, payload).await?,
         names: Vec::new(),
@@ -1354,8 +1375,9 @@ async fn task_for(state: &AppState, kind: JobKind, row: &Claimed) -> anyhow::Res
   })
 }
 
-/// A session's task, and the values it reads: its proxy's credentials, and
-/// for an agent's browser the variables the agent may have typed.
+/// A session's task, and the values it reads: its proxy's credentials,
+/// variables referenced in `extra_headers`, and for an agent's browser the
+/// variables the agent may have typed.
 async fn session_task(state: &AppState, row: &Claimed) -> anyhow::Result<(Task, Values)> {
   let session = row
     .browser_session_id
@@ -1367,6 +1389,7 @@ async fn session_task(state: &AppState, row: &Claimed) -> anyhow::Result<(Task, 
     .and_then(|proxy| proxy.credentials.clone())
     .into_iter()
     .chain(task.fill.iter().cloned())
+    .chain(task.extra_header_references())
     .collect();
   Ok((
     Task::Session(Box::new(task)),
@@ -1438,7 +1461,7 @@ async fn build_job(state: &AppState, row: &Claimed, location_tls: &TlsOptions) -
   if !received.missing.is_empty() {
     let whose = match &task {
       Task::Suite(_) => "this suite run",
-      Task::Session(_) => "this session's proxy",
+      Task::Session(_) => "this session",
       _ => "this check",
     };
     return Err(crate::api::variables::Unconfigured::missing(&received.missing, whose).into());
@@ -1462,6 +1485,7 @@ async fn build_job(state: &AppState, row: &Claimed, location_tls: &TlsOptions) -
     tunnel,
     visual,
     files,
+    bot_auth: None,
   })
 }
 
@@ -1506,13 +1530,11 @@ fn capture_for(kind: JobKind, task: &Task, row: &Claimed, attempt: u16) -> Captu
     allowed(row.trace_capture.as_deref()),
     allowed(row.video_capture.as_deref()),
   );
-  capture
-    .map(|directive| CaptureDirective {
-      trace: trace_allowed.clamp(directive.trace),
-      video: video_allowed.clamp(directive.video),
-      ..directive
-    })
-    .unwrap_or_default()
+  capture.map_or_default(|directive| CaptureDirective {
+    trace: trace_allowed.clamp(directive.trace),
+    video: video_allowed.clamp(directive.video),
+    ..directive
+  })
 }
 
 /// Where a job's values come from, most specific last.
@@ -1719,7 +1741,7 @@ async fn artifact_limit(
   if !content_type.starts_with("video/") && content_type != ferricheck_core::session::REPLAY_CONTENT_TYPE {
     return Ok((MAX_ARTIFACT, |name, _| too_large(name)));
   }
-  let limit = crate::api::data::effective(&state.db, org)
+  let limit = crate::api::data::effective_for(state, &state.db, org)
     .await?
     .max_video_bytes()
     .min(MAX_ARTIFACT);

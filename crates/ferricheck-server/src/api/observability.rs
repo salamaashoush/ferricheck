@@ -53,6 +53,10 @@ pub struct OtlpSettings {
   pub header_names: Vec<String>,
   /// The latest span sent or being retried.
   pub last_export: Option<Export>,
+  /// Export OTLP metrics (`/v1/metrics`) beside run spans.
+  pub otlp_export_metrics: bool,
+  /// Include step-level child spans in trace exports.
+  pub otlp_export_step_spans: bool,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -85,6 +89,12 @@ pub struct OtlpInput {
   /// Replaces the stored headers; omit it to keep them.
   #[serde(default)]
   pub headers: Option<BTreeMap<String, String>>,
+  /// Export OTLP metrics (`/v1/metrics`) beside run spans; omit to keep the stored value.
+  #[serde(default, alias = "exportMetrics")]
+  pub otlp_export_metrics: Option<bool>,
+  /// Include step-level child spans in trace exports; omit to keep the stored value.
+  #[serde(default, alias = "exportStepSpans")]
+  pub otlp_export_step_spans: Option<bool>,
 }
 
 struct Stored {
@@ -93,12 +103,15 @@ struct Stored {
   trace_url_template: Option<String>,
   otlp_endpoint: Option<String>,
   otlp_headers: Option<Vec<u8>>,
+  otlp_export_metrics: bool,
+  otlp_export_step_spans: bool,
 }
 
 async fn load(state: &AppState, org: Uuid) -> ApiResult<ObservabilitySettings> {
   let stored = sqlx::query_as!(
     Stored,
-    "SELECT trace_propagation, trace_state, trace_url_template, otlp_endpoint, otlp_headers
+    "SELECT trace_propagation, trace_state, trace_url_template, otlp_endpoint, otlp_headers,
+            otlp_export_metrics, otlp_export_step_spans
      FROM org_observability WHERE org_id = $1",
     org,
   )
@@ -135,6 +148,8 @@ async fn load(state: &AppState, org: Uuid) -> ApiResult<ObservabilitySettings> {
         endpoint,
         header_names: headers.into_keys().collect(),
         last_export,
+        otlp_export_metrics: stored.otlp_export_metrics,
+        otlp_export_step_spans: stored.otlp_export_step_spans,
       })
     },
     None => None,
@@ -223,14 +238,17 @@ async fn put_settings(
     valid_template(template)?;
   }
   let mut tx = state.db.begin().await?;
-  let stored_headers = sqlx::query_scalar!(
-    "SELECT otlp_headers FROM org_observability WHERE org_id = $1 FOR UPDATE",
+  let stored = sqlx::query!(
+    "SELECT otlp_headers, otlp_export_metrics, otlp_export_step_spans
+     FROM org_observability WHERE org_id = $1 FOR UPDATE",
     access.org_id
   )
   .fetch_optional(&mut *tx)
-  .await?
-  .flatten();
-  let (endpoint, headers) = match input.otlp {
+  .await?;
+  let stored_headers = stored.as_ref().and_then(|row| row.otlp_headers.clone());
+  let stored_export_metrics = stored.as_ref().is_some_and(|row| row.otlp_export_metrics);
+  let stored_export_step_spans = stored.as_ref().is_none_or(|row| row.otlp_export_step_spans);
+  let (endpoint, headers, export_metrics, export_step_spans) = match input.otlp {
     Some(otlp) => {
       let endpoint = otlp.endpoint.trim().to_owned();
       valid_endpoint(&state, &endpoint)?;
@@ -255,24 +273,29 @@ async fn put_settings(
         },
         None => stored_headers,
       };
-      (Some(endpoint), headers)
+      let export_metrics = otlp.otlp_export_metrics.unwrap_or(stored_export_metrics);
+      let export_step_spans = otlp.otlp_export_step_spans.unwrap_or(stored_export_step_spans);
+      (Some(endpoint), headers, export_metrics, export_step_spans)
     },
-    None => (None, None),
+    None => (None, None, false, true),
   };
   sqlx::query!(
     r#"INSERT INTO org_observability (org_id, trace_propagation, trace_state, trace_url_template, otlp_endpoint,
-                                      otlp_headers, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, now())
+                                      otlp_headers, otlp_export_metrics, otlp_export_step_spans, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())
        ON CONFLICT (org_id) DO UPDATE SET
          trace_propagation = EXCLUDED.trace_propagation, trace_state = EXCLUDED.trace_state,
          trace_url_template = EXCLUDED.trace_url_template, otlp_endpoint = EXCLUDED.otlp_endpoint,
-         otlp_headers = EXCLUDED.otlp_headers, updated_at = now()"#,
+         otlp_headers = EXCLUDED.otlp_headers, otlp_export_metrics = EXCLUDED.otlp_export_metrics,
+         otlp_export_step_spans = EXCLUDED.otlp_export_step_spans, updated_at = now()"#,
     access.org_id,
     input.trace_propagation,
     trace_state,
     template,
     endpoint,
     headers,
+    export_metrics,
+    export_step_spans,
   )
   .execute(&mut *tx)
   .await?;
@@ -285,6 +308,8 @@ async fn put_settings(
       "tracePropagation": input.trace_propagation,
       "traceUrlTemplate": template,
       "otlpEndpoint": endpoint,
+      "otlpExportMetrics": export_metrics,
+      "otlpExportStepSpans": export_step_spans,
     }),
   )
   .await?;
@@ -314,5 +339,30 @@ mod tests {
     assert!(valid_headers(&headers).is_ok());
     headers.insert("bad header".to_owned(), "v".to_owned());
     assert!(valid_headers(&headers).is_err());
+  }
+
+  #[test]
+  fn otlp_input_accepts_optional_v2_toggles_and_aliases() {
+    let minimal: OtlpInput = serde_json::from_value(json!({ "endpoint": "https://otel.example.com" })).unwrap();
+    assert_eq!(minimal.otlp_export_metrics, None);
+    assert_eq!(minimal.otlp_export_step_spans, None);
+
+    let canonical: OtlpInput = serde_json::from_value(json!({
+      "endpoint": "https://otel.example.com",
+      "otlpExportMetrics": true,
+      "otlpExportStepSpans": false,
+    }))
+    .unwrap();
+    assert_eq!(canonical.otlp_export_metrics, Some(true));
+    assert_eq!(canonical.otlp_export_step_spans, Some(false));
+
+    let aliased: OtlpInput = serde_json::from_value(json!({
+      "endpoint": "https://otel.example.com",
+      "exportMetrics": true,
+      "exportStepSpans": false,
+    }))
+    .unwrap();
+    assert_eq!(aliased.otlp_export_metrics, Some(true));
+    assert_eq!(aliased.otlp_export_step_spans, Some(false));
   }
 }

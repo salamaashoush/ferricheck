@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use anyhow::Context;
+use anyhow::{Context, bail};
 use reqwest::Method;
 use serde_json::{Value, json};
 
@@ -34,6 +34,7 @@ enum SessionCommand {
   ferricheck session open --kind cdp --location office --detach --output json --label ci_run=1234
   ferricheck session open --kind mcp --location eu-west --name 'checkout agent'
   ferricheck session open --kind cdp --location eu-west --tunnel office --browser-file signed-in
+  ferricheck session open --kind cdp --location eu-west --tunnel http://127.0.0.1:3000
   ferricheck session open --kind mcp --location eu-west --profile shop-admin --proxy http://proxy.example.com:8080 --proxy-credentials PROXY_LOGIN")]
   Open(OpenArgs),
   /// End a session: its browser closes and its connections drop. With
@@ -121,6 +122,7 @@ enum Browser {
   Chromium,
   Firefox,
   Webkit,
+  Lightpanda,
 }
 
 impl Browser {
@@ -129,6 +131,7 @@ impl Browser {
       Self::Chromium => "chromium",
       Self::Firefox => "firefox",
       Self::Webkit => "webkit",
+      Self::Lightpanda => "lightpanda",
     }
   }
 }
@@ -138,9 +141,8 @@ struct OpenArgs {
   /// What the session offers.
   #[arg(long, value_enum, default_value_t = Kind::Cdp)]
   kind: Kind,
-  /// The browser. Only chromium serves the `DevTools` Protocol a `cdp`
-  /// session hands out, so firefox and webkit take `--kind mcp` or
-  /// `--kind ferridriver`.
+  /// The browser. Only chromium serves a `cdp` session, so firefox, webkit
+  /// and lightpanda take `--kind mcp` or `--kind ferridriver`.
   #[arg(long, value_enum, default_value_t = Browser::Chromium)]
   browser: Browser,
   /// Where the browser runs: a location's slug or id.
@@ -151,9 +153,10 @@ struct OpenArgs {
   /// The page the browser opens on.
   #[arg(long)]
   start_url: Option<String>,
-  /// One of the project's tunnels, by name or id, for the browser's
-  /// connections to leave through.
-  #[arg(long)]
+  /// One of the project's tunnels (by name or id), or a local target such
+  /// as `http://127.0.0.1:3000` or `localhost:3000` to open an ephemeral
+  /// tunnel from this machine for the life of the session.
+  #[arg(long, value_name = "TUNNEL_OR_TARGET")]
   tunnel: Option<String>,
   /// What the session is for, shown on the sessions page.
   #[arg(long)]
@@ -295,8 +298,7 @@ async fn profiles(command: ProfilesCommand, out: Output) -> anyhow::Result<Value
         };
         let writer = profile["inUseBy"]["sessionId"]
           .as_str()
-          .map(|session| format!(", in use by session {session}"))
-          .unwrap_or_default();
+          .map_or_default(|session| format!(", in use by session {session}"));
         out.line(format!(
           "{}\t{state}{writer}",
           profile["name"].as_str().unwrap_or_default()
@@ -362,37 +364,108 @@ async fn profiles(command: ProfilesCommand, out: Output) -> anyhow::Result<Value
   }
 }
 
+/// Resolves a location by id or slug, preferring the organization's own private
+/// location over a public one when both share a slug.
+fn find_location_id(entries: &[Value], wanted: &str) -> Option<Value> {
+  entries
+    .iter()
+    .find(|entry| entry["id"] == wanted)
+    .or_else(|| {
+      entries
+        .iter()
+        .find(|entry| entry["slug"] == wanted && entry["private"].as_bool().unwrap_or(false))
+    })
+    .or_else(|| entries.iter().find(|entry| entry["slug"] == wanted))
+    .map(|entry| entry["id"].clone())
+}
+
 /// The id of the `listing`'s entry whose slug or id is `wanted`.
 async fn resolve(remote: &Remote, listing: &str, wanted: &str, what: &str) -> anyhow::Result<Value> {
   let all = remote.every(listing).await?;
-  all
-    .as_array()
-    .into_iter()
-    .flatten()
-    .find(|entry| entry["slug"] == wanted || entry["id"] == wanted)
-    .map(|entry| entry["id"].clone())
-    .with_context(|| format!("there is no {what} {wanted}"))
+  let entries = all.as_array().map_or(&[][..], Vec::as_slice);
+  find_location_id(entries, wanted).with_context(|| format!("there is no {what} {wanted}"))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum TunnelTarget {
+  /// An existing tunnel of the project, by name or id.
+  Named(String),
+  /// An ephemeral tunnel opened from this machine reaching these allowlist entries.
+  Ephemeral(Vec<String>),
+}
+
+/// Distinguishes a named/UUID project tunnel from a local target (`http://127.0.0.1:3000`,
+/// `localhost:3000`, `[::1]:3000`). Project tunnel names and UUIDs never contain `:` or `/`.
+fn parse_tunnel_target(raw: &str) -> anyhow::Result<TunnelTarget> {
+  let trimmed = raw.trim();
+  if trimmed.is_empty() {
+    bail!("--tunnel cannot be empty");
+  }
+  if !trimmed.contains(':') && !trimmed.contains('/') {
+    return Ok(TunnelTarget::Named(trimmed.to_owned()));
+  }
+  let entry = if trimmed.contains("://") {
+    let url = url::Url::parse(trimmed).with_context(|| format!("--tunnel `{trimmed}` is not a valid URL"))?;
+    if !matches!(url.scheme(), "http" | "https") {
+      bail!("--tunnel `{trimmed}` must use http:// or https://, or be host:port");
+    }
+    ferricheck_core::tunnel::entry_for_url(&url).with_context(|| format!("--tunnel `{trimmed}` must include a host"))?
+  } else {
+    trimmed.to_owned()
+  };
+  let entries = vec![entry];
+  ferricheck_core::tunnel::Allowlist::parse(&entries).map_err(|error| anyhow::anyhow!("--tunnel {error}"))?;
+  Ok(TunnelTarget::Ephemeral(entries))
 }
 
 async fn open(args: OpenArgs, out: Output) -> anyhow::Result<Value> {
   let remote = &args.remote;
+  let target = args.tunnel.as_deref().map(parse_tunnel_target).transpose()?;
+  if args.detach && matches!(target, Some(TunnelTarget::Ephemeral(_))) {
+    bail!(
+      "an ephemeral tunnel closes when this command ends; leave out --detach, or name one of the project's tunnels"
+    );
+  }
   let project = args.project.resolve(remote).await?;
   let location = resolve(remote, "locations", &args.location, "location").await?;
-  let tunnel = match &args.tunnel {
-    Some(tunnel) => {
+  let (tunnel, ephemeral) = match target {
+    Some(TunnelTarget::Named(name)) => {
       let all = remote.every(&projects::path(&project, "tunnels")).await?;
-      Some(
-        all
-          .as_array()
-          .into_iter()
-          .flatten()
-          .find(|entry| entry["name"] == tunnel.as_str() || entry["id"] == tunnel.as_str())
-          .map(|entry| entry["id"].clone())
-          .with_context(|| format!("project {project} has no tunnel {tunnel}"))?,
-      )
+      let id = all
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|entry| entry["name"] == name.as_str() || entry["id"] == name.as_str())
+        .map(|entry| entry["id"].clone())
+        .with_context(|| format!("project {project} has no tunnel {name}"))?;
+      (Some(id), None)
     },
-    None => None,
+    Some(TunnelTarget::Ephemeral(entries)) => {
+      let ephemeral = crate::ephemeral::open_target(remote, &project, &entries).await?;
+      eprintln!(
+        "tunnel {} reaches {} from this machine for this session",
+        ephemeral.name,
+        entries.join(", ")
+      );
+      (Some(json!(ephemeral.id)), Some(ephemeral))
+    },
+    None => (None, None),
   };
+  let result = open_with_tunnel(&args, &project, location, tunnel, out).await;
+  if let Some(ephemeral) = ephemeral {
+    ephemeral.close().await;
+  }
+  result
+}
+
+async fn open_with_tunnel(
+  args: &OpenArgs,
+  project: &str,
+  location: Value,
+  tunnel: Option<Value>,
+  out: Output,
+) -> anyhow::Result<Value> {
+  let remote = &args.remote;
   let body = json!({ "kind": args.kind.as_str(), "browser": args.browser.as_str(), "locationId": location,
                      "url": args.start_url,
                      "name": args.name.as_deref().unwrap_or("ferricheck session open"),
@@ -403,12 +476,30 @@ async fn open(args: OpenArgs, out: Output) -> anyhow::Result<Value> {
                                                                        "credentials": args.proxy_credentials })),
                      "record": !args.no_record });
   let deadline = tokio::time::Instant::now() + Duration::from_secs(args.timeout);
-  let created = admitted(remote, &projects::path(&project, "sessions"), &body, deadline).await?;
+  let sessions_path = projects::path(project, "sessions");
+  let created = tokio::select! {
+    created = admitted(remote, &sessions_path, &body, deadline) => created?,
+    () = ferricheck_core::shutdown::signal() => {
+      return Err(Failure::new("interrupted", "interrupted before the session started").into());
+    },
+  };
   let id = created["id"]
     .as_str()
     .context("the control plane returned no session")?
     .to_owned();
-  let session = ready(remote, &project, &id, deadline).await?;
+  let session = tokio::select! {
+    session = ready(remote, project, &id, deadline) => session?,
+    () = ferricheck_core::shutdown::signal() => {
+      let _ = remote
+        .send(
+          Method::POST,
+          &projects::path(project, &format!("sessions/{id}/end")),
+          Some(&json!({})),
+        )
+        .await;
+      return Err(Failure::new("interrupted", "interrupted while starting the session").into());
+    },
+  };
   let url = created["connect"]["url"].as_str().map(str::to_owned);
   match &url {
     // On stdout alone and at once, for a script reading the first line
@@ -425,7 +516,7 @@ async fn open(args: OpenArgs, out: Output) -> anyhow::Result<Value> {
   if args.detach {
     return Ok(answer);
   }
-  keep(remote, &project, &id, &answer).await
+  keep(remote, project, &id, &answer).await
 }
 
 /// Opens the session, asking again whenever the control plane answers
@@ -522,12 +613,91 @@ async fn keep(remote: &Remote, project: &str, id: &str, session: &Value) -> anyh
 
 #[cfg(test)]
 mod tests {
-  use clap::CommandFactory as _;
+  use clap::{CommandFactory as _, Parser as _};
+
+  use super::{SessionArgs, SessionCommand, TunnelTarget, parse_tunnel_target};
 
   /// Clap checks a command only when it is run; a flag of `session open`
   /// clashing with the shared `--url` would otherwise surface as a panic.
   #[test]
   fn every_command_is_well_formed() {
     crate::Cli::command().debug_assert();
+  }
+
+  #[test]
+  fn parses_ephemeral_and_named_tunnel_targets() {
+    assert_eq!(
+      parse_tunnel_target("office").unwrap(),
+      TunnelTarget::Named("office".to_owned())
+    );
+    assert_eq!(
+      parse_tunnel_target("0192a3b4-0000-7000-8000-000000000000").unwrap(),
+      TunnelTarget::Named("0192a3b4-0000-7000-8000-000000000000".to_owned())
+    );
+    assert_eq!(
+      parse_tunnel_target("http://127.0.0.1:3000").unwrap(),
+      TunnelTarget::Ephemeral(vec!["127.0.0.1:3000".to_owned()])
+    );
+    assert_eq!(
+      parse_tunnel_target("http://localhost:3000/app").unwrap(),
+      TunnelTarget::Ephemeral(vec!["localhost:3000".to_owned()])
+    );
+    assert_eq!(
+      parse_tunnel_target("https://dev.local").unwrap(),
+      TunnelTarget::Ephemeral(vec!["dev.local:443".to_owned()])
+    );
+    assert_eq!(
+      parse_tunnel_target("localhost:3000").unwrap(),
+      TunnelTarget::Ephemeral(vec!["localhost:3000".to_owned()])
+    );
+    assert_eq!(
+      parse_tunnel_target("[::1]:3000").unwrap(),
+      TunnelTarget::Ephemeral(vec!["[::1]:3000".to_owned()])
+    );
+    assert!(parse_tunnel_target("").is_err());
+    assert!(parse_tunnel_target("ftp://localhost:21").is_err());
+    assert!(parse_tunnel_target("localhost:notaport").is_err());
+  }
+
+  #[test]
+  fn session_open_accepts_ephemeral_tunnel_flag() {
+    let cli = crate::Cli::try_parse_from([
+      "ferricheck",
+      "session",
+      "open",
+      "--location",
+      "eu-west",
+      "--tunnel",
+      "http://127.0.0.1:3000",
+    ])
+    .unwrap();
+    let crate::Command::Session(SessionArgs {
+      command: SessionCommand::Open(open),
+    }) = cli.command
+    else {
+      panic!("expected session open");
+    };
+    assert_eq!(open.tunnel.as_deref(), Some("http://127.0.0.1:3000"));
+  }
+
+  #[test]
+  fn location_slug_resolution_prefers_private_over_public() {
+    let entries = vec![
+      serde_json::json!({ "id": "pub-1", "slug": "eu-west", "private": false }),
+      serde_json::json!({ "id": "priv-1", "slug": "eu-west", "private": true }),
+      serde_json::json!({ "id": "pub-2", "slug": "us-east", "private": false }),
+    ];
+    assert_eq!(
+      super::find_location_id(&entries, "eu-west"),
+      Some(serde_json::json!("priv-1"))
+    );
+    assert_eq!(
+      super::find_location_id(&entries, "us-east"),
+      Some(serde_json::json!("pub-2"))
+    );
+    assert_eq!(
+      super::find_location_id(&entries, "pub-1"),
+      Some(serde_json::json!("pub-1"))
+    );
   }
 }

@@ -1,6 +1,6 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useInfiniteQuery, useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { FolderKanban, LayoutGrid, List, Plus, Trash2 } from "lucide-react";
+import { ArrowUpRight, FolderKanban, LayoutGrid, List, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { z } from "zod";
 import type { Schemas } from "#/api/client";
@@ -12,6 +12,7 @@ import {
   overviewQuery,
   projectsQuery,
 } from "#/api/queries";
+import { ChartLegend, LatencyChart, RunsChart, latencyLegend, runsLegend } from "#/components/app/charts";
 import { DataTable, Truncate, aboveRowLink, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
@@ -35,7 +36,7 @@ import { useCreateDialog } from "#/hooks/use-create-dialog";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group";
-import { count, percent } from "#/lib/format";
+import { count, ms, percent } from "#/lib/format";
 import { ACTIVE, incidentRef } from "#/lib/incidents";
 
 const STATES = ["active", "archived", "deleted"] as const;
@@ -108,10 +109,14 @@ function NoProject({ org, organization }: { org: string; organization: Schemas["
   );
 }
 
-/** A project as a card: its status, checks, incidents, latest suite run and the person's role. */
+/** A project as a card: its status, proportional health bar, checks, incidents, latest suite run and quick links. */
 function ProjectCard({ org, project }: { org: string; project: Schemas["Project"] }) {
   const { passing, total } = checksPassing(project);
+  const failing = project.counts.failingChecks;
+  const degraded = project.counts.degradedChecks;
   const incidents = project.counts.openIncidents;
+  const quickLinkClass =
+    "relative z-10 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
   return (
     <li className="relative flex min-w-0 flex-col gap-4 rounded-lg border bg-card p-5 transition-colors hover:border-border-strong focus-within:ring-2 focus-within:ring-ring">
       <div className="flex min-w-0 items-start gap-2.5">
@@ -133,6 +138,18 @@ function ProjectCard({ org, project }: { org: string; project: Schemas["Project"
           <span className="shrink-0 type-meta text-muted-foreground">{ROLE_LABEL[project.role]}</span>
         )}
       </div>
+      <div
+        className="flex h-1.5 w-full overflow-hidden rounded-full bg-muted"
+        aria-label={
+          total > 0
+            ? `${count(passing)} passing, ${count(degraded)} degraded, ${count(failing)} failing of ${count(total)} checks`
+            : "No checks"
+        }
+      >
+        {total > 0 && passing > 0 && <span className="bg-uptime-ok" style={{ width: `${(passing / total) * 100}%` }} />}
+        {total > 0 && degraded > 0 && <span className="bg-warn" style={{ width: `${(degraded / total) * 100}%` }} />}
+        {total > 0 && failing > 0 && <span className="bg-bad" style={{ width: `${(failing / total) * 100}%` }} />}
+      </div>
       <dl className="grid grid-cols-2 gap-3">
         <div className="min-w-0">
           <dt className="type-meta text-muted-foreground">Checks passing</dt>
@@ -153,6 +170,17 @@ function ProjectCard({ org, project }: { org: string; project: Schemas["Project"
           </dd>
         </div>
       </dl>
+      <div className="-mx-5 -mb-1 flex items-center gap-3 border-t px-5 pt-3 type-meta">
+        <Link to="/$org/$project/checks" params={{ org, project: project.slug }} className={quickLinkClass}>
+          Checks
+        </Link>
+        <Link to="/$org/$project/incidents" params={{ org, project: project.slug }} className={quickLinkClass}>
+          Incidents
+        </Link>
+        <Link to="/$org/$project/settings" params={{ org, project: project.slug }} className={quickLinkClass}>
+          Settings
+        </Link>
+      </div>
     </li>
   );
 }
@@ -238,6 +266,49 @@ function deletedColumns(org: string): Column<Schemas["DeletedProject"]>[] {
   ];
 }
 
+/** Compact 24h runs + response time summary across the organization. */
+function OrgTelemetry({ overview }: { overview: Schemas["Overview"] }) {
+  const { last24h, series } = overview;
+  const hasLatency = series.some((point) => point.p50Ms != null || point.p95Ms != null);
+  if (last24h.runs === 0 && !hasLatency) return null;
+  return (
+    <div className="mb-8 grid grid-cols-1 gap-4 lg:grid-cols-2">
+      <Panel className="px-4 pt-3.5 pb-2">
+        <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+          <div className="flex flex-wrap items-baseline gap-2">
+            <h2 className="type-subheading">Runs, 24h</h2>
+            <span className="type-meta text-muted-foreground tabular-nums">
+              {plural(last24h.runs, "run")}
+              {last24h.failures > 0 && <span className="text-bad-foreground"> · {count(last24h.failures)} failed</span>}
+            </span>
+          </div>
+          <ChartLegend items={runsLegend} />
+        </div>
+        <RunsChart series={series} className="h-32" />
+      </Panel>
+      <Panel className="px-4 pt-3.5 pb-2">
+        <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+          <div className="flex flex-wrap items-baseline gap-2">
+            <h2 className="type-subheading">Response time, 24h</h2>
+            {last24h.p50Ms != null && (
+              <span className="type-meta text-muted-foreground tabular-nums">
+                p50 {ms(last24h.p50Ms)}
+                {last24h.p95Ms != null && ` · p95 ${ms(last24h.p95Ms)}`}
+              </span>
+            )}
+          </div>
+          {hasLatency && <ChartLegend items={latencyLegend()} />}
+        </div>
+        {hasLatency ? (
+          <LatencyChart series={series} className="h-32" />
+        ) : (
+          <EmptyState variant="inline" title="No latency data in the last 24 hours." />
+        )}
+      </Panel>
+    </div>
+  );
+}
+
 /** The side column: how the projects are doing, and what is open across them. */
 function Health({ org, projects }: { org: string; projects: Schemas["Project"][] }) {
   const { data: overview } = useSuspenseQuery(overviewQuery(org));
@@ -247,38 +318,74 @@ function Health({ org, projects }: { org: string; projects: Schemas["Project"][]
   const failing = sortProjects(live).filter((p) => p.status === "failing");
   const open = incidents.data?.pages.flatMap((page) => page.items).slice(0, 6);
   const { checks, last7d } = overview;
+  const rows: {
+    label: string;
+    value: string;
+    bad: boolean;
+    note?: string;
+    to?: "/$org/checks" | "/$org/incidents";
+    search?: { status: "failing" };
+  }[] = [
+    {
+      label: "Projects failing",
+      value: `${count(failing.length)} of ${count(live.length)}`,
+      bad: failing.length > 0,
+      note: failing.length > 0 ? list(failing.slice(0, 2).map(projectTrouble)) : undefined,
+    },
+    {
+      label: "Checks failing",
+      value: `${count(checks.failing)} of ${count(checks.total)}`,
+      bad: checks.failing > 0,
+      to: "/$org/checks",
+      search: { status: "failing" },
+    },
+    {
+      label: "Open incidents",
+      value: count(overview.openIncidents),
+      bad: overview.openIncidents > 0,
+      to: "/$org/incidents",
+    },
+    { label: "Uptime, 7 days", value: percent(last7d.uptime), bad: false },
+  ];
   return (
     <aside aria-label="Health" className="flex min-w-0 flex-col gap-8">
       <section aria-labelledby="health-title">
         <h2 id="health-title" className="mb-3 type-heading">
           Health
         </h2>
-        <dl className="divide-y rounded-lg border bg-card">
-          {[
-            {
-              label: "Projects failing",
-              value: `${count(failing.length)} of ${count(live.length)}`,
-              bad: failing.length > 0,
-              note: failing.length > 0 ? list(failing.slice(0, 2).map(projectTrouble)) : undefined,
-            },
-            {
-              label: "Checks failing",
-              value: `${count(checks.failing)} of ${count(checks.total)}`,
-              bad: checks.failing > 0,
-            },
-            { label: "Open incidents", value: count(overview.openIncidents), bad: overview.openIncidents > 0 },
-            { label: "Uptime, 7 days", value: percent(last7d.uptime), bad: false },
-          ].map((row) => (
-            <div key={row.label} className="flex flex-col gap-0.5 px-4 py-3">
-              <div className="flex items-baseline justify-between gap-3">
-                <dt className="text-muted-foreground">{row.label}</dt>
-                <dd className={row.bad ? "font-medium text-bad-foreground tabular-nums" : "font-medium tabular-nums"}>
-                  {row.value}
-                </dd>
+        <dl className="divide-y overflow-hidden rounded-lg border bg-card">
+          {rows.map((row) => {
+            const inner = (
+              <>
+                <div className="flex items-baseline justify-between gap-3">
+                  <dt className="inline-flex items-center gap-1 text-muted-foreground">
+                    {row.label}
+                    {row.to && <ArrowUpRight className="size-3 text-faint" aria-hidden />}
+                  </dt>
+                  <dd className={row.bad ? "font-medium text-bad-foreground tabular-nums" : "font-medium tabular-nums"}>
+                    {row.value}
+                  </dd>
+                </div>
+                {row.note && <p className="truncate type-meta text-muted-foreground">{row.note}</p>}
+              </>
+            );
+            return row.to ? (
+              <div key={row.label} className="relative transition-colors hover:bg-accent/50">
+                <Link
+                  to={row.to}
+                  params={{ org }}
+                  search={row.search}
+                  className="flex flex-col gap-0.5 px-4 py-3 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
+                >
+                  {inner}
+                </Link>
               </div>
-              {row.note && <p className="truncate type-meta text-muted-foreground">{row.note}</p>}
-            </div>
-          ))}
+            ) : (
+              <div key={row.label} className="flex flex-col gap-0.5 px-4 py-3">
+                {inner}
+              </div>
+            );
+          })}
         </dl>
       </section>
       <section aria-labelledby="open-incidents-title">
@@ -315,6 +422,7 @@ function Projects() {
   const navigate = useNavigate({ from: Route.fullPath });
   const { data: organization } = useSuspenseQuery(orgQuery(org));
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
+  const { data: overview } = useSuspenseQuery(overviewQuery(org));
   const deleted = useQuery(deletedProjectsQuery(org));
   const [query, setQuery] = useState(search.q ?? "");
   const [creating, setCreating] = useCreateDialog();
@@ -375,6 +483,7 @@ function Projects() {
           )
         }
       />
+      <OrgTelemetry overview={overview} />
       <div className="grid grid-cols-1 gap-x-8 gap-y-10 xl:grid-cols-[minmax(0,1fr)_320px]">
         <div className="min-w-0">
           <FilterBar active={search.q ? 1 : 0} onClear={clear}>

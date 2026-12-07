@@ -186,6 +186,19 @@
           "values": []
         },
         {
+          "default": "wlandr",
+          "env": "FERRICHECK_WLANDR",
+          "help": "The `wlandr` headless Wayland compositor binary for headed live-view sessions on Linux.",
+          "long": "wlandr",
+          "name": "--wlandr",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "WLANDR",
+          "values": []
+        },
+        {
           "default": null,
           "env": "FERRICHECK_SANDBOX",
           "help": "Run every browser job in a fresh container of `--sandbox-image`, made through this runtime: `docker`, `podman`, or `kubernetes` for a pod per job made through `kubectl`. The runner then advertises `sandbox` isolation, which public pools require for work that runs customer code. Without it, jobs run as processes of the runner.",
@@ -404,6 +417,32 @@
           "required": false,
           "short": null,
           "value": "USER",
+          "values": []
+        },
+        {
+          "default": "0",
+          "env": "FERRICHECK_SANDBOX_WARM_STANDBY",
+          "help": "Number of pre-booted empty sandbox containers kept ready for single-use handoff. `0` disables pre-warming (default cold-start behavior).",
+          "long": "sandbox-warm-standby",
+          "name": "--sandbox-warm-standby",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "WARM_STANDBY",
+          "values": []
+        },
+        {
+          "default": "300",
+          "env": "FERRICHECK_SANDBOX_STANDBY_TTL_SECS",
+          "help": "Maximum seconds an unclaimed empty standby container may wait before the idle TTL reaper destroys and replaces it.",
+          "long": "sandbox-standby-ttl-secs",
+          "name": "--sandbox-standby-ttl-secs",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "IDLE_TTL_SECS",
           "values": []
         }
       ],
@@ -1123,6 +1162,32 @@
         {
           "default": null,
           "env": null,
+          "help": "Run checks locally through the embedded runner without connecting to a control plane, API key or login.",
+          "long": "local",
+          "name": "--local",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": []
+        },
+        {
+          "default": null,
+          "env": null,
+          "help": "Print machine-readable JSON results (shorthand for `--reporter json`).",
+          "long": "json",
+          "name": "--json",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": []
+        },
+        {
+          "default": null,
+          "env": null,
           "help": "Only checks carrying this tag; repeat it to require several.",
           "long": "tag",
           "name": "--tag",
@@ -1225,6 +1290,19 @@
           "values": []
         },
         {
+          "default": "ferridriver",
+          "env": "FERRICHECK_FERRIDRIVER",
+          "help": "The `ferridriver` binary for local browser, performance and accessibility checks (`--local`).",
+          "long": "ferridriver",
+          "name": "--ferridriver",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "FERRIDRIVER",
+          "values": []
+        },
+        {
           "default": null,
           "env": "FERRICHECK_URL",
           "help": "The control plane's URL. Left out, the one last signed in to with `ferricheck login`, else `http://localhost:8080`.",
@@ -1318,6 +1396,7 @@
       ],
       "examples": [
         "ferricheck test",
+        "ferricheck test --local --json",
         "ferricheck test 'checks/*.test.ts' --env BASE_URL=https://staging.example.com",
         "ferricheck test --tag smoke --reporter junit > ferricheck.xml"
       ],
@@ -1439,14 +1518,14 @@
         {
           "default": null,
           "env": null,
-          "help": "The browser the workers must have.",
+          "help": "The browser(s) the workers must have; repeat or comma-separate for a cross-browser matrix (`--browser chromium,firefox`).",
           "long": "browser",
           "name": "--browser",
           "positional": false,
-          "repeated": false,
+          "repeated": true,
           "required": false,
           "short": null,
-          "value": "BROWSER",
+          "value": "BROWSERS",
           "values": [
             {
               "help": null,
@@ -1459,6 +1538,10 @@
             {
               "help": null,
               "name": "webkit"
+            },
+            {
+              "help": null,
+              "name": "lightpanda"
             }
           ]
         },
@@ -1858,7 +1941,7 @@
             {
               "default": "chromium",
               "env": null,
-              "help": "The browser. Only chromium serves the `DevTools` Protocol a `cdp` session hands out, so firefox and webkit take `--kind mcp` or `--kind ferridriver`.",
+              "help": "The browser. Only chromium serves a `cdp` session, so firefox, webkit and lightpanda take `--kind mcp` or `--kind ferridriver`.",
               "long": "browser",
               "name": "--browser",
               "positional": false,
@@ -1878,6 +1961,10 @@
                 {
                   "help": null,
                   "name": "webkit"
+                },
+                {
+                  "help": null,
+                  "name": "lightpanda"
                 }
               ]
             },
@@ -1923,14 +2010,14 @@
             {
               "default": null,
               "env": null,
-              "help": "One of the project's tunnels, by name or id, for the browser's connections to leave through.",
+              "help": "One of the project's tunnels (by name or id), or a local target such as `http://127.0.0.1:3000` or `localhost:3000` to open an ephemeral tunnel from this machine for the life of the session.",
               "long": "tunnel",
               "name": "--tunnel",
               "positional": false,
               "repeated": false,
               "required": false,
               "short": null,
-              "value": "TUNNEL",
+              "value": "TUNNEL_OR_TARGET",
               "values": []
             },
             {
@@ -2160,6 +2247,7 @@
             "ferricheck session open --kind cdp --location office --detach --output json --label ci_run=1234",
             "ferricheck session open --kind mcp --location eu-west --name 'checkout agent'",
             "ferricheck session open --kind cdp --location eu-west --tunnel office --browser-file signed-in",
+            "ferricheck session open --kind cdp --location eu-west --tunnel http://127.0.0.1:3000",
             "ferricheck session open --kind mcp --location eu-west --profile shop-admin --proxy http://proxy.example.com:8080 --proxy-credentials PROXY_LOGIN"
           ],
           "longAbout": null,
@@ -4305,6 +4393,1233 @@
         }
       ],
       "usage": "ferricheck visual [OPTIONS] <COMMAND>"
+    },
+    {
+      "about": "List, inspect, pause, resume, delete and trigger a project's checks.",
+      "args": [],
+      "examples": [
+        "ferricheck checks list --project storefront",
+        "ferricheck checks pause 0192a3b4-0000-7000-8000-000000000000",
+        "ferricheck checks trigger 0192a3b4-0000-7000-8000-000000000000"
+      ],
+      "longAbout": null,
+      "operating": false,
+      "path": [
+        "checks"
+      ],
+      "subcommands": [
+        {
+          "about": "List the project's checks, worst status first.",
+          "args": [
+            {
+              "default": null,
+              "env": null,
+              "help": "Only checks of this kind (`http`, `tcp`, `browser`, `performance`, `heartbeat`, `dns`, `ssl`, `multistep`, `accessibility`); repeatable.",
+              "long": "kind",
+              "name": "--kind",
+              "positional": false,
+              "repeated": true,
+              "required": false,
+              "short": null,
+              "value": "KIND",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": null,
+              "help": "Only paused checks.",
+              "long": "paused",
+              "name": "--paused",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": null,
+              "values": []
+            },
+            {
+              "default": null,
+              "env": null,
+              "help": "Only checks with this status (`passing`, `degraded`, `failing`, `pending`, `paused`).",
+              "long": "status",
+              "name": "--status",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "STATUS",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": null,
+              "help": "Only checks carrying any of these tags; repeatable.",
+              "long": "tag",
+              "name": "--tag",
+              "positional": false,
+              "repeated": true,
+              "required": false,
+              "short": null,
+              "value": "TAG",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": null,
+              "help": "Filter by name or tag substring.",
+              "long": "search",
+              "name": "--search",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "TEXT",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_PROJECT",
+              "help": "The project, by slug. Without it, `FERRICHECK_PROJECT`, then the `project` of ./ferricheck.toml.",
+              "long": "project",
+              "name": "--project",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "PROJECT",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_URL",
+              "help": "The control plane's URL. Left out, the one last signed in to with `ferricheck login`, else `http://localhost:8080`.",
+              "long": "url",
+              "name": "--url",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "URL",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_API_KEY",
+              "help": "An API key with the member role or above. Without one, a job on GitHub Actions, GitLab CI or Buildkite exchanges its OIDC id token for a short-lived token under one of the project's trust policies, and anywhere else the login `ferricheck login` stored is used.",
+              "long": "api-key",
+              "name": "--api-key",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "API_KEY",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_ORG",
+              "help": "The organization's slug. With a stored login, the one signed in to when left out.",
+              "long": "org",
+              "name": "--org",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "ORG",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_OIDC_AUDIENCE",
+              "help": "The audience to ask the CI provider's id token for; the control plane's URL when left out. It must be the trust policy's audience.",
+              "long": "oidc-audience",
+              "name": "--oidc-audience",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "OIDC_AUDIENCE",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_TRUST_POLICY",
+              "help": "The trust policy to exchange the id token under, when it matches more than one.",
+              "long": "trust-policy",
+              "name": "--trust-policy",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "TRUST_POLICY",
+              "values": []
+            }
+          ],
+          "examples": [
+            "ferricheck checks list --project storefront",
+            "ferricheck checks list --kind http --tag smoke",
+            "ferricheck checks list --paused --output json"
+          ],
+          "longAbout": null,
+          "operating": false,
+          "path": [
+            "checks",
+            "list"
+          ],
+          "subcommands": [],
+          "usage": "ferricheck checks list [OPTIONS]"
+        },
+        {
+          "about": "Show one check, by id, name or deploy key.",
+          "args": [
+            {
+              "default": null,
+              "env": null,
+              "help": "The check's id, name or deploy key.",
+              "long": null,
+              "name": "<ID>",
+              "positional": true,
+              "repeated": false,
+              "required": true,
+              "short": null,
+              "value": "ID",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_PROJECT",
+              "help": "The project, by slug. Without it, `FERRICHECK_PROJECT`, then the `project` of ./ferricheck.toml.",
+              "long": "project",
+              "name": "--project",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "PROJECT",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_URL",
+              "help": "The control plane's URL. Left out, the one last signed in to with `ferricheck login`, else `http://localhost:8080`.",
+              "long": "url",
+              "name": "--url",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "URL",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_API_KEY",
+              "help": "An API key with the member role or above. Without one, a job on GitHub Actions, GitLab CI or Buildkite exchanges its OIDC id token for a short-lived token under one of the project's trust policies, and anywhere else the login `ferricheck login` stored is used.",
+              "long": "api-key",
+              "name": "--api-key",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "API_KEY",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_ORG",
+              "help": "The organization's slug. With a stored login, the one signed in to when left out.",
+              "long": "org",
+              "name": "--org",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "ORG",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_OIDC_AUDIENCE",
+              "help": "The audience to ask the CI provider's id token for; the control plane's URL when left out. It must be the trust policy's audience.",
+              "long": "oidc-audience",
+              "name": "--oidc-audience",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "OIDC_AUDIENCE",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_TRUST_POLICY",
+              "help": "The trust policy to exchange the id token under, when it matches more than one.",
+              "long": "trust-policy",
+              "name": "--trust-policy",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "TRUST_POLICY",
+              "values": []
+            }
+          ],
+          "examples": [
+            "ferricheck checks get 0192a3b4-0000-7000-8000-000000000000 --project storefront"
+          ],
+          "longAbout": null,
+          "operating": false,
+          "path": [
+            "checks",
+            "get"
+          ],
+          "subcommands": [],
+          "usage": "ferricheck checks get [OPTIONS] <ID>"
+        },
+        {
+          "about": "Pause a check so it stops running on schedule until resumed.",
+          "args": [
+            {
+              "default": null,
+              "env": null,
+              "help": "The check's id, name or deploy key.",
+              "long": null,
+              "name": "<ID>",
+              "positional": true,
+              "repeated": false,
+              "required": true,
+              "short": null,
+              "value": "ID",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_PROJECT",
+              "help": "The project, by slug. Without it, `FERRICHECK_PROJECT`, then the `project` of ./ferricheck.toml.",
+              "long": "project",
+              "name": "--project",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "PROJECT",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_URL",
+              "help": "The control plane's URL. Left out, the one last signed in to with `ferricheck login`, else `http://localhost:8080`.",
+              "long": "url",
+              "name": "--url",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "URL",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_API_KEY",
+              "help": "An API key with the member role or above. Without one, a job on GitHub Actions, GitLab CI or Buildkite exchanges its OIDC id token for a short-lived token under one of the project's trust policies, and anywhere else the login `ferricheck login` stored is used.",
+              "long": "api-key",
+              "name": "--api-key",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "API_KEY",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_ORG",
+              "help": "The organization's slug. With a stored login, the one signed in to when left out.",
+              "long": "org",
+              "name": "--org",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "ORG",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_OIDC_AUDIENCE",
+              "help": "The audience to ask the CI provider's id token for; the control plane's URL when left out. It must be the trust policy's audience.",
+              "long": "oidc-audience",
+              "name": "--oidc-audience",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "OIDC_AUDIENCE",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_TRUST_POLICY",
+              "help": "The trust policy to exchange the id token under, when it matches more than one.",
+              "long": "trust-policy",
+              "name": "--trust-policy",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "TRUST_POLICY",
+              "values": []
+            }
+          ],
+          "examples": [
+            "ferricheck checks pause 0192a3b4-0000-7000-8000-000000000000 --project storefront"
+          ],
+          "longAbout": null,
+          "operating": false,
+          "path": [
+            "checks",
+            "pause"
+          ],
+          "subcommands": [],
+          "usage": "ferricheck checks pause [OPTIONS] <ID>"
+        },
+        {
+          "about": "Resume a paused check.",
+          "args": [
+            {
+              "default": null,
+              "env": null,
+              "help": "The check's id, name or deploy key.",
+              "long": null,
+              "name": "<ID>",
+              "positional": true,
+              "repeated": false,
+              "required": true,
+              "short": null,
+              "value": "ID",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_PROJECT",
+              "help": "The project, by slug. Without it, `FERRICHECK_PROJECT`, then the `project` of ./ferricheck.toml.",
+              "long": "project",
+              "name": "--project",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "PROJECT",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_URL",
+              "help": "The control plane's URL. Left out, the one last signed in to with `ferricheck login`, else `http://localhost:8080`.",
+              "long": "url",
+              "name": "--url",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "URL",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_API_KEY",
+              "help": "An API key with the member role or above. Without one, a job on GitHub Actions, GitLab CI or Buildkite exchanges its OIDC id token for a short-lived token under one of the project's trust policies, and anywhere else the login `ferricheck login` stored is used.",
+              "long": "api-key",
+              "name": "--api-key",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "API_KEY",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_ORG",
+              "help": "The organization's slug. With a stored login, the one signed in to when left out.",
+              "long": "org",
+              "name": "--org",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "ORG",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_OIDC_AUDIENCE",
+              "help": "The audience to ask the CI provider's id token for; the control plane's URL when left out. It must be the trust policy's audience.",
+              "long": "oidc-audience",
+              "name": "--oidc-audience",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "OIDC_AUDIENCE",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_TRUST_POLICY",
+              "help": "The trust policy to exchange the id token under, when it matches more than one.",
+              "long": "trust-policy",
+              "name": "--trust-policy",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "TRUST_POLICY",
+              "values": []
+            }
+          ],
+          "examples": [
+            "ferricheck checks resume 0192a3b4-0000-7000-8000-000000000000 --project storefront"
+          ],
+          "longAbout": null,
+          "operating": false,
+          "path": [
+            "checks",
+            "resume"
+          ],
+          "subcommands": [],
+          "usage": "ferricheck checks resume [OPTIONS] <ID>"
+        },
+        {
+          "about": "Delete a check and its run history.",
+          "args": [
+            {
+              "default": null,
+              "env": null,
+              "help": "The check's id, name or deploy key.",
+              "long": null,
+              "name": "<ID>",
+              "positional": true,
+              "repeated": false,
+              "required": true,
+              "short": null,
+              "value": "ID",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_PROJECT",
+              "help": "The project, by slug. Without it, `FERRICHECK_PROJECT`, then the `project` of ./ferricheck.toml.",
+              "long": "project",
+              "name": "--project",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "PROJECT",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_URL",
+              "help": "The control plane's URL. Left out, the one last signed in to with `ferricheck login`, else `http://localhost:8080`.",
+              "long": "url",
+              "name": "--url",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "URL",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_API_KEY",
+              "help": "An API key with the member role or above. Without one, a job on GitHub Actions, GitLab CI or Buildkite exchanges its OIDC id token for a short-lived token under one of the project's trust policies, and anywhere else the login `ferricheck login` stored is used.",
+              "long": "api-key",
+              "name": "--api-key",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "API_KEY",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_ORG",
+              "help": "The organization's slug. With a stored login, the one signed in to when left out.",
+              "long": "org",
+              "name": "--org",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "ORG",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_OIDC_AUDIENCE",
+              "help": "The audience to ask the CI provider's id token for; the control plane's URL when left out. It must be the trust policy's audience.",
+              "long": "oidc-audience",
+              "name": "--oidc-audience",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "OIDC_AUDIENCE",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_TRUST_POLICY",
+              "help": "The trust policy to exchange the id token under, when it matches more than one.",
+              "long": "trust-policy",
+              "name": "--trust-policy",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "TRUST_POLICY",
+              "values": []
+            }
+          ],
+          "examples": [
+            "ferricheck checks delete 0192a3b4-0000-7000-8000-000000000000 --project storefront"
+          ],
+          "longAbout": null,
+          "operating": false,
+          "path": [
+            "checks",
+            "delete"
+          ],
+          "subcommands": [],
+          "usage": "ferricheck checks delete [OPTIONS] <ID>"
+        },
+        {
+          "about": "Dispatch an immediate run of a check from its locations (or `--location`).",
+          "args": [
+            {
+              "default": null,
+              "env": null,
+              "help": "The check's id, name or deploy key.",
+              "long": null,
+              "name": "<ID>",
+              "positional": true,
+              "repeated": false,
+              "required": true,
+              "short": null,
+              "value": "ID",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": null,
+              "help": "Run only at this location, by slug or id; repeatable. Defaults to all of the check's locations.",
+              "long": "location",
+              "name": "--location",
+              "positional": false,
+              "repeated": true,
+              "required": false,
+              "short": null,
+              "value": "LOCATION",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_PROJECT",
+              "help": "The project, by slug. Without it, `FERRICHECK_PROJECT`, then the `project` of ./ferricheck.toml.",
+              "long": "project",
+              "name": "--project",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "PROJECT",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_URL",
+              "help": "The control plane's URL. Left out, the one last signed in to with `ferricheck login`, else `http://localhost:8080`.",
+              "long": "url",
+              "name": "--url",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "URL",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_API_KEY",
+              "help": "An API key with the member role or above. Without one, a job on GitHub Actions, GitLab CI or Buildkite exchanges its OIDC id token for a short-lived token under one of the project's trust policies, and anywhere else the login `ferricheck login` stored is used.",
+              "long": "api-key",
+              "name": "--api-key",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "API_KEY",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_ORG",
+              "help": "The organization's slug. With a stored login, the one signed in to when left out.",
+              "long": "org",
+              "name": "--org",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "ORG",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_OIDC_AUDIENCE",
+              "help": "The audience to ask the CI provider's id token for; the control plane's URL when left out. It must be the trust policy's audience.",
+              "long": "oidc-audience",
+              "name": "--oidc-audience",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "OIDC_AUDIENCE",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_TRUST_POLICY",
+              "help": "The trust policy to exchange the id token under, when it matches more than one.",
+              "long": "trust-policy",
+              "name": "--trust-policy",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "TRUST_POLICY",
+              "values": []
+            }
+          ],
+          "examples": [
+            "ferricheck checks trigger 0192a3b4-0000-7000-8000-000000000000 --project storefront",
+            "ferricheck checks trigger 0192a3b4-0000-7000-8000-000000000000 --location eu-west"
+          ],
+          "longAbout": null,
+          "operating": false,
+          "path": [
+            "checks",
+            "trigger"
+          ],
+          "subcommands": [],
+          "usage": "ferricheck checks trigger [OPTIONS] <ID>"
+        }
+      ],
+      "usage": "ferricheck checks [OPTIONS] <COMMAND>"
+    },
+    {
+      "about": "List and inspect check runs, their root-cause context diffs and captured network logs.",
+      "args": [],
+      "examples": [
+        "ferricheck runs list --project storefront --status failures",
+        "ferricheck runs context 0192a3b4-0000-7000-8000-000000000000",
+        "ferricheck runs network 0192a3b4-0000-7000-8000-000000000000 --failed-only"
+      ],
+      "longAbout": null,
+      "operating": false,
+      "path": [
+        "runs"
+      ],
+      "subcommands": [
+        {
+          "about": "List recent runs for a project or a single check, newest first.",
+          "args": [
+            {
+              "default": null,
+              "env": null,
+              "help": "Only runs of this check, by id, name or deploy key.",
+              "long": "check",
+              "name": "--check",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "CHECK",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": null,
+              "help": "Filter by status: `passed`, `degraded`, `failed`, `error` or `failures`.",
+              "long": "status",
+              "name": "--status",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "STATUS",
+              "values": []
+            },
+            {
+              "default": "20",
+              "env": null,
+              "help": "Maximum number of runs to return (1 to 200).",
+              "long": "limit",
+              "name": "--limit",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "N",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": null,
+              "help": "Only runs that passed on a retry after a failed attempt.",
+              "long": "flaky",
+              "name": "--flaky",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": null,
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_PROJECT",
+              "help": "The project, by slug. Without it, `FERRICHECK_PROJECT`, then the `project` of ./ferricheck.toml.",
+              "long": "project",
+              "name": "--project",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "PROJECT",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_URL",
+              "help": "The control plane's URL. Left out, the one last signed in to with `ferricheck login`, else `http://localhost:8080`.",
+              "long": "url",
+              "name": "--url",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "URL",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_API_KEY",
+              "help": "An API key with the member role or above. Without one, a job on GitHub Actions, GitLab CI or Buildkite exchanges its OIDC id token for a short-lived token under one of the project's trust policies, and anywhere else the login `ferricheck login` stored is used.",
+              "long": "api-key",
+              "name": "--api-key",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "API_KEY",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_ORG",
+              "help": "The organization's slug. With a stored login, the one signed in to when left out.",
+              "long": "org",
+              "name": "--org",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "ORG",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_OIDC_AUDIENCE",
+              "help": "The audience to ask the CI provider's id token for; the control plane's URL when left out. It must be the trust policy's audience.",
+              "long": "oidc-audience",
+              "name": "--oidc-audience",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "OIDC_AUDIENCE",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_TRUST_POLICY",
+              "help": "The trust policy to exchange the id token under, when it matches more than one.",
+              "long": "trust-policy",
+              "name": "--trust-policy",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "TRUST_POLICY",
+              "values": []
+            }
+          ],
+          "examples": [
+            "ferricheck runs list --project storefront",
+            "ferricheck runs list --check 0192a3b4-0000-7000-8000-000000000000 --status failures --limit 10"
+          ],
+          "longAbout": null,
+          "operating": false,
+          "path": [
+            "runs",
+            "list"
+          ],
+          "subcommands": [],
+          "usage": "ferricheck runs list [OPTIONS]"
+        },
+        {
+          "about": "Show one run's summary, assertions, vitals and artifacts.",
+          "args": [
+            {
+              "default": null,
+              "env": null,
+              "help": "The run's id.",
+              "long": null,
+              "name": "<ID>",
+              "positional": true,
+              "repeated": false,
+              "required": true,
+              "short": null,
+              "value": "ID",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_PROJECT",
+              "help": "The project, by slug. Without it, `FERRICHECK_PROJECT`, then the `project` of ./ferricheck.toml.",
+              "long": "project",
+              "name": "--project",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "PROJECT",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_URL",
+              "help": "The control plane's URL. Left out, the one last signed in to with `ferricheck login`, else `http://localhost:8080`.",
+              "long": "url",
+              "name": "--url",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "URL",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_API_KEY",
+              "help": "An API key with the member role or above. Without one, a job on GitHub Actions, GitLab CI or Buildkite exchanges its OIDC id token for a short-lived token under one of the project's trust policies, and anywhere else the login `ferricheck login` stored is used.",
+              "long": "api-key",
+              "name": "--api-key",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "API_KEY",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_ORG",
+              "help": "The organization's slug. With a stored login, the one signed in to when left out.",
+              "long": "org",
+              "name": "--org",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "ORG",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_OIDC_AUDIENCE",
+              "help": "The audience to ask the CI provider's id token for; the control plane's URL when left out. It must be the trust policy's audience.",
+              "long": "oidc-audience",
+              "name": "--oidc-audience",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "OIDC_AUDIENCE",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_TRUST_POLICY",
+              "help": "The trust policy to exchange the id token under, when it matches more than one.",
+              "long": "trust-policy",
+              "name": "--trust-policy",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "TRUST_POLICY",
+              "values": []
+            }
+          ],
+          "examples": [
+            "ferricheck runs get 0192a3b4-0000-7000-8000-000000000000 --project storefront"
+          ],
+          "longAbout": null,
+          "operating": false,
+          "path": [
+            "runs",
+            "get"
+          ],
+          "subcommands": [],
+          "usage": "ferricheck runs get [OPTIONS] <ID>"
+        },
+        {
+          "about": "Show a run's root-cause context: diff against the last passing run, variable changes, retry attempts and sibling runs at other locations.",
+          "args": [
+            {
+              "default": null,
+              "env": null,
+              "help": "The run's id.",
+              "long": null,
+              "name": "<ID>",
+              "positional": true,
+              "repeated": false,
+              "required": true,
+              "short": null,
+              "value": "ID",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_PROJECT",
+              "help": "The project, by slug. Without it, `FERRICHECK_PROJECT`, then the `project` of ./ferricheck.toml.",
+              "long": "project",
+              "name": "--project",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "PROJECT",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_URL",
+              "help": "The control plane's URL. Left out, the one last signed in to with `ferricheck login`, else `http://localhost:8080`.",
+              "long": "url",
+              "name": "--url",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "URL",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_API_KEY",
+              "help": "An API key with the member role or above. Without one, a job on GitHub Actions, GitLab CI or Buildkite exchanges its OIDC id token for a short-lived token under one of the project's trust policies, and anywhere else the login `ferricheck login` stored is used.",
+              "long": "api-key",
+              "name": "--api-key",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "API_KEY",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_ORG",
+              "help": "The organization's slug. With a stored login, the one signed in to when left out.",
+              "long": "org",
+              "name": "--org",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "ORG",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_OIDC_AUDIENCE",
+              "help": "The audience to ask the CI provider's id token for; the control plane's URL when left out. It must be the trust policy's audience.",
+              "long": "oidc-audience",
+              "name": "--oidc-audience",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "OIDC_AUDIENCE",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_TRUST_POLICY",
+              "help": "The trust policy to exchange the id token under, when it matches more than one.",
+              "long": "trust-policy",
+              "name": "--trust-policy",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "TRUST_POLICY",
+              "values": []
+            }
+          ],
+          "examples": [
+            "ferricheck runs context 0192a3b4-0000-7000-8000-000000000000 --project storefront",
+            "ferricheck runs context 0192a3b4-0000-7000-8000-000000000000 --output json"
+          ],
+          "longAbout": null,
+          "operating": false,
+          "path": [
+            "runs",
+            "context"
+          ],
+          "subcommands": [],
+          "usage": "ferricheck runs context [OPTIONS] <ID>"
+        },
+        {
+          "about": "Show the HTTP requests captured during a browser or performance run.",
+          "args": [
+            {
+              "default": null,
+              "env": null,
+              "help": "The run's id.",
+              "long": null,
+              "name": "<ID>",
+              "positional": true,
+              "repeated": false,
+              "required": true,
+              "short": null,
+              "value": "ID",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": null,
+              "help": "Only show failed requests (HTTP 4xx/5xx or network error, excluding unprompted `/favicon.ico` 404s).",
+              "long": "failed-only",
+              "name": "--failed-only",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": null,
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_PROJECT",
+              "help": "The project, by slug. Without it, `FERRICHECK_PROJECT`, then the `project` of ./ferricheck.toml.",
+              "long": "project",
+              "name": "--project",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "PROJECT",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_URL",
+              "help": "The control plane's URL. Left out, the one last signed in to with `ferricheck login`, else `http://localhost:8080`.",
+              "long": "url",
+              "name": "--url",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "URL",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_API_KEY",
+              "help": "An API key with the member role or above. Without one, a job on GitHub Actions, GitLab CI or Buildkite exchanges its OIDC id token for a short-lived token under one of the project's trust policies, and anywhere else the login `ferricheck login` stored is used.",
+              "long": "api-key",
+              "name": "--api-key",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "API_KEY",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_ORG",
+              "help": "The organization's slug. With a stored login, the one signed in to when left out.",
+              "long": "org",
+              "name": "--org",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "ORG",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_OIDC_AUDIENCE",
+              "help": "The audience to ask the CI provider's id token for; the control plane's URL when left out. It must be the trust policy's audience.",
+              "long": "oidc-audience",
+              "name": "--oidc-audience",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "OIDC_AUDIENCE",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": "FERRICHECK_TRUST_POLICY",
+              "help": "The trust policy to exchange the id token under, when it matches more than one.",
+              "long": "trust-policy",
+              "name": "--trust-policy",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "TRUST_POLICY",
+              "values": []
+            }
+          ],
+          "examples": [
+            "ferricheck runs network 0192a3b4-0000-7000-8000-000000000000 --project storefront",
+            "ferricheck runs network 0192a3b4-0000-7000-8000-000000000000 --failed-only"
+          ],
+          "longAbout": null,
+          "operating": false,
+          "path": [
+            "runs",
+            "network"
+          ],
+          "subcommands": [],
+          "usage": "ferricheck runs network [OPTIONS] <ID>"
+        }
+      ],
+      "usage": "ferricheck runs [OPTIONS] <COMMAND>"
     },
     {
       "about": "List, show, create, rename, archive, delete and restore projects.",

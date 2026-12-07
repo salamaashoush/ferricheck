@@ -101,7 +101,6 @@ impl Output {
   /// Prints the outcome as the format wants and picks the exit code.
   /// `code` names the stable code of an error that is no [`Failure`], when
   /// the binary knows one.
-  #[must_use]
   pub fn finish(self, outcome: &anyhow::Result<Value>, code: fn(&anyhow::Error) -> Option<String>) -> ExitCode {
     let (document, exit) = envelope(outcome, code);
     match (self.format, outcome) {

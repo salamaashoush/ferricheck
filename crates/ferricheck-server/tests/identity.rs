@@ -3996,8 +3996,7 @@ fn refused(location: &str) -> String {
     .unwrap()
     .query_pairs()
     .find(|(k, _)| k == "error")
-    .map(|(_, v)| v.into_owned())
-    .unwrap_or_default()
+    .map_or_default(|(_, v)| v.into_owned())
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]

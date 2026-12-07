@@ -31,20 +31,25 @@ const proxied = [
 
 export default defineConfig(({ command }) => ({
   resolve: { tsconfigPaths: true },
+  // Vite's dev pre-bundler rewrites package imports in a way that breaks
+  // `wland/wland.wasm?url`; let Vite serve wland directly from node_modules.
+  optimizeDeps: { exclude: ["wland"] },
   server: {
     port: 3000,
     proxy: {
-      // A session's live view, and a cdp session's DevTools endpoint, at
-      // paths of their own: the built server's proxy for /api cannot carry
-      // a WebSocket (see the relay below).
+      // A session's live view, CDP DevTools endpoint, and wland compositor
+      // stream, at paths of their own: the built server's proxy for /api cannot
+      // carry a WebSocket (see the relay below).
       "/sockets/sessions": {
         target: api,
         ws: true,
         rewrite: (path) =>
           path.replace(
-            /^\/sockets\/sessions\/([^/]+)\/([^/]+)\/([^/?]+)(\/cdp)?/,
-            (_, org: string, project: string, id: string, cdp?: string) =>
-              `/api/v1/orgs/${org}/projects/${project}/sessions/${id}/${cdp ? "cdp" : "socket"}`,
+            /^\/sockets\/sessions\/([^/]+)\/([^/]+)\/([^/?]+)(?:\/(cdp|wland))?/,
+            (_, org: string, project: string, id: string, endpoint?: string) => {
+              const tail = endpoint ?? "socket";
+              return `/api/v1/orgs/${org}/projects/${project}/sessions/${id}/${tail}`;
+            },
           ),
       },
     },
@@ -80,6 +85,10 @@ export default defineConfig(({ command }) => ({
               },
               {
                 route: "/sockets/sessions/:org/:project/:id/cdp",
+                handler: "./src/server/session-socket.ts",
+              },
+              {
+                route: "/sockets/sessions/:org/:project/:id/wland",
                 handler: "./src/server/session-socket.ts",
               },
             ]

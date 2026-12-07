@@ -9,11 +9,11 @@ use std::sync::LazyLock;
 
 use axum::http::header;
 use axum::response::IntoResponse;
+use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use crate::extract::Json;
 use crate::state::AppState;
 
 pub fn router() -> OpenApiRouter<AppState> {
@@ -43,6 +43,8 @@ pub struct EditorGlobals {
 /// Where the check API's declarations sit among the files.
 const CHECK_API: &str = "node_modules/@ferricheck/check/index.d.ts";
 const SCRIPT_GLOBALS: &str = "node_modules/@ferridriver/test/script.d.ts";
+const FERRIDRIVER_ALIAS: &str = "node_modules/ferridriver/index.d.ts";
+const FERRIDRIVER_REEXPORT: &str = "export * from '@ferridriver/test';\n";
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct TypesFile {
@@ -52,20 +54,9 @@ pub struct TypesFile {
   pub content: &'static str,
 }
 
-/// Get the script editor's types.
-///
-/// Declarations for `@ferridriver/test`, which scripts import, and for the
-/// globals a check's script sees.
-#[utoipa::path(
-  get,
-  path = "/api/v1/editor/types",
-  tag = "editor",
-  responses((status = 200, body = EditorTypes)),
-)]
-async fn types() -> impl IntoResponse {
-  let files = ferridriver_types::PACKAGES
+fn editor_types() -> EditorTypes {
+  let mut files = ferridriver_types::PACKAGES
     .iter()
-    .filter(|package| package.name == "@ferridriver/test")
     .flat_map(|package| {
       let dir = format!("node_modules/{}", package.name);
       std::iter::once(TypesFile {
@@ -77,26 +68,55 @@ async fn types() -> impl IntoResponse {
         content,
       }))
     })
-    .chain(std::iter::once(TypesFile {
-      path: CHECK_API.to_owned(),
-      content: ferricheck_core::check_api::DECLARATIONS,
-    }))
     .collect::<Vec<_>>();
+  if !files.iter().any(|file| file.path == FERRIDRIVER_ALIAS) {
+    files.push(TypesFile {
+      path: FERRIDRIVER_ALIAS.to_owned(),
+      content: FERRIDRIVER_REEXPORT,
+    });
+  }
+  files.push(TypesFile {
+    path: CHECK_API.to_owned(),
+    content: ferricheck_core::check_api::DECLARATIONS,
+  });
   let script = [SCRIPT_GLOBALS, CHECK_API]
     .into_iter()
     .filter(|path| files.iter().any(|file| file.path == *path))
     .map(str::to_owned)
     .collect();
+  EditorTypes {
+    version: ferridriver_types::VERSION,
+    files,
+    globals: EditorGlobals {
+      test: vec![CHECK_API.to_owned()],
+      script,
+    },
+  }
+}
+
+static TYPES_JSON: LazyLock<Bytes> = LazyLock::new(|| {
+  let body = editor_types();
+  Bytes::from(serde_json::to_vec(&body).unwrap_or_default())
+});
+
+/// Get the script editor's types.
+///
+/// Declarations for `@ferridriver/test`, `ferridriver`, `@cucumber/cucumber`,
+/// `playwright-bdd`, and the rest of `ferridriver_types::PACKAGES`, plus the
+/// globals a check's script sees.
+#[utoipa::path(
+  get,
+  path = "/api/v1/editor/types",
+  tag = "editor",
+  responses((status = 200, body = EditorTypes)),
+)]
+async fn types() -> impl IntoResponse {
   (
-    [(header::CACHE_CONTROL, "public, max-age=3600")],
-    Json(EditorTypes {
-      version: ferridriver_types::VERSION,
-      files,
-      globals: EditorGlobals {
-        test: vec![CHECK_API.to_owned()],
-        script,
-      },
-    }),
+    [
+      (header::CONTENT_TYPE, "application/json"),
+      (header::CACHE_CONTROL, "public, max-age=3600"),
+    ],
+    TYPES_JSON.clone(),
   )
 }
 
@@ -157,6 +177,11 @@ static DEVICES: LazyLock<Vec<DeviceDescriptor>> = LazyLock::new(|| {
     .collect()
 });
 
+static DEVICES_JSON: LazyLock<Bytes> = LazyLock::new(|| {
+  let body = crate::api::types::Page::all(DEVICES.iter().collect());
+  Bytes::from(serde_json::to_vec(&body).unwrap_or_default())
+});
+
 /// Whether `name` is a device a browser check can emulate.
 #[must_use]
 pub fn is_device(name: &str) -> bool {
@@ -165,7 +190,11 @@ pub fn is_device(name: &str) -> bool {
 
 #[must_use]
 pub fn device(name: &str) -> Option<&'static DeviceDescriptor> {
-  DEVICES.iter().find(|device| device.name == name)
+  // `DEVICES` is built from a `BTreeMap`, so it is sorted by `name`.
+  DEVICES
+    .binary_search_by(|device| device.name.as_str().cmp(name))
+    .ok()
+    .map(|index| &DEVICES[index])
 }
 
 /// List emulated devices.
@@ -179,8 +208,11 @@ pub fn device(name: &str) -> Option<&'static DeviceDescriptor> {
 )]
 async fn devices() -> impl IntoResponse {
   (
-    [(header::CACHE_CONTROL, "public, max-age=3600")],
-    Json(crate::api::types::Page::all(DEVICES.iter().collect())),
+    [
+      (header::CONTENT_TYPE, "application/json"),
+      (header::CACHE_CONTROL, "public, max-age=3600"),
+    ],
+    DEVICES_JSON.clone(),
   )
 }
 
@@ -196,5 +228,50 @@ mod tests {
     let phone = device("iPhone 15").unwrap();
     assert!(phone.user_agent.contains("iPhone"));
     assert!(phone.is_mobile && phone.has_touch && phone.device_scale_factor >= 2.0);
+  }
+
+  #[test]
+  fn editor_types_exposes_all_ferridriver_packages_including_bdd_and_aliases() {
+    let types = editor_types();
+    let find = |path: &str| {
+      types
+        .files
+        .iter()
+        .find(|file| file.path == path)
+        .map(|file| file.content)
+    };
+
+    for pkg in ferridriver_types::PACKAGES {
+      let index = format!("node_modules/{}/index.d.ts", pkg.name);
+      assert!(find(&index).is_some(), "missing {index}");
+      for (additional, _) in pkg.additional {
+        let extra = format!("node_modules/{}/{additional}", pkg.name);
+        assert!(find(&extra).is_some(), "missing {extra}");
+      }
+    }
+
+    let test_dts = find("node_modules/@ferridriver/test/index.d.ts").unwrap();
+    assert!(test_dts.contains("audit("));
+    assert!(test_dts.contains("totp("));
+    assert!(test_dts.contains("VirtualCredential"));
+    assert!(test_dts.contains("clock:"));
+
+    let cucumber_dts = find("node_modules/@cucumber/cucumber/index.d.ts").unwrap();
+    assert!(cucumber_dts.contains("Given"));
+    assert!(cucumber_dts.contains("World"));
+
+    let pw_bdd_dts = find("node_modules/playwright-bdd/index.d.ts").unwrap();
+    assert!(pw_bdd_dts.contains("createBdd"));
+    assert!(pw_bdd_dts.contains("defineBddConfig"));
+
+    assert!(find("node_modules/cucumber/index.d.ts").is_some());
+    assert!(find("node_modules/ferridriver/index.d.ts").is_some());
+    assert!(find(CHECK_API).is_some());
+    assert_eq!(types.globals.test, [CHECK_API]);
+    assert_eq!(types.globals.script, [SCRIPT_GLOBALS, CHECK_API]);
+
+    // Pre-serialized payload parses back as valid JSON with all files intact.
+    let parsed: serde_json::Value = serde_json::from_slice(&TYPES_JSON).unwrap();
+    assert_eq!(parsed["files"].as_array().unwrap().len(), types.files.len());
   }
 }

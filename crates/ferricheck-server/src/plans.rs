@@ -322,6 +322,12 @@ pub fn limits(plan: &str) -> Limits {
   Plan::parse(plan).limits()
 }
 
+/// Unrestricted self-hosted limits when commercial plans are disabled.
+#[must_use]
+pub const fn unrestricted(retention_days: u32) -> Limits {
+  Limits::unrestricted(retention_days)
+}
+
 impl Allowance {
   /// Whether a check's capture mode asks for more than this allows.
   const fn refuses(self, mode: CaptureMode) -> bool {
@@ -455,6 +461,53 @@ impl DataControls {
 }
 
 impl Limits {
+  /// Generous limits for self-hosted installs where commercial plans are
+  /// disabled: no feature gates, retention governed by the server's own
+  /// `retention_days` (defaulting to 90 when 0 is passed).
+  #[must_use]
+  pub const fn unrestricted(retention_days: u32) -> Self {
+    let retention = if retention_days == 0 { 90 } else { retention_days };
+    let run_detail = if RUN_DETAIL_DAYS < retention {
+      RUN_DETAIL_DAYS
+    } else {
+      retention
+    };
+    Self {
+      max_checks: 100_000,
+      max_browser_checks: 100_000,
+      min_interval_seconds: 10,
+      min_browser_interval_seconds: 30,
+      max_locations_per_check: 100,
+      max_members: 100_000,
+      retention_days: retention,
+      run_detail_days: run_detail,
+      artifact_days: retention,
+      video_days: retention,
+      max_video_mb: 500,
+      audit_days: retention,
+      key_requests_per_minute: 6_000,
+      org_requests_per_minute: 30_000,
+      trace: Allowance::Always,
+      video: Allowance::Always,
+      ai_monthly_calls: 1_000_000,
+      ai_monthly_cents: 100_000_000,
+      agent_monthly_cents: 100_000_000,
+      ai_calls_per_hour: 6_000,
+      max_sessions: 1_000,
+      max_session_seconds: 24 * 3600,
+      max_concurrent_jobs: 10_000,
+      max_concurrent_browser_jobs: 2_000,
+      max_tunnels: 1_000,
+      session_replays: true,
+      max_browser_profiles: 100_000,
+      max_share_link_days: 365,
+      max_phone_pages: 100_000,
+      max_custom_roles: 1_000,
+      max_allowed_networks: 1_000,
+      max_audit_destinations: 100,
+    }
+  }
+
   /// The plan's limits narrowed by the organization's data controls.
   #[must_use]
   pub fn narrowed(mut self, controls: &DataControls) -> Self {
@@ -509,13 +562,20 @@ impl Limits {
   #[must_use]
   pub const fn min_interval(&self, kind: CheckKind) -> u32 {
     match kind {
-      CheckKind::Browser | CheckKind::Performance | CheckKind::Accessibility => self.min_browser_interval_seconds,
+      CheckKind::Browser
+      | CheckKind::Performance
+      | CheckKind::Accessibility
+      | CheckKind::Audit
+      | CheckKind::Heap
+      | CheckKind::Webmcp => self.min_browser_interval_seconds,
       CheckKind::Http
       | CheckKind::Tcp
       | CheckKind::Heartbeat
       | CheckKind::Dns
       | CheckKind::Ssl
-      | CheckKind::Multistep => self.min_interval_seconds,
+      | CheckKind::Multistep
+      | CheckKind::Mcp
+      | CheckKind::Llm => self.min_interval_seconds,
     }
   }
 }
@@ -725,5 +785,51 @@ mod tests {
       .excess(&limits("free"))
       .is_some()
     );
+  }
+
+  #[test]
+  fn unrestricted_limits_lift_free_paywalls_and_honor_retention() {
+    let free = Plan::Free.limits();
+    let self_hosted = Limits::unrestricted(120);
+    assert!(self_hosted.max_checks > free.max_checks);
+    assert!(self_hosted.max_browser_checks > free.max_browser_checks);
+    assert!(self_hosted.max_members > free.max_members);
+    assert!(self_hosted.max_locations_per_check > free.max_locations_per_check);
+    assert!(self_hosted.min_interval_seconds < free.min_interval_seconds);
+    assert!(self_hosted.min_browser_interval_seconds < free.min_browser_interval_seconds);
+    assert!(self_hosted.max_custom_roles > 0);
+    assert!(self_hosted.max_allowed_networks > 0);
+    assert!(self_hosted.max_audit_destinations > 0);
+    assert!(self_hosted.max_phone_pages > 0);
+    assert!(self_hosted.max_sessions > free.max_sessions);
+    assert!(self_hosted.max_tunnels > free.max_tunnels);
+    assert!(self_hosted.max_browser_profiles > free.max_browser_profiles);
+    assert!(self_hosted.max_concurrent_jobs > free.max_concurrent_jobs);
+    assert!(self_hosted.max_concurrent_browser_jobs > free.max_concurrent_browser_jobs);
+    assert!(self_hosted.ai_monthly_calls > free.ai_monthly_calls);
+    assert!(self_hosted.agent_monthly_cents > free.agent_monthly_cents);
+    assert_eq!(self_hosted.trace, Allowance::Always);
+    assert_eq!(self_hosted.video, Allowance::Always);
+    assert_eq!(self_hosted.max_share_link_days, 365);
+    assert_eq!(self_hosted.retention_days, 120);
+    assert_eq!(self_hosted.artifact_days, 120);
+    assert_eq!(self_hosted.video_days, 120);
+    assert_eq!(self_hosted.audit_days, 120);
+    assert_eq!(self_hosted.run_detail_days, RUN_DETAIL_DAYS);
+    assert!(
+      self_hosted
+        .capture_refusal(CapturePolicy {
+          trace: CaptureMode::Always,
+          video: CaptureMode::Always,
+          ..CapturePolicy::default()
+        })
+        .is_none()
+    );
+
+    let default_retention = unrestricted(0);
+    assert_eq!(default_retention.retention_days, 90);
+    let short_retention = unrestricted(14);
+    assert_eq!(short_retention.retention_days, 14);
+    assert_eq!(short_retention.run_detail_days, 14);
   }
 }

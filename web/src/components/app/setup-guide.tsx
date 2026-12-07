@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { Check } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, ChevronUp } from "lucide-react";
+import { useState } from "react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { checkChoicesQuery, keys, meQuery, orgQuery, projectLocationsQuery, runQuery, setupQuery } from "#/api/queries";
@@ -8,7 +9,7 @@ import { CodeBlock } from "#/components/app/code-block";
 import { DocsLink } from "#/components/app/docs-link";
 import { setups, useConnectAgent } from "#/components/app/connect-agent";
 import { InlineAlert } from "#/components/app/inline-alert";
-import { PageHeader, Panel, Section } from "#/components/app/page";
+import { PageHeader, Panel } from "#/components/app/page";
 import { QuickStart } from "#/components/app/quick-start";
 import { Elapsed } from "#/components/app/time";
 import { Button } from "#/components/ui/button";
@@ -330,10 +331,13 @@ function Steps({
   project: string;
   current?: Step;
 }) {
+  const [picked, setPicked] = useState<Step | null | undefined>(undefined);
+  const active =
+    picked === null ? undefined : picked && items.some((item) => item.step === picked && !item.done) ? picked : current;
   return (
     <ol>
       {items.map((item, index) => {
-        const open = item.step === current || (item.step === "watchItRun" && !item.done);
+        const isOpen = !item.done && item.step === active;
         return (
           <li
             key={item.step}
@@ -342,13 +346,27 @@ function Steps({
           >
             <Mark index={index + 1} done={item.done} current={item.step === current} />
             <div className="flex min-w-0 flex-1 flex-col gap-3">
-              <h3 className={item.done ? "type-subheading text-muted-foreground" : "type-subheading"}>
-                {TITLES[item.step]}
-                {item.done && <span className="sr-only"> (done)</span>}
-              </h3>
-              {!item.done && (open || item.step !== "monitor") && (
-                <StepBody step={item.step} org={org} project={project} />
+              {item.done ? (
+                <h3 className="type-subheading text-muted-foreground">
+                  {TITLES[item.step]}
+                  <span className="sr-only"> (done)</span>
+                </h3>
+              ) : (
+                <button
+                  type="button"
+                  aria-expanded={isOpen}
+                  onClick={() => setPicked(isOpen ? null : item.step)}
+                  className="flex w-full items-center justify-between gap-2 text-left type-subheading hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none rounded-sm"
+                >
+                  <span>{TITLES[item.step]}</span>
+                  {isOpen ? (
+                    <ChevronDown className="size-4 shrink-0 text-faint" aria-hidden />
+                  ) : (
+                    <ChevronRight className="size-4 shrink-0 text-faint" aria-hidden />
+                  )}
+                </button>
               )}
+              {isOpen && <StepBody step={item.step} org={org} project={project} />}
             </div>
           </li>
         );
@@ -390,33 +408,74 @@ export function SetupGuidePage({ org, project }: { org: string; project: Schemas
   );
 }
 
-/** A project with checks and steps left: the steps not done, one row each, after the status. */
+/** A project with checks and steps left: a compact collapsible setup card below operational data. */
 export function SetupGuideSection({ org, project }: { org: string; project: Schemas["Project"] }) {
   const { setup, left, open } = useSetupGuide(org, project.slug);
   const dismiss = useDismiss(org, project.slug);
+  const [expanded, setExpanded] = useState(false);
   if (!open) return null;
+  const total = setup.steps.length;
+  const doneCount = total - left;
   const remaining = setup.steps.filter((item) => !item.done);
+  const pct = total > 0 ? Math.round((doneCount / total) * 100) : 0;
   return (
-    <Section
-      title={`Set up ${project.name}`}
-      actions={
-        <div className="flex items-center gap-3">
-          <span className="type-meta text-muted-foreground">{stepsLeft(left)}</span>
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-label="Dismiss the setup guide"
-            onClick={() => dismiss.mutate(undefined)}
-            disabled={dismiss.isPending}
-          >
-            Dismiss
-          </Button>
+    <section aria-label={`Set up ${project.name}`} className="mt-10">
+      <Panel className="overflow-hidden p-0">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3">
+          <div className="flex min-w-0 flex-wrap items-center gap-3">
+            <h2 className="type-subheading">
+              Set up {project.name}
+              <span className="ml-2 font-normal type-meta text-muted-foreground tabular-nums">
+                · {doneCount} of {total} complete
+              </span>
+            </h2>
+            <div
+              role="progressbar"
+              aria-label="Setup progress"
+              aria-valuenow={doneCount}
+              aria-valuemin={0}
+              aria-valuemax={total}
+              className="h-1.5 w-24 shrink-0 overflow-hidden rounded-full bg-muted"
+            >
+              <div className="h-full rounded-full bg-ok transition-[width]" style={{ width: `${pct}%` }} />
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-expanded={expanded}
+              onClick={() => setExpanded((value) => !value)}
+            >
+              {expanded ? (
+                <>
+                  Hide <ChevronUp />
+                </>
+              ) : (
+                <>
+                  Show steps <ChevronDown />
+                </>
+              )}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-label="Dismiss the setup guide"
+              onClick={() => dismiss.mutate(undefined)}
+              disabled={dismiss.isPending}
+            >
+              Dismiss
+            </Button>
+          </div>
         </div>
-      }
-    >
-      <Panel className="p-0">
-        <Steps items={remaining} org={org} project={project.slug} current={remaining[0]?.step} />
+        {expanded && (
+          <div className="border-t">
+            <Steps items={remaining} org={org} project={project.slug} current={remaining[0]?.step} />
+          </div>
+        )}
       </Panel>
-    </Section>
+    </section>
   );
 }

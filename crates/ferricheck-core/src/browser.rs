@@ -426,25 +426,114 @@ impl std::fmt::Debug for JobFile {
   }
 }
 
-/// The values in a storage state a report must not show: every cookie's
-/// and every local storage entry's.
+const MAX_STORAGE_DEPTH: usize = 16;
+
+fn collect_json_strings(value: &serde_json::Value, depth: usize, out: &mut Vec<String>) {
+  if depth == 0 {
+    return;
+  }
+  match value {
+    serde_json::Value::String(s) if !s.is_empty() => out.push(s.clone()),
+    serde_json::Value::Array(items) => {
+      for item in items {
+        collect_json_strings(item, depth - 1, out);
+      }
+    },
+    serde_json::Value::Object(map) => {
+      for val in map.values() {
+        collect_json_strings(val, depth - 1, out);
+      }
+    },
+    _ => {},
+  }
+}
+
+/// Extract string/binary values from Playwright's `valueEncoded` structure
+/// without collecting property-name labels (`{ "k": "key", "v": ... }` or
+/// typed-array kind tags `{ "b": "<base64>", "k": "ui8" }`).
+fn collect_encoded_strings(value: &serde_json::Value, depth: usize, out: &mut Vec<String>) {
+  if depth == 0 {
+    return;
+  }
+  match value {
+    serde_json::Value::String(s) if !s.is_empty() => out.push(s.clone()),
+    serde_json::Value::Array(items) => {
+      for item in items {
+        collect_encoded_strings(item, depth - 1, out);
+      }
+    },
+    serde_json::Value::Object(map) => {
+      if map.contains_key("k")
+        && let Some(val) = map.get("v")
+      {
+        collect_encoded_strings(val, depth - 1, out);
+        return;
+      }
+      if map.contains_key("k")
+        && let Some(bytes) = map.get("b")
+      {
+        collect_encoded_strings(bytes, depth - 1, out);
+        return;
+      }
+      for val in map.values() {
+        collect_encoded_strings(val, depth - 1, out);
+      }
+    },
+    _ => {},
+  }
+}
+
+/// The values in a storage state a report must not show: every cookie's,
+/// local storage entry's, `IndexedDB` record's, and `WebAuthn` virtual
+/// authenticator credential secret.
 #[must_use]
 pub fn storage_state_values(content: &str) -> Vec<String> {
   let Ok(value) = serde_json::from_str::<serde_json::Value>(content) else {
     return Vec::new();
   };
-  let cookies = value["cookies"].as_array().into_iter().flatten().map(|c| &c["value"]);
-  let local = value["origins"]
+  let mut values: Vec<String> = value["cookies"]
     .as_array()
     .into_iter()
     .flatten()
-    .flat_map(|origin| origin["localStorage"].as_array().into_iter().flatten())
-    .map(|entry| &entry["value"]);
-  cookies
-    .chain(local)
-    .filter_map(serde_json::Value::as_str)
+    .filter_map(|c| c["value"].as_str())
     .map(str::to_owned)
-    .collect()
+    .collect();
+
+  for origin in value["origins"].as_array().into_iter().flatten() {
+    for entry in origin["localStorage"].as_array().into_iter().flatten() {
+      if let Some(s) = entry["value"].as_str() {
+        values.push(s.to_owned());
+      }
+    }
+    for db in origin["indexedDB"].as_array().into_iter().flatten() {
+      if let Some(stores) = db["stores"].as_array() {
+        for store in stores {
+          for record in store["records"].as_array().into_iter().flatten() {
+            collect_json_strings(&record["value"], MAX_STORAGE_DEPTH, &mut values);
+            collect_encoded_strings(&record["valueEncoded"], MAX_STORAGE_DEPTH, &mut values);
+          }
+        }
+      }
+      if let Some(direct) = db.get("value") {
+        collect_json_strings(direct, MAX_STORAGE_DEPTH, &mut values);
+      }
+      if let Some(direct_encoded) = db.get("valueEncoded") {
+        collect_encoded_strings(direct_encoded, MAX_STORAGE_DEPTH, &mut values);
+      }
+    }
+  }
+
+  for credential in value["credentials"].as_array().into_iter().flatten() {
+    for key in ["privateKey", "privateKeyPem", "secret"] {
+      if let Some(s) = credential[key].as_str()
+        && !s.is_empty()
+      {
+        values.push(s.to_owned());
+      }
+    }
+  }
+
+  values
 }
 
 #[cfg(test)]
@@ -590,5 +679,80 @@ mod tests {
       content: "s3cret-cookie".to_owned(),
     };
     assert!(!format!("{file:?}").contains("s3cret"));
+  }
+
+  #[test]
+  fn storage_state_values_extracts_webauthn_keys_and_indexed_db_secrets() {
+    let state = serde_json::json!({
+      "cookies": [{ "name": "sid", "value": "cookie-secret-1", "domain": "app.example.com", "path": "/" }],
+      "origins": [{
+        "origin": "https://app.example.com",
+        "localStorage": [{ "name": "jwt", "value": "ls-secret-2" }],
+        "indexedDB": [{
+          "name": "firebaseLocalStorageDb",
+          "version": 1,
+          "stores": [{
+            "name": "firebaseLocalStorage",
+            "autoIncrement": false,
+            "indexes": [],
+            "records": [
+              {
+                "key": "authUser",
+                "value": {
+                  "accessToken": "idb-access-token-3",
+                  "tokens": ["idb-refresh-token-4"]
+                }
+              },
+              {
+                "key": "encodedSession",
+                "valueEncoded": {
+                  "o": [
+                    { "k": "sessionSecret", "v": { "s": "idb-encoded-secret-5" } },
+                    { "k": "rawKey", "v": { "ta": { "b": "c2VjcmV0LWJ5dGVzLTY=", "k": "ui8" } } }
+                  ]
+                }
+              }
+            ]
+          }]
+        }]
+      }],
+      "credentials": [
+        {
+          "id": "cred-1",
+          "rpId": "app.example.com",
+          "userHandle": "dXNlcg",
+          "privateKey": "MIGHAgEAMBMGByqGSM49AgEG-webauthn-priv-7",
+          "publicKey": "pub-not-secret",
+          "signCount": 1
+        },
+        {
+          "id": "cred-2",
+          "rpId": "app.example.com",
+          "privateKeyPem": "-----BEGIN PRIVATE KEY-----\npem-secret-8\n-----END PRIVATE KEY-----",
+          "secret": "totp-or-cred-secret-9"
+        }
+      ]
+    })
+    .to_string();
+
+    let values = storage_state_values(&state);
+    for expected in [
+      "cookie-secret-1",
+      "ls-secret-2",
+      "idb-access-token-3",
+      "idb-refresh-token-4",
+      "idb-encoded-secret-5",
+      "c2VjcmV0LWJ5dGVzLTY=",
+      "MIGHAgEAMBMGByqGSM49AgEG-webauthn-priv-7",
+      "-----BEGIN PRIVATE KEY-----\npem-secret-8\n-----END PRIVATE KEY-----",
+      "totp-or-cred-secret-9",
+    ] {
+      assert!(values.iter().any(|v| v == expected), "missing {expected} in {values:?}");
+    }
+    // Property names and typed-array kind tags from valueEncoded must NOT be redacted.
+    assert!(!values.iter().any(|v| v == "sessionSecret"));
+    assert!(!values.iter().any(|v| v == "rawKey"));
+    assert!(!values.iter().any(|v| v == "ui8"));
+    assert!(!values.iter().any(|v| v == "pub-not-secret"));
   }
 }

@@ -1,11 +1,14 @@
 import { Link, Outlet, createFileRoute, stripSearchParams, useNavigate } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { ArrowRight, Pencil, Zap } from "lucide-react";
+import { ArrowRight, MapPin, Pause, Pencil, Play, Zap } from "lucide-react";
 import { z } from "zod";
 import {
+  checkAccessibilityTrendsQuery,
+  checkMetricsQuery,
   checkQuery,
   checkStatsQuery,
   checkTestsQuery,
+  checkTimingsQuery,
   environmentsQuery,
   locationNamesQuery,
   tunnelQuery,
@@ -17,14 +20,17 @@ import type { Schemas } from "#/api/client";
 import { CheckMenu, useCheckActions } from "#/components/app/check-actions";
 import { useRights } from "#/hooks/use-rights";
 import {
+  AccessibilityTrendsChart,
   ChartLegend,
+  CustomMetricsChart,
+  HttpTimingsChart,
   LatencyChart,
   RunsChart,
   UptimeBars,
   VitalsChart,
+  httpTimingsLegend,
   latencyLegend,
   runsLegend,
-  vitalsLegend,
 } from "#/components/app/charts";
 import { checkTarget, schedule } from "#/components/app/check-columns";
 import { DetailTabs } from "#/components/app/detail-tabs";
@@ -35,16 +41,20 @@ import { StatStrip } from "#/components/app/stat";
 import { FLAKY_PERCENT, KindIcon, StatusBadge, StatusDot, kindLabel } from "#/components/app/status";
 import { SegmentedControl } from "#/components/app/toolbar";
 import { Button } from "#/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Skeleton } from "#/components/ui/skeleton";
 import { count, ms, percent, when } from "#/lib/format";
 
 const WINDOWS = ["24h", "7d", "30d", "90d"] as const;
-const SHARED = ["window"] as const;
+const SHARED = ["window", "location"] as const;
 
 export const Route = createFileRoute("/_app/$org/$project/checks/$checkId/_detail")({
-  validateSearch: z.object({ window: z.enum(WINDOWS).default("24h") }),
+  validateSearch: z.object({
+    window: z.enum(WINDOWS).default("24h"),
+    location: z.string().optional(),
+  }),
   search: { middlewares: [stripSearchParams({ window: "24h" })] },
-  loaderDeps: ({ search }) => ({ window: search.window }),
+  loaderDeps: ({ search }) => ({ window: search.window, location: search.location }),
   // ensureQueryData answers from the cache, so the loader re-running on every
   // tab switch never refetches what the header and summary already show.
   loader: async ({ context, params, deps }) => {
@@ -53,7 +63,7 @@ export const Route = createFileRoute("/_app/$org/$project/checks/$checkId/_detai
       queries.ensureQueryData(checkQuery(params.org, params.project, params.checkId)),
       queries.ensureQueryData(locationNamesQuery(params.org)),
       queries
-        .ensureQueryData(checkStatsQuery(params.org, params.project, params.checkId, deps.window))
+        .ensureQueryData(checkStatsQuery(params.org, params.project, params.checkId, deps.window, deps.location))
         .catch(() => undefined),
     ]);
     if (check.tunnelId)
@@ -87,19 +97,35 @@ function where(check: Check) {
 
 function CheckDetail() {
   const { org, project, checkId } = Route.useParams();
-  const { window } = Route.useSearch();
+  const { window, location } = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const { data: check } = useSuspenseQuery(checkQuery(org, project, checkId));
-  const stats = useQuery(checkStatsQuery(org, project, checkId, window));
-  const history = useQuery(checkStatsQuery(org, project, checkId, "90d"));
+  const { data: locationNames } = useSuspenseQuery(locationNamesQuery(org));
+  const stats = useQuery(checkStatsQuery(org, project, checkId, window, location));
+  const history = useQuery(checkStatsQuery(org, project, checkId, "90d", location));
   const vitals = useQuery({ ...vitalsQuery(org, project, checkId, window), enabled: check.kind === "performance" });
+  const a11yTrends = useQuery({
+    ...checkAccessibilityTrendsQuery(org, project, checkId, window, location),
+    enabled: check.kind === "accessibility",
+  });
+  const timings = useQuery({
+    ...checkTimingsQuery(org, project, checkId, window, location),
+    enabled: check.kind === "http",
+  });
+  const customMetrics = useQuery({
+    ...checkMetricsQuery(org, project, checkId, window),
+    enabled: check.kind === "browser",
+  });
+  const metricBudgets = check.kind === "browser" ? (check.config.metricBudgets ?? []) : [];
+  const showCustomMetrics =
+    check.kind === "browser" && ((customMetrics.data?.length ?? 0) > 0 || metricBudgets.length > 0);
   const tests = useQuery({ ...checkTestsQuery(org, project, checkId), enabled: check.kind === "browser" });
   const visual = useQuery({
     ...visualComparisonsQuery(org, project, { check: checkId }),
     enabled: check.kind === "browser",
   });
   const unreviewed = visual.data?.summary.unreviewed ?? 0;
-  const { runNow } = useCheckActions(org, check);
+  const { runNow, toggle } = useCheckActions(org, check);
   const can = useRights(org);
   const environment = useQuery({
     ...environmentsQuery(org, project),
@@ -113,6 +139,13 @@ function CheckDetail() {
   const daily = window === "30d" || window === "90d";
   const total = stats.data?.total;
   const days = ninetyDays(history.data?.series ?? []);
+  const locationById = new Map(locationNames.map((l) => [l.id, l.name]));
+  const locationOptions = Array.from(
+    new Set([...check.locations, ...(stats.data?.locations.map((l) => l.locationId) ?? [])]),
+  );
+  const showLocationFilter = check.kind !== "heartbeat" && locationOptions.length > 1;
+  const filteredVitals =
+    vitals.data && location ? vitals.data.filter((point) => point.locationId === location) : vitals.data;
 
   return (
     <Page>
@@ -160,6 +193,12 @@ function CheckDetail() {
             {check.kind !== "heartbeat" && can.project(check.projectId, "checks.run") && (
               <Button variant="outline" onClick={() => runNow.mutate(undefined)} disabled={runNow.isPending}>
                 <Zap /> Run now
+              </Button>
+            )}
+            {can.project(check.projectId, "checks.edit") && (
+              <Button variant="outline" onClick={() => toggle.mutate(undefined)} disabled={toggle.isPending}>
+                {check.enabled ? <Pause /> : <Play />}
+                {check.enabled ? "Pause" : "Resume"}
               </Button>
             )}
             {can.project(check.projectId, "checks.edit") && (
@@ -230,13 +269,39 @@ function CheckDetail() {
         id="performance"
         title="Performance"
         actions={
-          <SegmentedControl
-            label="Time range"
-            size="sm"
-            value={window}
-            onChange={(value) => navigate({ search: (prev) => ({ ...prev, window: value }), replace: true })}
-            items={WINDOWS.map((w) => ({ value: w, label: w }))}
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            {showLocationFilter && (
+              <Select
+                value={location ?? "all"}
+                onValueChange={(value) =>
+                  void navigate({
+                    search: (prev) => ({ ...prev, location: value === "all" ? undefined : value }),
+                    replace: true,
+                  })
+                }
+              >
+                <SelectTrigger size="sm" aria-label="Filter by location" className="min-w-36">
+                  <MapPin className="size-3.5 text-muted-foreground" />
+                  <SelectValue placeholder="All locations" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All locations</SelectItem>
+                  {locationOptions.map((id) => (
+                    <SelectItem key={id} value={id}>
+                      {locationById.get(id) ?? "Unknown"}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+            <SegmentedControl
+              label="Time range"
+              size="sm"
+              value={window}
+              onChange={(value) => navigate({ search: (prev) => ({ ...prev, window: value }), replace: true })}
+              items={WINDOWS.map((w) => ({ value: w, label: w }))}
+            />
+          </div>
         }
       >
         <StatStrip
@@ -296,9 +361,43 @@ function CheckDetail() {
       </div>
 
       {check.kind === "performance" && (
-        <Section id="vitals" title="Paint timings" actions={<ChartLegend items={vitalsLegend} />}>
-          <Panel className="px-2 pt-3 pb-1">
-            {vitals.data ? <VitalsChart points={vitals.data} /> : <Skeleton className="h-52" />}
+        <Section id="vitals" title="Performance & Lighthouse trends">
+          <Panel className="px-2 pt-3 pb-2">
+            {filteredVitals ? <VitalsChart points={filteredVitals} daily={daily} /> : <Skeleton className="h-64" />}
+          </Panel>
+        </Section>
+      )}
+
+      {check.kind === "accessibility" && (
+        <Section id="accessibility-trends" title="Accessibility & audit trends">
+          <Panel className="px-2 pt-3 pb-2">
+            {a11yTrends.data ? (
+              <AccessibilityTrendsChart points={a11yTrends.data} daily={daily} />
+            ) : (
+              <Skeleton className="h-64" />
+            )}
+          </Panel>
+        </Section>
+      )}
+
+      {check.kind === "http" && (
+        <Section id="timings" title="HTTP timing breakdown" actions={<ChartLegend items={httpTimingsLegend} />}>
+          <Panel className="px-2 pt-3 pb-2">
+            {timings.data ? <HttpTimingsChart points={timings.data} daily={daily} /> : <Skeleton className="h-52" />}
+          </Panel>
+        </Section>
+      )}
+
+      {showCustomMetrics && (
+        <Section id="custom-metrics" title="Custom metrics">
+          <Panel className="overflow-hidden pt-3">
+            {customMetrics.data ? (
+              <CustomMetricsChart metrics={customMetrics.data} budgets={metricBudgets} daily={daily} />
+            ) : (
+              <div className="px-3 pb-3">
+                <Skeleton className="h-56" />
+              </div>
+            )}
           </Panel>
         </Section>
       )}

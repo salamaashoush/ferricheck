@@ -17,8 +17,10 @@ export type SectionKey =
   | "home"
   | "checks"
   | "runs"
+  | "slos"
   | "incidents"
   | "maintenance"
+  | "change-events"
   | "alerts"
   | "suites"
   | "sessions"
@@ -56,6 +58,8 @@ export type Entry = {
   path: string;
   /** Entries of one group sit together between quiet separators. */
   group: number;
+  /** The level it exists at; both when absent. */
+  level?: Level;
   gate?: Gate;
   /** A section whose page is routed tabs lists them here, the default first. */
   tabs?: readonly Tab[];
@@ -91,21 +95,31 @@ export const SESSION_TABS: readonly Tab[] = [
   { key: "profiles", label: "Profiles", path: "profiles" },
 ];
 
+export const SIDEBAR_GROUP_LABELS: Record<number, string | undefined> = {
+  0: undefined,
+  1: "Monitor",
+  2: "Respond",
+  3: "Test & Automate",
+  4: "Infrastructure",
+};
+
 export const SIDEBAR: readonly Entry[] = [
   { key: "home", label: "Projects", projectLabel: "Overview", path: "", group: 0 },
   { key: "checks", label: "Checks", path: "checks", group: 1 },
   { key: "runs", label: "Runs", path: "runs", group: 1 },
-  { key: "incidents", label: "Incidents", path: "incidents", group: 1, tabs: INCIDENT_TABS },
-  { key: "maintenance", label: "Maintenance", path: "maintenance", group: 1 },
-  { key: "alerts", label: "Alerts", path: "alerts", group: 1, tabs: ALERT_TABS },
-  { key: "suites", label: "Suites", path: "suites", group: 2, tabs: SUITE_TABS },
-  { key: "sessions", label: "Sessions", path: "sessions", group: 2, tabs: SESSION_TABS },
-  { key: "agent", label: "Agent runs", path: "agent-runs", group: 2 },
-  { key: "variables", label: "Variables", path: "variables", group: 3, tabs: VARIABLE_TABS },
-  { key: "tunnels", label: "Tunnels", path: "tunnels", group: 3 },
-  { key: "locations", label: "Locations", path: "locations", group: 3 },
-  { key: "status-pages", label: "Status pages", path: "status-pages", group: 4 },
-  { key: "reports", label: "Reports", path: "reports", group: 4 },
+  { key: "slos", label: "SLOs", path: "slos", group: 1, level: "project" },
+  { key: "status-pages", label: "Status pages", path: "status-pages", group: 1 },
+  { key: "reports", label: "Reports", path: "reports", group: 1 },
+  { key: "incidents", label: "Incidents", path: "incidents", group: 2, tabs: INCIDENT_TABS },
+  { key: "alerts", label: "Alerts", path: "alerts", group: 2, tabs: ALERT_TABS },
+  { key: "maintenance", label: "Maintenance", path: "maintenance", group: 2 },
+  { key: "change-events", label: "Change events", path: "change-events", group: 2, level: "project" },
+  { key: "suites", label: "Suites", path: "suites", group: 3, tabs: SUITE_TABS },
+  { key: "sessions", label: "Sessions", path: "sessions", group: 3, tabs: SESSION_TABS },
+  { key: "agent", label: "Agent runs", path: "agent-runs", group: 3 },
+  { key: "variables", label: "Variables", path: "variables", group: 4, tabs: VARIABLE_TABS },
+  { key: "tunnels", label: "Tunnels", path: "tunnels", group: 4 },
+  { key: "locations", label: "Locations", path: "locations", group: 4 },
 ];
 
 export const USAGE: Entry = { key: "usage", label: "Usage", path: "usage", group: 5, gate: { member: true } };
@@ -119,6 +133,12 @@ export function sectionEntry(key: SectionKey): Entry {
   const entry = [...SIDEBAR, ...FOOT].find((candidate) => candidate.key === key);
   if (!entry) throw new Error(`no section ${key}`);
   return entry;
+}
+
+/** Whether `entry` exists at the level the page is at. */
+export function entryVisibleAt(entry: Pick<Entry, "level">, inProject: boolean): boolean {
+  const level: Level = inProject ? "project" : "organization";
+  return !entry.level || entry.level === level;
 }
 
 /** An entry's label at the level the page is at. */
@@ -146,7 +166,7 @@ export function tabPath(entry: Pick<Entry, "path">, tab: Pick<Tab, "path">, org:
 
 export type SettingsKind = Level | "account";
 
-export type SettingsItem = { key: string; label: string; path: string; gate?: Gate };
+export type SettingsItem = { key: string; label: string; path: string; gate?: Gate; billing?: true };
 export type SettingsGroup = { label: string; items: SettingsItem[] };
 
 /**
@@ -161,7 +181,8 @@ export const ORG_SETTINGS: readonly SettingsGroup[] = [
       { key: "general", label: "General", path: "" },
       { key: "members", label: "Members", path: "members", gate: { org: "members.manage" } },
       { key: "roles", label: "Roles", path: "roles", gate: { org: "members.manage" } },
-      { key: "billing", label: "Billing", path: "billing", gate: { member: true } },
+      { key: "ai", label: "AI", path: "ai", gate: { org: "billing.manage" } },
+      { key: "billing", label: "Billing", path: "billing", gate: { member: true }, billing: true },
       { key: "observability", label: "Observability", path: "observability", gate: { org: "organization.edit" } },
       { key: "data", label: "Data", path: "data", gate: { org: "organization.edit" } },
     ],
@@ -192,6 +213,7 @@ export const PROJECT_SETTINGS: readonly SettingsGroup[] = [
       { key: "access", label: "Access", path: "access" },
       { key: "agent", label: "Agent", path: "agent" },
       { key: "audit", label: "Audit log", path: "audit", gate: { project: "audit.read" } },
+      { key: "bot-auth", label: "Web Bot Auth", path: "bot-auth" },
       { key: "ci", label: "CI", path: "ci" },
       { key: "share-links", label: "Share links", path: "share-links" },
     ],
@@ -273,7 +295,7 @@ export function switchedPath(pathname: string, org: string, from: string | undef
     return kept ? `${base}/settings/${page}` : `${base}/settings`;
   }
   const entry = SECTIONS.get(section);
-  if (!entry) return base;
+  if (!entry || !entryVisibleAt(entry, Boolean(to))) return base;
   const kept = page && tabsAt(entry, Boolean(to)).some((tab) => tab.path && tab.path === page);
   return kept ? `${base}/${section}/${page}` : `${base}/${section}`;
 }

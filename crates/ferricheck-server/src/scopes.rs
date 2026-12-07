@@ -314,7 +314,7 @@ pub fn for_route(method: &Method, template: &str) -> Option<Need> {
     | [
       "members" | "invitations" | "api-keys" | "agents" | "agent-policy" | "sso" | "domains" | "group-roles"
       | "scim-tokens" | "audit" | "data-controls" | "data-export" | "observability" | "deleted-projects" | "leave"
-      | "encryption" | "anthropic-key" | "network" | "audit-destinations",
+      | "encryption" | "anthropic-key" | "ai-provider" | "network" | "audit-destinations",
       ..,
     ] => Need::Scope(Admin),
     _ => return None,
@@ -331,6 +331,8 @@ fn in_project(segments: &[&str], read: bool) -> Option<Need> {
   };
   let pick = |reading: Scope, writing: Scope| Need::Scope(if read { reading } else { writing });
   let need = match segments {
+    // Muting a suite's tests in bulk needs the same scope as muting a single test.
+    ["suites", "{id}", "tests", "mute-bulk"] if !read => Need::Scope(SuitesRun),
     // The project itself: its name, access, keys, CI trust and visual
     // settings, and its suites' names, default branches and who they tell.
     [] | ["api-keys" | "agent-settings"] | ["members" | "trust-policies" | "suites", ..] | ["visual", "settings"] => {
@@ -348,11 +350,18 @@ fn in_project(segments: &[&str], read: bool) -> Option<Need> {
     // Connecting to a session, whatever the method, drives its browser.
     ["sessions", "{id}", "socket" | "cdp" | "mcp"] => Need::Scope(SessionsRun),
     ["sessions" | "browser-profiles", ..] => pick(ChecksRead, SessionsRun),
-    // A run's own tunnel opens with the run, as CI's `ferricheck run --tunnel` does.
-    ["tunnels", "ephemeral", ..] if !read => Need::Scope(SuitesRun),
+    // An ephemeral tunnel opens for either a suite run (`suites:run`) or a
+    // browser session (`sessions:run`), and can be closed by its opener or a
+    // tunnel admin (`tunnels:write`). All three imply `checks:read`; the
+    // handler enforces `ProjectAction::SuitesRun`, `ProjectAction::SessionsRun`,
+    // or `ProjectAction::TunnelsEdit`.
+    ["tunnels", "ephemeral", ..] if !read => Need::Scope(ChecksRead),
     ["tunnels", ..] => pick(ChecksRead, TunnelsWrite),
     // Export also marks the project's checks as managed by deploy.
-    ["checks" | "agent-runs" | "share-links", ..] | ["deploy" | "export"] => pick(ChecksRead, ChecksWrite),
+    ["checks" | "agent-runs" | "share-links" | "slos" | "change-events", ..] | ["deploy" | "export"] => {
+      pick(ChecksRead, ChecksWrite)
+    },
+    ["bot-auth", ..] => pick(ChecksRead, Admin),
     // Opening the project (`visit`) writes only to the caller's own Recent list.
     ["visit" | "runs" | "usage"] | ["setup", ..] | ["runs" | "batches" | "jobs", "{id}", ..] => Need::Scope(ChecksRead),
     ["locations"] if read => Need::Scope(ChecksRead),
@@ -437,6 +446,7 @@ mod tests {
   }
 
   #[test]
+  #[allow(clippy::too_many_lines)]
   fn routes_need_the_expected_scope() {
     let need = |method: Method, path: &str| for_route(&method, path);
     assert_eq!(need(Method::GET, "/api/v1/orgs/{org}"), Some(Need::Nothing));
@@ -533,6 +543,27 @@ mod tests {
         "reading {path} drives the browser"
       );
     }
+    assert_eq!(
+      need(
+        Method::PATCH,
+        "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/tunnel"
+      ),
+      Some(Need::Scope(Scope::SessionsRun))
+    );
+    assert_eq!(
+      need(
+        Method::POST,
+        "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/command"
+      ),
+      Some(Need::Scope(Scope::SessionsRun))
+    );
+    assert_eq!(
+      need(
+        Method::GET,
+        "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/devtools"
+      ),
+      Some(Need::Scope(Scope::ChecksRead))
+    );
   }
 
   #[test]
@@ -563,15 +594,17 @@ mod tests {
     );
     assert_eq!(
       need(Method::POST, "/api/v1/orgs/{org}/projects/{project}/tunnels/ephemeral"),
-      Some(Need::Scope(Scope::SuitesRun))
+      Some(Need::Scope(Scope::ChecksRead))
     );
     assert_eq!(
       need(
         Method::DELETE,
         "/api/v1/orgs/{org}/projects/{project}/tunnels/ephemeral/{id}"
       ),
-      Some(Need::Scope(Scope::SuitesRun))
+      Some(Need::Scope(Scope::ChecksRead))
     );
+    assert!(Scopes::of(&[Scope::SuitesRun]).allows(Scope::ChecksRead));
+    assert!(Scopes::of(&[Scope::SessionsRun]).allows(Scope::ChecksRead));
     let tunnels = Scopes::of(&[Scope::TunnelsWrite]);
     assert!(tunnels.allows(Scope::ChecksRead));
     assert_eq!(tunnels.role(), Role::Admin, "a project admin's work");
@@ -587,6 +620,63 @@ mod tests {
     assert_eq!(sessions.role(), Role::Member);
     assert!(Scopes::for_role(Role::Member).allows(Scope::SessionsRun));
     assert!(!Scopes::for_role(Role::Viewer).allows(Scope::SessionsRun));
+  }
+
+  #[test]
+  fn suite_analytics_and_export_routes_need_checks_read() {
+    for path in [
+      "/api/v1/orgs/{org}/projects/{project}/suites/{id}/trends",
+      "/api/v1/orgs/{org}/projects/{project}/suites/{id}/matrix",
+      "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/export",
+      "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/export",
+    ] {
+      assert_eq!(
+        for_route(&Method::GET, path),
+        Some(Need::Scope(Scope::ChecksRead)),
+        "{path}"
+      );
+    }
+  }
+
+  #[test]
+  fn triage_bulk_mute_and_ai_provider_scopes() {
+    assert_eq!(
+      for_route(&Method::GET, "/api/v1/orgs/{org}/ai-provider"),
+      Some(Need::Scope(Scope::Admin))
+    );
+    assert_eq!(
+      for_route(&Method::PUT, "/api/v1/orgs/{org}/ai-provider"),
+      Some(Need::Scope(Scope::Admin))
+    );
+    assert_eq!(
+      for_route(&Method::DELETE, "/api/v1/orgs/{org}/ai-provider"),
+      Some(Need::Scope(Scope::Admin))
+    );
+    assert_eq!(
+      for_route(
+        &Method::POST,
+        "/api/v1/orgs/{org}/projects/{project}/suites/{id}/tests/mute-bulk"
+      ),
+      Some(Need::Scope(Scope::SuitesRun))
+    );
+    assert_eq!(
+      for_route(&Method::PATCH, "/api/v1/orgs/{org}/projects/{project}/suites/{id}"),
+      Some(Need::Scope(Scope::Admin))
+    );
+    assert_eq!(
+      for_route(
+        &Method::PUT,
+        "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/tests/{test_id}/triage"
+      ),
+      Some(Need::Scope(Scope::SuitesRun))
+    );
+    assert_eq!(
+      for_route(
+        &Method::POST,
+        "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/tests/triage-bulk"
+      ),
+      Some(Need::Scope(Scope::SuitesRun))
+    );
   }
 
   /// Every organization route in the API has a scope; one missing would be

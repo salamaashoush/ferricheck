@@ -2,6 +2,7 @@ import { Link, useLocation, useRouter } from "@tanstack/react-router";
 import type { LinkProps } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
 import type { MouseEvent, ReactNode } from "react";
+import { cn } from "cn";
 import { Skeleton } from "#/components/ui/skeleton";
 import { TableSkeleton } from "#/components/app/skeletons";
 import { titleOf } from "#/lib/trail";
@@ -10,6 +11,8 @@ import type { TrailMatch } from "#/lib/trail";
 export type DetailTab = {
   label: string;
   count?: number;
+  /** Highlights the count badge when attention is needed (errors, failed requests, diffs). */
+  tone?: "bad" | "warn";
   /** A tab that does not apply to this object is left out, never disabled. */
   hidden?: boolean;
 } & Pick<LinkProps, "to" | "params">;
@@ -85,12 +88,12 @@ export function DetailTabs({
     if (window.scrollY > threshold) window.scrollTo({ top: threshold, behavior: "instant" });
   };
 
-  if (visible.length < 2) return <div className="mt-8">{children}</div>;
+  if (visible.length < 2) return <div className="mt-4 first:mt-0">{children}</div>;
 
   return (
     <>
-      <div ref={sentinel} aria-hidden />
-      <div className="sticky top-14 z-(--z-sticky) mt-8 bg-background shadow-[inset_0_-1px_0_var(--border)]">
+      <div ref={sentinel} aria-hidden className="mt-3 first:mt-0" />
+      <div className="sticky top-14 z-(--z-sticky) bg-background shadow-[inset_0_-1px_0_var(--border)]">
         <nav
           ref={nav}
           aria-label={label}
@@ -113,12 +116,21 @@ export function DetailTabs({
                 resetScroll={false}
                 activeOptions={{ exact: true, includeSearch: false }}
                 onClick={keepInView}
-                className="group relative flex h-11 shrink-0 items-center text-muted-foreground outline-none data-[status=active]:text-foreground data-[status=active]:after:absolute data-[status=active]:after:inset-x-2 data-[status=active]:after:bottom-0 data-[status=active]:after:h-0.5 data-[status=active]:after:bg-foreground"
+                className="group relative flex h-10 shrink-0 items-center text-muted-foreground outline-none data-[status=active]:text-foreground data-[status=active]:after:absolute data-[status=active]:after:inset-x-2 data-[status=active]:after:bottom-0 data-[status=active]:after:h-0.5 data-[status=active]:after:bg-foreground"
               >
                 <span className="flex items-center gap-1.5 rounded-md px-2 py-1 font-medium whitespace-nowrap transition-colors duration-(--duration-fast) group-hover:bg-muted group-hover:text-foreground group-focus-visible:ring-2 group-focus-visible:ring-ring">
                   {tab.label}
                   {tab.count !== undefined && (
-                    <span className="min-w-5 rounded-full bg-muted px-1.5 text-center type-label text-muted-foreground tabular-nums group-hover:bg-accent">
+                    <span
+                      className={cn(
+                        "min-w-5 rounded-full px-1.5 text-center type-label tabular-nums",
+                        tab.tone === "bad"
+                          ? "bg-bad-subtle text-bad-foreground"
+                          : tab.tone === "warn"
+                            ? "bg-warn-subtle text-warn-foreground"
+                            : "bg-muted text-muted-foreground group-hover:bg-accent",
+                      )}
+                    >
                       {tab.count}
                     </span>
                   )}
@@ -135,7 +147,7 @@ export function DetailTabs({
           to nothing, or the rail would sit a screen below a short panel. */}
       <div
         data-slot="detail-panel"
-        className="min-h-[var(--detail-panel-min,calc(100svh-6.25rem))] pt-6 [--sticky-top:6.25rem]"
+        className="min-h-[var(--detail-panel-min,calc(100svh-6rem))] pt-4 [--sticky-top:6rem]"
       >
         {children}
       </div>
@@ -146,7 +158,7 @@ export function DetailTabs({
 /** The row that opens a panel: what the panel holds, and its own filters or actions at the end. */
 export function PanelToolbar({ description, children }: { description?: ReactNode; children?: ReactNode }) {
   return (
-    <div className="mb-3 flex min-h-8 flex-wrap items-center justify-between gap-x-4 gap-y-2">
+    <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
       {description ? <p className="max-w-[72ch] text-muted-foreground">{description}</p> : <span />}
       {children && <div className="flex flex-wrap items-center gap-2">{children}</div>}
     </div>

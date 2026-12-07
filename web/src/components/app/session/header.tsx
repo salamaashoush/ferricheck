@@ -5,13 +5,15 @@ import { ShareButton } from "#/components/app/share-dialog";
 import { Clock, Copy, Eye, FileKey, Hand, MoreHorizontal, Save, Square, Trash2 } from "lucide-react";
 import { z } from "zod";
 import { api, unwrap } from "#/api/client";
-import { keys, sessionTimelineQuery } from "#/api/queries";
+import { keys, sessionTimelineQuery, tunnelQuery } from "#/api/queries";
 import { ConfirmDialog, FormDialog } from "#/components/app/dialog";
 import { useAppForm } from "#/components/app/form";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { KeyValue } from "#/components/app/key-value";
 import { PageHeader, Panel, Section } from "#/components/app/page";
-import { useLive } from "#/components/app/session/live";
+import type { ActiveDisplay } from "#/components/app/recorder/socket";
+import { useLive, useOptionalLive } from "#/components/app/session/live";
+import { geolocationLabel } from "#/components/app/session/presets";
 import { StatusBadge, StatusDot } from "#/components/app/status";
 import { Elapsed, Remaining, Timestamp } from "#/components/app/time";
 import { Badge } from "#/components/ui/badge";
@@ -29,6 +31,7 @@ import { useAction } from "#/hooks/use-action";
 import { clientsText, endedWhy, isOpen, kindLabel, may, sessionTitle, startedBy } from "#/lib/browser-sessions";
 import type { BrowserSession } from "#/lib/browser-sessions";
 import { ms } from "#/lib/format";
+import { useServerMeta } from "#/lib/meta";
 import { toast } from "sonner";
 
 const EXTEND = [
@@ -40,6 +43,16 @@ const EXTEND = [
 /** Who drives the page now, as one person's own control. */
 const drivenBy = (session: BrowserSession, me: string | undefined) =>
   session.driver ? (session.driver.userId === me ? "you" : session.driver.name) : undefined;
+
+/** The display transport active for the session, or requested while starting. */
+function displayLabel(session: BrowserSession, liveActive: ActiveDisplay | undefined, open: boolean): string {
+  const active = (open ? liveActive : undefined) ?? session.activeDisplay ?? undefined;
+  if (active === "wayland") return "Wayland (wland)";
+  if (active === "screencast") return "Screencast";
+  if (session.display === "screencast") return "Screencast";
+  if (session.display === "wayland") return "Wayland (wland)";
+  return "Auto (Wayland)";
+}
 
 /** The session's name, status and facts, with what the reader may do. */
 export function SessionHeader({
@@ -54,6 +67,12 @@ export function SessionHeader({
   me: string | undefined;
 }) {
   const live = useLive();
+  const open = isOpen(session);
+  const { data: tunnelDetail } = useQuery({
+    ...tunnelQuery(org, project, session.tunnel?.id ?? ""),
+    enabled: Boolean(session.tunnel),
+    refetchInterval: (query) => (open && query.state.data && query.state.data.agentsOnline === 0 ? 3000 : false),
+  });
   const path = { params: { path: { org, project, id: session.id } } };
   const invalidates = [keys.sessions(org)];
   const take = useAction(() => unwrap(api.POST("/api/v1/orgs/{org}/projects/{project}/sessions/{id}/control", path)), {
@@ -76,15 +95,22 @@ export function SessionHeader({
   const [ending, setEnding] = useState(false);
   const [discarding, setDiscarding] = useState(false);
   const [saving, setSaving] = useState(false);
-  const open = isOpen(session);
   const sessionLive = session.status === "live" && !session.stopRequested;
   const mine = session.driver?.userId !== undefined && session.driver.userId === me;
   const someoneElse = session.driver !== null && session.driver !== undefined && !mine;
   const watching = sessionLive && live.connection === "live";
-  // The time limit: an idle deadline moves with every use, and the
-  // condition alert warns of it once it is near.
-  const until = session.limitAt ? Date.parse(session.limitAt) : undefined;
+  const limitUntil = session.limitAt ? Date.parse(session.limitAt) : undefined;
+  const idleUntil = session.idleAt ? Date.parse(session.idleAt) : undefined;
+  const idleSoon = idleUntil !== undefined && (limitUntil === undefined || idleUntil < limitUntil);
   const why = endedWhy(session);
+  const activeDevice =
+    open && live.emulation !== null ? (live.emulation.device ?? undefined) : (session.device ?? undefined);
+  const activeColorScheme = (open ? live.emulation?.colorScheme : undefined) ?? session.colorScheme ?? undefined;
+  const activeGeo = open && live.emulation !== null ? live.emulation.geolocation : (session.geolocation ?? undefined);
+  const activeGeoLabel = geolocationLabel(activeGeo);
+  const activeLocale = (open ? live.emulation?.locale : undefined) ?? session.locale ?? undefined;
+  const activeTimezone = (open ? live.emulation?.timezone : undefined) ?? session.timezone ?? undefined;
+  const activeDisplay = (open ? live.display?.active : undefined) ?? session.activeDisplay ?? undefined;
 
   const control =
     may(session, "drive") && !session.recorder && me !== undefined ? (
@@ -175,7 +201,6 @@ export function SessionHeader({
   return (
     <>
       <PageHeader
-        lead={<StatusDot status={session.status} className="size-2.5" />}
         title={sessionTitle(session)}
         meta={[
           <span key="status" className="inline-flex items-baseline gap-1.5">
@@ -184,9 +209,25 @@ export function SessionHeader({
           </span>,
           kindLabel(session),
           session.locationName,
-          open && until !== undefined ? (
-            <span key="left">
-              <Remaining until={until} /> left
+          sessionLive && activeDisplay === "wayland" ? "Wayland" : undefined,
+          open && (idleSoon || limitUntil !== undefined) ? (
+            <span key="left" className="inline-flex items-center gap-1.5">
+              {idleSoon && idleUntil !== undefined ? (
+                <>
+                  <span>
+                    Idle in <Remaining until={idleUntil} />
+                  </span>
+                  {limitUntil !== undefined && (
+                    <span className="text-faint">
+                      (<Remaining until={limitUntil} /> max)
+                    </span>
+                  )}
+                </>
+              ) : limitUntil !== undefined ? (
+                <span>
+                  <Remaining until={limitUntil} /> max
+                </span>
+              ) : null}
             </span>
           ) : session.startedAt ? (
             <Elapsed key="duration" from={session.startedAt} to={session.endedAt} />
@@ -195,6 +236,37 @@ export function SessionHeader({
           drivenBy(session, me) && (
             <Badge key="control" variant="outline">
               {mine ? "You are in control" : `${drivenBy(session, me)} is in control`}
+            </Badge>
+          ),
+          session.tunnel && (
+            <Badge key="tunnel" variant="outline" className="gap-1.5">
+              <StatusDot tone={tunnelDetail && tunnelDetail.agentsOnline === 0 ? "warn" : "ok"} />
+              <span className="font-mono">{session.tunnel.name}</span>
+            </Badge>
+          ),
+          activeDevice && (
+            <Badge key="emulation-device" variant="outline">
+              {activeDevice}
+            </Badge>
+          ),
+          activeColorScheme && (
+            <Badge key="emulation-scheme" variant="outline" className="capitalize">
+              {activeColorScheme}
+            </Badge>
+          ),
+          activeGeoLabel && (
+            <Badge key="emulation-geo" variant="outline">
+              {activeGeoLabel}
+            </Badge>
+          ),
+          activeLocale && (
+            <Badge key="emulation-locale" variant="outline" className="font-mono">
+              {activeLocale}
+            </Badge>
+          ),
+          activeTimezone && (
+            <Badge key="emulation-tz" variant="outline" className="font-mono">
+              {activeTimezone}
             </Badge>
           ),
         ]}
@@ -294,6 +366,7 @@ export function SessionCondition({
   session: BrowserSession;
   me: string | undefined;
 }) {
+  const { plans } = useServerMeta();
   const path = { params: { path: { org, project, id: session.id } } };
   const invalidates = [keys.sessions(org)];
   const keep = useAction(
@@ -362,7 +435,7 @@ export function SessionCondition({
           title={
             <>
               Ends in <Remaining until={Date.parse(session.endsAt ?? "")} />
-              {idle ? ": nothing connected" : ": its time limit"}
+              {idle ? ": idle timeout" : ": max time limit"}
             </>
           }
           action={
@@ -379,7 +452,9 @@ export function SessionCondition({
         >
           {idle
             ? "A session ends once it has gone unused for its idle timeout. Watching does not count; a client or your input does."
-            : "Extend it within your plan's longest session."}
+            : plans
+              ? "Extend it within your plan's longest session."
+              : "Extend it within the maximum allowed session length."}
         </InlineAlert>
       );
     }
@@ -481,6 +556,10 @@ const EVENT: Record<string, (item: { actor?: string | null; data: Record<string,
   secret_kept: (item) => `${item.actor} kept a typed value out of the spec as ${String(item.data.name)}`,
   profile_saved: () => "Its sign-in was written back to its profile",
   profile_not_saved: (item) => `Its profile kept what it held before: ${String(item.data.error)}`,
+  tunnel_changed: (item) =>
+    item.data.tunnelName
+      ? `${item.actor ?? "Someone"} routed the session through tunnel ${String(item.data.tunnelName)}`
+      : `${item.actor ?? "Someone"} disconnected its tunnel`,
 };
 
 /** What happened to the session, beside its pages. */
@@ -506,20 +585,74 @@ function SessionTimeline({ org, project, session }: { org: string; project: stri
 
 /** Who, where and how long, beside the session's tabs. */
 export function SessionRail({ org, project, session }: { org: string; project: string; session: BrowserSession }) {
+  const live = useOptionalLive();
   const labels = Object.entries(session.labels);
+  const { data: tunnelDetail } = useQuery({
+    ...tunnelQuery(org, project, session.tunnel?.id ?? ""),
+    enabled: Boolean(session.tunnel),
+  });
   return (
     <>
       <Section id="details" title="Details">
-        <Panel className="p-4">
+        <Panel className="p-3.5">
           <KeyValue
+            className="gap-y-2.5"
             items={[
               { label: "Started by", value: startedBy(session) },
               { label: "Location", value: session.locationName },
-              ...(session.tunnel ? [{ label: "Tunnel", value: session.tunnel.name }] : []),
+              { label: "Display", value: displayLabel(session, live?.display?.active, isOpen(session)) },
+              ...(session.tunnel
+                ? [
+                    {
+                      label: "Tunnel",
+                      value: (
+                        <span className="inline-flex flex-wrap items-center gap-2">
+                          <Link
+                            to="/$org/$project/tunnels/$tunnelId"
+                            params={{ org, project, tunnelId: session.tunnel.id }}
+                            className="font-mono type-meta text-link hover:underline"
+                          >
+                            {session.tunnel.name}
+                          </Link>
+                          {tunnelDetail && (
+                            <StatusBadge
+                              status={tunnelDetail.agentsOnline > 0 ? "online" : "offline"}
+                              tone={tunnelDetail.agentsOnline > 0 ? "ok" : "warn"}
+                              label={tunnelDetail.agentsOnline > 0 ? "Online" : "Offline"}
+                              className="type-meta"
+                            />
+                          )}
+                        </span>
+                      ),
+                    },
+                  ]
+                : []),
               ...(session.url
                 ? [{ label: "Opened on", value: <span className="font-mono type-meta break-all">{session.url}</span> }]
                 : []),
               ...(session.device ? [{ label: "Device", value: session.device }] : []),
+              ...(session.colorScheme
+                ? [{ label: "Color scheme", value: session.colorScheme === "dark" ? "Dark" : "Light" }]
+                : []),
+              ...(session.locale
+                ? [{ label: "Locale", value: <span className="font-mono type-meta">{session.locale}</span> }]
+                : []),
+              ...(session.timezone
+                ? [{ label: "Time zone", value: <span className="font-mono type-meta">{session.timezone}</span> }]
+                : []),
+              ...(session.geolocation
+                ? [
+                    {
+                      label: "Geolocation",
+                      value: (
+                        <span className="font-mono type-meta tabular-nums">
+                          {geolocationLabel(session.geolocation)} ({session.geolocation.latitude.toFixed(4)},{" "}
+                          {session.geolocation.longitude.toFixed(4)})
+                        </span>
+                      ),
+                    },
+                  ]
+                : []),
               ...(session.browserFile ? [{ label: "Started from", value: session.browserFile }] : []),
               ...(session.profile
                 ? [
@@ -534,6 +667,22 @@ export function SessionRail({ org, project, session }: { org: string; project: s
                     {
                       label: "Proxy",
                       value: <span className="font-mono type-meta break-all">{session.proxy.server}</span>,
+                    },
+                  ]
+                : []),
+              ...(session.extraHeaders && session.extraHeaders.length > 0
+                ? [
+                    {
+                      label: "Extra headers",
+                      value: (
+                        <span className="flex flex-wrap gap-1">
+                          {session.extraHeaders.map((header, index) => (
+                            <Badge key={`${header.name}-${index}`} variant="outline" className="font-mono">
+                              {header.name}
+                            </Badge>
+                          ))}
+                        </span>
+                      ),
                     },
                   ]
                 : []),
@@ -560,7 +709,10 @@ export function SessionRail({ org, project, session }: { org: string; project: s
                     },
                   ]
                 : []),
-              { label: "Session ID", value: <span className="font-mono type-meta break-all">{session.id}</span> },
+              {
+                label: "Session ID",
+                value: <span className="font-mono text-[11px] text-muted-foreground break-all">{session.id}</span>,
+              },
             ]}
           />
         </Panel>

@@ -69,6 +69,16 @@ pub enum Error {
   Request(#[from] reqwest::Error),
 }
 
+/// Why reading a bounded response body failed.
+#[derive(Debug, thiserror::Error)]
+pub enum ReadError {
+  /// The response body exceeded `max_bytes`.
+  #[error("response body exceeds maximum size of {max_bytes} bytes")]
+  TooLarge { max_bytes: usize },
+  #[error(transparent)]
+  Request(#[from] reqwest::Error),
+}
+
 /// A client that cannot reach a private address unless the operator allows
 /// it: names resolve through [`PublicOnly`], IP-literal hosts are checked
 /// before each request, redirects are never followed and no proxy from the
@@ -127,6 +137,63 @@ impl Egress {
   pub async fn execute(&self, request: reqwest::Request) -> Result<reqwest::Response, Error> {
     check_parsed(request.url(), self.allow_private).map_err(Error::Refused)?;
     Ok(self.client.execute(request).await?)
+  }
+
+  /// Streams `response` up to `max_bytes`, failing with [`ReadError::TooLarge`]
+  /// and dropping the response immediately if the body exceeds `max_bytes`.
+  pub async fn read_limited(mut response: reqwest::Response, max_bytes: usize) -> Result<Vec<u8>, ReadError> {
+    const MAX_INITIAL_ALLOC: usize = 64 * 1024;
+    let initial = response
+      .content_length()
+      .and_then(|n| usize::try_from(n).ok())
+      .unwrap_or(0)
+      .min(max_bytes)
+      .min(MAX_INITIAL_ALLOC);
+    let mut out = Vec::with_capacity(initial);
+    while let Some(chunk) = response.chunk().await? {
+      if chunk.len() > max_bytes.saturating_sub(out.len()) {
+        return Err(ReadError::TooLarge { max_bytes });
+      }
+      out.extend_from_slice(&chunk);
+    }
+    Ok(out)
+  }
+
+  /// Streams up to `max_bytes` from `response`, returning `(bytes, truncated)`
+  /// and dropping the response immediately once the cap is exceeded.
+  pub async fn read_limited_prefix(
+    mut response: reqwest::Response,
+    max_bytes: usize,
+  ) -> Result<(Vec<u8>, bool), reqwest::Error> {
+    const MAX_INITIAL_ALLOC: usize = 64 * 1024;
+    let initial = response
+      .content_length()
+      .and_then(|n| usize::try_from(n).ok())
+      .unwrap_or(0)
+      .min(max_bytes)
+      .min(MAX_INITIAL_ALLOC);
+    let mut out = Vec::with_capacity(initial);
+    let mut truncated = false;
+    while let Some(chunk) = response.chunk().await? {
+      let remaining = max_bytes.saturating_sub(out.len());
+      if chunk.len() > remaining {
+        out.extend_from_slice(&chunk[..remaining]);
+        truncated = true;
+        break;
+      }
+      out.extend_from_slice(&chunk);
+    }
+    Ok((out, truncated))
+  }
+
+  /// Streams up to `max_bytes` from `response` as lossy UTF-8 text, returning
+  /// `(text, truncated)`.
+  pub async fn read_limited_lossy_utf8(
+    response: reqwest::Response,
+    max_bytes: usize,
+  ) -> Result<(String, bool), reqwest::Error> {
+    let (bytes, truncated) = Self::read_limited_prefix(response, max_bytes).await?;
+    Ok((String::from_utf8_lossy(&bytes).into_owned(), truncated))
   }
 }
 
@@ -244,5 +311,51 @@ mod tests {
       error.to_string().contains("private") || format!("{error:?}").contains("private"),
       "{error:?}"
     );
+  }
+
+  async fn serve_once(body: Vec<u8>) -> (SocketAddr, tokio::task::JoinHandle<()>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let handle = tokio::spawn(async move {
+      let (mut stream, _) = listener.accept().await.unwrap();
+      let mut req_buf = [0_u8; 1024];
+      let _ = stream.read(&mut req_buf).await;
+      let header = format!(
+        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+      );
+      let _ = stream.write_all(header.as_bytes()).await;
+      let _ = stream.write_all(&body).await;
+      let _ = stream.shutdown().await;
+    });
+    (addr, handle)
+  }
+
+  #[tokio::test]
+  async fn read_limited_enforces_strict_cap_and_prefix_truncates() {
+    let egress = Egress::new(true).unwrap();
+
+    // Exact boundary succeeds for strict read.
+    let (addr, server) = serve_once(b"12345".to_vec()).await;
+    let resp = egress.get(format!("http://{addr}/")).send().await.unwrap();
+    let bytes = Egress::read_limited(resp, 5).await.unwrap();
+    assert_eq!(bytes, b"12345");
+    server.await.unwrap();
+
+    // Over-limit fails for strict read.
+    let (addr, server) = serve_once(vec![b'a'; 1024]).await;
+    let resp = egress.get(format!("http://{addr}/")).send().await.unwrap();
+    let err = Egress::read_limited(resp, 100).await.unwrap_err();
+    assert!(matches!(err, ReadError::TooLarge { max_bytes: 100 }), "{err:?}");
+    let _ = server.await;
+
+    // Prefix read truncates cleanly at max_bytes.
+    let (addr, server) = serve_once(b"hello world".to_vec()).await;
+    let resp = egress.get(format!("http://{addr}/")).send().await.unwrap();
+    let (text, truncated) = Egress::read_limited_lossy_utf8(resp, 5).await.unwrap();
+    assert_eq!(text, "hello");
+    assert!(truncated);
+    let _ = server.await;
   }
 }

@@ -8,6 +8,7 @@ import { CodeBlock } from "#/components/app/code-block";
 import { PanelSkeleton, PanelToolbar, tabTitle } from "#/components/app/detail-tabs";
 import { KeyValue } from "#/components/app/key-value";
 import { Panel } from "#/components/app/page";
+import { size } from "#/components/app/run/common";
 import { Button } from "#/components/ui/button";
 import { interval, ms } from "#/lib/format";
 
@@ -241,5 +242,324 @@ function Definition({ check }: { check: Check }) {
           <CodeBlock code={`curl -fsS --retry 3 ${check.pingUrl}`} label="Copy command" />
         </div>
       ) : null;
+    case "audit": {
+      const cfg = check.config;
+      const b = cfg.budgets;
+      const scoreBudgets = [
+        b?.performance != null && `Performance ≥ ${b.performance}`,
+        b?.accessibility != null && `Accessibility ≥ ${b.accessibility}`,
+        b?.bestPractices != null && `Best practices ≥ ${b.bestPractices}`,
+        b?.seo != null && `SEO ≥ ${b.seo}`,
+        b?.security != null && `Security ≥ ${b.security}`,
+      ].filter(Boolean);
+      const vitalBudgets = [
+        b?.lcpMs != null && `LCP ≤ ${ms(b.lcpMs)}`,
+        b?.fcpMs != null && `FCP ≤ ${ms(b.fcpMs)}`,
+        b?.cls != null && `CLS ≤ ${b.cls}`,
+        b?.tbtMs != null && `TBT ≤ ${ms(b.tbtMs)}`,
+      ].filter(Boolean);
+      const a11yCaps = [
+        b?.maxCriticalA11y != null && `critical ≤ ${b.maxCriticalA11y}`,
+        b?.maxSeriousA11y != null && `serious ≤ ${b.maxSeriousA11y}`,
+      ].filter(Boolean);
+      const extras = [
+        cfg.includeCoverage && "JS/CSS coverage",
+        cfg.includeSelectorStats && "CSS selector stats",
+      ].filter(Boolean);
+      return (
+        <KeyValue
+          columns={2}
+          items={[
+            { label: "Page", value: <span className="font-mono type-meta break-all">{cfg.url}</span> },
+            { label: "Preset", value: <span className="capitalize">{cfg.preset ?? "mobile"}</span> },
+            {
+              label: "Categories",
+              value:
+                (cfg.categories ?? []).length > 0
+                  ? (cfg.categories ?? []).map((cat) => cat.replaceAll("_", " ")).join(", ")
+                  : "All five categories",
+            },
+            { label: "Score minimums", value: scoreBudgets.join(", ") || "Report only" },
+            ...(vitalBudgets.length > 0 ? [{ label: "Web Vitals budgets", value: vitalBudgets.join(", ") }] : []),
+            ...(a11yCaps.length > 0 ? [{ label: "Accessibility limits", value: a11yCaps.join(", ") }] : []),
+            ...((b?.requireSecurityHeaders ?? []).length > 0
+              ? [
+                  {
+                    label: "Required security headers",
+                    value: <span className="font-mono type-meta">{(b?.requireSecurityHeaders ?? []).join(", ")}</span>,
+                  },
+                ]
+              : []),
+            ...(cfg.device || cfg.viewport
+              ? [
+                  {
+                    label: "Browser",
+                    value: [cfg.device, cfg.viewport && `${cfg.viewport.width}×${cfg.viewport.height}`]
+                      .filter(Boolean)
+                      .join(" · "),
+                  },
+                ]
+              : []),
+            ...(extras.length > 0 ? [{ label: "Diagnostics", value: extras.join(", ") }] : []),
+          ]}
+        />
+      );
+    }
+    case "heap": {
+      const cfg = check.config;
+      const b = cfg.budgets;
+      const budgets = [
+        b?.maxRetainedGrowthBytes != null && `growth ≤ ${size(b.maxRetainedGrowthBytes)}`,
+        b?.maxDetachedDomNodes != null && `detached DOM ≤ ${b.maxDetachedDomNodes}`,
+        b?.maxDuplicateStringBytes != null && `duplicate strings ≤ ${size(b.maxDuplicateStringBytes)}`,
+      ].filter(Boolean);
+      return (
+        <div className="flex flex-col gap-4">
+          <KeyValue
+            columns={2}
+            items={[
+              { label: "Page", value: <span className="font-mono type-meta break-all">{cfg.url}</span> },
+              { label: "Iterations", value: String(cfg.iterations ?? 5) },
+              { label: "Leak budgets", value: budgets.join(", ") || "Report only" },
+              ...((b?.forbiddenGrowingClasses ?? []).length > 0
+                ? [
+                    {
+                      label: "Forbidden growing classes",
+                      value: (
+                        <span className="font-mono type-meta">{(b?.forbiddenGrowingClasses ?? []).join(", ")}</span>
+                      ),
+                    },
+                  ]
+                : []),
+              ...(cfg.device || cfg.viewport
+                ? [
+                    {
+                      label: "Browser",
+                      value: [cfg.device, cfg.viewport && `${cfg.viewport.width}×${cfg.viewport.height}`]
+                        .filter(Boolean)
+                        .join(" · "),
+                    },
+                  ]
+                : []),
+            ]}
+          />
+          {cfg.setupScript && (
+            <div className="flex flex-col gap-1.5">
+              <div className="type-label text-faint">Setup script</div>
+              <CodeBlock code={cfg.setupScript} language="javascript" label="Copy setup script" />
+            </div>
+          )}
+          <div className="flex flex-col gap-1.5">
+            <div className="type-label text-faint">Action script</div>
+            <CodeBlock code={cfg.actionScript} language="javascript" label="Copy action script" />
+          </div>
+        </div>
+      );
+    }
+    case "mcp": {
+      const cfg = check.config;
+      const calls = cfg.toolCalls ?? [];
+      return (
+        <div className="flex flex-col gap-4">
+          <KeyValue
+            columns={2}
+            items={[
+              { label: "Endpoint", value: <span className="font-mono type-meta break-all">{cfg.url}</span> },
+              { label: "OAuth discovery", value: cfg.oauthDiscovery ? "RFC 9728 enabled" : "Off" },
+              {
+                label: "Expected tools",
+                value:
+                  (cfg.expectedTools ?? []).length > 0 ? (
+                    <span className="font-mono type-meta">{(cfg.expectedTools ?? []).join(", ")}</span>
+                  ) : (
+                    "Any"
+                  ),
+              },
+              ...(cfg.expectedSchemaSha256
+                ? [
+                    {
+                      label: "Pinned schema SHA-256",
+                      value: <span className="font-mono type-meta break-all">{cfg.expectedSchemaSha256}</span>,
+                    },
+                  ]
+                : []),
+              ...(cfg.maxLatencyMs != null ? [{ label: "Max latency", value: ms(cfg.maxLatencyMs) }] : []),
+              { label: "Timeout", value: ms(check.timeoutMs) },
+            ]}
+          />
+          {calls.length > 0 && (
+            <div>
+              <div className="mb-1.5 type-label text-faint">Tool calls ({calls.length})</div>
+              <ol className="flex flex-col gap-2">
+                {calls.map((call, index) => (
+                  <li key={index} className="flex flex-col gap-0.5">
+                    <span className="font-mono type-meta">
+                      <span className="mr-2 text-faint tabular-nums">{index + 1}</span>
+                      {call.name}
+                      {call.expectError && <span className="ml-2 text-muted-foreground">(expects error)</span>}
+                    </span>
+                    {(call.assertions ?? []).length > 0 && (
+                      <div className="pl-5">
+                        <AssertionList assertions={call.assertions ?? []} />
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ol>
+            </div>
+          )}
+        </div>
+      );
+    }
+    case "llm": {
+      const cfg = check.config;
+      const formatLabel =
+        cfg.providerFormat === "anthropic_messages"
+          ? "Anthropic Messages"
+          : cfg.providerFormat === "custom_json"
+            ? "Custom JSON"
+            : "OpenAI Chat Completions";
+      const budgets = [
+        cfg.maxTtftMs != null && `TTFT ≤ ${ms(cfg.maxTtftMs)}`,
+        cfg.minTokensPerSec != null && `≥ ${cfg.minTokensPerSec} tok/s`,
+        cfg.maxTotalMs != null && `total ≤ ${ms(cfg.maxTotalMs)}`,
+      ].filter(Boolean);
+      return (
+        <div className="flex flex-col gap-4">
+          <KeyValue
+            columns={2}
+            items={[
+              { label: "Endpoint", value: <span className="font-mono type-meta break-all">{cfg.url}</span> },
+              { label: "Format", value: formatLabel },
+              ...(cfg.model
+                ? [{ label: "Model", value: <span className="font-mono type-meta">{cfg.model}</span> }]
+                : []),
+              {
+                label: "Streaming",
+                value: cfg.stream === false ? "Off" : `SSE (stall timeout ${ms(cfg.streamStallMs ?? 15_000)})`,
+              },
+              { label: "Budgets", value: budgets.join(", ") || "None" },
+              ...(cfg.maxTokens != null || cfg.temperature != null
+                ? [
+                    {
+                      label: "Sampling",
+                      value: [
+                        cfg.maxTokens != null && `max ${cfg.maxTokens} tokens`,
+                        cfg.temperature != null && `temperature ${cfg.temperature}`,
+                      ]
+                        .filter(Boolean)
+                        .join(", "),
+                    },
+                  ]
+                : []),
+              ...((cfg.mustContain ?? []).length > 0
+                ? [
+                    {
+                      label: "Must contain",
+                      value: <span className="font-mono type-meta">{(cfg.mustContain ?? []).join(", ")}</span>,
+                    },
+                  ]
+                : []),
+              ...((cfg.mustNotContain ?? []).length > 0
+                ? [
+                    {
+                      label: "Must not contain",
+                      value: <span className="font-mono type-meta">{(cfg.mustNotContain ?? []).join(", ")}</span>,
+                    },
+                  ]
+                : []),
+            ]}
+          />
+          {cfg.system && (
+            <div className="flex flex-col gap-1.5">
+              <div className="type-label text-faint">System prompt</div>
+              <CodeBlock code={cfg.system} wrap label="Copy system prompt" />
+            </div>
+          )}
+          <div className="flex flex-col gap-1.5">
+            <div className="type-label text-faint">
+              {cfg.providerFormat === "custom_json" ? "JSON request payload" : "Prompt"}
+            </div>
+            <CodeBlock
+              code={cfg.prompt}
+              language={cfg.providerFormat === "custom_json" ? "json" : undefined}
+              wrap
+              label="Copy prompt"
+            />
+          </div>
+          {cfg.jsonSchema != null && (
+            <div className="flex flex-col gap-1.5">
+              <div className="type-label text-faint">JSON Schema contract</div>
+              <CodeBlock code={JSON.stringify(cfg.jsonSchema, null, 2)} language="json" wrap label="Copy JSON Schema" />
+            </div>
+          )}
+        </div>
+      );
+    }
+    case "webmcp": {
+      const cfg = check.config;
+      const expected = cfg.expectedTools ?? [];
+      const calls = cfg.toolCalls ?? [];
+      return (
+        <div className="flex flex-col gap-4">
+          <KeyValue
+            columns={2}
+            items={[
+              { label: "Page", value: <span className="font-mono type-meta break-all">{cfg.url}</span> },
+              { label: "Frame scope", value: cfg.allFrames === false ? "Top frame only" : "All frames" },
+              { label: "Unlisted tools", value: cfg.forbidUnlistedTools ? "Forbidden" : "Allowed" },
+              { label: "Expected tools", value: expected.length > 0 ? String(expected.length) : "Any" },
+            ]}
+          />
+          {expected.length > 0 && (
+            <div>
+              <div className="mb-1.5 type-label text-faint">Tool contract</div>
+              <ul className="flex flex-col gap-1">
+                {expected.map((tool, index) => {
+                  const rules = [
+                    tool.requiredReadOnly != null && `readOnly=${String(tool.requiredReadOnly)}`,
+                    tool.requiredConsequential != null && `consequential=${String(tool.requiredConsequential)}`,
+                    tool.expectedInputSchemaSha256 && `sha256=${tool.expectedInputSchemaSha256.slice(0, 12)}…`,
+                  ].filter(Boolean);
+                  return (
+                    <li key={index} className="font-mono type-meta">
+                      {tool.name}
+                      {rules.length > 0 && <span className="ml-2 text-muted-foreground">({rules.join(", ")})</span>}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+          {calls.length > 0 && (
+            <div>
+              <div className="mb-1.5 type-label text-faint">Read-only tool calls ({calls.length})</div>
+              <ol className="flex flex-col gap-2">
+                {calls.map((call, index) => (
+                  <li key={index} className="flex flex-col gap-0.5">
+                    <span className="font-mono type-meta">
+                      <span className="mr-2 text-faint tabular-nums">{index + 1}</span>
+                      {call.name}
+                      {call.expectError && <span className="ml-2 text-muted-foreground">(expects error)</span>}
+                    </span>
+                    {(call.assertions ?? []).length > 0 && (
+                      <div className="pl-5">
+                        <AssertionList assertions={call.assertions ?? []} />
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ol>
+            </div>
+          )}
+          {cfg.setupScript && (
+            <div className="flex flex-col gap-1.5">
+              <div className="type-label text-faint">Setup script</div>
+              <CodeBlock code={cfg.setupScript} language="javascript" label="Copy setup script" />
+            </div>
+          )}
+        </div>
+      );
+    }
   }
 }

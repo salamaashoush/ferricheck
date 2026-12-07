@@ -23,7 +23,7 @@ use uuid::Uuid;
 use crate::engine::results::{self, NewResult, Place, new_result};
 use crate::error::{ApiError, ApiResult};
 use crate::events::EventKind;
-use crate::events::{publish, wake_location};
+use crate::events::{publish_soon, wake_location};
 use crate::notify::platform::{PlatformAlert, Subject};
 use crate::state::AppState;
 use crate::storage::Storage;
@@ -360,12 +360,14 @@ pub async fn task(state: &AppState, unit: Uuid, runner: Option<Uuid>) -> anyhow:
   )
   .execute(&mut *tx)
   .await?;
-  publish(
+  publish_soon(
     &mut *tx,
-    row.org_id,
-    Some(row.project_id),
-    EventKind::SuiteUpdated,
-    json!({ "suiteRunId": row.suite_run_id, "status": "running" }),
+    [(
+      row.org_id,
+      Some(row.project_id),
+      EventKind::SuiteUpdated,
+      json!({ "suiteRunId": row.suite_run_id, "status": "running" }),
+    )],
   )
   .await?;
   tx.commit().await?;
@@ -457,7 +459,12 @@ fn record(events: Vec<ForwardedEvent>, from: u64, tests: &BTreeMap<String, Uuid>
 
 /// A suite's videos are kept for the organization's video retention, the
 /// heaviest of its files; the rest go with the run.
-async fn expire_videos(conn: &mut PgConnection, org: Uuid, results: &mut [NewResult]) -> sqlx::Result<()> {
+async fn expire_videos(
+  state: &AppState,
+  conn: &mut PgConnection,
+  org: Uuid,
+  results: &mut [NewResult],
+) -> sqlx::Result<()> {
   let mut videos: Vec<&mut Value> = results
     .iter_mut()
     .flat_map(NewResult::artifacts_mut)
@@ -466,7 +473,9 @@ async fn expire_videos(conn: &mut PgConnection, org: Uuid, results: &mut [NewRes
   if videos.is_empty() {
     return Ok(());
   }
-  let days = crate::api::data::effective(&mut *conn, org).await?.video_days;
+  let days = crate::api::data::effective_for(state, &mut *conn, org)
+    .await?
+    .video_days;
   let expires_at = chrono::Utc::now() + chrono::Days::new(u64::from(days));
   for video in &mut videos {
     video["expiresAt"] = json!(expires_at);
@@ -572,7 +581,7 @@ pub async fn ingest(state: &AppState, job: UnitJob, mut batch: EventBatch) -> Ap
   let prefix = Storage::suite_artifact_key(job.org, job.run, job.job, "");
   let from = u64::try_from(unit.events_seq).unwrap_or(0);
   let mut recorded = record(batch.events, from, &tests, &prefix);
-  expire_videos(&mut tx, job.org, &mut recorded.results).await?;
+  expire_videos(state, &mut tx, job.org, &mut recorded.results).await?;
   if !recorded.lines.is_empty() {
     sqlx::query!(
       "INSERT INTO suite_unit_events (suite_unit_id, seq, line) SELECT $1, * FROM unnest($2::bigint[], $3::text[])
@@ -606,12 +615,14 @@ pub async fn ingest(state: &AppState, job: UnitJob, mut batch: EventBatch) -> Ap
       let failed: Vec<Uuid> = recorded.results.iter().filter_map(NewResult::failed_for_good).collect();
       stopped = fail_fast(&mut tx, job.run, limit, &failed).await?;
     }
-    publish(
+    publish_soon(
       &mut *tx,
-      job.org,
-      Some(unit.project_id),
-      EventKind::SuiteUpdated,
-      json!({ "suiteRunId": job.run, "results": recorded.results.len() }),
+      [(
+        job.org,
+        Some(unit.project_id),
+        EventKind::SuiteUpdated,
+        json!({ "suiteRunId": job.run, "results": recorded.results.len() }),
+      )],
     )
     .await?;
   }
@@ -973,12 +984,14 @@ async fn settle(conn: &mut PgConnection, run: Uuid) -> sqlx::Result<()> {
   .execute(&mut *conn)
   .await?;
   tell(conn, run, status).await?;
-  publish(
+  publish_soon(
     &mut *conn,
-    row.org_id,
-    Some(row.project_id),
-    EventKind::SuiteUpdated,
-    json!({ "suiteRunId": run, "status": status }),
+    [(
+      row.org_id,
+      Some(row.project_id),
+      EventKind::SuiteUpdated,
+      json!({ "suiteRunId": run, "status": status }),
+    )],
   )
   .await?;
   metrics::counter!("ferricheck_suite_runs_total", "status" => status).increment(1);
@@ -1024,7 +1037,7 @@ async fn tell(conn: &mut PgConnection, run: Uuid, status: &str) -> sqlx::Result<
     .message
     .clone()
     .or_else(|| row.commit_sha.as_deref().map(|sha| sha.chars().take(7).collect()));
-  let about = commit.map(|commit| format!(" ({commit})")).unwrap_or_default();
+  let about = commit.map_or_default(|commit| format!(" ({commit})"));
   let (event, title) = match (status, previous.as_deref()) {
     ("failed", Some("failed")) | ("passed", None | Some("passed")) => return Ok(()),
     ("failed", _) => (

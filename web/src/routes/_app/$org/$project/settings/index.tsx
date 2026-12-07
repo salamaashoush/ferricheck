@@ -52,6 +52,8 @@ function NameCard({ org, project, admin }: { org: string; project: Project; admi
     <SettingsCard
       title="Name"
       description="How the project appears in the switcher, alerts and reports."
+      collapsible
+      summary={[draft.trim() || project.name]}
       hint={admin ? "Use 80 characters at most." : project.archivedAt ? ARCHIVED : READ_ONLY}
       readOnly={!admin}
       save={{ dirty: dirty && draft.trim() !== "", pending: save.isPending, onSave: () => save.mutate(undefined) }}
@@ -91,6 +93,11 @@ function SlugCard({ org, project, admin }: { org: string; project: Project; admi
     <SettingsCard
       title="Slug"
       description="In every URL of the project, its deploy file and its CI jobs. A slug it had before keeps working, with a warning to update, until you release it below."
+      collapsible
+      summary={[
+        `/${org}/${draft.trim() || project.slug}`,
+        project.aliases.length > 0 && `${project.aliases.length} previous`,
+      ]}
       hint={admin ? "Lowercase letters, digits and dashes." : project.archivedAt ? ARCHIVED : READ_ONLY}
       readOnly={!admin}
       save={{ dirty: dirty && draft.trim() !== "", pending: save.isPending, onSave: () => save.mutate(undefined) }}
@@ -129,6 +136,8 @@ function DescriptionCard({ org, project, admin }: { org: string; project: Projec
     <SettingsCard
       title="Description"
       description="What the project watches, for people choosing between projects."
+      collapsible
+      summary={[draft.trim() ? "Set" : "None"]}
       hint={admin ? "Use 500 characters at most." : project.archivedAt ? ARCHIVED : READ_ONLY}
       readOnly={!admin}
       save={{ dirty, pending: save.isPending, onSave: () => save.mutate(undefined) }}

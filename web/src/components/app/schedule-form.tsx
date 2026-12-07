@@ -9,7 +9,14 @@ import type { Schemas } from "#/api/client";
 import { keys, membersQuery } from "#/api/queries";
 import { Errors } from "#/components/app/check-form/shared";
 import { ActionBar, LeaveGuard } from "#/components/app/form-page";
-import { FormSection, clearServerErrors, placeError, retireServerError, useAppForm } from "#/components/app/form";
+import {
+  FormSection,
+  clearServerErrors,
+  placeError,
+  retireServerError,
+  sectionErrorCount,
+  useAppForm,
+} from "#/components/app/form";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { TimeZonePicker } from "#/components/app/maintenance-form";
 import { Button } from "#/components/ui/button";
@@ -240,7 +247,10 @@ export function ScheduleForm({
     },
   });
   const dirty = useStore(form.store, (state) => state.isDirty);
-  const zone = useStore(form.store, (state) => state.values.timeZone);
+  const values = useStore(form.store, (state) => state.values);
+  const fieldMeta = useStore(form.store, (state) => state.fieldMeta);
+  const submissionAttempts = useStore(form.store, (state) => state.submissionAttempts);
+  const zone = values.timeZone;
   const submit = (label: ReactNode) => (
     <form.Subscribe selector={(state) => state.isSubmitting}>
       {(submitting) => (
@@ -261,7 +271,15 @@ export function ScheduleForm({
         void form.handleSubmit();
       }}
     >
-      <FormSection title="Details" description="A name people recognise when a policy pages it.">
+      <FormSection
+        title="Details"
+        description="A name people recognise when a policy pages it."
+        collapsible
+        defaultOpen={true}
+        summary={[values.name.trim() || "Unnamed", values.timeZone]}
+        invalid={sectionErrorCount(fieldMeta, ["name", "timeZone"])}
+        expandSignal={submissionAttempts}
+      >
         <div className="grid gap-5 @xl:grid-cols-2">
           <form.AppField name="name">
             {(field) => <field.TextField label="Name" placeholder="Payments primary" />}
@@ -289,179 +307,202 @@ export function ScheduleForm({
         {(layers) => (
           <>
             <KeyedRows rows={layers.state.value}>
-              {(layer, index) => (
-                <FormSection
-                  title={layers.state.value.length === 1 ? "Rotation" : `Rotation ${index + 1}`}
-                  description={
-                    index === 0
-                      ? "Members take turns, one shift each, from the first handoff on."
-                      : "Where this rotation has someone, it wins over the rotations above it."
-                  }
-                >
-                  <div className="flex flex-col gap-5">
-                    <div className="grid gap-5 @xl:grid-cols-2">
-                      <form.AppField name={`layers[${index}].name`}>
-                        {(field) => <field.TextField label="Name" placeholder="Weekdays" />}
+              {(layer, index) => {
+                const shiftLabel =
+                  SHIFTS.find((s) => String(s.minutes) === layer.shiftMinutes)?.label ??
+                  `${Number(layer.shiftMinutes) / 60} hours`;
+                return (
+                  <FormSection
+                    title={layers.state.value.length === 1 ? "Rotation" : `Rotation ${index + 1}`}
+                    description={
+                      index === 0
+                        ? "Members take turns, one shift each, from the first handoff on."
+                        : "Where this rotation has someone, it wins over the rotations above it."
+                    }
+                    collapsible
+                    defaultOpen={true}
+                    summary={[
+                      layer.name.trim() || false,
+                      shiftLabel,
+                      layer.members.length === 0
+                        ? "No members"
+                        : layer.members.length === 1
+                          ? "1 member"
+                          : `${layer.members.length} members`,
+                      layer.restricted
+                        ? layer.hours.length === 1
+                          ? "1 time window"
+                          : `${layer.hours.length} time windows`
+                        : "All hours",
+                    ]}
+                    invalid={sectionErrorCount(fieldMeta, [`layers[${index}]`])}
+                    expandSignal={submissionAttempts}
+                  >
+                    <div className="flex flex-col gap-5">
+                      <div className="grid gap-5 @xl:grid-cols-2">
+                        <form.AppField name={`layers[${index}].name`}>
+                          {(field) => <field.TextField label="Name" placeholder="Weekdays" />}
+                        </form.AppField>
+                        <form.Field name={`layers[${index}].shiftMinutes`}>
+                          {(field) => (
+                            <Field>
+                              <FieldLabel>Each shift lasts</FieldLabel>
+                              <Select value={field.state.value} onValueChange={field.handleChange}>
+                                <SelectTrigger aria-label={`Rotation ${index + 1} shift length`}>
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  {[
+                                    ...SHIFTS,
+                                    ...(SHIFTS.some((s) => String(s.minutes) === field.state.value)
+                                      ? []
+                                      : [
+                                          {
+                                            minutes: Number(field.state.value),
+                                            label: `${Number(field.state.value) / 60} hours`,
+                                          },
+                                        ]),
+                                  ].map((shift) => (
+                                    <SelectItem key={shift.minutes} value={String(shift.minutes)}>
+                                      {shift.label}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                              <Errors meta={field.state.meta} />
+                            </Field>
+                          )}
+                        </form.Field>
+                      </div>
+                      <form.AppField name={`layers[${index}].startsAt`}>
+                        {(field) => (
+                          <field.DateTimeField
+                            label="First handoff"
+                            description={`In ${zone}. The first member's shift starts then; the rest follow in turn.`}
+                          />
+                        )}
                       </form.AppField>
-                      <form.Field name={`layers[${index}].shiftMinutes`}>
+                      <form.Field name={`layers[${index}].members`}>
                         {(field) => (
                           <Field>
-                            <FieldLabel>Each shift lasts</FieldLabel>
-                            <Select value={field.state.value} onValueChange={field.handleChange}>
-                              <SelectTrigger aria-label={`Rotation ${index + 1} shift length`}>
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                {[
-                                  ...SHIFTS,
-                                  ...(SHIFTS.some((s) => String(s.minutes) === field.state.value)
-                                    ? []
-                                    : [
-                                        {
-                                          minutes: Number(field.state.value),
-                                          label: `${Number(field.state.value) / 60} hours`,
-                                        },
-                                      ]),
-                                ].map((shift) => (
-                                  <SelectItem key={shift.minutes} value={String(shift.minutes)}>
-                                    {shift.label}
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
+                            <FieldLabel>Turn order</FieldLabel>
+                            <MemberOrder
+                              org={org}
+                              label={`Rotation ${index + 1} members`}
+                              value={field.state.value}
+                              onChange={field.handleChange}
+                              invalid={field.state.meta.errors.length > 0}
+                            />
                             <Errors meta={field.state.meta} />
                           </Field>
                         )}
                       </form.Field>
+                      <form.Field name={`layers[${index}].restricted`}>
+                        {(restricted) => (
+                          <div className="flex flex-col gap-3">
+                            <label className="flex items-center gap-3 type-body">
+                              <Switch
+                                checked={restricted.state.value}
+                                onCheckedChange={(on) => {
+                                  restricted.handleChange(on);
+                                  if (on && layer.hours.length === 0)
+                                    form.setFieldValue(`layers[${index}].hours`, WORK_HOURS);
+                                }}
+                                aria-label={`Rotation ${index + 1} only at some hours`}
+                              />
+                              Only at some hours of the week
+                            </label>
+                            {restricted.state.value && (
+                              <form.Field name={`layers[${index}].hours`} mode="array">
+                                {(hours) => (
+                                  <div className="flex flex-col gap-2">
+                                    {hours.state.value.map((_, at) => (
+                                      <div key={at} className="flex flex-wrap items-center gap-2">
+                                        <form.Field name={`layers[${index}].hours[${at}].day`}>
+                                          {(field) => (
+                                            <Select value={field.state.value} onValueChange={field.handleChange}>
+                                              <SelectTrigger className="w-36" aria-label={`Hours ${at + 1} day`}>
+                                                <SelectValue />
+                                              </SelectTrigger>
+                                              <SelectContent>
+                                                {DAYS.map((day, n) => (
+                                                  <SelectItem key={day} value={String(n)}>
+                                                    {day}
+                                                  </SelectItem>
+                                                ))}
+                                              </SelectContent>
+                                            </Select>
+                                          )}
+                                        </form.Field>
+                                        <form.Field name={`layers[${index}].hours[${at}].from`}>
+                                          {(field) => (
+                                            <Input
+                                              type="time"
+                                              className="w-28 appearance-none tabular-nums [&::-webkit-calendar-picker-indicator]:hidden"
+                                              aria-label={`Hours ${at + 1} from`}
+                                              value={field.state.value}
+                                              onChange={(event) => field.handleChange(event.target.value)}
+                                            />
+                                          )}
+                                        </form.Field>
+                                        <span className="type-meta text-muted-foreground">to</span>
+                                        <form.Field name={`layers[${index}].hours[${at}].to`}>
+                                          {(field) => (
+                                            <Input
+                                              type="time"
+                                              className="w-28 appearance-none tabular-nums [&::-webkit-calendar-picker-indicator]:hidden"
+                                              aria-label={`Hours ${at + 1} to`}
+                                              value={field.state.value}
+                                              onChange={(event) => field.handleChange(event.target.value)}
+                                            />
+                                          )}
+                                        </form.Field>
+                                        <Button
+                                          type="button"
+                                          variant="ghost"
+                                          size="icon-sm"
+                                          aria-label={`Remove hours ${at + 1}`}
+                                          onClick={() => hours.removeValue(at)}
+                                        >
+                                          <X />
+                                        </Button>
+                                      </div>
+                                    ))}
+                                    <Button
+                                      type="button"
+                                      variant="outline"
+                                      size="sm"
+                                      className="w-fit"
+                                      onClick={() => hours.pushValue({ day: "5", from: "09:00", to: "17:00" })}
+                                    >
+                                      <Plus /> Add hours
+                                    </Button>
+                                    <FieldDescription>
+                                      In {zone}. A window ending before it starts runs past midnight.
+                                    </FieldDescription>
+                                    <Errors meta={hours.state.meta} />
+                                  </div>
+                                )}
+                              </form.Field>
+                            )}
+                          </div>
+                        )}
+                      </form.Field>
+                      {layers.state.value.length > 1 && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="w-fit"
+                          onClick={() => layers.removeValue(index)}
+                        >
+                          <Trash2 /> Remove rotation {index + 1}
+                        </Button>
+                      )}
                     </div>
-                    <form.AppField name={`layers[${index}].startsAt`}>
-                      {(field) => (
-                        <field.DateTimeField
-                          label="First handoff"
-                          description={`In ${zone}. The first member's shift starts then; the rest follow in turn.`}
-                        />
-                      )}
-                    </form.AppField>
-                    <form.Field name={`layers[${index}].members`}>
-                      {(field) => (
-                        <Field>
-                          <FieldLabel>Turn order</FieldLabel>
-                          <MemberOrder
-                            org={org}
-                            label={`Rotation ${index + 1} members`}
-                            value={field.state.value}
-                            onChange={field.handleChange}
-                            invalid={field.state.meta.errors.length > 0}
-                          />
-                          <Errors meta={field.state.meta} />
-                        </Field>
-                      )}
-                    </form.Field>
-                    <form.Field name={`layers[${index}].restricted`}>
-                      {(restricted) => (
-                        <div className="flex flex-col gap-3">
-                          <label className="flex items-center gap-3 type-body">
-                            <Switch
-                              checked={restricted.state.value}
-                              onCheckedChange={(on) => {
-                                restricted.handleChange(on);
-                                if (on && layer.hours.length === 0)
-                                  form.setFieldValue(`layers[${index}].hours`, WORK_HOURS);
-                              }}
-                              aria-label={`Rotation ${index + 1} only at some hours`}
-                            />
-                            Only at some hours of the week
-                          </label>
-                          {restricted.state.value && (
-                            <form.Field name={`layers[${index}].hours`} mode="array">
-                              {(hours) => (
-                                <div className="flex flex-col gap-2">
-                                  {hours.state.value.map((_, at) => (
-                                    <div key={at} className="flex flex-wrap items-center gap-2">
-                                      <form.Field name={`layers[${index}].hours[${at}].day`}>
-                                        {(field) => (
-                                          <Select value={field.state.value} onValueChange={field.handleChange}>
-                                            <SelectTrigger className="w-36" aria-label={`Hours ${at + 1} day`}>
-                                              <SelectValue />
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                              {DAYS.map((day, n) => (
-                                                <SelectItem key={day} value={String(n)}>
-                                                  {day}
-                                                </SelectItem>
-                                              ))}
-                                            </SelectContent>
-                                          </Select>
-                                        )}
-                                      </form.Field>
-                                      <form.Field name={`layers[${index}].hours[${at}].from`}>
-                                        {(field) => (
-                                          <Input
-                                            type="time"
-                                            className="w-28 appearance-none tabular-nums [&::-webkit-calendar-picker-indicator]:hidden"
-                                            aria-label={`Hours ${at + 1} from`}
-                                            value={field.state.value}
-                                            onChange={(event) => field.handleChange(event.target.value)}
-                                          />
-                                        )}
-                                      </form.Field>
-                                      <span className="type-meta text-muted-foreground">to</span>
-                                      <form.Field name={`layers[${index}].hours[${at}].to`}>
-                                        {(field) => (
-                                          <Input
-                                            type="time"
-                                            className="w-28 appearance-none tabular-nums [&::-webkit-calendar-picker-indicator]:hidden"
-                                            aria-label={`Hours ${at + 1} to`}
-                                            value={field.state.value}
-                                            onChange={(event) => field.handleChange(event.target.value)}
-                                          />
-                                        )}
-                                      </form.Field>
-                                      <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="icon-sm"
-                                        aria-label={`Remove hours ${at + 1}`}
-                                        onClick={() => hours.removeValue(at)}
-                                      >
-                                        <X />
-                                      </Button>
-                                    </div>
-                                  ))}
-                                  <Button
-                                    type="button"
-                                    variant="outline"
-                                    size="sm"
-                                    className="w-fit"
-                                    onClick={() => hours.pushValue({ day: "5", from: "09:00", to: "17:00" })}
-                                  >
-                                    <Plus /> Add hours
-                                  </Button>
-                                  <FieldDescription>
-                                    In {zone}. A window ending before it starts runs past midnight.
-                                  </FieldDescription>
-                                  <Errors meta={hours.state.meta} />
-                                </div>
-                              )}
-                            </form.Field>
-                          )}
-                        </div>
-                      )}
-                    </form.Field>
-                    {layers.state.value.length > 1 && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="w-fit"
-                        onClick={() => layers.removeValue(index)}
-                      >
-                        <Trash2 /> Remove rotation {index + 1}
-                      </Button>
-                    )}
-                  </div>
-                </FormSection>
-              )}
+                  </FormSection>
+                );
+              }}
             </KeyedRows>
             {layers.state.value.length < 10 && (
               <div className="py-6">

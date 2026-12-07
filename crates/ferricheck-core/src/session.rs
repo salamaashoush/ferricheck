@@ -13,7 +13,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::check::Viewport;
+use crate::check::{ColorScheme, Geolocation, Header, Viewport};
 use crate::model::SessionKind;
 #[cfg(test)]
 use crate::mux::encode_data;
@@ -48,6 +48,18 @@ pub struct SessionTask {
   /// The emulated device's screen, when a device was chosen.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub screen: Option<DeviceScreen>,
+  /// Emulated `prefers-color-scheme`, when chosen.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub color_scheme: Option<ColorScheme>,
+  /// Emulated BCP-47 locale (e.g. `en-GB`), when chosen.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub locale: Option<String>,
+  /// Emulated IANA time zone (e.g. `Europe/Berlin`), when chosen.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub timezone: Option<String>,
+  /// Emulated geolocation, when chosen.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub geolocation: Option<Geolocation>,
   /// The longest the session may run.
   pub max_seconds: u32,
   /// The longest it may be extended to while it runs, the plan's longest
@@ -85,6 +97,157 @@ pub struct SessionTask {
   /// ferridriver's MCP server or its session host.
   #[serde(default)]
   pub browser: crate::BrowserName,
+  /// Extra HTTP headers added to every request the session's browser makes
+  /// (e.g. authorized WAF/firewall allowlist headers). Values may reference
+  /// project variables or secrets as `{{NAME}}`.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub extra_headers: Vec<Header>,
+  /// Which live-view display transport the session requests (`auto`, `wayland`,
+  /// or `screencast`). Defaults to `auto` when omitted by older control planes.
+  #[serde(default)]
+  pub display: SessionDisplay,
+}
+
+/// Which live-view display transport a browser session asks for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SessionDisplay {
+  #[default]
+  Auto,
+  Wayland,
+  Screencast,
+}
+
+impl SessionDisplay {
+  pub const ALL: &'static [Self] = &[Self::Auto, Self::Wayland, Self::Screencast];
+
+  #[must_use]
+  pub const fn as_str(self) -> &'static str {
+    match self {
+      Self::Auto => "auto",
+      Self::Wayland => "wayland",
+      Self::Screencast => "screencast",
+    }
+  }
+}
+
+impl std::str::FromStr for SessionDisplay {
+  type Err = crate::model::UnknownVariant;
+
+  fn from_str(s: &str) -> Result<Self, Self::Err> {
+    match s {
+      "auto" => Ok(Self::Auto),
+      "wayland" => Ok(Self::Wayland),
+      "screencast" => Ok(Self::Screencast),
+      _ => Err(crate::model::UnknownVariant {
+        kind: "SessionDisplay",
+        value: s.to_owned(),
+      }),
+    }
+  }
+}
+
+impl std::fmt::Display for SessionDisplay {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.write_str(self.as_str())
+  }
+}
+
+/// The display transport actively carrying a session's live view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ActiveDisplay {
+  Wayland,
+  Screencast,
+}
+
+impl ActiveDisplay {
+  pub const ALL: &'static [Self] = &[Self::Wayland, Self::Screencast];
+
+  #[must_use]
+  pub const fn as_str(self) -> &'static str {
+    match self {
+      Self::Wayland => "wayland",
+      Self::Screencast => "screencast",
+    }
+  }
+}
+
+impl std::str::FromStr for ActiveDisplay {
+  type Err = crate::model::UnknownVariant;
+
+  fn from_str(s: &str) -> Result<Self, Self::Err> {
+    match s {
+      "wayland" => Ok(Self::Wayland),
+      "screencast" => Ok(Self::Screencast),
+      _ => Err(crate::model::UnknownVariant {
+        kind: "ActiveDisplay",
+        value: s.to_owned(),
+      }),
+    }
+  }
+}
+
+impl std::fmt::Display for ActiveDisplay {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.write_str(self.as_str())
+  }
+}
+
+/// Most extra HTTP headers a browser session may carry.
+pub const MAX_EXTRA_HEADERS: usize = 32;
+/// Longest HTTP header name accepted in a session's `extra_headers`.
+pub const MAX_EXTRA_HEADER_NAME: usize = 256;
+/// Longest HTTP header value accepted in a session's `extra_headers`.
+pub const MAX_EXTRA_HEADER_VALUE: usize = 4096;
+
+/// Validates and normalizes `extra_headers` for a browser session: at most
+/// [`MAX_EXTRA_HEADERS`] entries, each with a non-empty RFC 7230 token name
+/// and a value free of ASCII control characters (including `\r` and `\n`).
+pub fn validate_extra_headers(headers: &[Header]) -> Result<Vec<Header>, String> {
+  if headers.len() > MAX_EXTRA_HEADERS {
+    return Err(format!("a session takes at most {MAX_EXTRA_HEADERS} extra headers"));
+  }
+  let mut checked = Vec::with_capacity(headers.len());
+  for header in headers {
+    let name = header.name.trim();
+    if name.is_empty() || name.len() > MAX_EXTRA_HEADER_NAME || !crate::check::is_token(name) {
+      return Err(format!("{:?} is not a valid HTTP header name", header.name));
+    }
+    if header.value.len() > MAX_EXTRA_HEADER_VALUE {
+      return Err(format!(
+        "the header {name} value is longer than {MAX_EXTRA_HEADER_VALUE} bytes"
+      ));
+    }
+    if header.value.bytes().any(|byte| byte.is_ascii_control()) {
+      return Err(format!("the header {name} value cannot contain control characters"));
+    }
+    checked.push(Header {
+      name: name.to_owned(),
+      value: header.value.clone(),
+    });
+  }
+  Ok(checked)
+}
+
+/// Variable and secret names referenced via `{{NAME}}` in `headers`.
+#[must_use]
+pub fn extra_header_references(headers: &[Header]) -> std::collections::BTreeSet<String> {
+  let mut names = std::collections::BTreeSet::new();
+  for header in headers {
+    crate::check::collect_placeholders(&header.value, &mut names);
+  }
+  names
+}
+
+impl SessionTask {
+  /// Variable and secret names referenced via `{{NAME}}` in `extra_headers`.
+  #[must_use]
+  pub fn extra_header_references(&self) -> std::collections::BTreeSet<String> {
+    extra_header_references(&self.extra_headers)
+  }
 }
 
 /// How a proxy is spoken to.
@@ -496,5 +659,91 @@ mod tests {
       "too short for its header"
     );
     assert_eq!(decode_binary(&[9, 1, 2]), None, "an unknown tag");
+  }
+
+  #[test]
+  fn extra_headers_validate_and_extract_placeholders() {
+    let valid = vec![
+      Header {
+        name: " X-WAF-Bypass ".into(),
+        value: "Bearer {{WAF_TOKEN}}".into(),
+      },
+      Header {
+        name: "CF-Access-Client-Id".into(),
+        value: "{{CF_CLIENT_ID}}".into(),
+      },
+    ];
+    let normalized = validate_extra_headers(&valid).unwrap();
+    assert_eq!(normalized[0].name, "X-WAF-Bypass");
+    assert_eq!(normalized[0].value, "Bearer {{WAF_TOKEN}}");
+    let refs: Vec<String> = extra_header_references(&normalized).into_iter().collect();
+    assert_eq!(refs, vec!["CF_CLIENT_ID", "WAF_TOKEN"]);
+
+    // Reject empty name, invalid token chars, CR/LF/control chars, and > MAX_EXTRA_HEADERS.
+    assert!(
+      validate_extra_headers(&[Header {
+        name: "   ".into(),
+        value: "ok".into(),
+      }])
+      .is_err()
+    );
+    assert!(
+      validate_extra_headers(&[Header {
+        name: "Bad Header".into(),
+        value: "ok".into(),
+      }])
+      .is_err()
+    );
+    assert!(
+      validate_extra_headers(&[Header {
+        name: "X-Test".into(),
+        value: "val\r\nInjected: 1".into(),
+      }])
+      .is_err()
+    );
+    assert!(
+      validate_extra_headers(&[Header {
+        name: "X-Test".into(),
+        value: "val\0null".into(),
+      }])
+      .is_err()
+    );
+    let too_many: Vec<Header> = (0..=MAX_EXTRA_HEADERS)
+      .map(|i| Header {
+        name: format!("X-Header-{i}"),
+        value: "v".into(),
+      })
+      .collect();
+    assert!(validate_extra_headers(&too_many).is_err());
+  }
+
+  #[test]
+  fn session_display_round_trips_and_defaults_to_auto() {
+    assert_eq!(SessionDisplay::default(), SessionDisplay::Auto);
+    for display in SessionDisplay::ALL {
+      assert_eq!(display.to_string(), display.as_str());
+      assert_eq!(display.as_str().parse::<SessionDisplay>().unwrap(), *display);
+      let json = serde_json::to_string(display).unwrap();
+      assert_eq!(serde_json::from_str::<SessionDisplay>(&json).unwrap(), *display);
+    }
+    assert!("invalid".parse::<SessionDisplay>().is_err());
+
+    for active in ActiveDisplay::ALL {
+      assert_eq!(active.to_string(), active.as_str());
+      assert_eq!(active.as_str().parse::<ActiveDisplay>().unwrap(), *active);
+      let json = serde_json::to_string(active).unwrap();
+      assert_eq!(serde_json::from_str::<ActiveDisplay>(&json).unwrap(), *active);
+    }
+    assert!("auto".parse::<ActiveDisplay>().is_err());
+
+    // Older control planes omit `display`; it must deserialize as `Auto`.
+    let task: SessionTask = serde_json::from_value(serde_json::json!({
+      "sessionId": Uuid::nil(),
+      "kind": "ferridriver",
+      "maxSeconds": 300,
+      "idleSeconds": 60,
+    }))
+    .unwrap();
+    assert_eq!(task.display, SessionDisplay::Auto);
   }
 }

@@ -11,11 +11,14 @@ use anyhow::{Context as _, anyhow};
 use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use ferricheck_core::assertion::{Observed, Source};
+use ferricheck_core::bot_auth::{
+  BotAuthError, BotAuthSignerConfig, HEADER_SIGNATURE, HEADER_SIGNATURE_AGENT, HEADER_SIGNATURE_INPUT, sign_request,
+};
 use ferricheck_core::detail::{FailureKind, HttpExchange, HttpHop, HttpRequest, TlsDetails, Verdict};
 use ferricheck_core::protocol::{ResponseSummary, RunDetail, Timings};
 use ferricheck_core::text::prefix_bytes;
 use ferricheck_core::{HttpConfig, TlsOptions, TraceContext};
-use http::{HeaderName, HeaderValue, Method, Request, Uri};
+use http::{HeaderMap, HeaderName, HeaderValue, Method, Request, Uri};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use rustls::pki_types::pem::PemObject as _;
@@ -137,8 +140,7 @@ pub async fn run_raw(
           .hops
           .last()
           .and_then(|hop| hop.error.as_deref())
-          .map(|phase| format!(", {phase}"))
-          .unwrap_or_default()
+          .map_or_default(|phase| format!(", {phase}"))
       ),
     ));
   }
@@ -153,13 +155,13 @@ pub async fn run_raw(
 
   let body_text = String::from_utf8_lossy(&last.body);
   let cert_days = last.cert_expires_at.map(|at| (at - Utc::now()).num_days());
-  let observed = Observed {
-    status: last.status,
-    elapsed_ms: u64::from(last.timings.total),
-    headers: &last.headers,
-    body: &body_text,
-    cert_expiry_days: cert_days,
-  };
+  let observed = Observed::new(
+    last.status,
+    u64::from(last.timings.total),
+    &last.headers,
+    &body_text,
+    cert_days,
+  );
   let assertions: Vec<_> = secrets
     .render_assertions(&config.assertions)
     .iter()
@@ -170,33 +172,24 @@ pub async fn run_raw(
     .find(|a| !a.passed)
     .map(|failed| assertion_verdict(failed, secrets));
 
-  // Redacted whole, then cut: a secret the cut runs through would leave
-  // what comes before the cut in clear.
-  let preview = prefix_bytes(&secrets.redact(&body_text), PREVIEW).to_owned();
+  // Redacted across a window that extends past the cut by the longest secret,
+  // so a secret straddling the boundary cannot leak in clear while large bodies
+  // avoid cloning megabytes only to slice a preview.
+  let preview = secrets.redact_prefix(&body_text, PREVIEW);
   let total = last.timings.total;
   let error = assertions.iter().find(|a| !a.passed).map(|a| {
-    let got = a.actual.as_deref().map_or_else(
-      || "nothing".to_owned(),
-      |v| prefix_bytes(&secrets.redact(v), 200).to_owned(),
-    );
+    let got = a
+      .actual
+      .as_deref()
+      .map_or_else(|| "nothing".to_owned(), |v| secrets.redact_prefix(v, 200));
     secrets.redact(&format!("Expected {}, got {got}", a.assertion))
   });
-  // What each assertion read, passing ones too, is shown on the run page.
   let assertions = assertions.into_iter().map(|result| secrets.reported(result)).collect();
+  let response_summary = summarize_response(&last, &exchange, preview, secrets);
   let detail = RunDetail {
     assertions,
     timings: Some(last.timings.clone()),
-    response: Some(ResponseSummary {
-      status: last.status,
-      headers: last
-        .headers
-        .iter()
-        .map(|(k, v)| (k.clone(), secrets.redact(v)))
-        .collect(),
-      body_preview: preview,
-      body_bytes: last.body.len() as u64,
-      cert_expires_at: last.cert_expires_at,
-    }),
+    response: Some(response_summary),
     verdict,
     exchange: Some(exchange),
     ..RunDetail::default()
@@ -212,6 +205,31 @@ pub async fn run_raw(
     None => Outcome::passed(total, detail),
   };
   (outcome, Some(response))
+}
+
+fn summarize_response(
+  last: &Exchange,
+  exchange: &HttpExchange,
+  body_preview: String,
+  secrets: &Secrets,
+) -> ResponseSummary {
+  let headers = exchange.hops.last().map_or_else(
+    || {
+      last
+        .headers
+        .iter()
+        .map(|(k, v)| (k.clone(), secrets.redact(v)))
+        .collect()
+    },
+    |hop| hop.headers.clone(),
+  );
+  ResponseSummary {
+    status: last.status,
+    headers,
+    body_preview,
+    body_bytes: last.body.len() as u64,
+    cert_expires_at: last.cert_expires_at,
+  }
 }
 
 /// A run that never got a response: the hops it made, and why it stopped.
@@ -335,7 +353,7 @@ fn request_record(config: &HttpConfig, secrets: &Secrets, trace: Option<&TraceCo
     body: config
       .body
       .as_deref()
-      .map(|b| prefix_bytes(&secrets.redact(&secrets.render(b)), PREVIEW).to_owned()),
+      .map(|b| secrets.redact_prefix(&secrets.render(b), PREVIEW)),
   }
 }
 
@@ -563,7 +581,10 @@ async fn once(
   for (name, value) in trace_headers(sending.trace, headers) {
     request = request.header(name, HeaderValue::from_str(&value)?);
   }
-  let request = request.body(Full::new(Bytes::from(body.unwrap_or_default().to_owned())))?;
+  let mut request = request.body(Full::new(Bytes::from(body.unwrap_or_default().to_owned())))?;
+  if let Some(bot_auth) = &sending.ctx.bot_auth {
+    apply_bot_auth_headers(bot_auth, url, request.headers_mut()).context("signing request with Web Bot Auth")?;
+  }
 
   progress.phase = "waiting for the first byte";
   let sent = Instant::now();
@@ -622,23 +643,18 @@ pub(crate) fn tls_details(
   suite: Option<rustls::SupportedCipherSuite>,
 ) -> Option<TlsDetails> {
   let (_, cert) = x509_parser::parse_x509_certificate(der).ok()?;
-  let names = cert
-    .subject_alternative_name()
-    .ok()
-    .flatten()
-    .map(|ext| {
-      ext
-        .value
-        .general_names
-        .iter()
-        .filter_map(|name| match name {
-          x509_parser::extensions::GeneralName::DNSName(dns) => Some((*dns).to_owned()),
-          x509_parser::extensions::GeneralName::IPAddress(ip) => Some(format!("{ip:?}")),
-          _ => None,
-        })
-        .collect()
-    })
-    .unwrap_or_default();
+  let names = cert.subject_alternative_name().ok().flatten().map_or_default(|ext| {
+    ext
+      .value
+      .general_names
+      .iter()
+      .filter_map(|name| match name {
+        x509_parser::extensions::GeneralName::DNSName(dns) => Some((*dns).to_owned()),
+        x509_parser::extensions::GeneralName::IPAddress(ip) => Some(format!("{ip:?}")),
+        _ => None,
+      })
+      .collect()
+  });
   Some(TlsDetails {
     protocol: version.and_then(|v| v.as_str()).map_or_else(
       || "unknown".to_owned(),
@@ -872,6 +888,39 @@ pub fn elapsed_ms(since: Instant) -> u32 {
   u32::try_from(since.elapsed().as_millis()).unwrap_or(u32::MAX)
 }
 
+/// Applies RFC 9421 Web Bot Auth headers (`Signature-Agent`, `Signature-Input`,
+/// `Signature`) to `headers` when `url` matches `config.origins`.
+///
+/// Always strips any pre-existing `signature*` headers first so a redirect from
+/// an allowlisted origin to a non-allowlisted third-party origin never leaks
+/// signature headers. Returns `Ok(true)` if the request was signed and
+/// `Ok(false)` if `url` was outside the allowlist.
+pub fn apply_bot_auth_headers(
+  config: &BotAuthSignerConfig,
+  url: &url::Url,
+  headers: &mut HeaderMap,
+) -> Result<bool, BotAuthError> {
+  headers.remove(HEADER_SIGNATURE_AGENT);
+  headers.remove(HEADER_SIGNATURE_INPUT);
+  headers.remove(HEADER_SIGNATURE);
+
+  if !config.allows_url(url) {
+    return Ok(false);
+  }
+  let signed = sign_request(config, url)?;
+  let agent_val = HeaderValue::from_str(&signed.signature_agent)
+    .map_err(|e| BotAuthError::InvalidStructuredField(format!("invalid Signature-Agent header: {e}")))?;
+  let input_val = HeaderValue::from_str(&signed.signature_input)
+    .map_err(|e| BotAuthError::InvalidStructuredField(format!("invalid Signature-Input header: {e}")))?;
+  let sig_val = HeaderValue::from_str(&signed.signature)
+    .map_err(|e| BotAuthError::InvalidStructuredField(format!("invalid Signature header: {e}")))?;
+
+  headers.insert(HeaderName::from_static(HEADER_SIGNATURE_AGENT), agent_val);
+  headers.insert(HeaderName::from_static(HEADER_SIGNATURE_INPUT), input_val);
+  headers.insert(HeaderName::from_static(HEADER_SIGNATURE), sig_val);
+  Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
   use ferricheck_core::protocol::EnvVar;
@@ -1092,5 +1141,170 @@ mod tests {
       "{:?}",
       outcome.error
     );
+  }
+
+  #[test]
+  fn apply_bot_auth_headers_signs_allowlisted_and_strips_on_third_party() {
+    use ferricheck_core::bot_auth::verify_request_signature;
+
+    let (config, jwk) = BotAuthSignerConfig::generate(
+      "https://monitor.ferricheck.example/.well-known/http-message-signatures-directory",
+      vec![
+        "https://app.customer.example".to_owned(),
+        "https://api.customer.example:8443".to_owned(),
+      ],
+    );
+
+    let allowed = url::Url::parse("https://app.customer.example/health").unwrap();
+    let mut headers = HeaderMap::new();
+    assert!(apply_bot_auth_headers(&config, &allowed, &mut headers).unwrap());
+
+    let agent = headers.get(HEADER_SIGNATURE_AGENT).unwrap().to_str().unwrap();
+    let input = headers.get(HEADER_SIGNATURE_INPUT).unwrap().to_str().unwrap();
+    let sig = headers.get(HEADER_SIGNATURE).unwrap().to_str().unwrap();
+    let now = Utc::now().timestamp();
+    let verified = verify_request_signature(&allowed, agent, input, sig, std::slice::from_ref(&jwk), now).unwrap();
+    assert_eq!(verified.key_id, jwk.kid);
+
+    // Redirecting to a non-allowlisted third-party origin strips all signature headers.
+    let third_party = url::Url::parse("https://cdn.third-party.example/asset.js").unwrap();
+    assert!(!apply_bot_auth_headers(&config, &third_party, &mut headers).unwrap());
+    assert!(!headers.contains_key(HEADER_SIGNATURE_AGENT));
+    assert!(!headers.contains_key(HEADER_SIGNATURE_INPUT));
+    assert!(!headers.contains_key(HEADER_SIGNATURE));
+
+    // Signing a second allowlisted origin re-computes @authority cleanly.
+    let second_allowed = url::Url::parse("https://api.customer.example:8443/v1/ping").unwrap();
+    assert!(apply_bot_auth_headers(&config, &second_allowed, &mut headers).unwrap());
+    let agent2 = headers.get(HEADER_SIGNATURE_AGENT).unwrap().to_str().unwrap();
+    let input2 = headers.get(HEADER_SIGNATURE_INPUT).unwrap().to_str().unwrap();
+    let sig2 = headers.get(HEADER_SIGNATURE).unwrap().to_str().unwrap();
+    assert!(verify_request_signature(&second_allowed, agent2, input2, sig2, std::slice::from_ref(&jwk), now).is_ok());
+    assert!(verify_request_signature(&allowed, agent2, input2, sig2, &[jwk], now).is_err());
+  }
+
+  async fn read_http_head(stream: &mut tokio::net::TcpStream) -> String {
+    use tokio::io::AsyncReadExt as _;
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 1024];
+    while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+      let n = stream.read(&mut chunk).await.unwrap_or(0);
+      if n == 0 {
+        break;
+      }
+      buf.extend_from_slice(&chunk[..n]);
+    }
+    String::from_utf8_lossy(&buf).into_owned()
+  }
+
+  fn header_value(head: &str, name: &str) -> Option<String> {
+    head.lines().skip(1).find_map(|line| {
+      let (k, v) = line.split_once(':')?;
+      k.trim().eq_ignore_ascii_case(name).then(|| v.trim().to_owned())
+    })
+  }
+
+  #[tokio::test]
+  async fn http_run_signs_allowlisted_origin_and_strips_on_non_allowlisted_redirect() {
+    use ferricheck_core::bot_auth::verify_request_signature;
+    use tokio::io::AsyncWriteExt as _;
+    use tokio::net::TcpListener;
+
+    // Server B: non-allowlisted target receiving redirected & direct requests.
+    let listener_b = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port_b = listener_b.local_addr().unwrap().port();
+    let (tx_b, mut rx_b) = tokio::sync::mpsc::unbounded_channel::<String>();
+    tokio::spawn(async move {
+      while let Ok((mut stream, _)) = listener_b.accept().await {
+        let head = read_http_head(&mut stream).await;
+        let _ = tx_b.send(head);
+        let _ = stream
+          .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok")
+          .await;
+      }
+    });
+
+    // Server A: allowlisted origin serving /signed and /redirect -> Server B.
+    let listener_a = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port_a = listener_a.local_addr().unwrap().port();
+    let (tx_a, mut rx_a) = tokio::sync::mpsc::unbounded_channel::<String>();
+    tokio::spawn(async move {
+      while let Ok((mut stream, _)) = listener_a.accept().await {
+        let head = read_http_head(&mut stream).await;
+        let redirect = head.starts_with("GET /redirect ");
+        let _ = tx_a.send(head);
+        if redirect {
+          let resp = format!(
+            "HTTP/1.1 302 Found\r\nlocation: http://127.0.0.1:{port_b}/landed\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+          );
+          let _ = stream.write_all(resp.as_bytes()).await;
+        } else {
+          let _ = stream
+            .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok")
+            .await;
+        }
+      }
+    });
+
+    let (bot_auth, jwk) = BotAuthSignerConfig::generate(
+      "https://monitor.ferricheck.example/.well-known/http-message-signatures-directory",
+      vec![format!("http://127.0.0.1:{port_a}")],
+    );
+    let ctx = ctx(true, Proxies::none()).with_bot_auth(Some(bot_auth));
+
+    // 1. Direct request to allowlisted origin carries verifiable RFC 9421 headers.
+    let signed_url = format!("http://127.0.0.1:{port_a}/signed");
+    let outcome = run(
+      &check(&signed_url, TlsOptions::default()),
+      &Secrets::default(),
+      Duration::from_secs(5),
+      &ctx,
+      None,
+    )
+    .await;
+    assert_eq!(outcome.status, RunStatus::Passed, "{:?}", outcome.error);
+    let head_a = rx_a.recv().await.unwrap();
+    let agent = header_value(&head_a, HEADER_SIGNATURE_AGENT).expect("Signature-Agent");
+    let input = header_value(&head_a, HEADER_SIGNATURE_INPUT).expect("Signature-Input");
+    let sig = header_value(&head_a, HEADER_SIGNATURE).expect("Signature");
+    let verified = verify_request_signature(
+      &url::Url::parse(&signed_url).unwrap(),
+      &agent,
+      &input,
+      &sig,
+      std::slice::from_ref(&jwk),
+      Utc::now().timestamp(),
+    )
+    .expect("signature verifies against public JWK");
+    assert_eq!(verified.key_id, jwk.kid);
+
+    // 2. Redirect from allowlisted Server A -> non-allowlisted Server B signs hop 1 and strips hop 2.
+    let mut redirect_cfg = check(&format!("http://127.0.0.1:{port_a}/redirect"), TlsOptions::default());
+    // Also attach bogus pre-existing signature headers to prove they are stripped on Server B.
+    redirect_cfg.headers.push(ferricheck_core::check::Header {
+      name: "Signature".into(),
+      value: "sig1=:AAAA:".into(),
+    });
+    let outcome = run(&redirect_cfg, &Secrets::default(), Duration::from_secs(5), &ctx, None).await;
+    assert_eq!(outcome.status, RunStatus::Passed, "{:?}", outcome.error);
+
+    let hop1 = rx_a.recv().await.unwrap();
+    let hop1_agent = header_value(&hop1, HEADER_SIGNATURE_AGENT).expect("hop1 Signature-Agent");
+    let hop1_input = header_value(&hop1, HEADER_SIGNATURE_INPUT).expect("hop1 Signature-Input");
+    let hop1_sig = header_value(&hop1, HEADER_SIGNATURE).expect("hop1 Signature");
+    verify_request_signature(
+      &url::Url::parse(&format!("http://127.0.0.1:{port_a}/redirect")).unwrap(),
+      &hop1_agent,
+      &hop1_input,
+      &hop1_sig,
+      &[jwk],
+      Utc::now().timestamp(),
+    )
+    .expect("hop 1 signature verifies");
+
+    let hop2 = rx_b.recv().await.unwrap();
+    assert!(header_value(&hop2, HEADER_SIGNATURE_AGENT).is_none(), "{hop2}");
+    assert!(header_value(&hop2, HEADER_SIGNATURE_INPUT).is_none(), "{hop2}");
+    assert!(header_value(&hop2, HEADER_SIGNATURE).is_none(), "{hop2}");
   }
 }

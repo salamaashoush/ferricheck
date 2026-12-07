@@ -19,6 +19,11 @@ pub enum CheckConfig {
   Ssl(SslConfig),
   Multistep(MultistepConfig),
   Accessibility(crate::accessibility::AccessibilityConfig),
+  Audit(crate::audit::AuditConfig),
+  Heap(crate::heap::HeapConfig),
+  Mcp(crate::mcp_check::McpCheckConfig),
+  Llm(crate::llm_check::LlmCheckConfig),
+  Webmcp(crate::webmcp_check::WebmcpCheckConfig),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -186,6 +191,7 @@ pub enum BrowserName {
   Chromium,
   Firefox,
   Webkit,
+  Lightpanda,
 }
 
 impl BrowserName {
@@ -195,10 +201,11 @@ impl BrowserName {
       Self::Chromium => "chromium",
       Self::Firefox => "firefox",
       Self::Webkit => "webkit",
+      Self::Lightpanda => "lightpanda",
     }
   }
 
-  pub const ALL: [Self; 3] = [Self::Chromium, Self::Firefox, Self::Webkit];
+  pub const ALL: [Self; 4] = [Self::Chromium, Self::Firefox, Self::Webkit, Self::Lightpanda];
 }
 
 impl std::str::FromStr for BrowserName {
@@ -346,6 +353,8 @@ pub enum ScriptStyle {
   /// Top-level code, `page`, `context`, `browser`, `request`, `expect` and
   /// `test` in scope: one test, whose steps are the script's calls.
   Script,
+  /// Gherkin `.feature` scenarios run via `ferridriver bdd`.
+  Bdd,
 }
 
 impl ScriptStyle {
@@ -355,12 +364,38 @@ impl ScriptStyle {
     matches!(self, Self::Test)
   }
 
+  #[must_use]
+  pub const fn as_str(self) -> &'static str {
+    match self {
+      Self::Test => "test",
+      Self::Script => "script",
+      Self::Bdd => "bdd",
+    }
+  }
+
   /// The file the runner writes the script to.
   #[must_use]
   pub const fn file_name(self) -> &'static str {
     match self {
       Self::Test => "check.test.ts",
       Self::Script => "check.ts",
+      Self::Bdd => "check.feature",
+    }
+  }
+}
+
+impl std::str::FromStr for ScriptStyle {
+  type Err = crate::model::UnknownVariant;
+
+  fn from_str(s: &str) -> Result<Self, Self::Err> {
+    match s {
+      "test" => Ok(Self::Test),
+      "script" => Ok(Self::Script),
+      "bdd" => Ok(Self::Bdd),
+      _ => Err(crate::model::UnknownVariant {
+        kind: "ScriptStyle",
+        value: s.to_owned(),
+      }),
     }
   }
 }
@@ -679,8 +714,8 @@ impl BrowserContext {
 
   /// What each browser can emulate through ferridriver: throttling needs
   /// Chrome's debugging protocol, Firefox's `WebDriver` `BiDi` has no
-  /// command for the colour scheme or reduced motion, and `WebKit` grants only
-  /// some permissions.
+  /// command for reduced motion, `WebKit` grants only some permissions, and
+  /// Lightpanda has no CSS media-feature or offline emulation.
   fn check_browsers(&mut self, browsers: &[BrowserName]) -> Result<(), ConfigError> {
     let invalid = |field: &str, message: &str| {
       Err(ConfigError::Invalid {
@@ -696,24 +731,30 @@ impl BrowserContext {
         return invalid("cpuSlowdown", "throttling needs Chromium");
       }
     }
-    if browsers.contains(&BrowserName::Firefox) {
+    if browsers.contains(&BrowserName::Lightpanda) {
       if self.color_scheme.is_some() {
         return invalid(
           "colorScheme",
-          "Firefox cannot emulate a colour scheme; drop Firefox or the scheme",
+          "Lightpanda cannot emulate color scheme; drop Lightpanda or the setting",
         );
       }
       if self.reduced_motion.is_some() {
         return invalid(
           "reducedMotion",
-          "Firefox cannot emulate reduced motion; drop Firefox or the setting",
+          "Lightpanda cannot emulate reduced motion; drop Lightpanda or the setting",
+        );
+      }
+      if self.offline {
+        return invalid(
+          "offline",
+          "Lightpanda cannot emulate offline mode; drop Lightpanda or the setting",
         );
       }
     }
-    if browsers.contains(&BrowserName::Webkit) && self.ignore_https_errors {
+    if browsers.contains(&BrowserName::Firefox) && self.reduced_motion.is_some() {
       return invalid(
-        "ignoreHttpsErrors",
-        "ferridriver does not ignore HTTPS errors on WebKit; drop WebKit or the setting",
+        "reducedMotion",
+        "Firefox cannot emulate reduced motion; drop Firefox or the setting",
       );
     }
     crate::browser::validate_permissions(&mut self.permissions, browsers)
@@ -736,7 +777,7 @@ pub(crate) fn http_url(text: &str) -> Result<(), String> {
   Ok(())
 }
 
-fn is_token(name: &str) -> bool {
+pub(crate) fn is_token(name: &str) -> bool {
   !name.is_empty()
     && name
       .bytes()
@@ -990,7 +1031,7 @@ const SSL_SOURCES: &[Source] = &[
 
 /// Validates assertions that may only read from `allowed`, reporting the
 /// first bad one under `field`.
-fn check_assertions(assertions: &[Assertion], allowed: &[Source], field: &str) -> Result<(), ConfigError> {
+pub(crate) fn check_assertions(assertions: &[Assertion], allowed: &[Source], field: &str) -> Result<(), ConfigError> {
   for (index, assertion) in assertions.iter().enumerate() {
     if !allowed.contains(&assertion.source) {
       return Err(ConfigError::Invalid {
@@ -1081,6 +1122,11 @@ impl CheckConfig {
       Self::Ssl(_) => CheckKind::Ssl,
       Self::Multistep(_) => CheckKind::Multistep,
       Self::Accessibility(_) => CheckKind::Accessibility,
+      Self::Audit(_) => CheckKind::Audit,
+      Self::Heap(_) => CheckKind::Heap,
+      Self::Mcp(_) => CheckKind::Mcp,
+      Self::Llm(_) => CheckKind::Llm,
+      Self::Webmcp(_) => CheckKind::Webmcp,
     }
   }
 
@@ -1092,7 +1138,17 @@ impl CheckConfig {
       Self::Browser(config) => Some(config.capture),
       Self::Performance(config) => Some(crate::capture::CapturePolicy::trace_only(config.capture.trace)),
       Self::Accessibility(config) => Some(crate::capture::CapturePolicy::trace_only(config.capture.trace)),
-      Self::Http(_) | Self::Tcp(_) | Self::Heartbeat(_) | Self::Dns(_) | Self::Ssl(_) | Self::Multistep(_) => None,
+      Self::Audit(config) => Some(crate::capture::CapturePolicy::trace_only(config.capture.trace)),
+      Self::Heap(config) => Some(crate::capture::CapturePolicy::trace_only(config.capture.trace)),
+      Self::Webmcp(config) => Some(crate::capture::CapturePolicy::trace_only(config.capture.trace)),
+      Self::Http(_)
+      | Self::Tcp(_)
+      | Self::Heartbeat(_)
+      | Self::Dns(_)
+      | Self::Ssl(_)
+      | Self::Multistep(_)
+      | Self::Mcp(_)
+      | Self::Llm(_) => None,
     }
   }
 
@@ -1112,6 +1168,11 @@ impl CheckConfig {
       CheckKind::Ssl => Self::Ssl(serde_json::from_value(config).map_err(shape)?),
       CheckKind::Multistep => Self::Multistep(serde_json::from_value(config).map_err(shape)?),
       CheckKind::Accessibility => Self::Accessibility(serde_json::from_value(config).map_err(shape)?),
+      CheckKind::Audit => Self::Audit(serde_json::from_value(config).map_err(shape)?),
+      CheckKind::Heap => Self::Heap(serde_json::from_value(config).map_err(shape)?),
+      CheckKind::Mcp => Self::Mcp(serde_json::from_value(config).map_err(shape)?),
+      CheckKind::Llm => Self::Llm(serde_json::from_value(config).map_err(shape)?),
+      CheckKind::Webmcp => Self::Webmcp(serde_json::from_value(config).map_err(shape)?),
     })
   }
 
@@ -1128,6 +1189,11 @@ impl CheckConfig {
       Self::Ssl(config) => serde_json::to_value(config),
       Self::Multistep(config) => serde_json::to_value(config),
       Self::Accessibility(config) => serde_json::to_value(config),
+      Self::Audit(config) => serde_json::to_value(config),
+      Self::Heap(config) => serde_json::to_value(config),
+      Self::Mcp(config) => serde_json::to_value(config),
+      Self::Llm(config) => serde_json::to_value(config),
+      Self::Webmcp(config) => serde_json::to_value(config),
     };
     value.unwrap_or(serde_json::Value::Null)
   }
@@ -1161,38 +1227,7 @@ impl CheckConfig {
         check_assertions(&config.assertions, SSL_SOURCES, "config.assertions")?;
         config.tls.validate("config.tls")?;
       },
-      Self::Multistep(config) => {
-        if config.steps.is_empty() || config.steps.len() > MAX_STEPS {
-          return Err(ConfigError::Invalid {
-            field: "config.steps".to_owned(),
-            message: format!("between 1 and {MAX_STEPS} steps"),
-          });
-        }
-        config.tls.validate("config.tls")?;
-        let mut names = std::collections::BTreeSet::new();
-        for (index, step) in config.steps.iter_mut().enumerate() {
-          let prefix = format!("config.steps.{index}");
-          validate_request(&mut step.request, &prefix)?;
-          for extract in &step.extract {
-            let bad = !is_identifier(&extract.name)
-              || !matches!(
-                extract.source,
-                Source::JsonBody | Source::Header | Source::StatusCode | Source::Body
-              )
-              || (matches!(extract.source, Source::JsonBody | Source::Header)
-                && extract.property.as_deref().is_none_or(str::is_empty));
-            if bad || !names.insert(extract.name.clone()) {
-              return Err(ConfigError::Invalid {
-                field: format!("{prefix}.extract"),
-                message: format!(
-                  "{} must be a new name like TOKEN, taken from a JSON path, a header, the body or the status",
-                  extract.name
-                ),
-              });
-            }
-          }
-        }
-      },
+      Self::Multistep(config) => validate_multistep(config)?,
       Self::Tcp(config) => config.validate()?,
       Self::Browser(config) => {
         if config.script.trim().is_empty() {
@@ -1226,6 +1261,11 @@ impl CheckConfig {
         }
       },
       Self::Accessibility(config) => config.validate()?,
+      Self::Audit(config) => config.validate()?,
+      Self::Heap(config) => config.validate()?,
+      Self::Mcp(config) => config.validate()?,
+      Self::Llm(config) => config.validate()?,
+      Self::Webmcp(config) => config.validate()?,
       Self::Heartbeat(config) => {
         if !(30..=31 * 24 * 3600).contains(&config.period_seconds) {
           return Err(ConfigError::Period);
@@ -1234,6 +1274,41 @@ impl CheckConfig {
     }
     Ok(())
   }
+}
+
+/// Host names, optionally led by `*.`, lowercased and without duplicates.
+fn validate_multistep(config: &mut MultistepConfig) -> Result<(), ConfigError> {
+  if config.steps.is_empty() || config.steps.len() > MAX_STEPS {
+    return Err(ConfigError::Invalid {
+      field: "config.steps".to_owned(),
+      message: format!("between 1 and {MAX_STEPS} steps"),
+    });
+  }
+  config.tls.validate("config.tls")?;
+  let mut names = std::collections::BTreeSet::new();
+  for (index, step) in config.steps.iter_mut().enumerate() {
+    let prefix = format!("config.steps.{index}");
+    validate_request(&mut step.request, &prefix)?;
+    for extract in &step.extract {
+      let bad = !is_identifier(&extract.name)
+        || !matches!(
+          extract.source,
+          Source::JsonBody | Source::Header | Source::StatusCode | Source::Body
+        )
+        || (matches!(extract.source, Source::JsonBody | Source::Header)
+          && extract.property.as_deref().is_none_or(str::is_empty));
+      if bad || !names.insert(extract.name.clone()) {
+        return Err(ConfigError::Invalid {
+          field: format!("{prefix}.extract"),
+          message: format!(
+            "{} must be a new name like TOKEN, taken from a JSON path, a header, the body or the status",
+            extract.name
+          ),
+        });
+      }
+    }
+  }
+  Ok(())
 }
 
 /// Host names, optionally led by `*.`, lowercased and without duplicates.
@@ -1268,7 +1343,16 @@ impl CheckConfig {
       Self::Ssl(config) => Some(&mut config.tls),
       Self::Multistep(config) => Some(&mut config.tls),
       Self::Browser(config) => Some(&mut config.tls),
-      Self::Tcp(_) | Self::Performance(_) | Self::Heartbeat(_) | Self::Dns(_) | Self::Accessibility(_) => None,
+      Self::Mcp(config) => Some(&mut config.tls),
+      Self::Llm(config) => Some(&mut config.tls),
+      Self::Tcp(_)
+      | Self::Performance(_)
+      | Self::Heartbeat(_)
+      | Self::Dns(_)
+      | Self::Accessibility(_)
+      | Self::Audit(_)
+      | Self::Heap(_)
+      | Self::Webmcp(_) => None,
     }
   }
 
@@ -1289,22 +1373,21 @@ impl CheckConfig {
   #[must_use]
   pub fn references(&self) -> std::collections::BTreeSet<String> {
     let mut names = std::collections::BTreeSet::new();
-    // A script's own `{{` is JavaScript, not a placeholder; only its
-    // context options are templates.
+    // A TS/JS script's own `{{` is JavaScript, not a placeholder; only its
+    // context options are templates. BDD `.feature` files have no JS runtime
+    // and use `{{NAME}}` placeholders directly in steps.
     let text = match self {
       Self::Browser(config) => serde_json::to_string(&(&config.context, &config.tls)),
+      Self::Heap(config) => serde_json::to_string(&config.url),
+      Self::Webmcp(config) => serde_json::to_string(&(&config.url, &config.tool_calls)),
       _ => serde_json::to_string(&self.body()),
     }
     .unwrap_or_default();
-    let mut rest = text.as_str();
-    while let Some(start) = rest.find("{{") {
-      let after = &rest[start + 2..];
-      let Some(end) = after.find("}}") else { break };
-      let name = after[..end].trim();
-      if is_identifier(name) {
-        names.insert(name.to_owned());
-      }
-      rest = &after[end + 2..];
+    collect_placeholders(&text, &mut names);
+    if let Self::Browser(config) = self
+      && config.style == ScriptStyle::Bdd
+    {
+      collect_placeholders(&config.script, &mut names);
     }
     // A multistep check's own extracted values are filled in as it runs.
     if let Self::Multistep(config) = self {
@@ -1313,26 +1396,53 @@ impl CheckConfig {
       }
     }
     if let Self::Browser(config) = self {
-      for (at, _) in config.script.match_indices("process.env") {
-        let after = &config.script[at + "process.env".len()..];
-        let name = if let Some(dotted) = after.strip_prefix('.') {
-          dotted.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).next()
-        } else if let Some(indexed) = after.strip_prefix('[') {
-          let indexed = indexed.trim_start();
-          let quote = indexed.chars().next().filter(|c| matches!(c, '\'' | '"' | '`'));
-          quote.and_then(|q| indexed[1..].split(q).next())
-        } else {
-          None
-        };
-        if let Some(name) = name.filter(|name| is_identifier(name)) {
-          names.insert(name.to_owned());
-        }
-        if !after.starts_with(['.', '[']) {
-          names.extend(destructured(&config.script[..at]));
-        }
+      collect_env_references(&config.script, &mut names);
+    }
+    if let Self::Heap(config) = self {
+      if let Some(setup) = &config.setup_script {
+        collect_env_references(setup, &mut names);
       }
+      collect_env_references(&config.action_script, &mut names);
+    }
+    if let Self::Webmcp(config) = self
+      && let Some(setup) = &config.setup_script
+    {
+      collect_env_references(setup, &mut names);
     }
     names
+  }
+}
+
+fn collect_env_references(script: &str, names: &mut std::collections::BTreeSet<String>) {
+  for (at, _) in script.match_indices("process.env") {
+    let after = &script[at + "process.env".len()..];
+    let name = if let Some(dotted) = after.strip_prefix('.') {
+      dotted.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).next()
+    } else if let Some(indexed) = after.strip_prefix('[') {
+      let indexed = indexed.trim_start();
+      let quote = indexed.chars().next().filter(|c| matches!(c, '\'' | '"' | '`'));
+      quote.and_then(|q| indexed[1..].split(q).next())
+    } else {
+      None
+    };
+    if let Some(name) = name.filter(|name| is_identifier(name)) {
+      names.insert(name.to_owned());
+    }
+    if !after.starts_with(['.', '[']) {
+      names.extend(destructured(&script[..at]));
+    }
+  }
+}
+
+pub(crate) fn collect_placeholders(mut rest: &str, names: &mut std::collections::BTreeSet<String>) {
+  while let Some(start) = rest.find("{{") {
+    let after = &rest[start + 2..];
+    let Some(end) = after.find("}}") else { break };
+    let name = after[..end].trim();
+    if is_identifier(name) {
+      names.insert(name.to_owned());
+    }
+    rest = &after[end + 2..];
   }
 }
 
@@ -1660,11 +1770,6 @@ mod tests {
         "config.context.network",
       ),
       (
-        serde_json::json!(["firefox"]),
-        serde_json::json!({ "colorScheme": "dark" }),
-        "config.context.colorScheme",
-      ),
-      (
         serde_json::json!(["chromium", "firefox"]),
         serde_json::json!({ "reducedMotion": "reduce" }),
         "config.context.reducedMotion",
@@ -1675,9 +1780,24 @@ mod tests {
         "config.context.permissions",
       ),
       (
-        serde_json::json!(["chromium", "webkit"]),
-        serde_json::json!({ "ignoreHttpsErrors": true }),
-        "config.context.ignoreHttpsErrors",
+        serde_json::json!(["lightpanda"]),
+        serde_json::json!({ "colorScheme": "dark" }),
+        "config.context.colorScheme",
+      ),
+      (
+        serde_json::json!(["lightpanda"]),
+        serde_json::json!({ "reducedMotion": "reduce" }),
+        "config.context.reducedMotion",
+      ),
+      (
+        serde_json::json!(["lightpanda"]),
+        serde_json::json!({ "offline": true }),
+        "config.context.offline",
+      ),
+      (
+        serde_json::json!(["lightpanda"]),
+        serde_json::json!({ "cpuSlowdown": 4 }),
+        "config.context.cpuSlowdown",
       ),
     ];
     for (browsers, context, field) in cases {
@@ -1692,6 +1812,20 @@ mod tests {
       "script": "x", "context": { "colorScheme": "dark", "reducedMotion": "reduce", "permissions": ["midi"], "cpuSlowdown": 4 }
     }));
     chromium.validate().unwrap();
+    // ferridriver supports prefers-color-scheme on Firefox BiDi,
+    // ignoreHttpsErrors on WebKit, and basic context options on Lightpanda.
+    let mut firefox_dark = browser_config(&serde_json::json!({
+      "script": "x", "browsers": ["firefox"], "context": { "colorScheme": "dark" }
+    }));
+    firefox_dark.validate().unwrap();
+    let mut webkit_https = browser_config(&serde_json::json!({
+      "script": "x", "browsers": ["webkit"], "context": { "ignoreHttpsErrors": true }
+    }));
+    webkit_https.validate().unwrap();
+    let mut lightpanda_ok = browser_config(&serde_json::json!({
+      "script": "x", "browsers": ["lightpanda"], "context": { "viewport": { "width": 1280, "height": 720 }, "ignoreHttpsErrors": true }
+    }));
+    lightpanda_ok.validate().unwrap();
   }
 
   #[test]
@@ -1813,6 +1947,41 @@ mod tests {
     for case in cases {
       let mut config: CheckConfig = serde_json::from_value(case.clone()).unwrap();
       assert!(config.validate().is_err(), "{case}");
+    }
+  }
+
+  #[test]
+  fn bdd_script_style_round_trips_and_extracts_placeholders() {
+    assert_eq!(ScriptStyle::Bdd.as_str(), "bdd");
+    assert_eq!(ScriptStyle::Bdd.file_name(), "check.feature");
+    assert_eq!("test".parse::<ScriptStyle>().unwrap(), ScriptStyle::Test);
+    assert_eq!("script".parse::<ScriptStyle>().unwrap(), ScriptStyle::Script);
+    assert_eq!("bdd".parse::<ScriptStyle>().unwrap(), ScriptStyle::Bdd);
+    assert!("gherkin".parse::<ScriptStyle>().is_err());
+
+    let mut config = browser_config(&serde_json::json!({
+      "style": "bdd",
+      "script": "Feature: Login\n  Scenario: User signs in\n    Given I navigate to \"{{BASE_URL}}/login\"\n    When I fill \"Password\" with \"{{SECRET}}\"\n    Then I should see \"{{not a name}}\"\n",
+    }));
+    config.validate().unwrap();
+    let body = config.body();
+    assert_eq!(body["style"], "bdd");
+    let round = CheckConfig::from_parts(CheckKind::Browser, body).unwrap();
+    assert_eq!(round, config);
+    assert_eq!(
+      config.references().into_iter().collect::<Vec<_>>(),
+      ["BASE_URL", "SECRET"]
+    );
+
+    for style in ["test", "script"] {
+      let non_bdd = browser_config(&serde_json::json!({
+        "style": style,
+        "script": "const url = `{{BASE_URL}}/login`; const pw = `{{SECRET}}`;",
+      }));
+      assert!(
+        non_bdd.references().is_empty(),
+        "style {style} must ignore {{...}} in JS/TS scripts"
+      );
     }
   }
 }

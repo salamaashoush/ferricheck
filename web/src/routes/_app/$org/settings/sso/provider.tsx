@@ -7,7 +7,14 @@ import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { keys, orgQuery, ssoQuery } from "#/api/queries";
 import { CodeBlock } from "#/components/app/code-block";
-import { FormSection, clearServerErrors, placeError, retireServerError, useAppForm } from "#/components/app/form";
+import {
+  FormSection,
+  clearServerErrors,
+  placeError,
+  retireServerError,
+  sectionErrorCount,
+  useAppForm,
+} from "#/components/app/form";
 import { ActionBar, LeaveGuard } from "#/components/app/form-page";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { PageHeader } from "#/components/app/page";
@@ -142,8 +149,11 @@ function ProviderForm() {
     },
   });
   const values = useStore(form.store, (state) => state.values);
+  const fieldMeta = useStore(form.store, (state) => state.fieldMeta);
+  const submissionAttempts = useStore(form.store, (state) => state.submissionAttempts);
   const submitting = useStore(form.store, (state) => state.isSubmitting);
   const dirty = JSON.stringify(values) !== JSON.stringify(defaultValues);
+  const roleLabel = values.defaultRole.charAt(0).toUpperCase() + values.defaultRole.slice(1);
   return (
     <>
       <PageHeader
@@ -176,7 +186,15 @@ function ProviderForm() {
             {error}
           </InlineAlert>
         )}
-        <FormSection title="Protocol" description="How your provider signs people in to ferricheck.">
+        <FormSection
+          title="Protocol"
+          description="How your provider signs people in to ferricheck."
+          collapsible
+          defaultOpen={true}
+          summary={[values.protocol === "saml" ? "SAML 2.0" : "OpenID Connect"]}
+          invalid={sectionErrorCount(fieldMeta, ["protocol"])}
+          expandSignal={submissionAttempts}
+        >
           <form.Field name="protocol">
             {(field) => (
               <RadioCards
@@ -199,8 +217,29 @@ function ProviderForm() {
         </FormSection>
         {values.protocol === "saml" ? (
           <FormSection
+            key="connection-saml"
             title="Connection"
             description="Add ferricheck to your provider as a SAML application, then give its metadata here. Assertions must be signed."
+            collapsible
+            defaultOpen={true}
+            summary={[
+              values.samlMetadataUrl.trim()
+                ? "Metadata URL"
+                : values.samlMetadataXml.trim()
+                  ? "Metadata XML pasted"
+                  : connection?.protocol === "saml"
+                    ? "Metadata stored"
+                    : "Metadata required",
+              values.samlEmailAttribute.trim() ? `Email: ${values.samlEmailAttribute.trim()}` : false,
+              values.samlNameAttribute.trim() ? `Name: ${values.samlNameAttribute.trim()}` : false,
+            ]}
+            invalid={sectionErrorCount(fieldMeta, [
+              "samlMetadataUrl",
+              "samlMetadataXml",
+              "samlEmailAttribute",
+              "samlNameAttribute",
+            ])}
+            expandSignal={submissionAttempts}
           >
             <div className="flex flex-col gap-1.5">
               <span className="font-medium">Service provider metadata</span>
@@ -258,8 +297,18 @@ function ProviderForm() {
           </FormSection>
         ) : (
           <FormSection
+            key="connection-oidc"
             title="Connection"
             description="Register an app with your provider, then copy its issuer and credentials here."
+            collapsible
+            defaultOpen={true}
+            summary={[
+              values.issuer.trim() || "Issuer required",
+              values.clientId.trim() ? `Client: ${values.clientId.trim()}` : "Client ID required",
+              values.clientSecret ? "New secret entered" : connection?.protocol === "oidc" ? "Secret stored" : false,
+            ]}
+            invalid={sectionErrorCount(fieldMeta, ["issuer", "clientId", "clientSecret"])}
+            expandSignal={submissionAttempts}
           >
             <div className="flex flex-col gap-1.5">
               <span className="font-medium">Redirect URI</span>
@@ -297,6 +346,16 @@ function ProviderForm() {
         <FormSection
           title="Roles"
           description="The role new people join in, and the claim or attribute that lists their groups for Group roles."
+          collapsible
+          defaultOpen={true}
+          summary={[
+            `Default: ${roleLabel}`,
+            values.groupsClaim.trim()
+              ? `${values.protocol === "saml" ? "Groups attr" : "Groups claim"}: ${values.groupsClaim.trim()}`
+              : "No groups mapping",
+          ]}
+          invalid={sectionErrorCount(fieldMeta, ["defaultRole", "groupsClaim"])}
+          expandSignal={submissionAttempts}
         >
           <div className="grid gap-4 sm:grid-cols-2">
             <form.Field name="defaultRole">
@@ -328,7 +387,19 @@ function ProviderForm() {
             </form.AppField>
           </div>
         </FormSection>
-        <FormSection title="Sign-in" description="Who signs in through the provider, and who may still use a password.">
+        <FormSection
+          title="Sign-in"
+          description="Who signs in through the provider, and who may still use a password."
+          collapsible
+          defaultOpen={true}
+          summary={[
+            values.enabled ? "Enabled" : "Off",
+            values.jit ? "Auto-create accounts" : "Invited only",
+            values.requireSso ? "SSO required" : "Password allowed",
+          ]}
+          invalid={sectionErrorCount(fieldMeta, ["enabled", "jit", "requireSso"])}
+          expandSignal={submissionAttempts}
+        >
           <form.AppField name="enabled">
             {(field) => (
               <field.SwitchField

@@ -8,6 +8,7 @@
 //! Responses carry `RateLimit-Policy` and `RateLimit`
 //! (draft-ietf-httpapi-ratelimit-headers), and `Retry-After` on 429.
 
+use std::fmt::Write as _;
 use std::net::{IpAddr, Ipv6Addr};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -64,11 +65,21 @@ pub struct Decision {
 /// Takes one request from every bucket, or from none when any is spent.
 /// Buckets are `(key, quota)`; the key names who is counted.
 pub async fn take(db: &PgPool, buckets: &[(String, Quota)]) -> sqlx::Result<Decision> {
-  let mut sorted: Vec<&(String, Quota)> = buckets.iter().collect();
-  sorted.sort_by(|a, b| a.0.cmp(&b.0));
-  let keys: Vec<String> = sorted.iter().map(|(key, _)| key.clone()).collect();
-  let intervals: Vec<f64> = sorted.iter().map(|(_, quota)| quota.interval()).collect();
-  let windows: Vec<f64> = sorted.iter().map(|(_, quota)| quota.window.as_secs_f64()).collect();
+  let (keys, intervals, windows): (Vec<String>, Vec<f64>, Vec<f64>) = if buckets.len() <= 1 {
+    (
+      buckets.iter().map(|(key, _)| key.clone()).collect(),
+      buckets.iter().map(|(_, quota)| quota.interval()).collect(),
+      buckets.iter().map(|(_, quota)| quota.window.as_secs_f64()).collect(),
+    )
+  } else {
+    let mut sorted: Vec<&(String, Quota)> = buckets.iter().collect();
+    sorted.sort_by(|a, b| a.0.cmp(&b.0));
+    (
+      sorted.iter().map(|(key, _)| key.clone()).collect(),
+      sorted.iter().map(|(_, quota)| quota.interval()).collect(),
+      sorted.iter().map(|(_, quota)| quota.window.as_secs_f64()).collect(),
+    )
+  };
   let rows = sqlx::query!(
     r#"SELECT key AS "key!", allowed AS "allowed!", ahead AS "ahead!" FROM rate_limit_take($1, $2, $3)"#,
     &keys,
@@ -154,25 +165,22 @@ impl Decision {
   /// `RateLimit-Policy` and `RateLimit`, one list member per quota.
   #[must_use]
   pub fn header_values(&self) -> (String, String) {
-    let policy = self
-      .standings
-      .iter()
-      .map(|s| {
-        format!(
-          "\"{}\";q={};w={}",
-          s.quota.name,
-          s.quota.limit,
-          s.quota.window.as_secs()
-        )
-      })
-      .collect::<Vec<_>>()
-      .join(", ");
-    let current = self
-      .standings
-      .iter()
-      .map(|s| format!("\"{}\";r={};t={}", s.quota.name, s.remaining, s.reset))
-      .collect::<Vec<_>>()
-      .join(", ");
+    let mut policy = String::with_capacity(self.standings.len() * 24);
+    let mut current = String::with_capacity(self.standings.len() * 24);
+    for (index, s) in self.standings.iter().enumerate() {
+      if index > 0 {
+        policy.push_str(", ");
+        current.push_str(", ");
+      }
+      let _ = write!(
+        policy,
+        "\"{}\";q={};w={}",
+        s.quota.name,
+        s.quota.limit,
+        s.quota.window.as_secs()
+      );
+      let _ = write!(current, "\"{}\";r={};t={}", s.quota.name, s.remaining, s.reset);
+    }
     (policy, current)
   }
 

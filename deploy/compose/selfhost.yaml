@@ -1,0 +1,145 @@
+# Single-box self-hosted stack: Postgres, ferricheck control plane with an
+# embedded runner, and the web app. No S3/RustFS or SMTP server required.
+#
+# Quick start:
+#   cp .env.selfhost.example .env   # generate POSTGRES_PASSWORD and FERRICHECK_SECRET_KEY
+#   docker compose -f selfhost.yaml up -d
+#   open http://localhost:3000
+#
+# With automatic HTTPS via Caddy:
+#   # set FERRICHECK_DOMAIN, ACME_EMAIL, FERRICHECK_PUBLIC_URL=https://<domain>, FERRICHECK_TRUST_PROXY=true
+#   docker compose -f selfhost.yaml --profile tls up -d
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ferricheck
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: ferricheck
+    volumes:
+      - postgres:/var/lib/postgresql
+    shm_size: 256m
+    stop_grace_period: 60s
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ferricheck"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  server:
+    image: ${FERRICHECK_IMAGE:-ghcr.io/salamaashoush/ferricheck}:${FERRICHECK_VERSION:-latest}
+    command: ["ferricheck-server", "serve", "--embedded-runner"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://ferricheck:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/ferricheck
+      FERRICHECK_SECRET_KEY: ${FERRICHECK_SECRET_KEY:?set FERRICHECK_SECRET_KEY}
+      FERRICHECK_PUBLIC_URL: ${FERRICHECK_PUBLIC_URL:-http://localhost:3000}
+      FERRICHECK_STORAGE: file:///home/ferricheck/artifacts
+      FERRICHECK_EMAIL: ${FERRICHECK_EMAIL:-off}
+      FERRICHECK_SMTP_URL:
+      FERRICHECK_MAIL_FROM: ${FERRICHECK_MAIL_FROM:-ferricheck <alerts@example.com>}
+      FERRICHECK_SIGNUP: ${FERRICHECK_SIGNUP:-open}
+      FERRICHECK_ADMIN_EMAIL:
+      FERRICHECK_ADMIN_PASSWORD:
+      FERRICHECK_ALLOW_PRIVATE_EGRESS: ${FERRICHECK_ALLOW_PRIVATE_EGRESS:-false}
+      FERRICHECK_TRUST_PROXY: ${FERRICHECK_TRUST_PROXY:-false}
+      FERRICHECK_RETENTION_DAYS: ${FERRICHECK_RETENTION_DAYS:-90}
+      ANTHROPIC_API_KEY:
+      OPENAI_API_KEY:
+      FERRICHECK_AI_PROVIDER:
+      FERRICHECK_AI_BASE_URL:
+      FERRICHECK_AI_API_KEY:
+      FERRICHECK_AI_MODEL:
+      FERRICHECK_AI_AGENT_MODEL:
+      FERRICHECK_AI_TRIAGE_MODEL:
+      AWS_REGION:
+      AWS_DEFAULT_REGION:
+      AWS_BEARER_TOKEN_BEDROCK:
+      AWS_ACCESS_KEY_ID:
+      AWS_SECRET_ACCESS_KEY:
+      AWS_SESSION_TOKEN:
+      OTEL_EXPORTER_OTLP_ENDPOINT:
+      OTEL_EXPORTER_OTLP_HEADERS:
+      OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-ferricheck}
+    volumes:
+      - artifacts:/home/ferricheck/artifacts
+    shm_size: 1g
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+
+  web:
+    image: ${FERRICHECK_WEB_IMAGE:-ghcr.io/salamaashoush/ferricheck-web}:${FERRICHECK_VERSION:-latest}
+    restart: unless-stopped
+    depends_on:
+      server:
+        condition: service_healthy
+    ports:
+      - "${FERRICHECK_BIND:-127.0.0.1}:${FERRICHECK_PORT:-3000}:3000"
+    environment:
+      FERRICHECK_API_URL: http://server:8080
+      FERRICHECK_PUBLIC_URL: ${FERRICHECK_PUBLIC_URL:-http://localhost:3000}
+
+  caddy:
+    image: caddy:${CADDY_VERSION:-2.11.9}
+    profiles: ["tls"]
+    restart: unless-stopped
+    depends_on:
+      server:
+        condition: service_healthy
+      web:
+        condition: service_started
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+      - "${HTTPS_PORT:-443}:443/udp"
+    environment:
+      FERRICHECK_DOMAIN: ${FERRICHECK_DOMAIN:-localhost}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+    configs:
+      - source: caddyfile
+        target: /etc/caddy/Caddyfile
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+
+configs:
+  caddyfile:
+    content: |
+      {
+        email {$$ACME_EMAIL}
+      }
+      {$$FERRICHECK_DOMAIN} {
+        encode zstd gzip
+        @sessions path_regexp sessions ^/(api/v1/orgs/[^/]+/projects/[^/]+/sessions/[^/]+/(cdp|mcp|socket)|runner/v1/sessions/[^/]+/socket)$
+        handle @sessions {
+          reverse_proxy server:8080 {
+            header_up X-Forwarded-For {client_ip}
+          }
+        }
+        @agents path /runner/* /tunnel/*
+        handle @agents {
+          reverse_proxy server:8080 {
+            header_up X-Forwarded-For {client_ip}
+          }
+        }
+        handle {
+          reverse_proxy web:3000 {
+            header_up X-Forwarded-For {client_ip}
+          }
+        }
+      }
+
+volumes:
+  postgres:
+  artifacts:
+  caddy-data:
+  caddy-config:

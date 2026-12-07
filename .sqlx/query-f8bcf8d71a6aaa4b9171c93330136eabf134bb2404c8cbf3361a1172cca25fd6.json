@@ -1,0 +1,100 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT rule_name, firing, fired_at, resolved_at, last_burn_rate_long, last_burn_rate_short, updated_at\n     FROM slo_alert_states\n     WHERE slo_id = $1\n     ORDER BY rule_name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "rule_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "slo_alert_states",
+            "name": "rule_name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "firing",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "slo_alert_states",
+            "name": "firing"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "fired_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "slo_alert_states",
+            "name": "fired_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "resolved_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "slo_alert_states",
+            "name": "resolved_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "last_burn_rate_long",
+        "type_info": "Float8",
+        "origin": {
+          "Table": {
+            "table": "slo_alert_states",
+            "name": "last_burn_rate_long"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "last_burn_rate_short",
+        "type_info": "Float8",
+        "origin": {
+          "Table": {
+            "table": "slo_alert_states",
+            "name": "last_burn_rate_short"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "slo_alert_states",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "f8bcf8d71a6aaa4b9171c93330136eabf134bb2404c8cbf3361a1172cca25fd6"
+}

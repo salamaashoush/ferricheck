@@ -17,17 +17,67 @@ const MAX_RETRIES: u32 = 2;
 /// A `retry-after` longer than this is not waited out: the caller is told
 /// the model is busy instead.
 const LONGEST_WAIT: Duration = Duration::from_mins(1);
+/// Maximum AI response body size (16 MiB) so malicious or broken tenant
+/// endpoints cannot OOM the server.
+pub const MAX_AI_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+/// Single-attempt connectivity probe timeout for `POST /ai-provider/test`.
+pub const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Which wire protocol a [`Client`] speaks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "lowercase")]
+#[schema(as = AiProvider)]
+pub enum Provider {
+  Anthropic,
+  OpenAi,
+  Bedrock,
+}
+
+impl Provider {
+  #[must_use]
+  pub const fn as_str(self) -> &'static str {
+    match self {
+      Self::Anthropic => "anthropic",
+      Self::OpenAi => "openai",
+      Self::Bedrock => "bedrock",
+    }
+  }
+
+  #[must_use]
+  pub fn parse(raw: &str) -> Option<Self> {
+    match raw {
+      "anthropic" => Some(Self::Anthropic),
+      "openai" => Some(Self::OpenAi),
+      "bedrock" => Some(Self::Bedrock),
+      _ => None,
+    }
+  }
+}
+
+/// Outbound HTTP transport for an AI provider [`Client`].
+///
+/// Server-level / official provider endpoints may use [`Transport::Direct`];
+/// any customer-supplied custom `base_url` MUST use [`Transport::Egress`] so
+/// private networks and cloud metadata endpoints are blocked at DNS resolution
+/// and request time.
+#[derive(Clone)]
+pub enum Transport {
+  Direct(reqwest::Client),
+  Egress(crate::egress::Egress),
+}
 
 #[derive(Clone)]
 pub struct Client {
-  http: reqwest::Client,
+  transport: Transport,
+  provider: Provider,
   url: String,
-  key: String,
+  key: Option<String>,
+  bedrock: Option<super::bedrock::BedrockConfig>,
 }
 
 impl std::fmt::Debug for Client {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    write!(f, "Client({})", self.url)
+    write!(f, "Client({:?}, {})", self.provider, self.url)
   }
 }
 
@@ -69,6 +119,17 @@ pub enum Content<'a> {
   },
   Image {
     source: ImageSource,
+  },
+  ToolUse {
+    id: Cow<'a, str>,
+    name: Cow<'a, str>,
+    input: serde_json::Value,
+  },
+  ToolResult {
+    tool_use_id: Cow<'a, str>,
+    content: Cow<'a, str>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    is_error: bool,
   },
 }
 
@@ -169,6 +230,11 @@ pub enum Block {
   Thinking {
     #[serde(default)]
     thinking: String,
+  },
+  ToolUse {
+    id: String,
+    name: String,
+    input: serde_json::Value,
   },
   /// Where a refusal handed the reply to a fallback model.
   Fallback {
@@ -396,7 +462,7 @@ pub enum ErrorKind {
 }
 
 impl ErrorKind {
-  fn of(status: u16, kind: Option<&str>) -> Self {
+  pub(super) fn of(status: u16, kind: Option<&str>) -> Self {
     match kind {
       Some("invalid_request_error") => Self::InvalidRequest,
       Some("authentication_error") => Self::Authentication,
@@ -431,7 +497,7 @@ pub struct StatusError {
   pub request_id: Option<String>,
   pub retry_after: Option<Duration>,
   /// The API's own `x-should-retry`, which overrides the status.
-  should_retry: Option<bool>,
+  pub(super) should_retry: Option<bool>,
 }
 
 impl std::fmt::Display for StatusError {
@@ -460,6 +526,8 @@ pub enum Error {
   Timeout(Duration),
   #[error("could not reach the model: {0}")]
   Connection(String),
+  #[error("the model endpoint was refused: {0}")]
+  Refused(String),
   #[error("the model's reply could not be read: {message}")]
   Decode {
     message: String,
@@ -477,7 +545,7 @@ impl Error {
         .should_retry
         .unwrap_or(matches!(error.status, 408 | 409 | 429 | 500..)),
       Self::Timeout(_) | Self::Connection(_) => true,
-      Self::Decode { .. } => false,
+      Self::Refused(_) | Self::Decode { .. } => false,
     }
   }
 
@@ -486,7 +554,7 @@ impl Error {
     match self {
       Self::Status(error) => error.request_id.as_deref(),
       Self::Decode { request_id, .. } => request_id.as_deref(),
-      Self::Timeout(_) | Self::Connection(_) => None,
+      Self::Timeout(_) | Self::Connection(_) | Self::Refused(_) => None,
     }
   }
 
@@ -513,13 +581,151 @@ struct ErrorBody {
   message: String,
 }
 
+struct PreparedRequest {
+  headers: Vec<(&'static str, String)>,
+  body: Vec<u8>,
+}
+
 impl Client {
   #[must_use]
   pub fn new(http: reqwest::Client, base: &url::Url, key: String) -> Self {
+    Self::new_with_transport(Transport::Direct(http), base, key)
+  }
+
+  #[must_use]
+  pub fn new_with_transport(transport: Transport, base: &url::Url, key: String) -> Self {
     Self {
-      http,
+      transport,
+      provider: Provider::Anthropic,
       url: format!("{}/v1/messages", base.as_str().trim_end_matches('/')),
-      key,
+      key: Some(key),
+      bedrock: None,
+    }
+  }
+
+  /// Creates a client speaking the `OpenAI` `/chat/completions` protocol
+  /// (`OpenAI`, Ollama, vLLM, `OpenRouter`, `LiteLLM`, etc.). `key` may be `None`
+  /// for unauthenticated local servers such as Ollama.
+  #[must_use]
+  pub fn openai(http: reqwest::Client, base: &url::Url, key: Option<String>) -> Self {
+    Self::openai_with_transport(Transport::Direct(http), base, key)
+  }
+
+  #[must_use]
+  pub fn openai_with_transport(transport: Transport, base: &url::Url, key: Option<String>) -> Self {
+    Self {
+      transport,
+      provider: Provider::OpenAi,
+      url: super::openai::endpoint(base),
+      key: key.filter(|value| !value.trim().is_empty()),
+      bedrock: None,
+    }
+  }
+
+  /// Creates a client speaking the native Amazon Bedrock Converse API
+  /// (`POST {base}/model/{url_encoded_model_id}/converse`) with either a
+  /// Bedrock Bearer API key or AWS4-HMAC-SHA256 `SigV4` signing.
+  #[must_use]
+  pub fn bedrock(http: reqwest::Client, base: &url::Url, region: String, auth: super::bedrock::BedrockAuth) -> Self {
+    Self::bedrock_with_transport(Transport::Direct(http), base, region, auth)
+  }
+
+  #[must_use]
+  pub fn bedrock_with_transport(
+    transport: Transport,
+    base: &url::Url,
+    region: String,
+    auth: super::bedrock::BedrockAuth,
+  ) -> Self {
+    Self {
+      transport,
+      provider: Provider::Bedrock,
+      url: base.as_str().trim_end_matches('/').to_owned(),
+      key: None,
+      bedrock: Some(super::bedrock::BedrockConfig { region, auth }),
+    }
+  }
+
+  #[must_use]
+  pub const fn provider(&self) -> Provider {
+    self.provider
+  }
+
+  #[must_use]
+  pub const fn has_api_key(&self) -> bool {
+    self.key.is_some() || self.bedrock.is_some()
+  }
+
+  /// Whether this client targets an unauthenticated OpenAI-compatible server
+  /// (such as local Ollama) where calls carry zero per-token API fee.
+  #[must_use]
+  pub const fn is_keyless_local(&self) -> bool {
+    matches!(self.provider, Provider::OpenAi) && self.key.is_none()
+  }
+
+  /// Whether outbound calls go through SSRF-hardened [`crate::egress::Egress`].
+  #[must_use]
+  pub const fn uses_egress(&self) -> bool {
+    matches!(self.transport, Transport::Egress(_))
+  }
+
+  #[must_use]
+  pub fn endpoint(&self) -> &str {
+    &self.url
+  }
+
+  /// Single-attempt connectivity probe (0 retries, [`PROBE_TIMEOUT`]) for
+  /// `POST /api/v1/orgs/{org}/ai-provider/test`.
+  ///
+  /// # Errors
+  /// Any transport, SSRF refusal, HTTP status, timeout, or decode error from
+  /// the single probe attempt.
+  pub async fn probe(&self, model: &str) -> Result<Message, Error> {
+    let request = Request {
+      model,
+      max_tokens: 32,
+      system: Vec::new(),
+      messages: vec![Turn {
+        role: Role::User,
+        content: vec![Content::text("Reply with OK.")],
+      }],
+      output_config: OutputConfig {
+        effort: Effort::Low,
+        format: None,
+      },
+      cache_control: None,
+      fallbacks: None,
+    };
+    self.create_once(&request, PROBE_TIMEOUT).await
+  }
+
+  async fn create_once(&self, request: &Request<'_>, timeout: Duration) -> Result<Message, Error> {
+    match self.provider {
+      Provider::Anthropic => {
+        let betas: &[&str] = if request.fallbacks.is_some() {
+          &[FALLBACK_BETA]
+        } else {
+          &[]
+        };
+        let (body, request_id) = self.send_bytes(&self.url, request, timeout, betas).await?;
+        let mut message: Message = serde_json::from_slice(&body).map_err(|e| Error::Decode {
+          message: e.to_string(),
+          request_id: request_id.clone(),
+        })?;
+        message.request_id = request_id;
+        Ok(message)
+      },
+      Provider::OpenAi => {
+        let payload = super::openai::translate_request(request);
+        let (body, request_id) = self.send_bytes(&self.url, &payload, timeout, &[]).await?;
+        super::openai::parse_message(&body, request.model, request_id)
+      },
+      Provider::Bedrock => {
+        let payload = super::bedrock::translate_request(request);
+        let url = super::bedrock::converse_url(&self.url, request.model);
+        let (body, request_id) = self.send_bytes(&url, &payload, timeout, &[]).await?;
+        super::bedrock::parse_message(&body, request.model, request_id)
+      },
     }
   }
 
@@ -528,14 +734,37 @@ impl Client {
   /// # Errors
   /// The last attempt's error, or the first that cannot be retried.
   pub async fn create(&self, request: &Request<'_>) -> Result<Message, Error> {
-    let betas: &[&str] = if request.fallbacks.is_some() {
-      &[FALLBACK_BETA]
-    } else {
-      &[]
-    };
-    let (mut message, request_id): (Message, _) = self.retrying(request, request.max_tokens, betas).await?;
-    message.request_id = request_id;
-    Ok(message)
+    match self.provider {
+      Provider::Anthropic => {
+        let betas: &[&str] = if request.fallbacks.is_some() {
+          &[FALLBACK_BETA]
+        } else {
+          &[]
+        };
+        let (body, request_id) = self
+          .retrying_bytes(&self.url, request, request.max_tokens, betas)
+          .await?;
+        let mut message: Message = serde_json::from_slice(&body).map_err(|e| Error::Decode {
+          message: e.to_string(),
+          request_id: request_id.clone(),
+        })?;
+        message.request_id = request_id;
+        Ok(message)
+      },
+      Provider::OpenAi => {
+        let payload = super::openai::translate_request(request);
+        let (body, request_id) = self
+          .retrying_bytes(&self.url, &payload, request.max_tokens, &[])
+          .await?;
+        super::openai::parse_message(&body, request.model, request_id)
+      },
+      Provider::Bedrock => {
+        let payload = super::bedrock::translate_request(request);
+        let url = super::bedrock::converse_url(&self.url, request.model);
+        let (body, request_id) = self.retrying_bytes(&url, &payload, request.max_tokens, &[]).await?;
+        super::bedrock::parse_message(&body, request.model, request_id)
+      },
+    }
   }
 
   /// Sends a request built as JSON, whose reply's content is kept as the
@@ -549,21 +778,43 @@ impl Client {
       .as_u64()
       .and_then(|n| u32::try_from(n).ok())
       .unwrap_or(16_000);
-    let (mut raw, request_id): (Raw, _) = self.retrying(request, max_tokens, betas).await?;
-    raw.request_id = request_id;
-    Ok(raw)
+    match self.provider {
+      Provider::Anthropic => {
+        let (body, request_id) = self.retrying_bytes(&self.url, request, max_tokens, betas).await?;
+        let mut raw: Raw = serde_json::from_slice(&body).map_err(|e| Error::Decode {
+          message: e.to_string(),
+          request_id: request_id.clone(),
+        })?;
+        raw.request_id = request_id;
+        Ok(raw)
+      },
+      Provider::OpenAi => {
+        let requested_model = request["model"].as_str().unwrap_or_default();
+        let payload = super::openai::translate_raw_request(request);
+        let (body, request_id) = self.retrying_bytes(&self.url, &payload, max_tokens, &[]).await?;
+        super::openai::parse_raw(&body, requested_model, request_id)
+      },
+      Provider::Bedrock => {
+        let requested_model = request["model"].as_str().unwrap_or_default();
+        let payload = super::bedrock::translate_raw_request(request);
+        let url = super::bedrock::converse_url(&self.url, requested_model);
+        let (body, request_id) = self.retrying_bytes(&url, &payload, max_tokens, &[]).await?;
+        super::bedrock::parse_raw(&body, requested_model, request_id)
+      },
+    }
   }
 
-  async fn retrying<B: Serialize + Sync, R: serde::de::DeserializeOwned>(
+  async fn retrying_bytes<B: Serialize + Sync>(
     &self,
+    url: &str,
     request: &B,
     max_tokens: u32,
     betas: &[&str],
-  ) -> Result<(R, Option<String>), Error> {
+  ) -> Result<(bytes::Bytes, Option<String>), Error> {
     let timeout = timeout_for(max_tokens);
     let mut retries = 0;
     loop {
-      match self.send(request, timeout, betas).await {
+      match self.send_bytes(url, request, timeout, betas).await {
         Err(error) if error.retryable() && retries < MAX_RETRIES => {
           let wait = match &error {
             Error::Status(StatusError {
@@ -584,47 +835,168 @@ impl Client {
     }
   }
 
-  async fn send<B: Serialize + Sync, R: serde::de::DeserializeOwned>(
+  fn prepare_request<B: Serialize + Sync>(
     &self,
+    url: &str,
+    request: &B,
+    betas: &[&str],
+  ) -> Result<PreparedRequest, Error> {
+    let body = serde_json::to_vec(request).map_err(|error| Error::Decode {
+      message: error.to_string(),
+      request_id: None,
+    })?;
+    let mut headers = Vec::with_capacity(6);
+    headers.push(("content-type", "application/json".to_owned()));
+    match self.provider {
+      Provider::Anthropic => {
+        if let Some(key) = &self.key {
+          headers.push(("x-api-key", key.clone()));
+        }
+        headers.push(("anthropic-version", API_VERSION.to_owned()));
+        if !betas.is_empty() {
+          headers.push(("anthropic-beta", betas.join(",")));
+        }
+      },
+      Provider::OpenAi => {
+        if let Some(key) = &self.key {
+          headers.push(("authorization", format!("Bearer {key}")));
+        }
+      },
+      Provider::Bedrock => {
+        if let Some(cfg) = &self.bedrock {
+          match &cfg.auth {
+            super::bedrock::BedrockAuth::Bearer(token) => {
+              headers.push(("authorization", format!("Bearer {token}")));
+            },
+            super::bedrock::BedrockAuth::SigV4 {
+              access_key_id,
+              secret_access_key,
+              session_token,
+            } => {
+              let parsed_url = url::Url::parse(url)
+                .map_err(|error| Error::Connection(format!("invalid Bedrock endpoint URL: {error}")))?;
+              let signed_headers = super::bedrock::sign_request(
+                &parsed_url,
+                &cfg.region,
+                access_key_id,
+                secret_access_key,
+                session_token.as_deref(),
+                &body,
+              )?;
+              headers.extend(signed_headers);
+            },
+          }
+        }
+      },
+    }
+    Ok(PreparedRequest { headers, body })
+  }
+
+  async fn dispatch_request(
+    &self,
+    url: &str,
+    prepared: PreparedRequest,
+    timeout: Duration,
+  ) -> Result<reqwest::Response, Error> {
+    match &self.transport {
+      Transport::Direct(http) => {
+        let mut builder = http.post(url).timeout(timeout).body(prepared.body);
+        for (name, value) in prepared.headers {
+          builder = builder.header(name, value);
+        }
+        builder.send().await.map_err(|e| transport(&e, timeout))
+      },
+      Transport::Egress(egress) => {
+        let mut builder = egress.post(url).timeout(timeout).body(prepared.body);
+        for (name, value) in prepared.headers {
+          builder = builder.header(name, value);
+        }
+        builder.send().await.map_err(|e| egress_error(e, timeout))
+      },
+    }
+  }
+
+  async fn send_bytes<B: Serialize + Sync>(
+    &self,
+    url: &str,
     request: &B,
     timeout: Duration,
     betas: &[&str],
-  ) -> Result<(R, Option<String>), Error> {
-    let mut builder = self
-      .http
-      .post(&self.url)
-      .header("x-api-key", &self.key)
-      .header("anthropic-version", API_VERSION)
-      .timeout(timeout)
-      .json(request);
-    if !betas.is_empty() {
-      builder = builder.header("anthropic-beta", betas.join(","));
-    }
-    let response = builder.send().await.map_err(|e| transport(&e, timeout))?;
+  ) -> Result<(bytes::Bytes, Option<String>), Error> {
+    let prepared = self.prepare_request(url, request, betas)?;
+    let response = self.dispatch_request(url, prepared, timeout).await?;
     let status = response.status().as_u16();
     let headers = response.headers();
-    let request_id = header(headers, "request-id");
+    let request_id = match self.provider {
+      Provider::Anthropic => header(headers, "request-id"),
+      Provider::OpenAi => header(headers, "x-request-id").or_else(|| header(headers, "request-id")),
+      Provider::Bedrock => header(headers, "x-amzn-requestid")
+        .or_else(|| header(headers, "x-amz-request-id"))
+        .or_else(|| header(headers, "request-id")),
+    };
     let retry_after = retry_after(headers);
     let should_retry = header(headers, "x-should-retry").and_then(|value| value.parse().ok());
-    let body = response.bytes().await.map_err(|e| transport(&e, timeout))?;
-    if (200..300).contains(&status) {
-      let message: R = serde_json::from_slice(&body).map_err(|e| Error::Decode {
-        message: e.to_string(),
-        request_id: request_id.clone(),
+    let error_headers = (!(200..300).contains(&status) && self.provider == Provider::Bedrock).then(|| headers.clone());
+    let body = crate::egress::Egress::read_limited(response, MAX_AI_RESPONSE_BYTES)
+      .await
+      .map(bytes::Bytes::from)
+      .map_err(|error| match error {
+        crate::egress::ReadError::TooLarge { max_bytes } => Error::Decode {
+          message: format!("response body exceeded maximum size of {max_bytes} bytes"),
+          request_id: request_id.clone(),
+        },
+        crate::egress::ReadError::Request(err) => transport(&err, timeout),
       })?;
-      return Ok((message, request_id));
+    if (200..300).contains(&status) {
+      return Ok((body, request_id));
     }
-    let envelope = serde_json::from_slice::<ErrorEnvelope>(&body).ok();
-    Err(Error::Status(StatusError {
-      status,
-      kind: ErrorKind::of(status, envelope.as_ref().map(|e| e.error.kind.as_str())),
-      message: envelope
-        .as_ref()
-        .map_or_else(|| format!("no error body (HTTP {status})"), |e| e.error.message.clone()),
-      request_id: request_id.or_else(|| envelope.and_then(|e| e.request_id)),
-      retry_after,
-      should_retry,
-    }))
+    match self.provider {
+      Provider::Anthropic => {
+        let envelope = serde_json::from_slice::<ErrorEnvelope>(&body).ok();
+        Err(Error::Status(StatusError {
+          status,
+          kind: ErrorKind::of(status, envelope.as_ref().map(|e| e.error.kind.as_str())),
+          message: envelope
+            .as_ref()
+            .map_or_else(|| format!("no error body (HTTP {status})"), |e| e.error.message.clone()),
+          request_id: request_id.or_else(|| envelope.and_then(|e| e.request_id)),
+          retry_after,
+          should_retry,
+        }))
+      },
+      Provider::OpenAi => Err(Error::Status(super::openai::parse_error(
+        status,
+        &body,
+        request_id,
+        retry_after,
+        should_retry,
+      ))),
+      Provider::Bedrock => Err(Error::Status(super::bedrock::parse_error(
+        status,
+        error_headers.as_ref().unwrap_or(&reqwest::header::HeaderMap::new()),
+        &body,
+        request_id,
+        retry_after,
+        should_retry,
+      ))),
+    }
+  }
+}
+
+fn egress_error(error: crate::egress::Error, timeout: Duration) -> Error {
+  match error {
+    crate::egress::Error::Refused(reason) => Error::Refused(reason),
+    crate::egress::Error::Request(err) => {
+      let mut source = std::error::Error::source(&err);
+      while let Some(inner) = source {
+        let text = inner.to_string();
+        if text.contains("resolves only to private addresses") {
+          return Error::Refused(text);
+        }
+        source = inner.source();
+      }
+      transport(&err, timeout)
+    },
   }
 }
 
@@ -959,5 +1331,270 @@ mod tests {
     for retries in 0..6 {
       assert!(backoff(retries) <= Duration::from_secs(8));
     }
+  }
+
+  #[tokio::test]
+  async fn openai_client_round_trips_messages_and_raw_tool_calls() {
+    let seen_auth = Arc::new(parking_lot::Mutex::new(Vec::<Option<String>>::new()));
+    let auth_log = seen_auth.clone();
+    let app = axum::Router::new().route(
+      "/v1/chat/completions",
+      axum::routing::post(move |headers: HeaderMap, axum::Json(body): axum::Json<Value>| {
+        let auth_log = auth_log.clone();
+        async move {
+          let auth = headers
+            .get(axum::http::header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+          auth_log.lock().push(auth);
+          let reply = if body.get("tools").is_some() {
+            json!({
+              "id": "chatcmpl-tool",
+              "model": body["model"],
+              "choices": [{
+                "index": 0,
+                "message": {
+                  "role": "assistant",
+                  "content": null,
+                  "tool_calls": [{
+                    "id": "call_1",
+                    "type": "function",
+                    "function": { "name": "list_checks", "arguments": "{\"limit\":5}" }
+                  }]
+                },
+                "finish_reason": "tool_calls"
+              }],
+              "usage": { "prompt_tokens": 42, "completion_tokens": 11 }
+            })
+          } else {
+            json!({
+              "id": "chatcmpl-text",
+              "model": body["model"],
+              "choices": [{
+                "index": 0,
+                "message": { "role": "assistant", "content": "hello from openai" },
+                "finish_reason": "stop"
+              }],
+              "usage": { "prompt_tokens": 15, "completion_tokens": 4 }
+            })
+          };
+          let mut response = axum::response::IntoResponse::into_response((StatusCode::OK, axum::Json(reply)));
+          response
+            .headers_mut()
+            .insert("x-request-id", "req_oai".parse().unwrap());
+          response
+        }
+      }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base: url::Url = format!("http://{}/v1", listener.local_addr().unwrap()).parse().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    // Keyed OpenAI client sends Bearer header and parses text reply.
+    let keyed = Client::openai(reqwest::Client::new(), &base, Some("sk-test".into()));
+    let req = Request {
+      model: "gpt-4o-mini",
+      ..request()
+    };
+    let msg = keyed.create(&req).await.unwrap();
+    assert_eq!(msg.text(1000).unwrap(), "hello from openai");
+    assert_eq!(msg.request_id.as_deref(), Some("req_oai"));
+
+    // Keyless Ollama-style client omits Authorization header and parses tool_calls in create_raw.
+    let ollama = Client::openai(reqwest::Client::new(), &base, None);
+    let raw = ollama
+      .create_raw(
+        &json!({
+          "model": "llama3.1",
+          "max_tokens": 1000,
+          "system": [{ "type": "text", "text": "sys" }],
+          "tools": [{ "name": "list_checks", "description": "List", "input_schema": { "type": "object" } }],
+          "messages": [{ "role": "user", "content": [{ "type": "text", "text": "list" }] }]
+        }),
+        &[],
+      )
+      .await
+      .unwrap();
+    assert_eq!(raw.stop_reason, Some(StopReason::Other("tool_use".to_owned())));
+    assert_eq!(raw.content[0]["type"], "tool_use");
+    assert_eq!(raw.content[0]["name"], "list_checks");
+    assert_eq!(raw.content[0]["input"]["limit"], 5);
+
+    let recorded = seen_auth.lock().clone();
+    assert_eq!(recorded, vec![Some("Bearer sk-test".to_owned()), None]);
+  }
+
+  #[derive(Clone, Debug)]
+  struct SeenBedrockCall {
+    uri: String,
+    auth: Option<String>,
+    amz_date: Option<String>,
+    content_sha: Option<String>,
+    session_token: Option<String>,
+  }
+
+  async fn mock_bedrock_api() -> (url::Url, Arc<parking_lot::Mutex<Vec<SeenBedrockCall>>>) {
+    let seen = Arc::new(parking_lot::Mutex::new(Vec::<SeenBedrockCall>::new()));
+    let log = seen.clone();
+    let app = axum::Router::new().route(
+      "/model/{model_id}/converse",
+      axum::routing::post(
+        move |uri: axum::http::Uri, headers: HeaderMap, axum::Json(body): axum::Json<Value>| {
+          let log = log.clone();
+          async move {
+            let hdr = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).map(str::to_owned);
+            log.lock().push(SeenBedrockCall {
+              uri: uri.to_string(),
+              auth: hdr("authorization"),
+              amz_date: hdr("x-amz-date"),
+              content_sha: hdr("x-amz-content-sha256"),
+              session_token: hdr("x-amz-security-token"),
+            });
+            let reply = if body["toolConfig"]["toolChoice"]["tool"]["name"] == "structured_output" {
+              json!({
+                "output": { "message": { "role": "assistant", "content": [{
+                  "toolUse": { "toolUseId": "tu_struct", "name": "structured_output", "input": { "ok": true, "summary": "verified" } }
+                }] } },
+                "stopReason": "tool_use",
+                "usage": { "inputTokens": 30, "outputTokens": 12 }
+              })
+            } else {
+              json!({
+                "output": { "message": { "role": "assistant", "content": [{
+                  "toolUse": { "toolUseId": "tu_agent", "name": "list_checks", "input": { "limit": 3 } }
+                }] } },
+                "stopReason": "tool_use",
+                "usage": { "inputTokens": 45, "outputTokens": 15, "cacheReadInputTokens": 20 }
+              })
+            };
+            let mut response = axum::response::IntoResponse::into_response((StatusCode::OK, axum::Json(reply)));
+            response
+              .headers_mut()
+              .insert("x-amzn-requestid", "req_bedrock_ok".parse().unwrap());
+            response
+          }
+        },
+      ),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base: url::Url = format!("http://{}", listener.local_addr().unwrap()).parse().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (base, seen)
+  }
+
+  #[tokio::test]
+  async fn bedrock_client_round_trips_bearer_structured_output_and_sigv4_raw_tools() {
+    let (base, seen) = mock_bedrock_api().await;
+
+    // 1. Bearer token auth + typed Request with Format::JsonSchema.
+    let bearer_client = Client::bedrock(
+      reqwest::Client::new(),
+      &base,
+      "us-east-1".to_owned(),
+      super::super::bedrock::BedrockAuth::Bearer("bedrock-api-key-123".to_owned()),
+    );
+    let mut req = request();
+    req.model = "us.anthropic.claude-sonnet-4-5-20250929-v1:0";
+    req.output_config.format = Some(Format::JsonSchema {
+      schema: json!({
+        "type": "object",
+        "properties": { "ok": { "type": "boolean" }, "summary": { "type": "string" } },
+        "required": ["ok", "summary"]
+      }),
+    });
+    let msg = bearer_client.create(&req).await.unwrap();
+    assert_eq!(msg.request_id.as_deref(), Some("req_bedrock_ok"));
+    assert_eq!(msg.stop_reason, Some(StopReason::EndTurn));
+    let parsed: Value = serde_json::from_str(&msg.text(1000).unwrap()).unwrap();
+    assert_eq!(parsed["ok"], true);
+    assert_eq!(parsed["summary"], "verified");
+
+    // 2. SigV4 auth (with STS session token) + raw agent tool call.
+    let sigv4_client = Client::bedrock(
+      reqwest::Client::new(),
+      &base,
+      "eu-west-1".to_owned(),
+      super::super::bedrock::BedrockAuth::SigV4 {
+        access_key_id: "ASIAEXAMPLE".to_owned(),
+        secret_access_key: "secret-example".to_owned(),
+        session_token: Some("sts-token-xyz".to_owned()),
+      },
+    );
+    let raw = sigv4_client
+      .create_raw(
+        &json!({
+          "model": "amazon.nova-pro-v1:0",
+          "max_tokens": 1000,
+          "system": [{ "type": "text", "text": "sys" }],
+          "tools": [{ "name": "list_checks", "description": "List", "input_schema": { "type": "object" } }],
+          "messages": [{ "role": "user", "content": [{ "type": "text", "text": "list" }] }]
+        }),
+        &[],
+      )
+      .await
+      .unwrap();
+    assert_eq!(raw.stop_reason, Some(StopReason::Other("tool_use".to_owned())));
+    assert_eq!(raw.content[0]["type"], "tool_use");
+    assert_eq!(raw.content[0]["name"], "list_checks");
+    assert_eq!(raw.content[0]["input"]["limit"], 3);
+    assert_eq!(raw.usage.cache_read_input_tokens, Some(20));
+
+    let calls = seen.lock().clone();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(
+      calls[0].uri,
+      "/model/us.anthropic.claude-sonnet-4-5-20250929-v1%3A0/converse"
+    );
+    assert_eq!(calls[0].auth.as_deref(), Some("Bearer bedrock-api-key-123"));
+    assert_eq!(calls[0].amz_date, None);
+    assert_eq!(calls[1].uri, "/model/amazon.nova-pro-v1%3A0/converse");
+    let sig_auth = calls[1].auth.as_deref().unwrap();
+    assert!(sig_auth.starts_with("AWS4-HMAC-SHA256 Credential=ASIAEXAMPLE/"));
+    assert!(sig_auth.contains("/eu-west-1/bedrock/aws4_request"));
+    assert!(calls[1].amz_date.is_some());
+    assert!(calls[1].content_sha.is_some());
+    assert_eq!(calls[1].session_token.as_deref(), Some("sts-token-xyz"));
+  }
+
+  #[tokio::test]
+  async fn egress_transport_refuses_private_endpoints_without_retrying() {
+    let egress = crate::egress::Egress::new(false).unwrap();
+    for raw_url in [
+      "http://169.254.169.254/v1",
+      "http://127.0.0.1:11434/v1",
+      "https://[::1]/v1",
+      "http://localhost:11434/v1",
+    ] {
+      let base: url::Url = raw_url.parse().unwrap();
+      let client = Client::openai_with_transport(Transport::Egress(egress.clone()), &base, None);
+      assert!(client.uses_egress());
+      assert!(client.is_keyless_local());
+      let error = client.create(&request()).await.unwrap_err();
+      assert!(
+        matches!(error, Error::Refused(_)),
+        "expected Error::Refused for {raw_url}, got {error:?}"
+      );
+      assert!(!error.retryable(), "Error::Refused must not be retryable");
+    }
+  }
+
+  #[tokio::test]
+  async fn probe_performs_single_attempt_without_retries() {
+    let (url, calls) = api(vec![(
+      StatusCode::from_u16(529).unwrap(),
+      vec![("retry-after", "0")],
+      error("overloaded_error"),
+    )])
+    .await;
+    let client = Client::new(reqwest::Client::new(), &url, "key".into());
+    let err = client.probe("claude-sonnet-5-5").await.unwrap_err();
+    assert_eq!(err.kind(), Some(&ErrorKind::Overloaded));
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "probe must never retry");
+
+    let (ok_url, ok_calls) = api(vec![(StatusCode::OK, vec![], reply("end_turn"))]).await;
+    let ok_client = Client::new(reqwest::Client::new(), &ok_url, "key".into());
+    let msg = ok_client.probe("claude-sonnet-5-5").await.unwrap();
+    assert_eq!(msg.model, "claude-sonnet-5-5");
+    assert_eq!(ok_calls.load(Ordering::SeqCst), 1);
   }
 }

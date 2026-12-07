@@ -27,12 +27,13 @@ import { Input } from "#/components/ui/input";
 import { Label } from "#/components/ui/label";
 import { Spinner } from "#/components/ui/spinner";
 
-export type ModalSize = "sm" | "md" | "lg";
+export type ModalSize = "sm" | "md" | "lg" | "xl";
 
 const WIDTH: Record<ModalSize, string> = {
   sm: "sm:max-w-[420px]",
   md: "sm:max-w-[540px]",
   lg: "sm:max-w-[720px]",
+  xl: "sm:max-w-[860px]",
 };
 
 // Every modal shares one frame: a header, a body that scrolls on its own,

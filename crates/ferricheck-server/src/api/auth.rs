@@ -475,10 +475,26 @@ async fn signup(
   let password_hash = hash_blocking(body.password).await?;
 
   let mut tx = state.db.begin().await?;
+  // Static SQL with no user input: serialize first-user check and bootstrap
+  // so concurrent first signups cannot race on invite enforcement or staff grant.
+  sqlx::query("SELECT pg_advisory_xact_lock(hashtext('ferricheck.first_user_signup'))")
+    .execute(&mut *tx)
+    .await?;
+  let first_user = !sqlx::query_scalar!(r#"SELECT EXISTS (SELECT 1 FROM users) AS "exists!""#)
+    .fetch_one(&mut *tx)
+    .await?;
+  if invitation.is_none() && !first_user && state.config.signup == crate::config::Signup::Invite {
+    return Err(ApiError::Forbidden("signup is by invitation only"));
+  }
   // An invited address is verified by the invitation having reached it.
-  // Nobody becomes staff by signing up, the first account included: staff
-  // is granted on the control plane's host (`ferricheck-server operator`).
-  let verified = invitation.is_some();
+  // When email is disabled on a self-hosted install (FERRICHECK_EMAIL=off
+  // with no SMTP server and commercial plans/billing inactive), the first
+  // user is auto-verified and made staff so the operator is not locked out
+  // of initial setup.
+  let email_disabled = state.config.email == crate::config::Email::Off && !state.mailer.configured();
+  let self_hosted = !state.config.plans_active() && !state.billing.configured();
+  let bootstrap_first_admin = first_user && email_disabled && self_hosted;
+  let verified = invitation.is_some() || bootstrap_first_admin;
   let user_id = sqlx::query_scalar!(
     r#"INSERT INTO users (email, name, password_hash, email_verified_at)
        VALUES ($1, $2, $3, CASE WHEN $4 THEN now() END) RETURNING id"#,
@@ -489,6 +505,13 @@ async fn signup(
   )
   .fetch_one(&mut *tx)
   .await?;
+  if bootstrap_first_admin {
+    // Static SQL with no user input
+    sqlx::query("UPDATE users SET email_verified_at = now(), is_staff = true WHERE id = $1")
+      .bind(user_id)
+      .execute(&mut *tx)
+      .await?;
+  }
   if let Some(invitation) = &invitation {
     crate::api::orgs::join(
       &mut tx,
@@ -903,6 +926,9 @@ async fn send_verification(
 ) -> ApiResult<()> {
   let token = issue_email_token(conn, user_id, "verify", 48.0).await?;
   let link = state.config.link(&format!("/verify-email?token={token}"));
+  if !state.mailer.configured() {
+    tracing::info!(to = %email, url = %link, "SMTP disabled; verification link logged");
+  }
   mail::queue(
     &mut *conn,
     &state.crypto,
@@ -1014,6 +1040,9 @@ async fn forgot_password(
     )
     .await?;
     let link = state.config.link(&format!("/reset-password?token={token}"));
+    if !state.mailer.configured() {
+      tracing::info!(to = %email, url = %link, "SMTP disabled; password reset link logged");
+    }
     mail::queue(
       &mut *tx,
       &state.crypto,

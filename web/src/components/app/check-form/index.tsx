@@ -1,8 +1,9 @@
 import { Link } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useStore } from "@tanstack/react-form";
+import type { Extension } from "@codemirror/state";
 import { GitCompare, Play } from "lucide-react";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, isValidElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { cn } from "cn";
 import { ApiError, sentence } from "#/api/client";
@@ -15,28 +16,44 @@ import {
   usageQuery,
 } from "#/api/queries";
 import { CodeDiff } from "#/components/app/code/code-diff";
+import { gherkinExtension } from "#/components/app/code/gherkin";
 import { typescriptIntelligence } from "#/components/app/code/ts/typescript";
 import { BrowserFields, CaptureFields } from "#/components/app/check-form/browser-fields";
+import type { CaptureKind } from "#/components/app/check-form/browser-fields";
 import { VisualFields } from "#/components/app/check-form/visual-fields";
 import { HttpFields } from "#/components/app/check-form/http-fields";
 import { MultistepFields } from "#/components/app/check-form/multistep-fields";
 import { DnsFields, SslFields, TcpFields } from "#/components/app/check-form/network-fields";
 import { PerformanceFields } from "#/components/app/check-form/performance-fields";
 import { AccessibilityFields } from "#/components/app/check-form/accessibility-fields";
+import { AuditFields } from "#/components/app/check-form/audit-fields";
+import { HeapFields } from "#/components/app/check-form/heap-fields";
+import { McpFields } from "#/components/app/check-form/mcp-fields";
+import { LlmFields } from "#/components/app/check-form/llm-fields";
+import { WebmcpFields } from "#/components/app/check-form/webmcp-fields";
 import { Errors, HeaderRows, INTERVALS } from "#/components/app/check-form/shared";
 import { TestPanel } from "#/components/app/check-form/test-panel";
 import type { TestStatus } from "#/components/app/check-form/test-panel";
 import { SectionIndex } from "#/components/app/section-index";
-import { canTunnel, formField, inputFrom, labelsOf } from "#/components/app/check-form/values";
-import type { CheckValues } from "#/components/app/check-form/values";
+import {
+  canTunnel,
+  formField,
+  inputFrom,
+  labelsOf,
+  validateJsonObject,
+  validateJsonSchema,
+} from "#/components/app/check-form/values";
+import type { BrowserName, CaptureMode, CheckValues, ScriptStyle } from "#/components/app/check-form/values";
 import {
   FormSection,
   clearServerErrors,
   placeError,
   retireServerError,
+  sectionErrorCount,
   showServerError,
   useAppForm,
 } from "#/components/app/form";
+import type { CollapsibleSummary } from "#/components/app/form";
 import { Modal } from "#/components/app/dialog";
 import { ActionBar, LeaveGuard } from "#/components/app/form-page";
 import { InlineAlert } from "#/components/app/inline-alert";
@@ -53,7 +70,11 @@ import { Spinner } from "#/components/ui/spinner";
 export { defaults, fromCheck } from "#/components/app/check-form/values";
 export type { CheckValues } from "#/components/app/check-form/values";
 
-const SCRIPT_INTELLIGENCE = { test: typescriptIntelligence("test"), script: typescriptIntelligence("script") };
+const SCRIPT_INTELLIGENCE: Record<ScriptStyle, Extension> = {
+  test: typescriptIntelligence("test"),
+  script: typescriptIntelligence("script"),
+  bdd: gherkinExtension(),
+};
 
 const TARGET: Record<CheckKind, { title: string; description: string }> = {
   http: { title: "Request", description: "The request to send, and what the response must satisfy." },
@@ -68,13 +89,255 @@ const TARGET: Record<CheckKind, { title: string; description: string }> = {
     title: "Page",
     description: "The page to audit with axe-core, the standards it must meet, and how many violations it may have.",
   },
+  audit: {
+    title: "Audit",
+    description: "Unified Lighthouse performance, accessibility, SEO, best-practices, and security header audit.",
+  },
+  heap: {
+    title: "Heap leak",
+    description: "Run an interaction loop and detect V8 retained memory or detached DOM leaks against budgets.",
+  },
+  mcp: {
+    title: "MCP server",
+    description: "Verify Streamable-HTTP MCP handshakes, RFC 9728 OAuth discovery, tool schema drift, and tool calls.",
+  },
+  llm: {
+    title: "LLM endpoint",
+    description: "Measure streaming TTFT, tokens/sec, stall detection, JSON Schema validity, and output assertions.",
+  },
+  webmcp: {
+    title: "WebMCP site",
+    description: "Verify WebMCP tools, readOnly/consequential annotations, and input schema contracts in Chromium.",
+  },
 };
 
 const NO_ENVIRONMENT = "none";
 const NO_TUNNEL = "none";
 
+const BROWSER_LABELS: Record<BrowserName, string> = {
+  chromium: "Chromium",
+  firefox: "Firefox",
+  webkit: "WebKit",
+  lightpanda: "Lightpanda",
+};
+
+const STYLE_LABELS: Record<ScriptStyle, string> = {
+  script: "Plain script",
+  test: "Test file",
+  bdd: "Gherkin",
+};
+
+const CAPTURE_LABELS: Record<CaptureMode, string> = {
+  always: "Every run",
+  on_failure: "Failed runs",
+  on_retry: "Retries",
+  never: "Never",
+};
+
+const DETAILS_FIELDS = ["name", "environmentId", "tags", "enabled"] as const;
+
+const TARGET_FIELDS: Record<CheckKind, readonly string[]> = {
+  http: ["http"],
+  tcp: ["tcp"],
+  browser: [
+    "browser.script",
+    "browser.style",
+    "browser.browsers",
+    "browser.context",
+    "browser.tls",
+    "browser.traceHosts",
+    "browser.metricBudgets",
+  ],
+  performance: ["performance.url", "performance.device", "performance.budgets"],
+  accessibility: [
+    "accessibility.url",
+    "accessibility.device",
+    "accessibility.viewportWidth",
+    "accessibility.viewportHeight",
+    "accessibility.tags",
+    "accessibility.ignoreRules",
+    "accessibility.maxViolations",
+    "accessibility.pageQuality",
+    "accessibility.minSeo",
+    "accessibility.minBestPractices",
+  ],
+  dns: ["dns"],
+  ssl: ["ssl"],
+  multistep: ["multistep"],
+  heartbeat: ["heartbeat"],
+  audit: [
+    "audit.url",
+    "audit.preset",
+    "audit.categories",
+    "audit.includeCoverage",
+    "audit.includeSelectorStats",
+    "audit.budgets",
+    "audit.device",
+    "audit.viewportWidth",
+    "audit.viewportHeight",
+    "audit.extraHeaders",
+  ],
+  heap: [
+    "heap.url",
+    "heap.setupScript",
+    "heap.actionScript",
+    "heap.iterations",
+    "heap.budgets",
+    "heap.device",
+    "heap.viewportWidth",
+    "heap.viewportHeight",
+  ],
+  mcp: ["mcp"],
+  llm: ["llm"],
+  webmcp: [
+    "webmcp.url",
+    "webmcp.allFrames",
+    "webmcp.expectedTools",
+    "webmcp.forbidUnlistedTools",
+    "webmcp.toolCalls",
+    "webmcp.setupScript",
+  ],
+};
+
+const SCHEDULE_FIELDS = [
+  "locations",
+  "runnerLabels",
+  "runStrategy",
+  "intervalSeconds",
+  "timeoutMs",
+  "degradedMs",
+  "tunnelId",
+] as const;
+
+const ALERTING_FIELDS = [
+  "retries",
+  "retryDelaySeconds",
+  "retryBackoff",
+  "retryElsewhere",
+  "failureThreshold",
+  "locationQuorum",
+  "recoveryThreshold",
+  "severity",
+] as const;
+
 function variableName(text: string) {
   return text.toUpperCase().replace(/[^A-Z0-9_]/g, "_");
+}
+
+function formatSeconds(seconds: number): string {
+  if (seconds > 0 && seconds % 86_400 === 0) return `${seconds / 86_400}d`;
+  if (seconds > 0 && seconds % 3600 === 0) return `${seconds / 3600}h`;
+  if (seconds > 0 && seconds % 60 === 0) return `${seconds / 60}m`;
+  return `${seconds}s`;
+}
+
+function cleanUrl(url: string): string {
+  const trimmed = url.trim();
+  return trimmed && trimmed !== "https://" && trimmed !== "http://" ? trimmed : "No URL";
+}
+
+function targetSummary(values: CheckValues): CollapsibleSummary {
+  switch (values.kind) {
+    case "browser": {
+      const browsers =
+        values.browser.browsers.length > 0
+          ? values.browser.browsers.map((b) => BROWSER_LABELS[b] ?? b).join(", ")
+          : "No browser";
+      const viewport =
+        values.browser.context.device ||
+        (values.browser.context.viewportWidth && values.browser.context.viewportHeight
+          ? `${values.browser.context.viewportWidth}×${values.browser.context.viewportHeight}`
+          : "Default viewport");
+      return [browsers, STYLE_LABELS[values.browser.style], viewport];
+    }
+    case "http": {
+      const count = values.http.assertions.length;
+      return [
+        values.http.method,
+        cleanUrl(values.http.url),
+        count > 0 ? `${count} ${count === 1 ? "assertion" : "assertions"}` : false,
+      ];
+    }
+    case "multistep": {
+      const count = values.multistep.steps.length;
+      return [`${count} ${count === 1 ? "step" : "steps"}`];
+    }
+    case "performance": {
+      const device = values.performance.device === "mobile" ? "Mobile" : "Desktop";
+      return [cleanUrl(values.performance.url), device];
+    }
+    case "accessibility": {
+      const viewport =
+        values.accessibility.device ||
+        (values.accessibility.viewportWidth && values.accessibility.viewportHeight
+          ? `${values.accessibility.viewportWidth}×${values.accessibility.viewportHeight}`
+          : "Default viewport");
+      return [cleanUrl(values.accessibility.url), viewport];
+    }
+    case "dns":
+      return [values.dns.recordType, values.dns.name.trim() || "No host"];
+    case "tcp":
+      return [values.tcp.host.trim() ? `${values.tcp.host.trim()}:${values.tcp.port}` : "No host"];
+    case "ssl":
+      return [values.ssl.host.trim() ? `${values.ssl.host.trim()}:${values.ssl.port}` : "No host"];
+    case "heartbeat":
+      return [
+        `Every ${formatSeconds(values.heartbeat.periodSeconds)}`,
+        `${formatSeconds(values.heartbeat.graceSeconds)} grace`,
+      ];
+    case "audit": {
+      const preset = values.audit.preset === "desktop" ? "Desktop" : "Mobile";
+      const cats =
+        values.audit.categories.length > 0 ? `${values.audit.categories.length} categories` : "All 5 categories";
+      return [cleanUrl(values.audit.url), preset, cats];
+    }
+    case "heap": {
+      const iters = values.heap.iterations;
+      return [cleanUrl(values.heap.url), `${iters} ${iters === 1 ? "iteration" : "iterations"}`];
+    }
+    case "mcp": {
+      const calls = values.mcp.toolCalls.length;
+      return [
+        cleanUrl(values.mcp.url),
+        values.mcp.oauthDiscovery ? "OAuth discovery" : false,
+        calls > 0 ? `${calls} ${calls === 1 ? "tool call" : "tool calls"}` : false,
+      ];
+    }
+    case "llm": {
+      const format =
+        values.llm.providerFormat === "anthropic_messages"
+          ? "Anthropic"
+          : values.llm.providerFormat === "custom_json"
+            ? "Custom JSON"
+            : "OpenAI";
+      return [
+        format,
+        values.llm.providerFormat !== "custom_json" ? values.llm.model.trim() || "No model" : cleanUrl(values.llm.url),
+        values.llm.stream ? "Streaming" : "Non-streaming",
+      ];
+    }
+    case "webmcp": {
+      const expected = values.webmcp.expectedTools.length;
+      const calls = values.webmcp.toolCalls.length;
+      return [
+        cleanUrl(values.webmcp.url),
+        values.webmcp.allFrames ? "All frames" : "Top frame",
+        expected > 0 ? `${expected} expected ${expected === 1 ? "tool" : "tools"}` : false,
+        calls > 0 ? `${calls} ${calls === 1 ? "call" : "calls"}` : false,
+      ];
+    }
+  }
+}
+
+function hasCapture(kind: CheckKind): kind is CaptureKind {
+  return (
+    kind === "browser" ||
+    kind === "performance" ||
+    kind === "accessibility" ||
+    kind === "audit" ||
+    kind === "heap" ||
+    kind === "webmcp"
+  );
 }
 
 export function CheckForm({
@@ -89,6 +352,7 @@ export function CheckForm({
   proposal,
   recordAction,
   recordedSecrets,
+  recordedSecretsCount,
 }: {
   org: string;
   project: string;
@@ -106,14 +370,14 @@ export function CheckForm({
   recordAction?: ReactNode;
   /** For a check made from a recording: where it reads the secrets the recording kept out of its spec. */
   recordedSecrets?: ReactNode;
+  /** Optional explicit count of recorded secrets for the collapsed summary. */
+  recordedSecretsCount?: number;
 }) {
   const { data: locations } = useSuspenseQuery(projectLocationsQuery(org, project));
   const environments = useQuery(environmentsQuery(org, project)).data;
   const limits = useQuery(usageQuery(org)).data?.limits;
   const minInterval = (kind: CheckKind) =>
-    kind === "browser" || kind === "performance" || kind === "accessibility"
-      ? (limits?.minBrowserIntervalSeconds ?? 0)
-      : (limits?.minIntervalSeconds ?? 0);
+    hasCapture(kind) ? (limits?.minBrowserIntervalSeconds ?? 0) : (limits?.minIntervalSeconds ?? 0);
   const [error, setError] = useState<string>();
   const [conflict, setConflict] = useState<string>();
   const [reviewing, setReviewing] = useState(false);
@@ -146,6 +410,28 @@ export function CheckForm({
       if (!value.name.trim()) local.push(["name", "Give the check a name."]);
       if (value.kind !== "heartbeat" && value.locations.length === 0)
         local.push(["locations", "Pick at least one location."]);
+      if (value.kind === "llm") {
+        const schemaErr = validateJsonSchema(value.llm.jsonSchemaText);
+        if (schemaErr) local.push(["llm.jsonSchemaText", schemaErr]);
+      }
+      if (value.kind === "mcp") {
+        const badCall = value.mcp.toolCalls.findIndex((call) => validateJsonObject(call.argumentsJson));
+        if (badCall >= 0) {
+          local.push([
+            "mcp.toolCalls",
+            `Tool call ${badCall + 1} arguments: ${validateJsonObject(value.mcp.toolCalls[badCall].argumentsJson)}`,
+          ]);
+        }
+      }
+      if (value.kind === "webmcp") {
+        const badCall = value.webmcp.toolCalls.findIndex((call) => validateJsonObject(call.argumentsJson));
+        if (badCall >= 0) {
+          local.push([
+            "webmcp.toolCalls",
+            `Tool call ${badCall + 1} arguments: ${validateJsonObject(value.webmcp.toolCalls[badCall].argumentsJson)}`,
+          ]);
+        }
+      }
       if (local.length > 0) {
         for (const [name, message] of local) showServerError(form, name, message);
         return;
@@ -166,21 +452,22 @@ export function CheckForm({
 
   // The plan's floors can arrive after a kind was picked; the schedule moves
   // up to them then rather than offering an interval the plan refuses.
-  const kind = useStore(form.store, (state) => state.values.kind);
+  const values = useStore(form.store, (state) => state.values);
+  const fieldMeta = useStore(form.store, (state) => state.fieldMeta);
+  const submissionAttempts = useStore(form.store, (state) => state.submissionAttempts);
+  const kind = values.kind;
   const floor = limits ? minInterval(kind) : 0;
   useEffect(() => {
     if (floor > 0 && form.getFieldValue("intervalSeconds") < floor) form.setFieldValue("intervalSeconds", floor);
   }, [floor, form]);
 
-  const environmentId = useStore(form.store, (state) => state.values.environmentId);
-  const ownNames = useStore(form.store, (state) =>
-    state.values.variables
-      .map((row) => row.name.trim())
-      .filter(Boolean)
-      .join("\n"),
-  );
+  const environmentId = values.environmentId;
+  const ownNames = values.variables
+    .map((row) => row.name.trim())
+    .filter(Boolean)
+    .join("\n");
   const dirty = useStore(form.store, (state) => state.isDirty);
-  const runnerLabels = useStore(form.store, (state) => labelsOf(state.values).join(","));
+  const runnerLabels = labelsOf(values).join(",");
   const projectTunnels = useQuery(tunnelsQuery(org, project)).data?.filter((tunnel) => !tunnel.ephemeral);
   const projectEnvironments = environments ?? [];
   const environmentName = projectEnvironments.find((e) => e.id === environmentId)?.name;
@@ -197,15 +484,94 @@ export function CheckForm({
     () => [...new Set([...(readable ?? []).map((row) => row.name), ...(ownNames ? ownNames.split("\n") : [])])].sort(),
     [readable, ownNames],
   );
+  const scriptExtensions = useMemo<Record<ScriptStyle, Extension>>(
+    () => ({ ...SCRIPT_INTELLIGENCE, bdd: gherkinExtension(names, secretNames) }),
+    [names, secretNames],
+  );
+
+  const hasCustomVisual =
+    start.browser.visual.policy !== "alert" ||
+    start.browser.visual.mask.trim().length > 0 ||
+    start.browser.visual.threshold !== undefined ||
+    start.browser.visual.maxDiffPercent !== undefined ||
+    start.browser.visual.maxDiffPixels !== undefined;
+  const hasNonDefaultAlerting =
+    start.severity !== "major" ||
+    start.retries !== 0 ||
+    start.retryDelaySeconds !== 0 ||
+    start.retryBackoff !== "fixed" ||
+    start.retryElsewhere ||
+    start.failureThreshold !== 1 ||
+    start.recoveryThreshold !== 1 ||
+    start.locationQuorum !== 1;
+
+  const tagsCount = values.tags
+    .split(",")
+    .map((tag) => tag.trim())
+    .filter(Boolean).length;
+  const detailsSummary: CollapsibleSummary = [
+    values.name.trim() || "Untitled",
+    environmentName || "No environment",
+    tagsCount > 0 ? `${tagsCount} ${tagsCount === 1 ? "tag" : "tags"}` : false,
+    values.enabled ? "Enabled" : "Paused",
+  ];
+  const keptCount =
+    recordedSecretsCount ??
+    (isValidElement<{ secrets?: readonly unknown[] }>(recordedSecrets) && Array.isArray(recordedSecrets.props.secrets)
+      ? recordedSecrets.props.secrets.length
+      : undefined);
+  const recordedSecretsSummary: CollapsibleSummary =
+    keptCount !== undefined ? [`${keptCount} ${keptCount === 1 ? "secret" : "secrets"}`] : ["From recording"];
+  const variablesSummary: CollapsibleSummary =
+    values.variables.length > 0
+      ? [`${values.variables.length} ${values.variables.length === 1 ? "variable" : "variables"}`]
+      : ["None set"];
+  const capturePolicy = hasCapture(kind) ? values[kind].capture : values.accessibility.capture;
+  const captureLabel = (mode: CaptureMode | undefined) => (mode ? (CAPTURE_LABELS[mode] ?? mode) : undefined);
+  const evidenceSummary: CollapsibleSummary =
+    kind === "browser"
+      ? [
+          capturePolicy.trace && `Trace: ${captureLabel(capturePolicy.trace)}`,
+          capturePolicy.video && `Video: ${captureLabel(capturePolicy.video)}`,
+          capturePolicy.screenshot && `Screenshot: ${captureLabel(capturePolicy.screenshot)}`,
+          capturePolicy.har && `HAR: ${captureLabel(capturePolicy.har)}`,
+        ]
+      : [capturePolicy.trace && `Trace: ${captureLabel(capturePolicy.trace)}`];
+  const visualMaskCount = values.browser.visual.mask
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean).length;
+  const visualSummary: CollapsibleSummary = [
+    values.browser.visual.policy === "record" ? "Record for review" : "Fail run",
+    visualMaskCount > 0 ? `${visualMaskCount} ${visualMaskCount === 1 ? "mask" : "masks"}` : false,
+    values.browser.visual.maxDiffPercent != null ? `≤${values.browser.visual.maxDiffPercent}%` : false,
+    values.browser.visual.maxDiffPixels != null ? `≤${values.browser.visual.maxDiffPixels} px` : false,
+    values.browser.visual.threshold != null ? `Tolerance ${values.browser.visual.threshold}` : false,
+  ];
+  const locCount = values.locations.length;
+  const intervalLabel =
+    INTERVALS.find(([seconds]) => seconds === values.intervalSeconds)?.[1] ?? formatSeconds(values.intervalSeconds);
+  const tunnelName =
+    canTunnel(kind) && values.tunnelId ? projectTunnels?.find((t) => t.id === values.tunnelId)?.name : undefined;
+  const scheduleSummary: CollapsibleSummary = [
+    `${locCount} ${locCount === 1 ? "location" : "locations"}`,
+    intervalLabel,
+    `${Math.round(values.timeoutMs / 1000)}s timeout`,
+    tunnelName ? `Tunnel: ${tunnelName}` : false,
+  ];
+  const severityLabel = SEVERITIES.find((s) => s.value === values.severity)?.label ?? values.severity;
+  const alertingSummary: CollapsibleSummary = [
+    severityLabel,
+    values.retries > 0 ? `${values.retries} ${values.retries === 1 ? "retry" : "retries"}` : "No retries",
+    `${values.failureThreshold} fail / ${values.recoveryThreshold} pass`,
+  ];
 
   const sections = [
     { id: "details", label: "Details" },
     { id: "target", label: TARGET[kind].title },
     ...(recordedSecrets ? [{ id: "recorded-secrets", label: "Recorded secrets" }] : []),
     ...(kind !== "heartbeat" ? [{ id: "variables", label: "Variables" }] : []),
-    ...(kind === "browser" || kind === "performance" || kind === "accessibility"
-      ? [{ id: "evidence", label: "Evidence" }]
-      : []),
+    ...(hasCapture(kind) ? [{ id: "evidence", label: "Evidence" }] : []),
     ...(kind === "browser" ? [{ id: "visual", label: "Visual comparisons" }] : []),
     ...(kind !== "heartbeat" ? [{ id: "schedule", label: "Schedule" }] : []),
     { id: "alerting", label: "Alerting" },
@@ -256,7 +622,16 @@ export function CheckForm({
           </InlineAlert>
         )}
 
-        <FormSection id="details" title="Details" description="What to call it, and where its values come from.">
+        <FormSection
+          id="details"
+          title="Details"
+          description="What to call it, and where its values come from."
+          collapsible
+          defaultOpen
+          summary={detailsSummary}
+          invalid={sectionErrorCount(fieldMeta, DETAILS_FIELDS)}
+          expandSignal={submissionAttempts}
+        >
           <FieldGroup>
             <form.AppField name="name">
               {(field) => <field.TextField label="Name" placeholder="Checkout API" />}
@@ -312,7 +687,16 @@ export function CheckForm({
           </FieldGroup>
         </FormSection>
 
-        <FormSection id="target" title={TARGET[kind].title} description={TARGET[kind].description}>
+        <FormSection
+          id="target"
+          title={TARGET[kind].title}
+          description={TARGET[kind].description}
+          collapsible
+          defaultOpen
+          summary={targetSummary(values)}
+          invalid={sectionErrorCount(fieldMeta, TARGET_FIELDS[kind])}
+          expandSignal={submissionAttempts}
+        >
           {kind === "http" && <HttpFields form={form} variables={names} secretNames={secretNames} />}
           {kind === "tcp" && <TcpFields form={form} />}
           {kind === "browser" && (
@@ -322,13 +706,18 @@ export function CheckForm({
               project={project}
               variables={names}
               secretNames={secretNames}
-              scriptExtensions={SCRIPT_INTELLIGENCE}
+              scriptExtensions={scriptExtensions}
               onRun={test}
               record={recordAction}
             />
           )}
           {kind === "performance" && <PerformanceFields form={form} />}
           {kind === "accessibility" && <AccessibilityFields form={form} />}
+          {kind === "audit" && <AuditFields form={form} />}
+          {kind === "heap" && <HeapFields form={form} variables={names} secretNames={secretNames} />}
+          {kind === "mcp" && <McpFields form={form} variables={names} secretNames={secretNames} />}
+          {kind === "llm" && <LlmFields form={form} variables={names} secretNames={secretNames} />}
+          {kind === "webmcp" && <WebmcpFields form={form} variables={names} secretNames={secretNames} />}
           {kind === "dns" && <DnsFields form={form} />}
           {kind === "ssl" && <SslFields form={form} secretNames={secretNames} />}
           {kind === "multistep" && <MultistepFields form={form} variables={names} secretNames={secretNames} />}
@@ -358,6 +747,11 @@ export function CheckForm({
             id="recorded-secrets"
             title="Recorded secrets"
             description="The recording kept these out of its spec, so the script reads them from process.env. Choose where the check finds each."
+            collapsible
+            defaultOpen
+            summary={recordedSecretsSummary}
+            invalid={false}
+            expandSignal={submissionAttempts}
           >
             {recordedSecrets}
           </FormSection>
@@ -367,6 +761,11 @@ export function CheckForm({
             id="variables"
             title="Variables"
             description="Values for this check alone, over its environment's, project's and organization's. Shown in clear, so keep credentials in secrets."
+            collapsible
+            defaultOpen={start.variables.length > 0}
+            summary={variablesSummary}
+            invalid={sectionErrorCount(fieldMeta, ["variables"])}
+            expandSignal={submissionAttempts}
           >
             <form.Field name="variables">
               {(field) => (
@@ -385,7 +784,7 @@ export function CheckForm({
             </form.Field>
           </FormSection>
         )}
-        {(kind === "browser" || kind === "performance" || kind === "accessibility") && (
+        {hasCapture(kind) && (
           <FormSection
             id="evidence"
             title="Evidence"
@@ -394,6 +793,11 @@ export function CheckForm({
                 ? "What a run keeps beyond its result, to see what the page did."
                 : "What a run keeps beyond its result. Failures always keep a screenshot."
             }
+            collapsible
+            defaultOpen
+            summary={evidenceSummary}
+            invalid={sectionErrorCount(fieldMeta, [`${kind}.capture`])}
+            expandSignal={submissionAttempts}
           >
             <CaptureFields form={form} kind={kind} />
           </FormSection>
@@ -403,6 +807,11 @@ export function CheckForm({
             id="visual"
             title="Visual comparisons"
             description="How the script's toHaveScreenshot calls are judged. The first screenshot becomes the baseline, and later changes wait in the check's visual review."
+            collapsible
+            defaultOpen={hasCustomVisual}
+            summary={visualSummary}
+            invalid={sectionErrorCount(fieldMeta, ["browser.visual"])}
+            expandSignal={submissionAttempts}
           >
             <VisualFields form={form} />
           </FormSection>
@@ -413,6 +822,11 @@ export function CheckForm({
             id="schedule"
             title="Schedule"
             description="Where it runs, how often, and how long a run may take."
+            collapsible
+            defaultOpen
+            summary={scheduleSummary}
+            invalid={sectionErrorCount(fieldMeta, SCHEDULE_FIELDS)}
+            expandSignal={submissionAttempts}
           >
             <FieldGroup>
               <form.Field name="locations">
@@ -560,11 +974,7 @@ export function CheckForm({
                       onValueChange={(value) => field.handleChange(value === NO_TUNNEL ? "" : value)}
                       disabled={!canTunnel(kind)}
                     >
-                      <SelectTrigger
-                        aria-label="Tunnel"
-                        aria-invalid={field.state.meta.errors.length > 0}
-                        className="@xl:max-w-sm"
-                      >
+                      <SelectTrigger aria-label="Tunnel" aria-invalid={field.state.meta.errors.length > 0}>
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -607,7 +1017,16 @@ export function CheckForm({
           </FormSection>
         )}
 
-        <FormSection id="alerting" title="Alerting" description="When failures open an incident, and when it resolves.">
+        <FormSection
+          id="alerting"
+          title="Alerting"
+          description="When failures open an incident, and when it resolves."
+          collapsible
+          defaultOpen={hasNonDefaultAlerting}
+          summary={alertingSummary}
+          invalid={sectionErrorCount(fieldMeta, ALERTING_FIELDS)}
+          expandSignal={submissionAttempts}
+        >
           <FieldGroup>
             <div className="grid gap-4 @xl:grid-cols-3">
               <form.AppField name="retries">
@@ -806,8 +1225,15 @@ export function CheckForm({
             </>
           }
         >
-          <form.Subscribe selector={(state) => state.values.browser.script}>
-            {(script) => <CodeDiff before={script} after={proposal} language="typescript" className="max-h-[60vh]" />}
+          <form.Subscribe selector={(state) => [state.values.browser.script, state.values.browser.style] as const}>
+            {([script, style]) => (
+              <CodeDiff
+                before={script}
+                after={proposal}
+                language={style === "bdd" ? "gherkin" : "typescript"}
+                className="max-h-[60vh]"
+              />
+            )}
           </form.Subscribe>
         </Modal>
       )}

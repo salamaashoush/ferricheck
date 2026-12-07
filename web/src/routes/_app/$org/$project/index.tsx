@@ -1,17 +1,19 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useSuspenseInfiniteQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { ArrowRight, Plus } from "lucide-react";
+import { ArrowRight, ArrowUpRight, MonitorPlay, Plus, Radar, Zap } from "lucide-react";
+import { api, unwrap } from "#/api/client";
+import type { Schemas } from "#/api/client";
 import {
-  worstChecksQuery,
+  keys,
   meQuery,
-  projectLocationsQuery,
   overviewQuery,
+  projectLocationsQuery,
   projectsQuery,
   setupQuery,
   suiteRunsQuery,
+  worstChecksQuery,
 } from "#/api/queries";
-import type { Schemas } from "#/api/client";
-import { ChartLegend, RunsChart, runsLegend } from "#/components/app/charts";
+import { ChartLegend, LatencyChart, RunsChart, latencyLegend, runsLegend } from "#/components/app/charts";
 import { CodeBlock } from "#/components/app/code-block";
 import { DocsLink } from "#/components/app/docs-link";
 import { checkColumns } from "#/components/app/check-columns";
@@ -22,11 +24,13 @@ import { InlineAlert } from "#/components/app/inline-alert";
 import { Page, PageHeader, Panel, Section } from "#/components/app/page";
 import { QuickStart } from "#/components/app/quick-start";
 import { SetupGuidePage, SetupGuideSection, useSetupGuide } from "#/components/app/setup-guide";
+import { useAction } from "#/hooks/use-action";
 import { useRights } from "#/hooks/use-rights";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { StatStrip } from "#/components/app/stat";
 import { StatusBadge } from "#/components/app/status";
 import { SuiteRunsTable } from "#/components/app/suites";
+import { useUrlProbe } from "#/components/app/url-probe";
 import { Button } from "#/components/ui/button";
 import { Elapsed, Timestamp } from "#/components/app/time";
 import { count, ms, percent } from "#/lib/format";
@@ -64,15 +68,28 @@ function Overview() {
   const suiteRuns = useSuspenseInfiniteQuery(suiteRunsQuery(org, project, {}));
   const suites = suiteRuns.data.pages.flatMap((page) => page.items);
   const can = useRights(org);
+  const openUrlProbe = useUrlProbe();
 
   const current = projects.find((p) => p.slug === project);
   const empty = worst.counts.all === 0 && overview.suiteRuns.finished === 0 && suites.length === 0;
   const guide = useSetupGuide(org, project);
+  const runFailing = useAction(
+    (ids: string[]) =>
+      unwrap(
+        api.POST("/api/v1/orgs/{org}/projects/{project}/checks/bulk", {
+          params: { path: { org, project } },
+          body: { ids, action: "run", tags: [] },
+        }),
+      ),
+    {
+      success: (result) => `Queued ${plural(result.jobs.length, "run")}`,
+      invalidates: [keys.checks(org), [...keys.org(org), "overview"]],
+    },
+  );
 
-  // The guide is the whole page until the first run arrives; from then the
-  // dashboard says how the checks are, with the steps left under it.
-  const waiting = empty || worst.counts.pending === worst.counts.all;
-  if (waiting && guide.open && current) {
+  // Full-page setup guide only when the project is completely empty; once checks
+  // exist (even while pending their first run), show the operational dashboard.
+  if (empty && guide.open && current) {
     return (
       <Page>
         <SetupGuidePage org={org} project={current} />
@@ -126,6 +143,14 @@ function Overview() {
                     Record a journey
                   </Link>
                   {" · "}
+                  <button
+                    type="button"
+                    onClick={() => openUrlProbe({ org, project })}
+                    className="text-link hover:underline"
+                  >
+                    Probe a URL
+                  </button>
+                  {" · "}
                   <Link
                     to="/$org/$project/agent-runs"
                     params={{ org, project }}
@@ -159,13 +184,60 @@ function Overview() {
 
   const { checks: counts, last24h, last7d } = overview;
   const attention = shown.filter((c) => c.status === "failing" || c.status === "degraded");
-  const columns = checkColumns({ org, actions: false }).filter((c) =>
-    ["name", "status", "uptime", "duration", "last"].includes(c.id),
+  const failingIds = shown.filter((c) => c.status === "failing" && c.kind !== "heartbeat").map((c) => c.id);
+  const columns = checkColumns({ org, actions: true }).filter((c) =>
+    ["status", "name", "recent", "uptime", "duration", "last", "actions"].includes(c.id),
+  );
+  const activeIncidents = overview.recentIncidents.filter((incident) => incident.status !== "resolved");
+  const hasLatency = overview.series.some((point) => point.p50Ms != null || point.p95Ms != null);
+  const canEdit = can.project(project, "checks.edit");
+  const canRun = can.project(project, "checks.run");
+  const canSession = can.project(project, "sessions.run");
+  const statLinkClass =
+    "after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset";
+
+  const headerActions = (
+    <>
+      {(canRun || canEdit) && (
+        <Button variant="outline" size="sm" onClick={() => openUrlProbe({ org, project })}>
+          <Radar /> Probe URL
+        </Button>
+      )}
+      {counts.failing > 0 && failingIds.length > 0 && canRun ? (
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={runFailing.isPending}
+          onClick={() => runFailing.mutate(failingIds)}
+        >
+          <Zap /> Run failing
+        </Button>
+      ) : (
+        canSession && (
+          <Button variant="outline" size="sm" asChild>
+            <Link to="/$org/$project/sessions" params={{ org, project }} search={{ create: true }}>
+              <MonitorPlay /> New session
+            </Link>
+          </Button>
+        )
+      )}
+      {canEdit && (
+        <Button size="sm" asChild>
+          <Link to="/$org/$project/checks/new" params={{ org, project }}>
+            <Plus /> New check
+          </Link>
+        </Button>
+      )}
+    </>
   );
 
   return (
     <Page>
-      <PageHeader title="Overview" meta={[plural(counts.total, "check"), plural(locations.length, "location")]} />
+      <PageHeader
+        title="Overview"
+        meta={[plural(counts.total, "check"), plural(locations.length, "location")]}
+        actions={headerActions}
+      />
 
       <StatusLine
         org={org}
@@ -176,12 +248,19 @@ function Overview() {
         archived={Boolean(current?.archivedAt)}
       />
 
-      <div className={counts.total > 0 ? "mt-4" : undefined}>
+      <div
+        className={`${counts.total > 0 ? "mt-4 " : ""}[&>dl>div]:relative [&>dl>div:has(a)]:transition-colors [&>dl>div:has(a)]:hover:bg-accent/50`}
+      >
         <StatStrip
           items={[
             {
               label: "Checks passing",
-              value: `${count(counts.passing)} of ${count(counts.total)}`,
+              value: (
+                <Link to="/$org/$project/checks" params={{ org, project }} className={statLinkClass}>
+                  {count(counts.passing)} of {count(counts.total)}
+                </Link>
+              ),
+              aside: <ArrowUpRight className="size-3.5 text-faint" aria-hidden />,
               tone: counts.failing > 0 ? "bad" : undefined,
               sub:
                 [
@@ -199,10 +278,14 @@ function Overview() {
             },
             {
               label: "Suite pass rate, 30 days",
-              value:
-                overview.suiteRuns.finished > 0
-                  ? percent((overview.suiteRuns.passed / overview.suiteRuns.finished) * 100)
-                  : "—",
+              value: (
+                <Link to="/$org/$project/suites" params={{ org, project }} className={statLinkClass}>
+                  {overview.suiteRuns.finished > 0
+                    ? percent((overview.suiteRuns.passed / overview.suiteRuns.finished) * 100)
+                    : "—"}
+                </Link>
+              ),
+              aside: <ArrowUpRight className="size-3.5 text-faint" aria-hidden />,
               sub:
                 overview.suiteRuns.finished > 0
                   ? `${plural(overview.suiteRuns.finished, "run")} on the default branch`
@@ -210,7 +293,12 @@ function Overview() {
             },
             {
               label: "Open incidents",
-              value: count(overview.openIncidents),
+              value: (
+                <Link to="/$org/$project/incidents" params={{ org, project }} className={statLinkClass}>
+                  {count(overview.openIncidents)}
+                </Link>
+              ),
+              aside: <ArrowUpRight className="size-3.5 text-faint" aria-hidden />,
               tone: overview.openIncidents > 0 ? "bad" : undefined,
               sub: `${counts.failing} failing, ${counts.degraded} degraded`,
             },
@@ -218,35 +306,28 @@ function Overview() {
         />
       </div>
 
-      {current && <SetupGuideSection org={org} project={current} />}
-
-      <Section
-        id="incidents"
-        title="Recent incidents"
-        actions={
-          <Link
-            to="/$org/$project/incidents"
-            params={{ org, project }}
-            className="text-muted-foreground hover:text-foreground"
-          >
-            View all
-          </Link>
-        }
-      >
-        <DataTable
-          label="Recent incidents"
-          rows={overview.recentIncidents}
-          rowKey={(incident) => incident.id}
-          columns={incidentColumns(org)}
-          empty={
-            <EmptyState
-              variant="inline"
-              title="No incidents yet."
-              description="They open when a check keeps failing."
-            />
+      {overview.openIncidents > 0 && (
+        <Section
+          id="incidents"
+          title="Open incidents"
+          actions={
+            <Link
+              to="/$org/$project/incidents"
+              params={{ org, project }}
+              className="text-muted-foreground hover:text-foreground"
+            >
+              View all
+            </Link>
           }
-        />
-      </Section>
+        >
+          <DataTable
+            label="Open incidents"
+            rows={activeIncidents.length > 0 ? activeIncidents : overview.recentIncidents}
+            rowKey={(incident) => incident.id}
+            columns={incidentColumns(org)}
+          />
+        </Section>
+      )}
 
       <Section
         id="checks"
@@ -272,7 +353,7 @@ function Overview() {
               title="No checks yet."
               description="A check runs on a schedule and opens an incident when it keeps failing."
               action={
-                can.project(project, "checks.edit") && (
+                canEdit && (
                   <Button size="sm" variant="outline" asChild className="ml-auto">
                     <Link to="/$org/$project/checks/new" params={{ org, project }}>
                       <Plus /> New check
@@ -285,17 +366,43 @@ function Overview() {
         />
       </Section>
 
-      <Section id="runs" title="Runs, last 24 hours" actions={last24h.runs > 0 && <ChartLegend items={runsLegend} />}>
-        {last24h.runs > 0 ? (
-          <Panel className="px-2 pt-3 pb-1">
-            <RunsChart series={overview.series} />
-          </Panel>
-        ) : (
-          <Panel>
-            <EmptyState variant="inline" title="No runs in the last 24 hours." />
-          </Panel>
-        )}
-      </Section>
+      <div className="mt-10 grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <section id="runs" aria-labelledby="runs-title" className="min-w-0">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <h2 id="runs-title" className="type-heading">
+              Runs, last 24 hours
+            </h2>
+            {last24h.runs > 0 && <ChartLegend items={runsLegend} />}
+          </div>
+          {last24h.runs > 0 ? (
+            <Panel className="px-2 pt-3 pb-1">
+              <RunsChart series={overview.series} className="h-48" />
+            </Panel>
+          ) : (
+            <Panel>
+              <EmptyState variant="inline" title="No runs in the last 24 hours." />
+            </Panel>
+          )}
+        </section>
+
+        <section id="latency" aria-labelledby="latency-title" className="min-w-0">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <h2 id="latency-title" className="type-heading">
+              Response time, last 24 hours
+            </h2>
+            {hasLatency && <ChartLegend items={latencyLegend()} />}
+          </div>
+          {hasLatency ? (
+            <Panel className="px-2 pt-3 pb-1">
+              <LatencyChart series={overview.series} className="h-48" />
+            </Panel>
+          ) : (
+            <Panel>
+              <EmptyState variant="inline" title="No latency data in the last 24 hours." />
+            </Panel>
+          )}
+        </section>
+      </div>
 
       <Section
         id="suites"
@@ -326,6 +433,8 @@ function Overview() {
           }
         />
       </Section>
+
+      {current && <SetupGuideSection org={org} project={current} />}
     </Page>
   );
 }

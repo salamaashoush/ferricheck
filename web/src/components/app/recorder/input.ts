@@ -22,6 +22,11 @@ const SPECIAL = new Set([
 
 const MODIFIERS = new Set(["Shift", "Control", "Alt", "Meta"]);
 
+/** Whether a DOM key name is one of the held modifier keys tracked across blur. */
+export function isModifierKey(key: string): boolean {
+  return MODIFIERS.has(key);
+}
+
 /** Whether the person's own computer is a Mac, whose shortcuts take Meta. */
 const onMac = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
@@ -122,13 +127,42 @@ export class ClickCounter {
   }
 }
 
-/** The viewport and JPEG of a binary frame message: an 8-byte header of two
- * big-endian 32-bit numbers, width then height, then the image. */
+/** Rounds a CSS-pixel coordinate or delta to 0.5px precision for compact payloads. */
+export function roundCoord(value: number): number {
+  const rounded = Math.round(value * 2) / 2;
+  return rounded === 0 ? 0 : rounded;
+}
+
+/** The viewport from a binary frame's 8-byte header, without allocating a Blob. */
+export function readFrameViewport(message: ArrayBuffer): Viewport | null {
+  if (message.byteLength < 8) return null;
+  const header = new DataView(message, 0, 8);
+  const width = header.getUint32(0);
+  const height = header.getUint32(4);
+  if (width === 0 || height === 0) return null;
+  return { width, height };
+}
+
+export type ImageMime = "image/png" | "image/webp" | "image/jpeg";
+
+/** Sniffs an encoded frame's MIME type from its leading magic bytes (PNG, WebP, or JPEG fallback). */
+export function sniffImageMime(bytes: Uint8Array): ImageMime {
+  if (bytes.byteLength >= 4) {
+    if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return "image/png";
+    if (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46) return "image/webp";
+  }
+  return "image/jpeg";
+}
+
+/** The viewport and encoded image of a binary frame message: an 8-byte header
+ * of two big-endian 32-bit numbers, width then height, then the image bytes
+ * (JPEG, lossless PNG settle frame, or WebP). */
 export function readFrame(message: ArrayBuffer): { viewport: Viewport; jpeg: Blob } | null {
   if (message.byteLength <= 8) return null;
   const header = new DataView(message, 0, 8);
+  const payload = new Uint8Array(message, 8);
   return {
     viewport: { width: header.getUint32(0), height: header.getUint32(4) },
-    jpeg: new Blob([new Uint8Array(message, 8)], { type: "image/jpeg" }),
+    jpeg: new Blob([payload], { type: sniffImageMime(payload) }),
   };
 }

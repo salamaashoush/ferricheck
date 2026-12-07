@@ -10,6 +10,7 @@ use ferricheck_core::detail::{
   StepError, StepStatus, Verdict,
 };
 use ferridriver_trace::model::{Action, ScreencastFrame, TraceModel};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 
 use super::whole_ms;
 use crate::secrets::Secrets;
@@ -50,9 +51,10 @@ pub struct Evidence {
 /// The file names a test's actions are attributed to, one per script style:
 /// actions whose call site is elsewhere (the runner's own screenshot,
 /// attachments, the check API) are not the script's and are left out.
-const SCRIPT_FILES: [&str; 2] = [
+const SCRIPT_FILES: [&str; 3] = [
   ferricheck_core::ScriptStyle::Test.file_name(),
   ferricheck_core::ScriptStyle::Script.file_name(),
+  ferricheck_core::ScriptStyle::Bdd.file_name(),
 ];
 
 fn is_script_file(path: &str) -> bool {
@@ -86,7 +88,7 @@ pub fn read(tests: &[TestTrace<'_>], secrets: &Secrets) -> Evidence {
           method: entry.method.clone(),
           url: secrets.redact(&entry.url),
           status: u16::try_from(entry.status).unwrap_or(0),
-          failure: entry.failure.clone(),
+          failure: entry.failure.as_deref().map(|failure| secrets.redact(failure)),
           mime_type: entry.mime_type.split(';').next().unwrap_or_default().trim().to_owned(),
           size_bytes: entry.size,
           start_ms: whole_ms(start),
@@ -111,7 +113,8 @@ pub fn read(tests: &[TestTrace<'_>], secrets: &Secrets) -> Evidence {
           source: ConsoleSource::Page,
           level: message.message_type.clone(),
           text: secrets.redact(&message.text),
-          location: (!message.url.is_empty()).then(|| format!("{}:{}", message.url, message.line_number)),
+          location: (!message.url.is_empty())
+            .then(|| format!("{}:{}", secrets.redact(&message.url), message.line_number)),
         });
       }
       for event in context.events.iter().filter(|event| event.method == "pageError") {
@@ -164,7 +167,10 @@ fn headers(headers: &[ferridriver_trace::model::Header], secrets: &Secrets) -> V
 /// always replaced, since it carries the site's credentials whether or not
 /// a secret of ours is in it; any other has the secrets redacted.
 pub(crate) fn redact_header(name: &str, value: &str, secrets: &Secrets) -> String {
-  if CREDENTIAL_HEADERS.contains(&name.to_ascii_lowercase().as_str()) {
+  if CREDENTIAL_HEADERS
+    .iter()
+    .any(|header| header.eq_ignore_ascii_case(name))
+  {
     CREDENTIALS.to_owned()
   } else {
     secrets.redact(value)
@@ -196,12 +202,15 @@ fn frames(test: &TestTrace<'_>) -> Vec<Frame> {
 
 /// The last frame painted by `at_ms`, else the first one after it.
 fn frame_at(frames: &[Frame], at_ms: u32) -> Option<Frame> {
-  frames
-    .iter()
-    .rev()
-    .find(|frame| frame.at_ms <= at_ms)
-    .or_else(|| frames.first())
-    .cloned()
+  if frames.is_empty() {
+    return None;
+  }
+  let idx = frames.partition_point(|frame| frame.at_ms <= at_ms);
+  if idx > 0 {
+    Some(frames[idx - 1].clone())
+  } else {
+    Some(frames[0].clone())
+  }
 }
 
 fn step_at(steps: &[Step], at_ms: f64) -> Option<&Step> {
@@ -224,12 +233,20 @@ fn steps(test: &TestTrace<'_>, frames: &[Frame], secrets: &Secrets) -> Vec<Step>
     .into_iter()
     .filter(|action| is_scripts(action))
     .collect();
-  let known = |id: &Option<String>| {
-    id.as_ref()
-      .is_some_and(|id| actions.iter().any(|action| &action.call_id == id))
-  };
-  let roots: Vec<&Action> = actions.iter().copied().filter(|a| !known(&a.parent_id)).collect();
-  let build = |action: &Action| step(test, action, &actions, frames, secrets);
+  let mut known_ids: FxHashSet<&str> = FxHashSet::with_capacity_and_hasher(actions.len(), FxBuildHasher);
+  let mut children_by_parent: FxHashMap<&str, Vec<&Action>> = FxHashMap::default();
+  for &action in &actions {
+    known_ids.insert(action.call_id.as_str());
+    if let Some(parent) = action.parent_id.as_deref() {
+      children_by_parent.entry(parent).or_default().push(action);
+    }
+  }
+  let roots: Vec<&Action> = actions
+    .iter()
+    .copied()
+    .filter(|a| a.parent_id.as_deref().is_none_or(|id| !known_ids.contains(id)))
+    .collect();
+  let build = |action: &Action| step(test, action, &children_by_parent, frames, secrets);
 
   let mut steps = Vec::new();
   // Browser calls outside any `test.step` are gathered into one step named
@@ -283,14 +300,23 @@ fn group(title: &str, children: Vec<Step>, frames: &[Frame], secrets: &Secrets) 
   }
 }
 
-fn step(test: &TestTrace<'_>, action: &Action, all: &[&Action], frames: &[Frame], secrets: &Secrets) -> Step {
+fn step(
+  test: &TestTrace<'_>,
+  action: &Action,
+  children_by_parent: &FxHashMap<&str, Vec<&Action>>,
+  frames: &[Frame],
+  secrets: &Secrets,
+) -> Step {
   let start = whole_ms(context_time(test, action.start_time));
   let end = action.end_time.map(|end| whole_ms(context_time(test, end)));
-  let children = all
-    .iter()
-    .filter(|child| child.parent_id.as_deref() == Some(action.call_id.as_str()))
-    .map(|child| step(test, child, all, frames, secrets))
-    .collect::<Vec<_>>();
+  let children = children_by_parent
+    .get(action.call_id.as_str())
+    .map_or_else(Vec::new, |children| {
+      children
+        .iter()
+        .map(|child| step(test, child, children_by_parent, frames, secrets))
+        .collect()
+    });
   let failed_child = children.iter().any(|c| c.status != StepStatus::Passed);
   let status = match (end, &action.error) {
     (None, _) => StepStatus::Interrupted,
@@ -416,7 +442,7 @@ fn matcher_words(matcher: &str) -> String {
 fn attach_failure(steps: &mut [Step], error: &str, page_snapshot: Option<&str>, secrets: &Secrets) {
   let Some(failed) = deepest_failure(steps) else { return };
   let message = secrets.redact(error);
-  let short = failed.error.as_ref().map(|e| e.message.clone()).unwrap_or_default();
+  let short = failed.error.as_ref().map_or_default(|e| e.message.clone());
   let call_log = call_log(&message);
   let error = failed.error.get_or_insert_with(|| StepError {
     message: short.clone(),
@@ -473,22 +499,25 @@ fn field<'a>(message: &'a str, label: &str) -> Option<&'a str> {
 }
 
 /// The run's verdict, read from its steps and the error ferridriver gave.
-pub fn verdict(steps: &[Step], error: &str, page_snapshot: Option<&str>) -> Verdict {
-  let observed = page_snapshot.and_then(first_heading);
+pub fn verdict(steps: &[Step], error: &str, page_snapshot: Option<&str>, secrets: &Secrets) -> Verdict {
+  let error = secrets.redact_cow(error);
+  let observed = page_snapshot
+    .and_then(first_heading)
+    .map(|heading| secrets.redact(&heading));
   let Some((index, step, leaf)) = failure_path(steps) else {
     return Verdict {
-      kind: classify(error),
-      summary: first_line(error).to_owned(),
+      kind: classify(&error),
+      summary: first_line(&error).to_owned(),
       step_id: None,
       action_id: None,
       request_id: None,
-      expected: field(error, "Expected").map(str::to_owned),
-      received: field(error, "Received").map(str::to_owned),
+      expected: field(&error, "Expected").map(str::to_owned),
+      received: field(&error, "Received").map(str::to_owned),
       line: None,
       observed,
     };
   };
-  let message = leaf.error.as_ref().map_or(error, |e| e.message.as_str());
+  let message = leaf.error.as_ref().map_or(error.as_ref(), |e| e.message.as_str());
   let kind = classify(message);
   let locator = field(message, "Locator");
   let timeout = field(message, "Timeout");
@@ -497,7 +526,7 @@ pub fn verdict(steps: &[Step], error: &str, page_snapshot: Option<&str>) -> Verd
     (FailureKind::ElementNotFound | FailureKind::Assertion, Some(locator)) if message.contains("toBeVisible") => {
       format!(
         "{locator} was not visible{}",
-        timeout.map(|t| format!(" after {}", seconds(t))).unwrap_or_default()
+        timeout.map_or_default(|t| format!(" after {}", seconds(t)))
       )
     },
     (FailureKind::ElementNotFound, Some(locator)) => format!("{locator} was not found"),
@@ -573,7 +602,9 @@ pub fn classify(message: &str) -> FailureKind {
 mod tests {
   use super::*;
   use ferricheck_core::protocol::EnvVar;
-  use ferridriver_trace::model::{ActionError, ContextEntry, Header, NetworkEntry as TraceEntry, StackFrame};
+  use ferridriver_trace::model::{
+    ActionError, ConsoleMessage, ContextEntry, Header, NetworkEntry as TraceEntry, StackFrame,
+  };
 
   fn at(line: u32) -> Vec<StackFrame> {
     vec![StackFrame {
@@ -773,6 +804,7 @@ mod tests {
       &evidence.steps,
       ERROR,
       Some("- heading \"Thank you for your order!\" [level=2]"),
+      &secrets(),
     );
     assert_eq!(verdict.kind, FailureKind::ElementNotFound);
     assert_eq!(
@@ -811,7 +843,7 @@ mod tests {
       }],
       &secrets(),
     );
-    let verdict = verdict(&evidence.steps, message, None);
+    let verdict = verdict(&evidence.steps, message, None, &secrets());
     assert_eq!(verdict.kind, FailureKind::Assertion);
     assert_eq!(
       verdict.summary,
@@ -854,6 +886,62 @@ mod tests {
   }
 
   #[test]
+  fn console_url_network_failure_and_verdict_heading_are_redacted() {
+    let model = TraceModel {
+      contexts: vec![ContextEntry {
+        network: vec![TraceEntry {
+          method: "GET".into(),
+          url: "https://shop.example.com/api".into(),
+          status: 0,
+          failure: Some("net::ERR_FAILED for token s3cr3t-value".into()),
+          start_time: Some(10.0),
+          ..TraceEntry::default()
+        }],
+        console: vec![ConsoleMessage {
+          time: 12.0,
+          message_type: "error".into(),
+          text: "boom with s3cr3t-value".into(),
+          page_id: None,
+          url: "https://shop.example.com/app.js?key=s3cr3t-value".into(),
+          line_number: 42,
+          column_number: 1,
+        }],
+        ..ContextEntry::default()
+      }],
+      has_sources: false,
+    };
+    let secrets = secrets();
+    let ev = read(
+      &[TestTrace {
+        title: "redaction test",
+        model: &model,
+        artifact: None,
+        offset_ms: 0.0,
+        error: None,
+        page_snapshot: None,
+        plain: false,
+      }],
+      &secrets,
+    );
+    assert_eq!(
+      ev.network[0].failure.as_deref(),
+      Some("net::ERR_FAILED for token <secret>APP_PASSWORD</secret>")
+    );
+    assert_eq!(
+      ev.console[0].location.as_deref(),
+      Some("https://shop.example.com/app.js?key=<secret>APP_PASSWORD</secret>:42")
+    );
+    let v = verdict(
+      &ev.steps,
+      "failed for s3cr3t-value",
+      Some("- main:\n  - heading \"Welcome s3cr3t-value\" [level=1]"),
+      &secrets,
+    );
+    assert_eq!(v.observed.as_deref(), Some("Welcome <secret>APP_PASSWORD</secret>"));
+    assert_eq!(v.summary, "failed for <secret>APP_PASSWORD</secret>");
+  }
+
+  #[test]
   fn classifies_the_common_failures() {
     assert_eq!(classify("page.goto: net::ERR_NAME_NOT_RESOLVED"), FailureKind::Dns);
     assert_eq!(classify("page.goto: net::ERR_CONNECTION_REFUSED"), FailureKind::Connect);
@@ -861,5 +949,14 @@ mod tests {
     assert_eq!(classify("Test timeout of 30000ms exceeded."), FailureKind::Timeout);
     assert_eq!(classify("expect(received).toBe(expected)"), FailureKind::Assertion);
     assert_eq!(classify("ReferenceError: x is not defined"), FailureKind::ScriptError);
+  }
+
+  #[test]
+  fn recognizes_bdd_feature_as_script_file() {
+    assert!(is_script_file("check.feature"));
+    assert!(is_script_file("/work/job/check.feature"));
+    assert!(is_script_file("check.test.ts"));
+    assert!(is_script_file("check.ts"));
+    assert!(!is_script_file("worker.rs"));
   }
 }

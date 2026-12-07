@@ -13,7 +13,6 @@ import {
   Sun,
   User,
 } from "lucide-react";
-import { Fragment } from "react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { orgQuery, projectsQuery } from "#/api/queries";
@@ -42,16 +41,16 @@ import {
   SidebarFooter,
   SidebarGroup,
   SidebarGroupContent,
+  SidebarGroupLabel,
   SidebarHeader,
   SidebarMenu,
   SidebarMenuBadge,
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarRail,
-  SidebarSeparator,
 } from "#/components/ui/sidebar";
 import { useGateRights } from "#/hooks/use-rights";
-import { FOOT, SIDEBAR, allowed, entryLabel, entryPath } from "#/lib/navigation";
+import { FOOT, SIDEBAR, SIDEBAR_GROUP_LABELS, allowed, entryLabel, entryPath, entryVisibleAt } from "#/lib/navigation";
 import type { Entry } from "#/lib/navigation";
 import { sectionOf } from "#/lib/trail";
 
@@ -180,29 +179,42 @@ function Sections({ org, project }: { org: string; project?: Schemas["Project"] 
   const incidents = project
     ? project.counts.openIncidents
     : projects.reduce((sum, p) => sum + p.counts.openIncidents, 0);
-  const entries = SIDEBAR.filter((entry) => allowed(entry.gate, rights));
+  const entries = SIDEBAR.filter((entry) => entryVisibleAt(entry, Boolean(project)) && allowed(entry.gate, rights));
+  const groups: { id: number; label?: string; entries: Entry[] }[] = [];
+  for (const entry of entries) {
+    const last = groups.at(-1);
+    if (last && last.id === entry.group) {
+      last.entries.push(entry);
+    } else {
+      groups.push({ id: entry.group, label: SIDEBAR_GROUP_LABELS[entry.group], entries: [entry] });
+    }
+  }
   return (
-    <SidebarGroup className="py-0.5">
-      <SidebarGroupContent>
-        {/* Entries touch, 32px apart, so both levels fit at 1280x720 with every section. */}
-        <SidebarMenu className="gap-0">
-          {entries.map((entry, index) => (
-            <Fragment key={entry.key}>
-              {index > 0 && entries[index - 1]!.group !== entry.group && (
-                <SidebarSeparator aria-hidden className="mx-2 my-0 w-auto" />
-              )}
-              <NavEntry
-                entry={entry}
-                org={org}
-                project={project?.slug}
-                active={section === entry.key}
-                badge={entry.key === "incidents" ? incidents : 0}
-              />
-            </Fragment>
-          ))}
-        </SidebarMenu>
-      </SidebarGroupContent>
-    </SidebarGroup>
+    <>
+      {groups.map((group) => (
+        <SidebarGroup key={group.id} className="py-1">
+          {group.label && (
+            <SidebarGroupLabel className="h-6 text-[11px] uppercase tracking-wider text-faint group-data-[collapsible=icon]:pointer-events-none group-data-[collapsible=icon]:-mt-6">
+              {group.label}
+            </SidebarGroupLabel>
+          )}
+          <SidebarGroupContent>
+            <SidebarMenu className="gap-0">
+              {group.entries.map((entry) => (
+                <NavEntry
+                  key={entry.key}
+                  entry={entry}
+                  org={org}
+                  project={project?.slug}
+                  active={section === entry.key}
+                  badge={entry.key === "incidents" ? incidents : 0}
+                />
+              ))}
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+      ))}
+    </>
   );
 }
 
@@ -259,12 +271,6 @@ function UserMenu({ me, org }: { me: Schemas["Me"]; org: string }) {
             Admin
           </DropdownMenuItem>
         )}
-        <DropdownMenuItem asChild>
-          <Link to="/docs">
-            <BookOpen />
-            Documentation
-          </Link>
-        </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => void signOut()}>
           <LogOut />

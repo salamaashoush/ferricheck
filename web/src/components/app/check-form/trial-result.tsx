@@ -6,13 +6,19 @@ import type { Job } from "#/api/queries";
 import type { Assertion } from "#/components/app/check-form/values";
 import { Disclosure } from "#/components/app/disclosure";
 import { Panel } from "#/components/app/page";
-import { FailureText, Insights, Tests, Timings, VitalsStrip } from "#/components/app/run-result";
+import { FailureText, Insights, Tests, Timings } from "#/components/app/run-result";
 import { ConsoleList, FramePlayer, NetworkWaterfall, Recorded, StepList, stepAt } from "#/components/app/run/browser";
 import { Verdict } from "#/components/app/run/common";
 import { AssertionTable, Body, Exchange, Headers, TlsDetails, contentTypeOf } from "#/components/app/run/http";
 import { AccessibilityEvidence } from "#/components/app/run/accessibility";
+import { AuditRunPanel } from "#/components/app/run/audit";
+import { HeapRunPanel } from "#/components/app/run/heap";
 import { ApiSteps, DnsRecords, TcpConversation } from "#/components/app/run/kinds";
+import { LlmRunPanel } from "#/components/app/run/llm";
+import { McpRunPanel } from "#/components/app/run/mcp";
+import { PerformanceDiagnostics } from "#/components/app/run/performance";
 import { VideoPlayer } from "#/components/app/run/video-player";
+import { WebmcpRunPanel } from "#/components/app/run/webmcp";
 import type { Frame, Step } from "#/components/app/run/types";
 import type { CheckKind } from "#/components/app/status";
 import { Button } from "#/components/ui/button";
@@ -303,6 +309,51 @@ export function TrialResult({
         </div>
       );
     }
+    case "audit": {
+      const artifactUrl = (name: string) => `/api/v1/orgs/${org}/projects/${project}/jobs/${job}/artifacts/${name}`;
+      const reportArtifacts = report.artifacts
+        .filter((a) => a.name.startsWith("audit-report"))
+        .map((a) => ({ name: a.name, href: artifactUrl(a.name), size: a.size }));
+      return (
+        <div className="flex flex-col gap-3">
+          {report.error && <FailureText>{report.error}</FailureText>}
+          {report.detail.audit && <AuditRunPanel audit={report.detail.audit} artifacts={reportArtifacts} />}
+        </div>
+      );
+    }
+    case "heap": {
+      const artifactUrl = (name: string) => `/api/v1/orgs/${org}/projects/${project}/jobs/${job}/artifacts/${name}`;
+      const reportArtifacts = report.artifacts
+        .filter((a) => a.name.startsWith("heap-report"))
+        .map((a) => ({ name: a.name, href: artifactUrl(a.name), size: a.size }));
+      return (
+        <div className="flex flex-col gap-3">
+          {report.error && <FailureText>{report.error}</FailureText>}
+          {report.detail.heap && <HeapRunPanel heap={report.detail.heap} artifacts={reportArtifacts} />}
+        </div>
+      );
+    }
+    case "mcp":
+      return (
+        <div className="flex flex-col gap-3">
+          {report.error && <FailureText>{report.error}</FailureText>}
+          {report.detail.mcp && <McpRunPanel mcp={report.detail.mcp} />}
+        </div>
+      );
+    case "llm":
+      return (
+        <div className="flex flex-col gap-3">
+          {report.error && <FailureText>{report.error}</FailureText>}
+          {report.detail.llm && <LlmRunPanel llm={report.detail.llm} assertions={report.detail.assertions ?? []} />}
+        </div>
+      );
+    case "webmcp":
+      return (
+        <div className="flex flex-col gap-3">
+          {report.error && <FailureText>{report.error}</FailureText>}
+          {report.detail.webmcp && <WebmcpRunPanel webmcp={report.detail.webmcp} />}
+        </div>
+      );
     case "dns":
     case "ssl":
     case "tcp":
@@ -331,7 +382,7 @@ export function TrialResult({
               <Timings timings={report.detail.timings} />
             </Panel>
           )}
-          {vitals && <VitalsStrip vitals={vitals} />}
+          {vitals && <PerformanceDiagnostics vitals={vitals} />}
           {insights.length > 0 && (
             <Panel className="p-4">
               <Insights insights={insights} />

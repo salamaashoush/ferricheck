@@ -11,6 +11,7 @@ use chrono::Utc;
 use ferricheck_core::detail::Ping;
 use ferricheck_core::protocol::{RunDetail, RunReport};
 use ferricheck_core::{RunStatus, Trigger};
+use sha2::{Digest, Sha256};
 
 use crate::auth::ClientIp;
 use crate::engine::record::{CONTROL_PLANE_LOCATION, RunInput, record_run};
@@ -21,6 +22,14 @@ use crate::state::AppState;
 
 /// Pings per check, across every replica.
 const PINGS: Quota = Quota::per_minute("pings", 30);
+/// Pings per source address, across every replica, so probing random tokens
+/// cannot flood `rate_limits` or enumerate checks.
+const PINGS_PER_ADDRESS: Quota = Quota::per_minute("pings_ip", 300);
+
+fn token_bucket_key(token: &str) -> String {
+  let digest = Sha256::digest(token.as_bytes());
+  format!("ping:{}", hex::encode(&digest[..16]))
+}
 
 pub fn router() -> Router<AppState> {
   Router::new()
@@ -37,7 +46,15 @@ async fn success(
   headers: HeaderMap,
   body: Bytes,
 ) -> ApiResult<StatusCode> {
-  ping(&state, &token, RunStatus::Passed, sender(&method, ip, &headers), &body).await
+  ping(
+    &state,
+    &token,
+    ip,
+    RunStatus::Passed,
+    sender(&method, ip, &headers),
+    &body,
+  )
+  .await
 }
 
 async fn failure(
@@ -48,7 +65,15 @@ async fn failure(
   headers: HeaderMap,
   body: Bytes,
 ) -> ApiResult<StatusCode> {
-  ping(&state, &token, RunStatus::Failed, sender(&method, ip, &headers), &body).await
+  ping(
+    &state,
+    &token,
+    ip,
+    RunStatus::Failed,
+    sender(&method, ip, &headers),
+    &body,
+  )
+  .await
 }
 
 fn sender(method: &Method, ip: Option<std::net::IpAddr>, headers: &HeaderMap) -> Ping {
@@ -62,8 +87,23 @@ fn sender(method: &Method, ip: Option<std::net::IpAddr>, headers: &HeaderMap) ->
   }
 }
 
-async fn ping(state: &AppState, token: &str, status: RunStatus, from: Ping, body: &[u8]) -> ApiResult<StatusCode> {
-  let decision = limiter::take(&state.db, &[(format!("ping:{token}"), PINGS)]).await?;
+async fn ping(
+  state: &AppState,
+  token: &str,
+  ip: Option<std::net::IpAddr>,
+  status: RunStatus,
+  from: Ping,
+  body: &[u8],
+) -> ApiResult<StatusCode> {
+  let ip_decision = limiter::take(
+    &state.db,
+    &[(format!("ping-ip:{}", limiter::address(ip)), PINGS_PER_ADDRESS)],
+  )
+  .await?;
+  if !ip_decision.allowed {
+    return Err(ApiError::RateLimited(ip_decision.retry_after));
+  }
+  let decision = limiter::take(&state.db, &[(token_bucket_key(token), PINGS)]).await?;
   if !decision.allowed {
     return Err(ApiError::RateLimited(decision.retry_after));
   }
@@ -113,4 +153,20 @@ async fn ping(state: &AppState, token: &str, status: RunStatus, from: Ping, body
   )
   .await?;
   Ok(StatusCode::OK)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn ping_rate_limit_key_hashes_raw_token() {
+    let raw = "hb_secret_token_value_12345";
+    let key = token_bucket_key(raw);
+    assert!(key.starts_with("ping:"));
+    assert!(!key.contains(raw));
+    assert_eq!(key.len(), "ping:".len() + 32);
+    assert_eq!(key, token_bucket_key(raw));
+    assert_ne!(key, token_bucket_key("hb_other_token_value_67890"));
+  }
 }

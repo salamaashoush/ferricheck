@@ -10,12 +10,14 @@ import {
   FlaskConical,
   FolderKanban,
   Gauge,
+  GitCommitHorizontal,
   ListChecks,
   MapPin,
   Megaphone,
   MonitorPlay,
   Settings,
   Sparkles,
+  Target,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { Schemas } from "#/api/client";
@@ -25,8 +27,10 @@ const ICONS: Record<SectionKey, LucideIcon> = {
   home: FolderKanban,
   checks: ListChecks,
   runs: Activity,
+  slos: Target,
   incidents: CircleAlert,
   maintenance: CalendarClock,
+  "change-events": GitCommitHorizontal,
   alerts: Bell,
   suites: FlaskConical,
   sessions: MonitorPlay,

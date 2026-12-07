@@ -6,7 +6,6 @@
 //! process and fetched again when a token names a key the cache lacks, so a
 //! provider rotating its keys is followed without a restart.
 
-use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use base64::Engine;
@@ -19,6 +18,7 @@ use openidconnect::{
   AsyncHttpClient, ClaimsVerificationError, ClientId, IdToken, IdTokenVerifier, IssuerUrl, JsonWebKeySetUrl, Nonce,
   SignatureVerificationError,
 };
+use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -380,7 +380,7 @@ struct Keys {
 
 /// Each issuer's key set, as last fetched.
 #[derive(Default)]
-pub struct KeyCache(parking_lot::Mutex<HashMap<String, Keys>>);
+pub struct KeyCache(parking_lot::Mutex<FxHashMap<String, Keys>>);
 
 #[derive(Deserialize)]
 struct Discovery {

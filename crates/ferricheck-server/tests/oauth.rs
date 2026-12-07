@@ -47,8 +47,7 @@ impl Reply {
     self
       .headers
       .get(name)
-      .map(|value| value.to_str().unwrap().to_owned())
-      .unwrap_or_default()
+      .map_or_default(|value| value.to_str().unwrap().to_owned())
   }
 }
 

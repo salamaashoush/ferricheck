@@ -17,6 +17,8 @@ mod prompts;
 mod run;
 pub mod tools;
 
+use ferricheck_core::{BrowserConfig, BrowserName, ColorScheme, Geolocation, Viewport};
+use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
@@ -203,9 +205,11 @@ pub struct Settings {
   pub ceiling: Budget,
 }
 
-/// A project's settings as stored, each budget the project's own or the
-/// default, held to the plan.
-pub async fn settings(db: &sqlx::PgPool, project: Uuid) -> sqlx::Result<Settings> {
+async fn load_settings(
+  db: &sqlx::PgPool,
+  project: Uuid,
+  limits_for: impl FnOnce(&str) -> crate::plans::Limits,
+) -> sqlx::Result<Settings> {
   let row = sqlx::query!(
     "SELECT p.agent_incidents, p.agent_autonomy, p.agent_budgets, o.plan
      FROM projects p JOIN organizations o ON o.id = p.org_id WHERE p.id = $1",
@@ -213,9 +217,10 @@ pub async fn settings(db: &sqlx::PgPool, project: Uuid) -> sqlx::Result<Settings
   )
   .fetch_one(db)
   .await?;
-  let ceiling = Budget::ceiling(&crate::plans::limits(&row.plan));
+  let limits = limits_for(&row.plan);
+  let ceiling = Budget::ceiling(&limits);
   let budget = |kind: Kind| {
-    serde_json::from_value::<Budget>(row.agent_budgets[kind.as_str()].clone())
+    <Budget as serde::Deserialize>::deserialize(&row.agent_budgets[kind.as_str()])
       .unwrap_or_else(|_| Budget::default_for(kind))
       .within(ceiling)
   };
@@ -228,6 +233,202 @@ pub async fn settings(db: &sqlx::PgPool, project: Uuid) -> sqlx::Result<Settings
   })
 }
 
+/// A project's settings as stored, each budget the project's own or the
+/// default, held to the server's effective limits (`state.effective_limits`).
+pub async fn settings_for(state: &AppState, project: Uuid) -> sqlx::Result<Settings> {
+  load_settings(&state.db, project, |plan| state.effective_limits(plan)).await
+}
+
+/// A project's settings as stored, each budget the project's own or the
+/// default, held to the plan. Prefer [`settings_for`] where [`AppState`] is
+/// available so self-hosted installs running a `cloud`-compiled binary are not
+/// capped at Free plan limits.
+pub async fn settings(db: &sqlx::PgPool, project: Uuid) -> sqlx::Result<Settings> {
+  load_settings(db, project, |plan| {
+    if cfg!(feature = "cloud") {
+      crate::plans::limits(plan)
+    } else {
+      crate::plans::unrestricted(90)
+    }
+  })
+  .await
+}
+
+/// Browser and emulation options an agent run opens its session with.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentSessionOptions {
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub browser: Option<BrowserName>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub device: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub viewport: Option<Viewport>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub color_scheme: Option<ColorScheme>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub locale: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub timezone: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub geolocation: Option<Geolocation>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub extra_headers: Vec<ferricheck_core::check::Header>,
+}
+
+impl AgentSessionOptions {
+  #[must_use]
+  pub fn is_empty(&self) -> bool {
+    self.browser.is_none()
+      && self.device.is_none()
+      && self.viewport.is_none()
+      && self.color_scheme.is_none()
+      && self.locale.is_none()
+      && self.timezone.is_none()
+      && self.geolocation.is_none()
+      && self.extra_headers.is_empty()
+  }
+}
+
+#[derive(sqlx::FromRow)]
+struct RunSessionOptionsRow {
+  id: Uuid,
+  tunnel_id: Option<Uuid>,
+  session_options: Value,
+}
+
+/// Loads `(tunnel_id, session_options)` for a single agent run.
+pub async fn load_session_options(db: &sqlx::PgPool, run: Uuid) -> sqlx::Result<(Option<Uuid>, AgentSessionOptions)> {
+  // Static SQL with no user input (bound parameter only); keeps SQLX_OFFLINE green until `just prepare`.
+  let row: Option<(Option<Uuid>, Value)> =
+    sqlx::query_as("SELECT tunnel_id, session_options FROM agent_runs WHERE id = $1")
+      .bind(run)
+      .fetch_optional(db)
+      .await?;
+  Ok(row.map_or_else(
+    || (None, AgentSessionOptions::default()),
+    |(tunnel_id, options)| (tunnel_id, serde_json::from_value(options).unwrap_or_default()),
+  ))
+}
+
+/// Loads `(tunnel_id, session_options)` for a batch of agent runs.
+pub async fn load_session_options_map(
+  db: &sqlx::PgPool,
+  ids: &[Uuid],
+) -> sqlx::Result<FxHashMap<Uuid, (Option<Uuid>, AgentSessionOptions)>> {
+  let mut out = FxHashMap::default();
+  if ids.is_empty() {
+    return Ok(out);
+  }
+  // Static SQL with no user input (bound parameter only); keeps SQLX_OFFLINE green until `just prepare`.
+  let rows: Vec<RunSessionOptionsRow> =
+    sqlx::query_as("SELECT id, tunnel_id, session_options FROM agent_runs WHERE id = ANY($1)")
+      .bind(ids)
+      .fetch_all(db)
+      .await?;
+  for row in rows {
+    out.insert(
+      row.id,
+      (
+        row.tunnel_id,
+        serde_json::from_value(row.session_options).unwrap_or_default(),
+      ),
+    );
+  }
+  Ok(out)
+}
+
+/// Extracts session-compatible browser & emulation options from a check's `BrowserConfig`.
+#[must_use]
+pub fn session_options_from_browser_config(config: &BrowserConfig) -> AgentSessionOptions {
+  let browser = config.targets().first().copied().unwrap_or(config.browser);
+  let device = config
+    .context
+    .device
+    .as_deref()
+    .map(str::trim)
+    .filter(|name| !name.is_empty() && crate::api::editor::is_device(name))
+    .filter(|name| {
+      !(browser == BrowserName::Firefox && crate::api::editor::device(name).is_some_and(|dev| dev.is_mobile))
+    })
+    .map(str::to_owned);
+  let viewport = config.context.viewport.map(|v| Viewport {
+    width: v.width.clamp(200, 4000),
+    height: v.height.clamp(200, 4000),
+  });
+  let locale = config
+    .context
+    .locale
+    .as_deref()
+    .map(str::trim)
+    .filter(|l| !l.is_empty() && ferricheck_core::recording::is_bcp47_locale(l))
+    .map(str::to_owned);
+  let timezone = config
+    .context
+    .timezone
+    .as_deref()
+    .map(str::trim)
+    .filter(|tz| !tz.is_empty() && tz.len() <= 64 && !tz.contains(char::is_whitespace))
+    .map(str::to_owned);
+  let geolocation = config.context.geolocation.filter(|geo| {
+    geo.latitude.is_finite()
+      && (-90.0..=90.0).contains(&geo.latitude)
+      && geo.longitude.is_finite()
+      && (-180.0..=180.0).contains(&geo.longitude)
+      && geo
+        .accuracy
+        .is_none_or(|a| a.is_finite() && (0.0..=1_000_000.0).contains(&a))
+  });
+  let extra_headers =
+    ferricheck_core::session::validate_extra_headers(&config.context.extra_headers).unwrap_or_else(|_| {
+      config
+        .context
+        .extra_headers
+        .iter()
+        .filter(|h| ferricheck_core::session::validate_extra_headers(std::slice::from_ref(h)).is_ok())
+        .take(ferricheck_core::session::MAX_EXTRA_HEADERS)
+        .map(|h| ferricheck_core::check::Header {
+          name: h.name.trim().to_owned(),
+          value: h.value.clone(),
+        })
+        .collect()
+    });
+  AgentSessionOptions {
+    browser: (browser != BrowserName::Chromium).then_some(browser),
+    device,
+    viewport,
+    color_scheme: config.context.color_scheme,
+    locale,
+    timezone,
+    geolocation,
+    extra_headers,
+  }
+}
+
+/// Loads the tunnel and browser session options configured on `check_id`, if any.
+pub async fn check_session_defaults(
+  db: &sqlx::PgPool,
+  check_id: Uuid,
+) -> sqlx::Result<(Option<Uuid>, AgentSessionOptions)> {
+  // Static SQL with no user input (bound parameter only); keeps SQLX_OFFLINE green until `just prepare`.
+  let row: Option<(String, Option<Uuid>, Value)> =
+    sqlx::query_as("SELECT kind, tunnel_id, config FROM checks WHERE id = $1")
+      .bind(check_id)
+      .fetch_optional(db)
+      .await?;
+  let Some((kind, tunnel_id, config)) = row else {
+    return Ok((None, AgentSessionOptions::default()));
+  };
+  let options = if kind == "browser" {
+    serde_json::from_value::<BrowserConfig>(config)
+      .ok()
+      .map_or_default(|cfg| session_options_from_browser_config(&cfg))
+  } else {
+    AgentSessionOptions::default()
+  };
+  Ok((tunnel_id, options))
+}
+
 /// A run to start.
 #[derive(Debug, Clone)]
 pub struct NewRun {
@@ -235,6 +436,8 @@ pub struct NewRun {
   pub goal: Option<String>,
   pub url: Option<String>,
   pub location: Option<Uuid>,
+  pub tunnel_id: Option<Uuid>,
+  pub session_options: AgentSessionOptions,
   pub credentials: Vec<String>,
   pub incident: Option<Uuid>,
   pub check: Option<Uuid>,
@@ -253,11 +456,12 @@ pub async fn insert(
   new: &NewRun,
   who: Option<&ProjectAccess>,
 ) -> ApiResult<(Uuid, Uuid)> {
-  let settings = settings(&state.db, project).await?;
+  let settings = settings_for(state, project).await?;
   let budget = match new.kind {
     Kind::Author => settings.author_budget,
     Kind::Incident => settings.incident_budget,
   };
+  let model = state.ai.agent_model_for(org).await?;
   let run = sqlx::query_scalar!(
     "INSERT INTO agent_runs (org_id, project_id, kind, goal, url, location_id, credentials, incident_id, check_id,
                              autonomy, model, max_turns, max_seconds, max_micros, created_by, created_via)
@@ -274,7 +478,7 @@ pub async fn insert(
     new.incident,
     new.check,
     settings.autonomy.as_str(),
-    state.ai.agent_model,
+    model,
     i32::try_from(budget.turns).unwrap_or(i32::MAX),
     i32::try_from(budget.minutes * 60).unwrap_or(i32::MAX),
     i64::from(budget.cents) * 10_000,
@@ -284,6 +488,16 @@ pub async fn insert(
   .fetch_optional(&mut *conn)
   .await?
   .ok_or_else(|| ApiError::Conflict("the incident's agent already started".to_owned()))?;
+  if new.tunnel_id.is_some() || !new.session_options.is_empty() {
+    let options_json = serde_json::to_value(&new.session_options).map_err(anyhow::Error::from)?;
+    // Static SQL with no user input (bound parameters only); keeps SQLX_OFFLINE green until `just prepare`.
+    sqlx::query("UPDATE agent_runs SET tunnel_id = $2, session_options = $3 WHERE id = $1")
+      .bind(run)
+      .bind(new.tunnel_id)
+      .bind(options_json)
+      .execute(&mut *conn)
+      .await?;
+  }
   // A random token is hashed and dropped: the key is presented by id
   // in-process, never as a bearer.
   let token = crate::crypto::new_token("fck_agent");
@@ -306,7 +520,8 @@ pub async fn insert(
   .fetch_one(&mut *conn)
   .await?;
   let data = json!({ "kind": new.kind, "goal": new.goal, "url": new.url, "incidentId": new.incident,
-                     "autonomy": settings.autonomy, "budget": budget, "credentials": new.credentials });
+                     "tunnelId": new.tunnel_id, "autonomy": settings.autonomy, "budget": budget,
+                     "credentials": new.credentials });
   match who {
     Some(access) => audit::record(&mut *conn, access, "agent_run.started", run, data).await?,
     None => {
@@ -355,6 +570,10 @@ pub async fn start_for_incident(state: &AppState, org: Uuid, incident: Uuid) -> 
     tracing::info!(%error, %incident, "the incident agent does not start");
     return Ok(false);
   }
+  let (tunnel_id, session_options) = match row.check_id {
+    Some(check_id) => check_session_defaults(&state.db, check_id).await?,
+    None => (None, AgentSessionOptions::default()),
+  };
   let mut tx = state.db.begin().await?;
   let started = insert(
     &mut tx,
@@ -365,6 +584,8 @@ pub async fn start_for_incident(state: &AppState, org: Uuid, incident: Uuid) -> 
       goal: None,
       url: None,
       location: row.location,
+      tunnel_id,
+      session_options,
       credentials: Vec::new(),
       incident: Some(incident),
       check: row.check_id,
@@ -404,11 +625,14 @@ pub async fn open_browser(
   let seconds = sqlx::query_scalar!("SELECT max_seconds FROM agent_runs WHERE id = $1", run)
     .fetch_one(&state.db)
     .await?;
+  let (tunnel_id, session_options) = load_session_options(&state.db, run).await?;
   let session = run::open_session(
     state,
     &inproc,
     (&access.slug, &access.project_slug),
     (location, Some(url), seconds),
+    tunnel_id,
+    &session_options,
   )
   .await
   .map_err(|refused| match refused.status {
@@ -629,9 +853,7 @@ fn told(action: Uuid, tool: &str, approve: bool, outcome: &Value, note: Option<&
     ),
     (false, _) => format!(
       "A person rejected proposal {action} ({tool}){}",
-      note
-        .map(|note| format!(": {}", ferricheck_core::text::clip(note, 1000)))
-        .unwrap_or_default()
+      note.map_or_default(|note| format!(": {}", ferricheck_core::text::clip(note, 1000)))
     ),
   }
 }
@@ -783,4 +1005,91 @@ pub async fn decide(
   .await?;
   tx.commit().await?;
   Ok(outcome)
+}
+
+#[cfg(test)]
+mod tests {
+  use clap::Parser as _;
+
+  use super::*;
+  use crate::config::ServerConfig;
+
+  #[tokio::test]
+  async fn self_hosted_effective_limits_do_not_cap_agent_budget_at_free_plan() {
+    #[derive(clap::Parser)]
+    struct Wrapper {
+      #[command(flatten)]
+      server: ServerConfig,
+    }
+    let mut config = Wrapper::try_parse_from([
+      "ferricheck-server",
+      "--database-url",
+      "postgres://unused/unused",
+      "--secret-key",
+      "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+      "--storage",
+      "file:///tmp/ferricheck-agent-mod-test",
+    ])
+    .unwrap()
+    .server;
+    config.stripe_secret_key = None;
+    config.plans_enabled = None;
+    let pool = sqlx::PgPool::connect_lazy("postgres://unused/unused").unwrap();
+    let state = AppState::new(pool, config).unwrap();
+
+    let ceiling = Budget::ceiling(&state.effective_limits("free"));
+    assert!(
+      ceiling.cents > crate::plans::Plan::Free.limits().agent_monthly_cents,
+      "self-hosted agent ceiling ({} cents) must exceed Free plan cap",
+      ceiling.cents
+    );
+  }
+
+  #[test]
+  fn inherits_browser_config_options_safely_for_sessions() {
+    let config: BrowserConfig = serde_json::from_value(json!({
+      "script": "await page.goto('https://example.com');",
+      "browser": "webkit",
+      "context": {
+        "device": "iPhone 15",
+        "viewport": { "width": 4096, "height": 844 },
+        "colorScheme": "dark",
+        "locale": "en-GB",
+        "timezone": "Europe/Berlin",
+        "geolocation": { "latitude": 52.52, "longitude": 13.405, "accuracy": 20.0 },
+        "extraHeaders": [
+          { "name": "X-WAF-Bypass", "value": "{{WAF_TOKEN}}" }
+        ]
+      }
+    }))
+    .unwrap();
+    let opts = session_options_from_browser_config(&config);
+    assert_eq!(opts.browser, Some(BrowserName::Webkit));
+    assert_eq!(opts.device.as_deref(), Some("iPhone 15"));
+    assert_eq!(
+      opts.viewport,
+      Some(Viewport {
+        width: 4000,
+        height: 844
+      })
+    );
+    assert_eq!(opts.color_scheme, Some(ColorScheme::Dark));
+    assert_eq!(opts.locale.as_deref(), Some("en-GB"));
+    assert_eq!(opts.timezone.as_deref(), Some("Europe/Berlin"));
+    assert!(opts.geolocation.is_some());
+    assert_eq!(opts.extra_headers.len(), 1);
+    assert_eq!(opts.extra_headers[0].name, "X-WAF-Bypass");
+    assert_eq!(opts.extra_headers[0].value, "{{WAF_TOKEN}}");
+
+    // Mobile device is omitted on Firefox because Firefox cannot emulate mobile viewports.
+    let ff: BrowserConfig = serde_json::from_value(json!({
+      "script": "await page.goto('https://example.com');",
+      "browser": "firefox",
+      "context": { "device": "iPhone 15" }
+    }))
+    .unwrap();
+    let ff_opts = session_options_from_browser_config(&ff);
+    assert_eq!(ff_opts.browser, Some(BrowserName::Firefox));
+    assert!(ff_opts.device.is_none());
+  }
 }

@@ -216,7 +216,7 @@ async fn create_role(
   sqlx::query!("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", access.org_id)
     .fetch_one(&mut *tx)
     .await?;
-  let max = crate::api::data::effective(&mut *tx, access.org_id)
+  let max = crate::api::data::effective_for(&state, &mut *tx, access.org_id)
     .await?
     .max_custom_roles;
   let held = sqlx::query_scalar!(
@@ -447,8 +447,7 @@ async fn delete_role(
   let holders = views(&mut tx, access.org_id, Some(id))
     .await?
     .pop()
-    .map(|view| view.holders)
-    .unwrap_or_default();
+    .map_or_default(|view| view.holders);
   let replacement = match query.replacement.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
     None if holders.total() > 0 => {
       return Err(ApiError::Conflict(format!(

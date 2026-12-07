@@ -122,18 +122,15 @@ fn arg(arg: &clap::Arg) -> Arg {
 /// The examples after a command's help, one per line, the "Examples:"
 /// heading left out.
 fn examples(command: &Command) -> Vec<String> {
-  command
-    .get_after_help()
-    .map(|text| {
-      text
-        .to_string()
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && *line != "Examples:")
-        .map(ToOwned::to_owned)
-        .collect()
-    })
-    .unwrap_or_default()
+  command.get_after_help().map_or_default(|text| {
+    text
+      .to_string()
+      .lines()
+      .map(str::trim)
+      .filter(|line| !line.is_empty() && *line != "Examples:")
+      .map(ToOwned::to_owned)
+      .collect()
+  })
 }
 
 /// The binary a reference is of: its name, and the options its root gives

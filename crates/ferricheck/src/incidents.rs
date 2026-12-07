@@ -473,8 +473,7 @@ async fn get(args: OneIncident, out: Output) -> anyhow::Result<Value> {
     text(&incident["projectSlug"]),
     incident["assignee"]
       .as_str()
-      .map(|who| format!(", assigned to {who}"))
-      .unwrap_or_default()
+      .map_or_default(|who| format!(", assigned to {who}"))
   ));
   if let Some(check) = incident["checkName"].as_str() {
     out.line(format!("Check: {check}"));

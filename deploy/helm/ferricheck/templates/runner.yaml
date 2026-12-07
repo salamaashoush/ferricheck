@@ -3,8 +3,16 @@
 {{- $sandbox := .Values.runner.sandbox }}
 {{- $root := .Values.runner.workRoot }}
 {{- $jobs := $sandbox.namespace | default (printf "%s-sandbox" (include "ferricheck.fullname" .)) }}
+{{- $volumeMode := $sandbox.volumeMode | default "emptyDir" }}
+{{- $useHostPath := and $sandbox.enabled (eq $volumeMode "hostPath") }}
 {{- if and $sandbox.enabled (eq $jobs .Release.Namespace) }}
 {{- fail "runner.sandbox.namespace must be a namespace of its own, not the release's: the runner may make and exec into any pod there" }}
+{{- end }}
+{{- if and $sandbox.enabled (not (or (eq $volumeMode "emptyDir") (eq $volumeMode "hostPath"))) }}
+{{- fail (printf "runner.sandbox.volumeMode must be emptyDir or hostPath, got %q" $volumeMode) }}
+{{- end }}
+{{- if and $useHostPath (ne $sandbox.podSecurity.enforce "privileged") }}
+{{- fail "runner.sandbox.volumeMode=hostPath requires runner.sandbox.podSecurity.enforce=privileged" }}
 {{- end }}
 apiVersion: v1
 kind: ServiceAccount
@@ -24,8 +32,11 @@ metadata:
   labels:
     {{- include "ferricheck.labels" . | nindent 4 }}
     pod-security.kubernetes.io/enforce: {{ $sandbox.podSecurity.enforce }}
+    pod-security.kubernetes.io/enforce-version: {{ $sandbox.podSecurity.version | default "latest" }}
     pod-security.kubernetes.io/warn: {{ $sandbox.podSecurity.warn }}
+    pod-security.kubernetes.io/warn-version: {{ $sandbox.podSecurity.version | default "latest" }}
     pod-security.kubernetes.io/audit: {{ $sandbox.podSecurity.audit }}
+    pod-security.kubernetes.io/audit-version: {{ $sandbox.podSecurity.version | default "latest" }}
 {{- end }}
 ---
 # What a runner needs to make its jobs' pods and nothing more, in the
@@ -130,9 +141,16 @@ spec:
       imagePullSecrets: {{- toYaml . | nindent 8 }}
       {{- end }}
       securityContext:
+        {{- if not $useHostPath }}
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        {{- end }}
         seccompProfile: { type: RuntimeDefault }
-      # Each pod keeps its work under a directory of its own on the node,
-      # which its jobs' pods mount at the same path.
+      {{- if $useHostPath }}
+      # In hostPath mode, each pod keeps its work under a directory of its own
+      # on the node, which its jobs' pods mount at the same path.
       initContainers:
         - name: work-dir
           image: {{ include "ferricheck.image" (dict "root" . "image" .Values.image) }}
@@ -149,6 +167,7 @@ spec:
             capabilities: { drop: ["ALL"], add: ["CHOWN"] }
           volumeMounts:
             - { name: work, mountPath: {{ $root }} }
+      {{- end }}
       containers:
         - name: runner
           image: {{ include "ferricheck.image" (dict "root" . "image" .Values.image) }}
@@ -181,6 +200,7 @@ spec:
             - { name: FERRICHECK_SANDBOX_CPUS, value: {{ $sandbox.cpus | quote }} }
             - { name: FERRICHECK_SANDBOX_MEMORY_MB, value: {{ $sandbox.memoryMb | quote }} }
             - { name: FERRICHECK_SANDBOX_DISK_MB, value: {{ $sandbox.diskMb | quote }} }
+            - { name: FERRICHECK_SANDBOX_VOLUME_MODE, value: {{ $volumeMode | quote }} }
             - { name: FERRICHECK_SANDBOX_NAMESPACE, value: {{ $jobs | quote }} }
             - name: FERRICHECK_SANDBOX_NODE
               valueFrom: { fieldRef: { fieldPath: spec.nodeName } }
@@ -208,7 +228,11 @@ spec:
             - { name: tmp, mountPath: /tmp }
       volumes:
         - name: work
+          {{- if $useHostPath }}
           hostPath: { path: {{ $root }}, type: DirectoryOrCreate }
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
         - name: tmp
           emptyDir: {}
       {{- with .Values.runner.nodeSelector }}

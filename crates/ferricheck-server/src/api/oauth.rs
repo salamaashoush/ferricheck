@@ -415,7 +415,7 @@ async fn identify(state: &AppState, provider: Provider, code: &str, verifier: &s
         .ok_or_else(unverified)?
         .to_lowercase();
       Ok(Identity {
-        subject: info["id"].as_i64().map(|id| id.to_string()).unwrap_or_default(),
+        subject: info["id"].as_i64().map_or_default(|id| id.to_string()),
         name: info["name"]
           .as_str()
           .or_else(|| info["login"].as_str())

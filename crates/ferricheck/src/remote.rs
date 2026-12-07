@@ -114,10 +114,33 @@ pub struct Idempotency {
 impl Idempotency {
   #[must_use]
   pub fn key(&self) -> String {
-    self
-      .idempotency_key
-      .clone()
-      .unwrap_or_else(|| uuid::Uuid::now_v7().to_string())
+    self.key_for(None)
+  }
+
+  /// Derives an idempotency key for an optional suffix (such as a matrix
+  /// browser leg). Preserves `self.key()` when `suffix` is `None`; when
+  /// `--idempotency-key` is set and `suffix` is `Some`, derives a deterministic
+  /// key within the control plane's 255-byte limit; otherwise produces a fresh
+  /// `UUIDv7` per call.
+  #[must_use]
+  pub fn key_for(&self, suffix: Option<&str>) -> String {
+    match (&self.idempotency_key, suffix) {
+      (Some(base), None) => base.clone(),
+      (Some(base), Some(suffix)) => {
+        let combined = format!("{base}:{suffix}");
+        if combined.len() <= 255 {
+          combined
+        } else {
+          ferricheck_core::suite::sha256_hex(combined.as_bytes())
+        }
+      },
+      (None, _) => uuid::Uuid::now_v7().to_string(),
+    }
+  }
+
+  #[cfg(test)]
+  pub(crate) fn with_key(idempotency_key: Option<String>) -> Self {
+    Self { idempotency_key }
   }
 }
 
@@ -627,7 +650,7 @@ pub fn unix_now() -> i64 {
 
 #[cfg(test)]
 mod tests {
-  use super::Source;
+  use super::{Idempotency, Source};
 
   /// `--api-key` and `FERRICHECK_API_KEY` first, then a CI job's id token,
   /// then the stored login.
@@ -638,5 +661,28 @@ mod tests {
     assert_eq!(Source::first(false, false, true), Some(Source::Login));
     assert_eq!(Source::first(true, false, false), Some(Source::ApiKey));
     assert_eq!(Source::first(false, false, false), None);
+  }
+
+  #[test]
+  fn idempotency_key_for_preserves_base_and_derives_deterministic_leg_keys() {
+    let fixed = Idempotency::with_key(Some("ci-build-42".to_owned()));
+    assert_eq!(fixed.key(), "ci-build-42");
+    assert_eq!(fixed.key_for(None), "ci-build-42");
+    assert_eq!(fixed.key_for(Some("chromium")), "ci-build-42:chromium");
+    assert_eq!(fixed.key_for(Some("firefox")), "ci-build-42:firefox");
+    assert_ne!(fixed.key_for(Some("chromium")), fixed.key_for(Some("firefox")));
+
+    let long = Idempotency::with_key(Some("k".repeat(250)));
+    let hashed = long.key_for(Some("chromium"));
+    assert_eq!(hashed.len(), 64);
+    assert_eq!(hashed, long.key_for(Some("chromium")));
+    assert_ne!(hashed, long.key_for(Some("firefox")));
+
+    let auto = Idempotency::with_key(None);
+    let a = auto.key_for(Some("chromium"));
+    let b = auto.key_for(Some("firefox"));
+    assert_ne!(a, b);
+    assert!(uuid::Uuid::parse_str(&a).is_ok());
+    assert!(uuid::Uuid::parse_str(&b).is_ok());
   }
 }

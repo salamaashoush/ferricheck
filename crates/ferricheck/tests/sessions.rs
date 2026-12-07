@@ -59,6 +59,9 @@ fn config(storage: &Path) -> ServerConfig {
     google_client_secret: None,
     oauth_test_base: None,
     vendor_test_base: None,
+    plans_enabled: None,
+    admin_email: None,
+    admin_password: None,
     stripe_secret_key: None,
     stripe_webhook_secret: None,
     stripe_pro_price: None,
@@ -322,8 +325,7 @@ done"#;
     .args(["-c", script, "sh"])
     .args(pids.iter().map(u32::to_string))
     .output()
-    .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
-    .unwrap_or_default()
+    .map_or_default(|output| String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 /// `pid` and every process under it.
@@ -334,8 +336,7 @@ fn tree(pid: u32) -> Vec<u32> {
     let children = std::process::Command::new("pgrep")
       .args(["-P", &all[at].to_string()])
       .output()
-      .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
-      .unwrap_or_default();
+      .map_or_default(|output| String::from_utf8_lossy(&output.stdout).into_owned());
     all.extend(children.split_whitespace().filter_map(|pid| pid.parse::<u32>().ok()));
     at += 1;
   }

@@ -3,10 +3,12 @@ import { CodeBlock } from "#/components/app/code-block";
 import { PanelToolbar } from "#/components/app/detail-tabs";
 import { KeyValue } from "#/components/app/key-value";
 import { Panel } from "#/components/app/page";
-import { Insights, Tests, Timings, VitalsStrip } from "#/components/app/run-result";
+import { Insights, Tests, Timings } from "#/components/app/run-result";
 import { AccessibilityAudit, PageQualityScores, auditScope } from "#/components/app/run/accessibility";
+import { AuditRunPanel } from "#/components/app/run/audit";
 import { Recorded } from "#/components/app/run/browser";
 import { PhaseLegend } from "#/components/app/run/common";
+import { HeapRunPanel } from "#/components/app/run/heap";
 import {
   AssertionTable,
   Body,
@@ -17,6 +19,10 @@ import {
   contentTypeOf,
 } from "#/components/app/run/http";
 import { ApiSteps, DnsRecords, TcpConversation } from "#/components/app/run/kinds";
+import { LlmRunPanel } from "#/components/app/run/llm";
+import { McpRunPanel } from "#/components/app/run/mcp";
+import { PerformanceDiagnostics, hasLighthouseDiagnostics } from "#/components/app/run/performance";
+import { WebmcpRunPanel } from "#/components/app/run/webmcp";
 import type { Run, RunContext } from "#/components/app/run/types";
 import { StatusBadge } from "#/components/app/status";
 import { ms, when } from "#/lib/format";
@@ -156,8 +162,14 @@ export function PartPanel({ part, page, org }: { part: Exclude<Part, "steps">; p
     case "vitals":
       return d.webVitals ? (
         <>
-          <PanelToolbar description="Measured from a Chromium performance trace of the page load." />
-          <VitalsStrip vitals={d.webVitals} />
+          <PanelToolbar
+            description={
+              hasLighthouseDiagnostics(d.webVitals)
+                ? "Measured from a Chromium performance trace and Lighthouse audit of the page load."
+                : "Measured from a Chromium performance trace of the page load."
+            }
+          />
+          <PerformanceDiagnostics vitals={d.webVitals} />
         </>
       ) : null;
     case "insights":
@@ -174,6 +186,80 @@ export function PartPanel({ part, page, org }: { part: Exclude<Part, "steps">; p
         <>
           <PanelToolbar description={`${auditScope(d.accessibility)}.`} />
           <AccessibilityAudit audit={d.accessibility} diff={context.diff?.accessibility} />
+        </>
+      ) : null;
+    case "lighthouse": {
+      if (!d.audit) return null;
+      const reportArtifacts = page.files
+        .filter((f) => f.name.startsWith("audit-report"))
+        .map((f) => ({
+          name: f.name,
+          href: f.href,
+          size: f.size,
+          expired: f.expiresAt != null && new Date(f.expiresAt).getTime() <= page.now,
+        }));
+      const preset = d.audit.preset === "desktop" ? "Desktop" : "Mobile";
+      return (
+        <>
+          <PanelToolbar
+            description={
+              d.audit.url
+                ? `${preset} Lighthouse & security audit of ${d.audit.url}.`
+                : `${preset} Lighthouse & security audit.`
+            }
+          />
+          <AuditRunPanel audit={d.audit} artifacts={reportArtifacts} />
+        </>
+      );
+    }
+    case "heap": {
+      if (!d.heap) return null;
+      const reportArtifacts = page.files
+        .filter((f) => f.name.startsWith("heap-report"))
+        .map((f) => ({
+          name: f.name,
+          href: f.href,
+          size: f.size,
+          expired: f.expiresAt != null && new Date(f.expiresAt).getTime() <= page.now,
+        }));
+      return (
+        <>
+          <PanelToolbar
+            description={
+              d.heap.url
+                ? `V8 heap snapshots across ${d.heap.iterations ?? 0} iterations on ${d.heap.url}.`
+                : "V8 heap snapshots across repeated action iterations."
+            }
+          />
+          <HeapRunPanel heap={d.heap} artifacts={reportArtifacts} />
+        </>
+      );
+    }
+    case "mcp":
+      return d.mcp ? (
+        <>
+          <PanelToolbar description="Streamable-HTTP MCP server handshake, OAuth discovery, schema digest, and tool calls." />
+          <McpRunPanel mcp={d.mcp} />
+        </>
+      ) : null;
+    case "llm":
+      return d.llm ? (
+        <>
+          <PanelToolbar description="Streaming LLM latency, throughput, stall status, schema validity, and output assertions." />
+          <LlmRunPanel llm={d.llm} assertions={d.assertions ?? []} />
+        </>
+      ) : null;
+    case "webmcp":
+      return d.webmcp ? (
+        <>
+          <PanelToolbar
+            description={
+              d.webmcp.url
+                ? `WebMCP tools discovered and verified on ${d.webmcp.url}.`
+                : "WebMCP tools discovered and verified in Chromium."
+            }
+          />
+          <WebmcpRunPanel webmcp={d.webmcp} />
         </>
       ) : null;
     case "quality":

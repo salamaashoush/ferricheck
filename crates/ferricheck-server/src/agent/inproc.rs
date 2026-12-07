@@ -15,6 +15,11 @@ use crate::auth::AgentKey;
 /// The MCP revision the in-process calls name. The endpoint keeps no
 /// session, so a tool call needs no handshake before it.
 const PROTOCOL: &str = "2025-06-18";
+/// Maximum inline images retained from a single tool result (e.g. `browser_screenshot`).
+const MAX_TOOL_IMAGES: usize = 2;
+/// Maximum decoded size per inline image (4 MiB); base64 expands ~4/3x.
+const MAX_IMAGE_DECODED_BYTES: usize = 4 * 1024 * 1024;
+const MAX_IMAGE_BASE64_BYTES: usize = MAX_IMAGE_DECODED_BYTES * 4 / 3 + 4;
 
 #[derive(Clone)]
 pub struct Inproc {
@@ -119,10 +124,13 @@ impl Inproc {
   }
 }
 
-/// What a tool answered: its text for the model, and whether it failed.
+/// What a tool answered: its text (and any inline images) for the model,
+/// and whether it failed.
 #[derive(Debug, Clone, Default)]
 pub struct ToolResult {
   pub text: String,
+  /// Inline base64-encoded images as `(media_type, base64_data)`.
+  pub images: Vec<(String, String)>,
   pub structured: Option<Value>,
   pub is_error: bool,
 }
@@ -132,6 +140,7 @@ impl ToolResult {
   pub fn error(text: impl Into<String>) -> Self {
     Self {
       text: text.into(),
+      images: Vec::new(),
       structured: None,
       is_error: true,
     }
@@ -141,6 +150,7 @@ impl ToolResult {
   pub fn ok(text: impl Into<String>) -> Self {
     Self {
       text: text.into(),
+      images: Vec::new(),
       structured: None,
       is_error: false,
     }
@@ -160,19 +170,38 @@ impl ToolResult {
     if result.is_null() {
       anyhow::bail!("the MCP server sent no result");
     }
-    let text = result["content"]
-      .as_array()
-      .into_iter()
-      .flatten()
-      .filter_map(|block| match block["type"].as_str() {
-        Some("text") => block["text"].as_str().map(str::to_owned),
-        Some("resource_link") => block["uri"].as_str().map(|uri| format!("[link] {uri}")),
-        _ => None,
-      })
-      .collect::<Vec<_>>()
-      .join("\n");
+    let mut texts = Vec::new();
+    let mut images = Vec::new();
+    for block in result["content"].as_array().into_iter().flatten() {
+      match block["type"].as_str() {
+        Some("text") => {
+          if let Some(text) = block["text"].as_str() {
+            texts.push(text.to_owned());
+          }
+        },
+        Some("resource_link") => {
+          if let Some(uri) = block["uri"].as_str() {
+            texts.push(format!("[link] {uri}"));
+          }
+        },
+        Some("image") => {
+          let mime = block["mimeType"].as_str().unwrap_or("image/png");
+          if let Some(data) = block["data"].as_str().filter(|d| !d.is_empty())
+            && mime.to_ascii_lowercase().starts_with("image/")
+          {
+            if data.len() > MAX_IMAGE_BASE64_BYTES {
+              texts.push("[image omitted: exceeds 4 MiB limit]".to_owned());
+            } else if images.len() < MAX_TOOL_IMAGES {
+              images.push((mime.to_owned(), data.to_owned()));
+            }
+          }
+        },
+        _ => {},
+      }
+    }
     Ok(Self {
-      text,
+      text: texts.join("\n"),
+      images,
       structured: result.get("structuredContent").cloned(),
       is_error: result["isError"].as_bool().unwrap_or(false),
     })
@@ -224,6 +253,7 @@ mod tests {
     };
     let result = ToolResult::of(&answer).unwrap();
     assert_eq!(result.text, "done\n[link] https://example.com/trace.zip");
+    assert_eq!(result.images, vec![("image/png".to_owned(), "AAAA".to_owned())]);
     assert_eq!(result.structured, Some(json!({ "id": "x" })));
     let refused = Answer {
       status: StatusCode::FORBIDDEN,
@@ -233,5 +263,34 @@ mod tests {
     let result = ToolResult::of(&refused).unwrap();
     assert!(result.is_error);
     assert_eq!(result.text, "no");
+    assert_eq!(result.images, Vec::new());
+  }
+
+  #[test]
+  fn tool_results_cap_inline_image_count_and_size() {
+    let oversized = "A".repeat(MAX_IMAGE_BASE64_BYTES + 16);
+    let answer = Answer {
+      status: StatusCode::OK,
+      body: json!({ "jsonrpc": "2.0", "id": 1, "result": {
+        "content": [
+          { "type": "image", "data": "IMG1", "mimeType": "image/png" },
+          { "type": "image", "data": "IMG2", "mimeType": "image/jpeg" },
+          { "type": "image", "data": "IMG3", "mimeType": "image/webp" },
+          { "type": "image", "data": oversized, "mimeType": "image/png" },
+          { "type": "image", "data": "ZIP", "mimeType": "application/zip" }
+        ],
+        "isError": false
+      }}),
+      headers: http::HeaderMap::new(),
+    };
+    let result = ToolResult::of(&answer).unwrap();
+    assert_eq!(
+      result.images,
+      vec![
+        ("image/png".to_owned(), "IMG1".to_owned()),
+        ("image/jpeg".to_owned(), "IMG2".to_owned()),
+      ]
+    );
+    assert!(result.text.contains("exceeds 4 MiB limit"), "{}", result.text);
   }
 }

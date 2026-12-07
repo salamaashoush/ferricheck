@@ -1,12 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { ReactNode } from "react";
 import { ListVideo } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "cn";
 import { highlight } from "#/components/app/code/highlight";
 import { Truncate } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
-import { Panel } from "#/components/app/page";
 import type { Command } from "#/components/app/recorder/input";
 import { TreatAsSecretButton, TreatAsSecretDialog, fieldOf, typesAValue } from "#/components/app/recorder/secrets";
 import type { RecordedStep, RecorderMode } from "#/components/app/recorder/socket";
@@ -27,15 +25,6 @@ export const MODE_HINT: Partial<Record<RecorderMode, string>> = {
   none: "Paused: what you do on the page is not recorded.",
 };
 
-function Row({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="flex min-h-11 items-center gap-3 px-3">
-      <span className="w-14 shrink-0 type-label text-faint">{label}</span>
-      <div className="flex min-w-0 flex-1 gap-1.5">{children}</div>
-    </div>
-  );
-}
-
 export function RecorderControls({
   mode,
   send,
@@ -47,8 +36,19 @@ export function RecorderControls({
 }) {
   const recording = mode === "none" ? "none" : "recording";
   return (
-    <Panel className="divide-y">
-      <Row label="Mode">
+    <div
+      role="toolbar"
+      aria-label="Recorder controls"
+      className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border bg-card px-2.5 py-1.5"
+    >
+      <div className="flex items-center gap-2">
+        <span
+          className={cn(
+            "size-2 shrink-0 rounded-full",
+            recording === "recording" ? "animate-pulse bg-bad" : "bg-muted-foreground/40",
+          )}
+          aria-hidden
+        />
         <SegmentedControl
           label="Recorder"
           size="sm"
@@ -59,8 +59,12 @@ export function RecorderControls({
             { value: "none", label: "Paused" },
           ]}
         />
-      </Row>
-      <Row label="Element">
+      </div>
+
+      <span className="hidden h-4 w-px bg-border sm:block" aria-hidden />
+
+      <div className="flex flex-wrap items-center gap-1">
+        <span className="mr-1 type-label text-faint">Assert</span>
         {ASSERTIONS.map(({ mode: target, label }) => (
           <Button
             key={target}
@@ -69,20 +73,19 @@ export function RecorderControls({
             variant={mode === target ? "secondary" : "outline"}
             aria-pressed={mode === target}
             disabled={disabled}
-            className="flex-1"
+            className="h-7 px-2.5 text-xs"
             onClick={() => send({ type: "mode", mode: mode === target ? "recording" : target })}
           >
             {label}
           </Button>
         ))}
-      </Row>
-      <Row label="Page">
+        <span className="mx-1 h-4 w-px bg-border" aria-hidden />
         <Button
           type="button"
           size="sm"
           variant="outline"
           disabled={disabled}
-          className="flex-1"
+          className="h-7 px-2.5 text-xs"
           onClick={() => send({ type: "assert", kind: "url" })}
         >
           URL
@@ -92,13 +95,13 @@ export function RecorderControls({
           size="sm"
           variant="outline"
           disabled={disabled}
-          className="flex-1"
+          className="h-7 px-2.5 text-xs"
           onClick={() => send({ type: "assert", kind: "title" })}
         >
           Title
         </Button>
-      </Row>
-    </Panel>
+      </div>
+    </div>
   );
 }
 
@@ -137,10 +140,10 @@ export function StepList({
     );
   }
   return (
-    <ol ref={list} aria-label="Recorded steps" className="max-h-[28rem] overflow-y-auto rounded-lg border bg-card">
+    <ol ref={list} aria-label="Recorded steps" className="max-h-[24rem] overflow-y-auto rounded-lg border bg-card">
       {steps.map((step, index) => (
-        <li key={index} className={cn("flex h-11 items-center gap-3 px-3", index > 0 && "border-t")}>
-          <span className="w-5 shrink-0 text-right type-meta text-faint tabular-nums">{index + 1}</span>
+        <li key={index} className={cn("flex min-h-9 items-center gap-2.5 px-2.5 py-1.5", index > 0 && "border-t")}>
+          <span className="w-4 shrink-0 text-right type-meta text-faint tabular-nums">{index + 1}</span>
           <StepCode code={step.code} />
           {onTreatAsSecret && typesAValue(step.action) && (
             <TreatAsSecretButton label={fieldOf(step.action)} onClick={() => onTreatAsSecret(index)} />

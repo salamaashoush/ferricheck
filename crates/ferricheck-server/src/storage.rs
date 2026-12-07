@@ -216,20 +216,44 @@ impl Storage {
     let tail_len = size.min(64 * 1024 + 22);
     let tail = self.get_range(key, size - tail_len..size).await?;
     let (directory_offset, directory_len) = crate::zip_index::end_of_directory(&tail)?;
-    let directory = self
-      .get_range(key, directory_offset..directory_offset + directory_len)
-      .await?;
+    if directory_len > crate::zip_index::MAX_DIRECTORY_BYTES {
+      bail!(
+        "zip central directory exceeds maximum size of {} bytes",
+        crate::zip_index::MAX_DIRECTORY_BYTES
+      );
+    }
+    let directory_end = directory_offset
+      .checked_add(directory_len)
+      .filter(|&end| end <= size)
+      .context("zip central directory out of bounds")?;
+    let directory = self.get_range(key, directory_offset..directory_end).await?;
     let Some(entry) = crate::zip_index::find(&directory, name)? else {
       return Ok(None);
     };
-    let header = self
-      .get_range(key, entry.header_offset..(entry.header_offset + 30).min(size))
-      .await?;
-    let data_offset = entry.header_offset + crate::zip_index::local_header_len(&header)?;
-    let data = self
-      .get_range(key, data_offset..data_offset + entry.compressed_size)
-      .await?;
-    Ok(Some(crate::zip_index::decompress(entry, data)?))
+    if entry.compressed_size > crate::zip_index::MAX_ENTRY_COMPRESSED_BYTES {
+      bail!(
+        "zip entry compressed size exceeds maximum of {} bytes",
+        crate::zip_index::MAX_ENTRY_COMPRESSED_BYTES
+      );
+    }
+    if entry.header_offset >= size {
+      bail!("zip entry header offset out of bounds");
+    }
+    let header_end = entry.header_offset.saturating_add(30).min(size);
+    let header = self.get_range(key, entry.header_offset..header_end).await?;
+    let data_offset = entry
+      .header_offset
+      .checked_add(crate::zip_index::local_header_len(&header)?)
+      .context("zip entry data offset overflow")?;
+    let data_end = data_offset
+      .checked_add(entry.compressed_size)
+      .filter(|&end| end <= size)
+      .context("zip entry data out of bounds")?;
+    let data = self.get_range(key, data_offset..data_end).await?;
+    let decompressed = tokio::task::spawn_blocking(move || crate::zip_index::decompress(entry, data))
+      .await
+      .context("zip decompression task failed")??;
+    Ok(Some(decompressed))
   }
 
   /// Deletes `key`; one already gone is deleted.

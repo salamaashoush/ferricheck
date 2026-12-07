@@ -1,10 +1,10 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";
-import { ChevronRight } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import { keys, tunnelAgentsQuery, tunnelInstallQuery, tunnelKeysQuery, tunnelQuery } from "#/api/queries";
 import type { TunnelAgent, TunnelKey } from "#/api/queries";
+import { Disclosure } from "#/components/app/disclosure";
 import { InstallTabs, keyExpired, plural } from "#/components/app/locations";
 import { Page, PageHeader } from "#/components/app/page";
 import { RadioCards } from "#/components/app/radio-cards";
@@ -16,7 +16,6 @@ import { AGENT_NOTES, agentInstallCommands, takeKey, tunnelKeySuffix } from "#/c
 import type { AgentOptions } from "#/components/app/tunnels";
 import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "#/components/ui/collapsible";
 import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
@@ -68,32 +67,26 @@ function joinedSince(agents: TunnelAgent[] | undefined, key: string, before: Map
 
 function Troubleshooting() {
   return (
-    <Collapsible className="pl-[18px]">
-      <CollapsibleTrigger className="group inline-flex items-center gap-1 rounded-sm font-medium text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
-        <ChevronRight className="size-4 transition-transform group-data-[state=open]:rotate-90" />
-        It does not connect
-      </CollapsibleTrigger>
-      <CollapsibleContent>
-        <ul className="mt-2 flex max-w-[72ch] list-disc flex-col gap-1.5 pl-5 type-prose text-muted-foreground">
-          <li>
-            <span className="text-foreground">Refused the key:</span> it was mistyped, has expired or was revoked.
-            Create another key and start the agent with it.
-          </li>
-          <li>
-            <span className="text-foreground">Needs a newer agent:</span> the agent predates this server. Start the
-            current image or binary.
-          </li>
-          <li>
-            <span className="text-foreground">Cannot reach the server:</span> the agent needs outbound HTTPS to the
-            address in <code className="font-mono type-meta">FERRICHECK_URL</code>.
-          </li>
-          <li>
-            <span className="text-foreground">Certificate errors</span> behind a proxy that inspects TLS: give the agent
-            your company&apos;s CA with <code className="font-mono type-meta">FERRICHECK_CA_FILE</code>.
-          </li>
-        </ul>
-      </CollapsibleContent>
-    </Collapsible>
+    <Disclosure label="It does not connect" className="pl-[18px]">
+      <ul className="flex max-w-[72ch] list-disc flex-col gap-1.5 pl-5 type-prose text-muted-foreground">
+        <li>
+          <span className="text-foreground">Refused the key:</span> it was mistyped, has expired or was revoked. Create
+          another key and start the agent with it.
+        </li>
+        <li>
+          <span className="text-foreground">Needs a newer agent:</span> the agent predates this server. Start the
+          current image or binary.
+        </li>
+        <li>
+          <span className="text-foreground">Cannot reach the server:</span> the agent needs outbound HTTPS to the
+          address in <code className="font-mono type-meta">FERRICHECK_URL</code>.
+        </li>
+        <li>
+          <span className="text-foreground">Certificate errors</span> behind a proxy that inspects TLS: give the agent
+          your company&apos;s CA with <code className="font-mono type-meta">FERRICHECK_CA_FILE</code>.
+        </li>
+      </ul>
+    </Disclosure>
   );
 }
 
@@ -336,6 +329,13 @@ function AddAgent() {
           id="options"
           title="Options"
           description="What each agent keeps and reaches. They change the commands below; nothing is saved."
+          collapsible
+          defaultOpen={false}
+          summary={[
+            plural(options.sockets, "socket"),
+            options.health.trim() || false,
+            options.allow.trim() ? "Custom allowlist" : "Tunnel allowlist",
+          ]}
         >
           <div className="grid gap-5 sm:grid-cols-2">
             <Field>

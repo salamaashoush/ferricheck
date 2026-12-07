@@ -53,6 +53,9 @@ pub struct Container {
   /// Kept so the bridge's queue of text messages stays open.
   _texts: mpsc::Sender<String>,
   forwards: Mutex<HashMap<u16, SocketAddr>>,
+  egress: Arc<Mutex<Option<SocketAddr>>>,
+  listen_port: u16,
+  standby_work_dir: Option<PathBuf>,
   destroyed: AtomicBool,
   /// From asking the runtime to the bridge listening.
   startup: std::sync::OnceLock<Duration>,
@@ -73,6 +76,10 @@ pub(super) struct Start {
   /// Where every connection the job makes is handed: its egress proxy.
   /// Without one, every connection is refused.
   pub(super) egress: Option<SocketAddr>,
+  /// The loopback port the container's bridge listens on inside the sandbox.
+  pub(super) listen_port: u16,
+  /// Host directory mounted into a pre-booted standby container, if any.
+  pub(super) standby_work_dir: Option<PathBuf>,
   pub(super) deadline: Duration,
   /// The job's directory and how much it may hold.
   pub(super) disk: Option<(PathBuf, u64)>,
@@ -86,9 +93,10 @@ impl Container {
     let (texts, queued) = mpsc::channel(1);
     let stop = CancellationToken::new();
     let (ready, listening) = oneshot::channel();
+    let egress = Arc::new(Mutex::new(start.egress));
     let bridge = Bridge {
       streams: streams.clone(),
-      egress: start.egress,
+      egress: egress.clone(),
       stop: stop.clone(),
       ready,
     };
@@ -135,6 +143,9 @@ impl Container {
       child: tokio::sync::Mutex::new(child),
       _texts: texts,
       forwards: Mutex::new(HashMap::new()),
+      egress,
+      listen_port: start.listen_port,
+      standby_work_dir: start.standby_work_dir,
       destroyed: AtomicBool::new(false),
       startup: std::sync::OnceLock::new(),
     });
@@ -156,6 +167,26 @@ impl Container {
   #[must_use]
   pub fn name(&self) -> &str {
     &self.name
+  }
+
+  /// Binds or clears the host egress proxy address this container's bridge
+  /// forwards outbound connections to. Used when handing a pre-booted empty
+  /// standby container to a single job.
+  pub fn attach_egress(&self, egress: Option<SocketAddr>) {
+    *self.egress.lock() = egress;
+  }
+
+  /// Loopback port the container's bridge listens on inside the sandbox.
+  #[must_use]
+  pub const fn proxy_port(&self) -> u16 {
+    self.listen_port
+  }
+
+  /// Pre-mounted host scratch directory when this container was pre-booted
+  /// as an empty standby sandbox; `None` for cold-started containers.
+  #[must_use]
+  pub fn work_dir(&self) -> Option<&Path> {
+    self.standby_work_dir.as_deref()
   }
 
   /// How long the container took to start: the time a sandbox adds to a job.
@@ -342,7 +373,7 @@ impl Drop for Container {
     let mut remove = remove(&self.backend, &self.name);
     if let Ok(runtime) = tokio::runtime::Handle::try_current() {
       runtime.spawn(async move {
-        let _ = remove.status().await;
+        let _ = tokio::time::timeout(Duration::from_secs(30), remove.status()).await;
       });
     }
   }
@@ -363,7 +394,11 @@ fn remove(backend: &Backend, name: &str) -> Command {
       "--grace-period=1",
     ]),
   };
-  command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+  command
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::null())
+    .kill_on_drop(true);
   command
 }
 
@@ -432,7 +467,7 @@ async fn open_pod(kube: &Kube, name: &str, manifest: &serde_json::Value, token: 
 /// The runner's end of a container's bridge.
 struct Bridge {
   streams: Arc<Streams>,
-  egress: Option<SocketAddr>,
+  egress: Arc<Mutex<Option<SocketAddr>>>,
   stop: CancellationToken,
   ready: oneshot::Sender<()>,
 }
@@ -458,7 +493,7 @@ fn spawn_bridge<S>(
   let opener = streams.clone();
   let mut ready = Some(ready);
   let handlers = Handlers {
-    open: move |control: Control| outward(&opener, &control, egress),
+    open: move |control: Control| outward(&opener, &control, *egress.lock()),
     text: move |text: String| {
       if text == READY
         && let Some(ready) = ready.take()

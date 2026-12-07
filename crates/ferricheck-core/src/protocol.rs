@@ -154,6 +154,9 @@ pub struct Capabilities {
   /// What `ferridriver --version` printed, once the runner has asked.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub ferridriver: Option<String>,
+  /// `wlandr` version when `wlandr --version` advertises `profile:session` and `http`.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub wlandr: Option<String>,
   /// `linux`, `macos`, `windows`.
   pub os: String,
   /// `x86_64`, `aarch64`.
@@ -164,6 +167,15 @@ pub struct Capabilities {
   pub labels: Vec<String>,
   #[serde(default)]
   pub isolation: Isolation,
+  /// Whether this runner has an active warm `ferridriver worker` process pool.
+  #[serde(default)]
+  pub worker_pool: bool,
+  /// Number of pre-booted single-use standby sandboxes currently ready.
+  #[serde(default)]
+  pub standby_sandboxes: u32,
+  /// Managed mobile emulators/simulators available on this runner.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub mobile_devices: Vec<crate::mobile::DeviceCapability>,
 }
 
 impl Capabilities {
@@ -439,6 +451,10 @@ pub struct Job {
   /// state, the archive it replays), decrypted for this job only.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub files: Vec<crate::browser::JobFile>,
+  /// RFC 9421 Web Bot Auth signing configuration for outbound HTTP requests,
+  /// decrypted for this job only.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub bot_auth: Option<crate::bot_auth::BotAuthSignerConfig>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -522,6 +538,9 @@ pub fn reserved_env_name(name: &str) -> bool {
     "MOZ_",
     "WEBKIT_",
     "GTK_",
+    "GDK_",
+    "GSK_",
+    "WAYLAND_",
     "GIO_",
     "DBUS_",
   ];
@@ -682,6 +701,21 @@ pub struct RunDetail {
   /// Browser checks: what the script recorded with `check.note`.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub notes: Vec<crate::check_api::ScriptNote>,
+  /// Unified Lighthouse and security-header audit checks.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub audit: Option<AuditSummary>,
+  /// V8 heap memory-leak regression checks.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub heap: Option<HeapSummary>,
+  /// Streamable-HTTP MCP server synthetic checks.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub mcp: Option<McpCheckSummary>,
+  /// Streaming LLM / AI endpoint synthetic checks.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub llm: Option<LlmCheckSummary>,
+  /// `WebMCP` site contract checks.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub webmcp: Option<WebmcpCheckSummary>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -726,6 +760,17 @@ pub struct TestOutcome {
   pub error: Option<String>,
 }
 
+/// JavaScript execution and parse/compile time attributed to one script URL.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct BootupScriptSummary {
+  pub url: String,
+  pub total_ms: f64,
+  pub scripting_ms: f64,
+  pub script_parse_compile_ms: f64,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
@@ -738,6 +783,45 @@ pub struct WebVitals {
   pub requests: u32,
   /// Saturates at 4 GiB, far past any page.
   pub transfer_bytes: u32,
+  /// 0–100 Lighthouse Performance score (simulated Lantern primary, observed fallback).
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub score: Option<u32>,
+  /// 0–100 Lighthouse Performance score computed from raw observed metrics.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub observed_score: Option<u32>,
+  /// Total Blocking Time in milliseconds.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub tbt_ms: Option<f64>,
+  /// Interaction to Next Paint in milliseconds.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub inp_ms: Option<f64>,
+  /// Time to Interactive in milliseconds.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub tti_ms: Option<f64>,
+  /// Speed Index in milliseconds.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub speed_index_ms: Option<f64>,
+  /// Lantern simulated First Contentful Paint in milliseconds.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub simulated_fcp_ms: Option<f64>,
+  /// Lantern simulated Largest Contentful Paint in milliseconds.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub simulated_lcp_ms: Option<f64>,
+  /// Lantern simulated Total Blocking Time in milliseconds.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub simulated_tbt_ms: Option<f64>,
+  /// Lantern simulated Time to Interactive in milliseconds.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub simulated_tti_ms: Option<f64>,
+  /// Number of main-thread tasks exceeding 50 ms.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub long_tasks_count: Option<u32>,
+  /// Total main-thread self-time across all work categories in milliseconds.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub main_thread_ms: Option<f64>,
+  /// Slowest scripts by JavaScript bootup time (bounded to top 10).
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub bootup_scripts: Vec<BootupScriptSummary>,
 }
 
 impl WebVitals {
@@ -767,6 +851,18 @@ pub struct InsightSummary {
   /// `pass`, `informative` or `fail`.
   pub severity: String,
   pub description: String,
+  /// Highest quantified latency savings across FCP/LCP or wasted time, in milliseconds.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub estimated_savings_ms: Option<f64>,
+  /// Quantified First Contentful Paint savings from Lantern simulation, in milliseconds.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub estimated_savings_fcp_ms: Option<f64>,
+  /// Quantified Largest Contentful Paint savings from Lantern simulation, in milliseconds.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub estimated_savings_lcp_ms: Option<f64>,
+  /// Quantified network transfer savings in bytes.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub estimated_savings_bytes: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -800,6 +896,286 @@ pub enum ArtifactKind {
   Log,
   /// A test's requests and responses as a HAR archive.
   Har,
+  /// Full unified Lighthouse + security audit JSON report.
+  AuditJson,
+  /// Full unified Lighthouse + security audit HTML report.
+  AuditHtml,
+  /// Full V8 heap leak analysis JSON report.
+  HeapReport,
+  /// Raw gzipped V8 `.heapsnapshot` file.
+  HeapSnapshot,
+}
+
+/// 0–100 Lighthouse category scores and advisory security-header score.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct AuditScores {
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub performance: Option<u8>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub accessibility: Option<u8>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub best_practices: Option<u8>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub seo: Option<u8>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub security: Option<u8>,
+}
+
+/// Core Web Vitals measured during a unified audit run.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct AuditVitals {
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub lcp_ms: Option<f64>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub fcp_ms: Option<f64>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub cls: Option<f64>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub tbt_ms: Option<f64>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub ttfb_ms: Option<f64>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub speed_index_ms: Option<f64>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub tti_ms: Option<f64>,
+}
+
+/// Verdict for one Lighthouse Trust-and-Safety security-header audit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct SecurityHeaderVerdict {
+  /// Lighthouse audit ID (e.g. `csp-xss`, `has-hsts`).
+  pub id: String,
+  /// Canonical HTTP header name (e.g. `Content-Security-Policy`).
+  pub header: String,
+  pub title: String,
+  pub passed: bool,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub explanation: Option<String>,
+}
+
+/// One failing audit item retained in [`AuditSummary::top_failures`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct AuditFailureSummary {
+  pub id: String,
+  pub category: crate::audit::AuditCategory,
+  pub title: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub explanation: Option<String>,
+  #[serde(default)]
+  pub item_count: u32,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub help_url: Option<String>,
+}
+
+/// Bounded summary stored in [`RunDetail::audit`] for unified Lighthouse + security checks.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct AuditSummary {
+  #[serde(default, skip_serializing_if = "String::is_empty")]
+  pub url: String,
+  #[serde(default)]
+  pub preset: crate::check::Device,
+  #[serde(default)]
+  pub scores: AuditScores,
+  #[serde(default)]
+  pub vitals: AuditVitals,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub security_headers: Vec<SecurityHeaderVerdict>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub top_failures: Vec<AuditFailureSummary>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub a11y_counts: Option<crate::accessibility::ImpactCounts>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub total_a11y_violations: Option<u32>,
+}
+
+/// One growing V8 heap class with sample retaining path and dominator chain.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct GrowingClassSummary {
+  pub name: String,
+  pub count_delta: i64,
+  pub size_delta_bytes: i64,
+  #[serde(default)]
+  pub added_count: u32,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub sample_retaining_path: Option<String>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub dominators: Vec<String>,
+}
+
+/// Bounded summary stored in [`RunDetail::heap`] for V8 heap regression checks.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct HeapSummary {
+  #[serde(default, skip_serializing_if = "String::is_empty")]
+  pub url: String,
+  #[serde(default)]
+  pub iterations: u32,
+  pub baseline_bytes: u64,
+  pub final_bytes: u64,
+  pub growth_bytes: i64,
+  pub detached_dom_count: u32,
+  #[serde(default)]
+  pub detached_dom_bytes: u64,
+  pub duplicate_string_bytes: u64,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub top_growing_classes: Vec<GrowingClassSummary>,
+}
+
+/// Result of one `tools/call` invocation in an MCP check.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct McpToolCallResult {
+  pub name: String,
+  pub duration_ms: u32,
+  #[serde(default)]
+  pub is_error: bool,
+  pub passed: bool,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub error: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub output_preview: Option<String>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub assertions: Vec<AssertionResult>,
+}
+
+/// Bounded summary stored in [`RunDetail::mcp`] for Streamable-HTTP MCP checks.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct McpCheckSummary {
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub server_name: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub server_version: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub protocol_version: Option<String>,
+  pub tool_count: u32,
+  #[serde(default, skip_serializing_if = "String::is_empty")]
+  pub schema_sha256: String,
+  #[serde(default)]
+  pub schema_drifted: bool,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub missing_tools: Vec<String>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub unexpected_tools: Vec<String>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub call_results: Vec<McpToolCallResult>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub oauth_discovered: Option<bool>,
+}
+
+/// Bounded summary stored in [`RunDetail::llm`] for streaming LLM checks.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct LlmCheckSummary {
+  pub status: u16,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub ttft_ms: Option<u32>,
+  pub total_ms: u32,
+  pub output_tokens: u32,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub tokens_per_sec: Option<f64>,
+  #[serde(default)]
+  pub stalled: bool,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub schema_valid: Option<bool>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub finish_reason: Option<String>,
+  #[serde(default, skip_serializing_if = "String::is_empty")]
+  pub response_preview: String,
+}
+
+/// One `WebMCP` tool discovered on a page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct DiscoveredWebmcpTool {
+  pub name: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub description: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub read_only: Option<bool>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub consequential: Option<bool>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub input_schema_sha256: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub frame_url: Option<String>,
+}
+
+/// Annotation invariant violation on a discovered `WebMCP` tool.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct WebmcpAnnotationMismatch {
+  pub tool: String,
+  pub field: String,
+  pub expected: bool,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub actual: Option<bool>,
+}
+
+/// Input schema SHA-256 drift detected on a discovered `WebMCP` tool.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct WebmcpSchemaDrift {
+  pub tool: String,
+  pub expected_sha256: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub actual_sha256: Option<String>,
+}
+
+/// Result of one optional `WebMCP` tool invocation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct WebmcpCallResult {
+  pub name: String,
+  pub duration_ms: u32,
+  #[serde(default)]
+  pub is_error: bool,
+  pub passed: bool,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub error: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub output_preview: Option<String>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub assertions: Vec<AssertionResult>,
+}
+
+/// Bounded summary stored in [`RunDetail::webmcp`] for `WebMCP` site contract checks.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct WebmcpCheckSummary {
+  #[serde(default, skip_serializing_if = "String::is_empty")]
+  pub url: String,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub discovered_tools: Vec<DiscoveredWebmcpTool>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub missing_tools: Vec<String>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub annotation_mismatches: Vec<WebmcpAnnotationMismatch>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub schema_drifts: Vec<WebmcpSchemaDrift>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub call_results: Vec<WebmcpCallResult>,
 }
 
 impl Artifact {
@@ -833,12 +1209,40 @@ mod tests {
       "NODE_OPTIONS",
       "FERRIDRIVER_NO_INHERIT",
       "HTTPS_PROXY",
+      "WAYLAND_DISPLAY",
+      "WAYLAND_SOCKET",
+      "GDK_BACKEND",
+      "GSK_RENDERER",
     ] {
       assert!(reserved_env_name(name), "{name}");
     }
     for name in ["API_TOKEN", "BASE_URL", "PATHNAME", "HOMEPAGE_URL", "MFA_SECRET"] {
       assert!(!reserved_env_name(name), "{name}");
     }
+  }
+
+  #[test]
+  fn capabilities_deserializes_without_wlandr() {
+    let old: Capabilities = serde_json::from_value(serde_json::json!({
+      "kinds": ["run", "session"],
+      "os": "linux",
+      "arch": "x86_64",
+      "slots": {
+        "cpu": { "total": 4, "free": 4 },
+        "browser": { "total": 2, "free": 2 }
+      }
+    }))
+    .unwrap();
+    assert_eq!(old.wlandr, None);
+    let serialized = serde_json::to_value(&old).unwrap();
+    assert!(serialized.get("wlandr").is_none());
+
+    let mut with_wlandr = old;
+    with_wlandr.wlandr = Some("0.1.0-261125-0023837".into());
+    let serialized = serde_json::to_value(&with_wlandr).unwrap();
+    assert_eq!(serialized["wlandr"], "0.1.0-261125-0023837");
+    let round_trip: Capabilities = serde_json::from_value(serialized).unwrap();
+    assert_eq!(round_trip, with_wlandr);
   }
 
   #[test]
@@ -876,6 +1280,7 @@ mod tests {
         name: "signed-in".into(),
         content: r#"{"cookies":[{"name":"sid","value":"s3cr3t-cookie"}]}"#.into(),
       }],
+      bot_auth: None,
     };
     let value = serde_json::to_value(&job).unwrap();
     assert_eq!(value["task"]["type"], "check");
@@ -935,5 +1340,252 @@ mod tests {
     assert!(!is_outdated("0.2.0", "0.2.0"));
     assert!(!is_outdated("0.3.0-dev", "0.2.0"));
     assert!(!is_outdated("unknown", "0.2.0"));
+  }
+
+  #[test]
+  fn insight_summary_savings_fields_are_backward_compatible() {
+    let legacy: InsightSummary = serde_json::from_value(serde_json::json!({
+      "key": "RenderBlocking",
+      "title": "Render blocking requests",
+      "severity": "fail",
+      "description": "Requests are blocking the page's initial render."
+    }))
+    .unwrap();
+    assert_eq!(legacy.estimated_savings_ms, None);
+    assert_eq!(legacy.estimated_savings_fcp_ms, None);
+    assert_eq!(legacy.estimated_savings_lcp_ms, None);
+    assert_eq!(legacy.estimated_savings_bytes, None);
+    let legacy_wire = serde_json::to_value(&legacy).unwrap();
+    assert!(legacy_wire.get("estimatedSavingsMs").is_none());
+    assert!(legacy_wire.get("estimatedSavingsFcpMs").is_none());
+    assert!(legacy_wire.get("estimatedSavingsLcpMs").is_none());
+    assert!(legacy_wire.get("estimatedSavingsBytes").is_none());
+
+    let enriched = InsightSummary {
+      estimated_savings_ms: Some(250.0),
+      estimated_savings_fcp_ms: Some(150.0),
+      estimated_savings_lcp_ms: Some(250.0),
+      estimated_savings_bytes: Some(81_920),
+      ..legacy
+    };
+    let wire = serde_json::to_value(&enriched).unwrap();
+    assert_eq!(wire["estimatedSavingsMs"], 250.0);
+    assert_eq!(wire["estimatedSavingsFcpMs"], 150.0);
+    assert_eq!(wire["estimatedSavingsLcpMs"], 250.0);
+    assert_eq!(wire["estimatedSavingsBytes"], 81_920);
+    let round_trip: InsightSummary = serde_json::from_value(wire).unwrap();
+    assert_eq!(round_trip, enriched);
+  }
+
+  #[test]
+  fn run_detail_audit_and_heap_are_optional_and_round_trip() {
+    let empty: RunDetail = serde_json::from_value(serde_json::json!({})).unwrap();
+    assert_eq!(empty.audit, None);
+    assert_eq!(empty.heap, None);
+    let empty_wire = serde_json::to_value(&empty).unwrap();
+    assert!(empty_wire.get("audit").is_none());
+    assert!(empty_wire.get("heap").is_none());
+
+    let detail = RunDetail {
+      audit: Some(AuditSummary {
+        url: "https://example.com/".into(),
+        preset: crate::check::Device::Desktop,
+        scores: AuditScores {
+          performance: Some(95),
+          accessibility: Some(98),
+          best_practices: Some(100),
+          seo: Some(90),
+          security: Some(80),
+        },
+        vitals: AuditVitals {
+          lcp_ms: Some(1200.0),
+          fcp_ms: Some(600.0),
+          cls: Some(0.01),
+          tbt_ms: Some(20.0),
+          ..AuditVitals::default()
+        },
+        security_headers: vec![SecurityHeaderVerdict {
+          id: "has-hsts".into(),
+          header: "Strict-Transport-Security".into(),
+          title: "HSTS present".into(),
+          passed: true,
+          explanation: None,
+        }],
+        top_failures: vec![],
+        a11y_counts: None,
+        total_a11y_violations: Some(0),
+      }),
+      heap: Some(HeapSummary {
+        url: "https://example.com/".into(),
+        iterations: 5,
+        baseline_bytes: 5_000_000,
+        final_bytes: 5_100_000,
+        growth_bytes: 100_000,
+        detached_dom_count: 1,
+        detached_dom_bytes: 2048,
+        duplicate_string_bytes: 4096,
+        top_growing_classes: vec![GrowingClassSummary {
+          name: "Detached HTMLDivElement".into(),
+          count_delta: 1,
+          size_delta_bytes: 2048,
+          added_count: 1,
+          sample_retaining_path: Some("Window -> cache -> [0]".into()),
+          dominators: vec!["Window @1".into()],
+        }],
+      }),
+      ..RunDetail::default()
+    };
+    let wire = serde_json::to_value(&detail).unwrap();
+    assert_eq!(wire["audit"]["scores"]["performance"], 95);
+    assert_eq!(wire["heap"]["growthBytes"], 100_000);
+    let back: RunDetail = serde_json::from_value(wire).unwrap();
+    assert_eq!(back, detail);
+  }
+
+  #[test]
+  fn run_detail_ai_era_summaries_are_optional_and_round_trip() {
+    let empty: RunDetail = serde_json::from_value(serde_json::json!({})).unwrap();
+    assert_eq!(empty.mcp, None);
+    assert_eq!(empty.llm, None);
+    assert_eq!(empty.webmcp, None);
+    let empty_wire = serde_json::to_value(&empty).unwrap();
+    assert!(empty_wire.get("mcp").is_none());
+    assert!(empty_wire.get("llm").is_none());
+    assert!(empty_wire.get("webmcp").is_none());
+
+    let detail = RunDetail {
+      mcp: Some(McpCheckSummary {
+        server_name: Some("demo-mcp".into()),
+        server_version: Some("0.1.0".into()),
+        protocol_version: Some("2025-03-26".into()),
+        tool_count: 2,
+        schema_sha256: "a".repeat(64),
+        schema_drifted: false,
+        missing_tools: vec![],
+        unexpected_tools: vec![],
+        call_results: vec![],
+        oauth_discovered: Some(true),
+      }),
+      llm: Some(LlmCheckSummary {
+        status: 200,
+        ttft_ms: Some(180),
+        total_ms: 920,
+        output_tokens: 32,
+        tokens_per_sec: Some(43.2),
+        stalled: false,
+        schema_valid: Some(true),
+        finish_reason: Some("stop".into()),
+        response_preview: r#"{"ok":true}"#.into(),
+      }),
+      webmcp: Some(WebmcpCheckSummary {
+        url: "https://example.com/".into(),
+        discovered_tools: vec![DiscoveredWebmcpTool {
+          name: "search".into(),
+          description: Some("Search".into()),
+          read_only: Some(true),
+          consequential: Some(false),
+          input_schema_sha256: Some("b".repeat(64)),
+          frame_url: Some("https://example.com/".into()),
+        }],
+        missing_tools: vec![],
+        annotation_mismatches: vec![],
+        schema_drifts: vec![],
+        call_results: vec![],
+      }),
+      ..RunDetail::default()
+    };
+    let wire = serde_json::to_value(&detail).unwrap();
+    assert_eq!(wire["mcp"]["toolCount"], 2);
+    assert_eq!(wire["llm"]["ttftMs"], 180);
+    assert_eq!(wire["webmcp"]["discoveredTools"][0]["readOnly"], true);
+    let back: RunDetail = serde_json::from_value(wire).unwrap();
+    assert_eq!(back, detail);
+  }
+
+  #[test]
+  fn capabilities_wave2_3_fields_are_backwards_compatible() {
+    let legacy: Capabilities = serde_json::from_value(serde_json::json!({
+      "kinds": ["run"],
+      "os": "linux",
+      "arch": "x86_64",
+      "slots": {
+        "cpu": { "total": 4, "free": 4 },
+        "browser": { "total": 2, "free": 2 }
+      }
+    }))
+    .unwrap();
+    assert!(!legacy.worker_pool);
+    assert_eq!(legacy.standby_sandboxes, 0);
+    assert_eq!(legacy.mobile_devices, Vec::new());
+    let legacy_wire = serde_json::to_value(&legacy).unwrap();
+    assert!(legacy_wire.get("mobileDevices").is_none());
+
+    let mut modern = legacy;
+    modern.worker_pool = true;
+    modern.standby_sandboxes = 3;
+    modern.mobile_devices = vec![crate::mobile::DeviceCapability {
+      platform: crate::mobile::MobilePlatform::Android,
+      model: "pixel_7".into(),
+      os_version: "35".into(),
+      max_slots: 2,
+      available_slots: 2,
+      emulator: true,
+    }];
+    let wire = serde_json::to_value(&modern).unwrap();
+    assert_eq!(wire["workerPool"], true);
+    assert_eq!(wire["standbySandboxes"], 3);
+    assert_eq!(wire["mobileDevices"][0]["model"], "pixel_7");
+    let round_trip: Capabilities = serde_json::from_value(wire).unwrap();
+    assert_eq!(round_trip, modern);
+  }
+
+  #[test]
+  fn job_bot_auth_is_backwards_compatible_and_redacted_in_debug() {
+    let (signer, _jwk) = crate::bot_auth::BotAuthSignerConfig::generate(
+      "https://monitor.example/.well-known/http-message-signatures-directory",
+      vec!["https://app.example".into()],
+    );
+    let seed = signer.private_key_seed_b64.clone();
+    let job = Job {
+      id: Uuid::nil(),
+      kind: JobKind::Run,
+      attempt: 0,
+      delivery: 1,
+      task: Task::Check {
+        spec: Box::new(CheckSpec {
+          check_id: None,
+          config: CheckConfig::Tcp(TcpConfig {
+            host: "example.com".into(),
+            port: 443,
+            send: None,
+            assertions: Vec::new(),
+          }),
+          timeout_ms: 5000,
+          degraded_ms: None,
+        }),
+      },
+      env: Vec::new(),
+      lease_ms: 60_000,
+      capture: CaptureDirective::default(),
+      trace: None,
+      tunnel: None,
+      visual: None,
+      files: Vec::new(),
+      bot_auth: Some(signer.clone()),
+    };
+
+    let debug_text = format!("{job:?}");
+    assert!(!debug_text.contains(&seed), "private seed must never appear in Debug");
+    assert!(debug_text.contains("[REDACTED]"), "{debug_text}");
+
+    let wire = serde_json::to_value(&job).unwrap();
+    assert_eq!(wire["botAuth"]["keyId"], signer.key_id);
+    let round_trip: Job = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(round_trip.bot_auth, Some(signer));
+
+    let mut legacy_wire = wire;
+    legacy_wire.as_object_mut().unwrap().remove("botAuth");
+    let legacy: Job = serde_json::from_value(legacy_wire).unwrap();
+    assert_eq!(legacy.bot_auth, None);
   }
 }

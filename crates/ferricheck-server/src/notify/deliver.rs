@@ -101,10 +101,16 @@ impl Failure {
 }
 
 const EXCERPT: usize = 500;
+const MAX_RESPONSE_BYTES: usize = 64 * 1024;
+const MAX_JIRA_KEY_LEN: usize = 64;
 
 /// Sends the request and reads what came back. Redirects count as
 /// failures: the client never follows them.
 pub(crate) async fn send(request: crate::egress::RequestBuilder) -> Result<Receipt, Failure> {
+  send_with_body(request).await.map(|(receipt, _)| receipt)
+}
+
+async fn send_with_body(request: crate::egress::RequestBuilder) -> Result<(Receipt, String), Failure> {
   let started = Instant::now();
   let response = request
     .send()
@@ -116,7 +122,9 @@ pub(crate) async fn send(request: crate::egress::RequestBuilder) -> Result<Recei
     .get(reqwest::header::RETRY_AFTER)
     .and_then(|value| value.to_str().ok())
     .and_then(|value| value.trim().parse::<u64>().ok());
-  let body = response.text().await.unwrap_or_default();
+  let body = crate::egress::Egress::read_limited_lossy_utf8(response, MAX_RESPONSE_BYTES)
+    .await
+    .map_or_default(|(text, _)| text);
   let receipt = Receipt {
     status: Some(status.as_u16()),
     latency_ms: Some(u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX)),
@@ -125,7 +133,7 @@ pub(crate) async fn send(request: crate::egress::RequestBuilder) -> Result<Recei
     skipped: false,
   };
   if status.is_success() {
-    return Ok(receipt);
+    return Ok((receipt, body));
   }
   let detail: String = body.chars().take(300).collect();
   Err(Failure {
@@ -591,20 +599,23 @@ async fn jira(
           "labels": labels,
         }
       });
-      let mut receipt = send(request(reqwest::Method::POST, "/issue".to_owned()).json(&fields)).await?;
-      receipt.link = receipt
-        .excerpt
-        .as_deref()
-        .and_then(|body| serde_json::from_str::<Value>(body).ok())
-        .and_then(|created| created["key"].as_str().map(str::to_owned));
+      let (mut receipt, body) =
+        send_with_body(request(reqwest::Method::POST, "/issue".to_owned()).json(&fields)).await?;
+      receipt.link = parse_jira_issue_key(&body);
       Ok(receipt)
     },
     ("opened" | "test", Some(_)) => Ok(Receipt::skipped("the incident already has its issue")),
     ("acknowledged", Some(key)) => {
+      if !is_valid_jira_key(key) {
+        return Err(Failure::plain("invalid Jira issue key"));
+      }
       let body = json!({ "body": adf(&["Acknowledged in ferricheck.".to_owned()]) });
       send(request(reqwest::Method::POST, format!("/issue/{key}/comment")).json(&body)).await
     },
     ("resolved" | "location.recovered" | "tunnel.recovered", Some(key)) => {
+      if !is_valid_jira_key(key) {
+        return Err(Failure::plain("invalid Jira issue key"));
+      }
       let note = match message.minutes_down() {
         Some(minutes) => format!("Resolved in ferricheck after {minutes} min."),
         None => "Resolved in ferricheck.".to_owned(),
@@ -622,6 +633,19 @@ async fn jira(
     (_, None) => Ok(Receipt::skipped("no issue was created for this incident")),
     _ => Ok(Receipt::skipped("escalations and reminders do not change the issue")),
   }
+}
+
+fn is_valid_jira_key(key: &str) -> bool {
+  !key.is_empty()
+    && key.len() <= MAX_JIRA_KEY_LEN
+    && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn parse_jira_issue_key(body: &str) -> Option<String> {
+  serde_json::from_str::<Value>(body)
+    .ok()
+    .and_then(|created| created["key"].as_str().map(str::to_owned))
+    .filter(|key| is_valid_jira_key(key))
 }
 
 /// How long to wait before the next attempt: exponential from 30 s, or
@@ -667,5 +691,36 @@ mod tests {
     assert_eq!(backoff(3, None), Duration::from_secs(120));
     assert_eq!(backoff(1, Some(600)), Duration::from_secs(600));
     assert_eq!(backoff(1, Some(10_000_000)), Duration::from_hours(24));
+  }
+
+  #[test]
+  fn jira_issue_key_validation_and_full_body_parsing() {
+    assert!(is_valid_jira_key("OPS-123"));
+    assert!(is_valid_jira_key("TEAM_A-42"));
+    assert!(is_valid_jira_key(&"A".repeat(MAX_JIRA_KEY_LEN)));
+
+    for bad in [
+      "",
+      "../admin?x=1",
+      "OPS/123",
+      "OPS-123?expand=all",
+      "OPS-123#frag",
+      "OPS 123",
+      "OPS.123",
+      &"A".repeat(MAX_JIRA_KEY_LEN + 1),
+    ] {
+      assert!(!is_valid_jira_key(bad), "expected rejection for {bad:?}");
+      let body = json!({ "key": bad }).to_string();
+      assert_eq!(parse_jira_issue_key(&body), None, "expected None for {bad:?}");
+    }
+
+    // Response body longer than EXCERPT (500 chars) still parses valid key.
+    let large_body = json!({
+      "padding": "x".repeat(EXCERPT + 200),
+      "key": "OPS-123"
+    })
+    .to_string();
+    assert!(large_body.len() > EXCERPT);
+    assert_eq!(parse_jira_issue_key(&large_body).as_deref(), Some("OPS-123"));
   }
 }

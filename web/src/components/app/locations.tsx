@@ -1,6 +1,7 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import type { ReactNode } from "react";
 import { cn } from "cn";
 import { CircleStop, MoreHorizontal, Pause, Pencil, Play, Plus, Trash2 } from "lucide-react";
 import { api, unwrap } from "#/api/client";
@@ -9,7 +10,7 @@ import { keys, locationChecksQuery } from "#/api/queries";
 import type { Location, QueueDepth, Runner } from "#/api/queries";
 import { CodeBlock, CopyButton } from "#/components/app/code-block";
 import { ConfirmDialog, DialogField, FormDialog, Modal } from "#/components/app/dialog";
-import { PageHeader } from "#/components/app/page";
+import { PageHeader, Panel, Section } from "#/components/app/page";
 import { StatusBadge, StatusDot, TEXT } from "#/components/app/status";
 import type { Tone } from "#/components/app/status";
 import { useAction } from "#/hooks/use-action";
@@ -26,6 +27,7 @@ import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { Switch } from "#/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "#/components/ui/tabs";
+import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
 
 /** Written in the help wherever status shows, so the word has one meaning. */
 export const ONLINE_RULE = "Online means it called in within the last 2 minutes.";
@@ -189,7 +191,202 @@ const JOB_KINDS: Record<Schemas["JobKind"], string> = {
   listing: "Suite listing",
 };
 
-const BROWSERS: Record<string, string> = { chromium: "Chromium", firefox: "Firefox", webkit: "WebKit" };
+const BROWSERS: Record<string, string> = {
+  chromium: "Chromium",
+  firefox: "Firefox",
+  webkit: "WebKit",
+  lightpanda: "Lightpanda",
+};
+
+const BROWSER_SHORT: Record<string, string> = {
+  chromium: "Cr",
+  firefox: "Ff",
+  webkit: "Wk",
+  lightpanda: "Lp",
+};
+
+/** Short code + full display name for a browser engine reported by runners. */
+export function browserInfo(engine: string): { short: string; label: string } {
+  const key = engine.toLowerCase();
+  return {
+    short: BROWSER_SHORT[key] ?? engine.slice(0, 2).toUpperCase(),
+    label: BROWSERS[key] ?? engine,
+  };
+}
+
+/** Crisp browser capability pills (`Cr`, `Ff`, `Wk`, `Lp`) with full engine names on hover. */
+export function BrowserCapabilityBadges({
+  browsers,
+  full = false,
+  empty = false,
+}: {
+  browsers?: readonly string[] | null;
+  /** Show full engine names beside the short codes (for detail panels). */
+  full?: boolean;
+  /** Render a muted dash when no browsers are reported. */
+  empty?: boolean;
+}) {
+  const list = browsers ?? [];
+  if (list.length === 0) {
+    return empty ? <span className="text-faint">—</span> : null;
+  }
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1">
+      {list.map((engine) => {
+        const info = browserInfo(engine);
+        return (
+          <Tooltip key={engine}>
+            <TooltipTrigger asChild>
+              <Badge
+                variant="outline"
+                className="h-5 gap-1 px-1.5 font-mono text-[11px] font-medium text-foreground"
+                aria-label={info.label}
+              >
+                <span>{info.short}</span>
+                {full && <span className="font-sans font-normal text-muted-foreground">{info.label}</span>}
+              </Badge>
+            </TooltipTrigger>
+            <TooltipContent>{info.label}</TooltipContent>
+          </Tooltip>
+        );
+      })}
+    </span>
+  );
+}
+
+/** Distinct `ferridriver` versions reported by online runners at a location. */
+export function FerridriverVersionBadges({ versions }: { versions?: readonly string[] | null }) {
+  const list = versions ?? [];
+  if (list.length === 0) return null;
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1">
+      {list.map((version) => {
+        const display = version.startsWith("v") ? version : `v${version}`;
+        return (
+          <Tooltip key={version}>
+            <TooltipTrigger asChild>
+              <Badge variant="secondary" className="h-5 px-1.5 font-mono text-[11px] font-normal text-muted-foreground">
+                fd {display}
+              </Badge>
+            </TooltipTrigger>
+            <TooltipContent>{`ferridriver ${version}`}</TooltipContent>
+          </Tooltip>
+        );
+      })}
+    </span>
+  );
+}
+
+/** Wayland (`wlandr`) live-session display pill, with version details on hover. */
+export function WaylandCapabilityBadge({
+  available,
+  version,
+  compact = true,
+  showUnavailable = false,
+}: {
+  available?: boolean;
+  /** `wlandr` version reported by a specific runner, shown in the tooltip. */
+  version?: string | null;
+  /** Compact table-cell height (`h-5`) vs standard badge height for detail panels. */
+  compact?: boolean;
+  /** Render a muted "Screencast only" state when unavailable (for detail panels). */
+  showUnavailable?: boolean;
+}) {
+  const trimmed = version?.trim();
+  const hasWayland = Boolean(available || trimmed);
+  if (!hasWayland) {
+    return showUnavailable ? <span className="type-meta text-faint">Screencast only</span> : null;
+  }
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Badge
+          variant="outline"
+          className={cn("gap-1 font-medium text-foreground", compact && "h-5 px-1.5 text-[11px]")}
+        >
+          Wayland
+        </Badge>
+      </TooltipTrigger>
+      <TooltipContent>
+        {trimmed
+          ? `Native Wayland live sessions (wlandr ${trimmed})`
+          : "Native Wayland live sessions (wland) available"}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** Combined browser + ferridriver + Wayland capability cell for location tables. */
+export function LocationCapabilitiesCell({ location }: { location: Location }) {
+  const hasBrowsers = (location.browsers?.length ?? 0) > 0;
+  const hasVersions = (location.ferridriverVersions?.length ?? 0) > 0;
+  const hasWayland = Boolean(location.wlandAvailable);
+  if (!hasBrowsers && !hasVersions && !hasWayland) {
+    return <span className="text-faint">—</span>;
+  }
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1.5">
+      <BrowserCapabilityBadges browsers={location.browsers} />
+      <FerridriverVersionBadges versions={location.ferridriverVersions} />
+      <WaylandCapabilityBadge available={hasWayland} />
+    </span>
+  );
+}
+
+/** Capabilities & Runner Summary panel for shared / embedded locations (where the Runners tab is hidden). */
+export function LocationCapabilitiesPanel({ location }: { location: Location }) {
+  const browsers = location.browsers ?? [];
+  const fdVersions = location.ferridriverVersions ?? [];
+  return (
+    <Section id="capabilities" title="Capabilities & runners">
+      <Panel className="grid gap-4 p-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="flex flex-col gap-1.5">
+          <span className="type-meta text-muted-foreground">Browsers installed</span>
+          <div>
+            {browsers.length > 0 ? (
+              <BrowserCapabilityBadges browsers={browsers} full />
+            ) : (
+              <span className="type-meta text-faint">None reported</span>
+            )}
+          </div>
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <span className="type-meta text-muted-foreground">ferridriver</span>
+          <div className="flex flex-wrap items-center gap-1">
+            {fdVersions.length > 0 ? (
+              fdVersions.map((version) => (
+                <Badge key={version} variant="secondary" className="font-mono type-meta font-normal">
+                  {version.startsWith("v") ? version : `v${version}`}
+                </Badge>
+              ))
+            ) : (
+              <span className="type-meta text-faint">Not reported</span>
+            )}
+          </div>
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <span className="type-meta text-muted-foreground">Online runners</span>
+          <span className="font-medium tabular-nums">
+            {plural(location.runnersOnline, "runner")}
+            {location.slots > 0 && (
+              <span className="ml-1.5 font-normal text-muted-foreground">({plural(location.slots, "slot")})</span>
+            )}
+          </span>
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <span className="type-meta text-muted-foreground">Runtime & isolation</span>
+          <span className="flex flex-wrap items-center gap-1.5">
+            <Badge variant="outline">{location.isolation === "sandbox" ? "Sandboxed" : "Processes"}</Badge>
+            <WaylandCapabilityBadge available={location.wlandAvailable} compact={false} showUnavailable />
+            {location.versions.length > 0 && (
+              <span className="font-mono type-meta text-muted-foreground">{location.versions.join(", ")}</span>
+            )}
+          </span>
+        </div>
+      </Panel>
+    </Section>
+  );
+}
 
 /** What a group of waiting work needs, in words. */
 export function needs(row: QueueDepth): string {
@@ -663,12 +860,13 @@ const PLATFORMS: { value: keyof InstallCommands; label: string }[] = [
 
 export const RUNNER_NOTES: Record<keyof InstallCommands, string> = {
   docker:
-    "The image has ferridriver and Chromium. Each container joins as a runner of its own, named after the machine.",
-  compose: "Add the service to a compose file on a machine inside the network, then docker compose up -d.",
+    "The official ferricheck-runner and ferricheck-job images include ferridriver, Chromium, and wlandr for native Wayland live browser sessions (wland) with no extra container privileges. Each container joins as a runner of its own, named after the machine.",
+  compose:
+    "Add the service to a compose file on a machine inside the network, then docker compose up -d. The official runner and job images bundle wlandr for native Wayland live browser sessions (wland) with no extra privileges.",
   kubernetes:
-    "kubectl apply -f this file. Each pod joins as a runner of its own, named after the pod; scale replicas freely.",
+    "kubectl apply -f this file. Each pod joins as a runner of its own, named after the pod; scale replicas freely. The official runner and job images bundle wlandr for native Wayland live browser sessions (wland) with no extra pod privileges.",
   systemd:
-    "Then sudo systemctl enable --now ferricheck-runner. The machine needs ferricheck and ferridriver on its path.",
+    "Then sudo systemctl enable --now ferricheck-runner. The machine needs ferricheck and ferridriver on its path; add wlandr on Linux for native Wayland live browser sessions (wland).",
   binary:
     "In a shell on the machine. Browser checks need ferridriver and its browsers: ferridriver install --with-deps chromium.",
 };
@@ -677,9 +875,12 @@ export const RUNNER_NOTES: Record<keyof InstallCommands, string> = {
 export function InstallTabs({
   commands,
   notes = RUNNER_NOTES,
+  extras,
 }: {
   commands: InstallCommands;
   notes?: Record<keyof InstallCommands, string>;
+  /** Optional per-tab supplementary content (such as collapsed disclosures) rendered beneath the note. */
+  extras?: Partial<Record<keyof InstallCommands, ReactNode>>;
 }) {
   return (
     <Tabs defaultValue="docker" className="gap-4">
@@ -694,6 +895,7 @@ export function InstallTabs({
         <TabsContent key={platform.value} value={platform.value} className="flex flex-col gap-3">
           <CodeBlock code={commands[platform.value]} label={`Copy ${platform.label} command`} />
           <p className="type-meta text-muted-foreground">{notes[platform.value]}</p>
+          {extras?.[platform.value]}
         </TabsContent>
       ))}
     </Tabs>

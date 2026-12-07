@@ -2,12 +2,16 @@
 //! Recordings have their own loop in `crate::recorder`.
 
 pub mod accessibility;
+pub mod audit;
 pub mod browser;
 pub mod dns;
 pub mod evidence;
 pub mod files;
+pub mod heap;
 pub mod http;
 pub mod live;
+pub mod llm;
+pub mod mcp;
 pub mod multistep;
 pub mod net;
 pub mod perf;
@@ -18,6 +22,7 @@ pub mod tcp;
 #[cfg(test)]
 pub(crate) mod testing;
 pub mod visual;
+pub mod webmcp;
 
 use std::net::IpAddr;
 use std::path::PathBuf;
@@ -160,6 +165,8 @@ pub struct Context {
   pub proxies: std::sync::Arc<net::Proxies>,
   /// The `ferridriver` binary that runs browser checks.
   pub ferridriver: PathBuf,
+  /// The `wlandr` headless Wayland compositor binary for headed sessions.
+  pub wlandr: PathBuf,
   /// Scratch space; each job gets a directory removed when it ends.
   pub work_dir: PathBuf,
   /// The job's egress proxy, when its traffic leaves through one: its
@@ -170,6 +177,10 @@ pub struct Context {
   pub sandbox: Option<std::sync::Arc<crate::sandbox::Container>>,
   /// The operator's Chromium switches for every session's browser.
   pub session_switches: std::sync::Arc<[String]>,
+  /// Warm `ferridriver worker` process pool when running under `Isolation::Process`.
+  pub worker_pool: Option<std::sync::Arc<crate::worker::ProcessWorkerPool>>,
+  /// RFC 9421 Web Bot Auth signer configuration for outbound HTTP requests.
+  pub bot_auth: Option<ferricheck_core::bot_auth::BotAuthSignerConfig>,
 }
 
 impl Context {
@@ -196,6 +207,15 @@ impl Context {
       ..self.clone()
     }
   }
+
+  /// This runner's context for a job carrying an optional Web Bot Auth signer.
+  #[must_use]
+  pub fn with_bot_auth(&self, bot_auth: Option<ferricheck_core::bot_auth::BotAuthSignerConfig>) -> Self {
+    Self {
+      bot_auth,
+      ..self.clone()
+    }
+  }
 }
 
 pub async fn execute(
@@ -215,6 +235,11 @@ pub async fn execute(
         CheckConfig::Browser(config) => browser::run(config, secrets, timeout, ctx, job, extras).await,
         CheckConfig::Performance(config) => perf::run(config, secrets, timeout, ctx, job, capture).await,
         CheckConfig::Accessibility(config) => accessibility::run(config, secrets, timeout, ctx, job, capture).await,
+        CheckConfig::Audit(config) => audit::run(config, secrets, timeout, ctx, job, capture).await,
+        CheckConfig::Heap(config) => heap::run(config, secrets, timeout, ctx, job, capture).await,
+        CheckConfig::Mcp(config) => mcp::run(config, secrets, timeout, ctx).await,
+        CheckConfig::Llm(config) => llm::run(config, secrets, timeout, ctx).await,
+        CheckConfig::Webmcp(config) => webmcp::run(config, secrets, timeout, ctx, job, capture).await,
         // Only a tunnel sets an egress proxy on a DNS check, which asks
         // the runner's own resolver and cannot go through one.
         CheckConfig::Dns(_) if ctx.egress.is_some() => Outcome::error(

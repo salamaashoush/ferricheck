@@ -130,8 +130,10 @@ const WORKFLOWS: &str = "\
 
 ### Write a check through MCP
 
-1. `list_projects` gives the project's slug and `list_locations` the location ids a check needs.
-2. `test_check` runs the definition once without saving it; `wait_for_job` returns its result.
+1. `list_projects` gives the project's slug, `list_locations` the location ids a check needs, and `list_tunnels`
+   any `tunnel_id` needed to reach private hosts.
+2. `test_check` runs the definition once without saving it (passing `tunnel_id` when needed); `wait_for_job`
+   returns its result.
 3. `create_check` saves it, with an `idempotency_key` in case the call has to be retried; `update_check`
    changes it later.
 
@@ -190,12 +192,16 @@ const WORKFLOWS: &str = "\
 
 ### Drive a browser on a runner
 
-1. `create_session` with `kind: cdp` opens a browser at a location and answers with `connect.url`, a CDP
-   WebSocket any CDP client dials without other credentials (Playwright's `connectOverCDP`, ferridriver's
-   `connectUrl`); `kind: mcp` answers with an MCP endpoint for ferridriver's own browser tools. A 429 means the
-   plan's sessions are all in use or no runner has room: wait and retry, or pick another location.
-2. `end_session` frees the browser when the work is done; an unused session also ends on its own.
-3. From CI, `ferricheck session open --kind cdp --location <slug>` prints the URL and keeps the session alive
+1. `create_session` with `kind: cdp` opens a browser at a location (optionally with `tunnel_id` and device or
+   emulation settings) and answers with `connect.url`, a CDP WebSocket any CDP client dials without other
+   credentials (Playwright's `connectOverCDP`, ferridriver's `connectUrl`); `kind: mcp` answers with an MCP
+   endpoint for ferridriver's own browser tools. A 429 means the plan's sessions are all in use or no runner has
+   room: wait and retry, or pick another location.
+2. While the session is live, `control_session` navigates, manages tabs, or changes runtime emulation,
+   `get_session_evidence` inspects live or recorded console, network (`failed_only`), timeline, or page state,
+   and `export_session` exports a live or ended recording as runnable code.
+3. `end_session` frees the browser when the work is done; an unused session also ends on its own.
+4. From CI, `ferricheck session open --kind cdp --location <slug>` prints the URL and keeps the session alive
    until it is stopped; `ferridriver test --connect <url>` runs a local suite on that browser.
 ";
 
@@ -385,7 +391,7 @@ mod tests {
   #[test]
   fn the_prose_names_only_what_exists() {
     let cli = cli();
-    let tools = crate::reference::tools().unwrap();
+    let tools = ferricheck_server::mcp::reference();
     let tool_names: Vec<String> = tools.iter().map(|tool| tool.name.clone()).collect();
     let arguments: Vec<String> = tools
       .iter()

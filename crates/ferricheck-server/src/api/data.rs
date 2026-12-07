@@ -60,12 +60,29 @@ where
 }
 
 /// The plan's limits narrowed by the organization's own controls.
+/// Callers with [`AppState`] should prefer [`effective_for`] so self-hosted
+/// installs respect `plans_enabled` and `retention_days`.
 pub async fn effective<'e, E>(executor: E, org: Uuid) -> sqlx::Result<Limits>
 where
   E: sqlx::Executor<'e, Database = sqlx::Postgres>,
 {
   let (plan, controls) = load(executor, org).await?;
-  Ok(plans::limits(&plan).narrowed(&controls))
+  let limits = if cfg!(feature = "cloud") {
+    plans::limits(&plan)
+  } else {
+    plans::unrestricted(90)
+  };
+  Ok(limits.narrowed(&controls))
+}
+
+/// The organization's effective limits under `state`, narrowed by its own
+/// data controls.
+pub async fn effective_for<'e, E>(state: &AppState, executor: E, org: Uuid) -> sqlx::Result<Limits>
+where
+  E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+  let (plan, controls) = load(executor, org).await?;
+  Ok(state.effective_limits(&plan).narrowed(&controls))
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -82,7 +99,7 @@ pub struct DataSettings {
 
 async fn settings(state: &AppState, org: Uuid) -> ApiResult<DataSettings> {
   let (plan, controls) = load(&state.db, org).await?;
-  let limits = plans::limits(&plan).detail_on(state.config.detail_days());
+  let limits = state.effective_limits(&plan).detail_on(state.config.detail_days());
   let mut effective = limits.narrowed(&controls);
   effective.retention_days = effective.retention_days.min(state.config.retention_days);
   effective.run_detail_days = effective.run_detail_days.min(effective.retention_days);
@@ -116,7 +133,7 @@ async fn set_controls(
   access.require(OrgAction::OrganizationEdit)?;
   let mut tx = state.db.begin().await?;
   let (plan, before) = load(&mut *tx, access.org_id).await?;
-  let limits = plans::limits(&plan);
+  let limits = state.effective_limits(&plan);
   if let Some((field, message)) = controls.excess(&limits) {
     return Err(ApiError::invalid(field, message));
   }

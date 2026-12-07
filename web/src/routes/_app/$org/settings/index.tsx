@@ -15,6 +15,7 @@ import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "#/components/ui/input-group";
 import { Switch } from "#/components/ui/switch";
+import { useServerMeta } from "#/lib/meta";
 
 export const Route = createFileRoute("/_app/$org/settings/")({
   loader: ({ context, params }) => context.queryClient.ensureQueryData(orgQuery(params.org)),
@@ -203,7 +204,8 @@ function MembersCreateProjects({
 function DeleteOrganization({ org, organization }: { org: string; organization: Organization }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const billing = useQuery(billingQuery(org));
+  const meta = useServerMeta();
+  const billing = useQuery({ ...billingQuery(org), enabled: meta.billing || meta.plans });
   const deleteOrg = useAction(() => unwrap(api.DELETE("/api/v1/orgs/{org}", { params: { path: { org } } })), {
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: meQuery.queryKey });

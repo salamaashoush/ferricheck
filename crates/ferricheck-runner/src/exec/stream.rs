@@ -8,15 +8,22 @@
 //! fork and exec, which this workspace does not allow, and the file is the
 //! same lines with nothing lost if the worker reads late.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use ferricheck_core::suite::{ForwardedEvent, TestKey, UnitTest};
 use ferridriver_trace::redact::{RewriteOptions, rewrite_zip};
+use rustc_hash::{FxBuildHasher, FxHashMap};
 use serde_json::Value;
 use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _};
 
 use crate::secrets::Secrets;
+
+/// Maximum bytes read from a stream file in a single poll tick.
+const MAX_TICK_BYTES: usize = 4 * 1024 * 1024;
+/// Maximum bytes buffered for a single stream line before it is discarded.
+const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
+/// Chunk size used when reading from the stream file.
+const READ_CHUNK_BYTES: usize = 64 * 1024;
 
 /// A file of the job's read from where the last read stopped.
 pub struct Tail {
@@ -24,6 +31,10 @@ pub struct Tail {
   files: crate::exec::files::JobFiles,
   offset: u64,
   partial: Vec<u8>,
+  discarding_long_line: bool,
+  has_more: bool,
+  max_tick_bytes: usize,
+  max_line_bytes: usize,
 }
 
 impl Tail {
@@ -34,50 +45,124 @@ impl Tail {
       files,
       offset: 0,
       partial: Vec::new(),
+      discarding_long_line: false,
+      has_more: false,
+      max_tick_bytes: MAX_TICK_BYTES,
+      max_line_bytes: MAX_LINE_BYTES,
     }
   }
 
+  #[cfg(test)]
+  const fn with_limits(
+    path: PathBuf,
+    files: crate::exec::files::JobFiles,
+    max_tick_bytes: usize,
+    max_line_bytes: usize,
+  ) -> Self {
+    Self {
+      path,
+      files,
+      offset: 0,
+      partial: Vec::new(),
+      discarding_long_line: false,
+      has_more: false,
+      max_tick_bytes,
+      max_line_bytes,
+    }
+  }
+
+  /// Whether the previous poll hit the per-tick byte cap, so more data may
+  /// already be waiting in the file.
+  #[must_use]
+  pub const fn has_more(&self) -> bool {
+    self.has_more
+  }
+
   /// The complete lines written since the last read; a line still being
-  /// written waits for the next, unless the writer is `done`.
+  /// written waits for the next, unless the writer is `done` and the file
+  /// has been read to EOF.
   pub async fn lines(&mut self, done: bool) -> Vec<Vec<u8>> {
-    let mut lines = read_lines(&self.files, &self.path, &mut self.offset, &mut self.partial).await;
-    if done && !self.partial.iter().all(u8::is_ascii_whitespace) {
+    let (mut lines, hit_cap) = read_lines(self).await;
+    self.has_more = hit_cap;
+    if done && !hit_cap && !self.discarding_long_line && !self.partial.iter().all(u8::is_ascii_whitespace) {
       lines.push(std::mem::take(&mut self.partial));
     }
     lines
   }
 }
 
-/// The complete lines written to `path` since `offset`; a line still being
-/// written waits in `partial` for the next read.
-async fn read_lines(
-  files: &crate::exec::files::JobFiles,
-  path: &Path,
-  offset: &mut u64,
-  partial: &mut Vec<u8>,
-) -> Vec<Vec<u8>> {
-  let Ok(file) = files.open(path) else {
-    return Vec::new();
+/// The complete lines written to `tail.path` since `tail.offset`, bounded to
+/// `tail.max_tick_bytes` per call and `tail.max_line_bytes` per line. A line
+/// exceeding `tail.max_line_bytes` is discarded until the next `\n`.
+async fn read_lines(tail: &mut Tail) -> (Vec<Vec<u8>>, bool) {
+  let Ok(file) = tail.files.open(&tail.path) else {
+    return (Vec::new(), false);
   };
   let mut file = tokio::fs::File::from_std(file);
-  if file.seek(std::io::SeekFrom::Start(*offset)).await.is_err() {
-    return Vec::new();
+  if file.seek(std::io::SeekFrom::Start(tail.offset)).await.is_err() {
+    return (Vec::new(), false);
   }
-  let mut fresh = Vec::new();
-  let Ok(read) = file.read_to_end(&mut fresh).await else {
-    return Vec::new();
-  };
-  *offset += read as u64;
-  partial.extend_from_slice(&fresh);
   let mut lines = Vec::new();
-  while let Some(end) = partial.iter().position(|b| *b == b'\n') {
-    let line: Vec<u8> = partial.drain(..=end).collect();
-    let line = &line[..line.len() - 1];
-    if !line.iter().all(u8::is_ascii_whitespace) {
-      lines.push(line.to_vec());
+  let mut buf = vec![0u8; READ_CHUNK_BYTES.min(tail.max_tick_bytes.max(1))];
+  let mut total_read = 0usize;
+
+  while total_read < tail.max_tick_bytes {
+    let want = (tail.max_tick_bytes - total_read).min(buf.len());
+    let Ok(read) = file.read(&mut buf[..want]).await else {
+      break;
+    };
+    if read == 0 {
+      break;
+    }
+    total_read += read;
+    tail.offset += read as u64;
+
+    let mut chunk = &buf[..read];
+    while !chunk.is_empty() {
+      if tail.discarding_long_line {
+        if let Some(pos) = chunk.iter().position(|b| *b == b'\n') {
+          tail.discarding_long_line = false;
+          chunk = &chunk[pos + 1..];
+        } else {
+          break;
+        }
+        continue;
+      }
+
+      if let Some(pos) = chunk.iter().position(|b| *b == b'\n') {
+        let segment = &chunk[..pos];
+        if tail.partial.len().saturating_add(segment.len()) > tail.max_line_bytes {
+          tracing::warn!(limit = tail.max_line_bytes, "discarding oversized stream line");
+          tail.partial.clear();
+          tail.partial.shrink_to(0);
+        } else if tail.partial.is_empty() {
+          if !segment.iter().all(u8::is_ascii_whitespace) {
+            lines.push(segment.to_vec());
+          }
+        } else {
+          tail.partial.extend_from_slice(segment);
+          if tail.partial.iter().all(u8::is_ascii_whitespace) {
+            tail.partial.clear();
+          } else {
+            lines.push(std::mem::take(&mut tail.partial));
+          }
+        }
+        chunk = &chunk[pos + 1..];
+      } else {
+        if tail.partial.len().saturating_add(chunk.len()) > tail.max_line_bytes {
+          tracing::warn!(limit = tail.max_line_bytes, "discarding oversized stream line");
+          tail.partial.clear();
+          tail.partial.shrink_to(0);
+          tail.discarding_long_line = true;
+        } else {
+          tail.partial.extend_from_slice(chunk);
+        }
+        break;
+      }
     }
   }
-  lines
+
+  (lines, total_read >= tail.max_tick_bytes)
 }
 
 /// Turns stream lines into events to forward: numbered from 1, the job's
@@ -87,34 +172,43 @@ async fn read_lines(
 pub struct Events {
   secrets: Secrets,
   redact: bool,
-  tests: HashMap<TestKey, String>,
+  tests: FxHashMap<TestKey, String>,
   /// The same, ignoring ferridriver's project, for events that do not say.
-  loose: HashMap<(String, Vec<String>, u32), String>,
+  loose: FxHashMap<(String, Vec<String>, u32), String>,
   /// The project each ferridriver worker last started a test in.
-  started: HashMap<u64, String>,
+  started: FxHashMap<u64, String>,
   seq: u64,
 }
 
 impl Events {
   #[must_use]
   pub fn new(tests: &[UnitTest], secrets: Secrets) -> Self {
-    let mut keyed = HashMap::new();
-    let mut loose = HashMap::new();
-    for test in tests {
-      let key = test.key();
-      loose
-        .entry((key.file.clone(), key.titles.clone(), key.repeat))
-        .or_insert_with(|| test.stable_id.clone());
-      keyed.insert(key, test.stable_id.clone());
-    }
     let redact = secrets.hides_anything();
-    Self {
+    let mut events = Self {
       secrets,
       redact,
-      tests: keyed,
-      loose,
-      started: HashMap::new(),
+      tests: FxHashMap::with_capacity_and_hasher(tests.len(), FxBuildHasher),
+      loose: FxHashMap::with_capacity_and_hasher(tests.len(), FxBuildHasher),
+      started: FxHashMap::default(),
       seq: 0,
+    };
+    events.load_tests(tests);
+    events
+  }
+
+  /// Registers listed tests for stable-id matching. Used when the listing
+  /// arrives on the stream itself (`run-started` preamble) rather than from
+  /// a separate `--list` pass.
+  pub fn load_tests(&mut self, tests: &[UnitTest]) {
+    self.tests.reserve(tests.len());
+    self.loose.reserve(tests.len());
+    for test in tests {
+      let key = test.key();
+      self
+        .loose
+        .entry((key.file.clone(), key.titles.clone(), key.repeat))
+        .or_insert_with(|| test.stable_id.clone());
+      self.tests.insert(key, test.stable_id.clone());
     }
   }
 
@@ -179,12 +273,7 @@ pub fn kind(event: &Value) -> &str {
 /// Every string in `value` with the job's secrets redacted.
 pub fn redact(value: &mut Value, secrets: &Secrets) {
   match value {
-    Value::String(text) => {
-      let clean = secrets.redact(text);
-      if clean != *text {
-        *text = clean;
-      }
-    },
+    Value::String(text) => secrets.redact_in_place(text),
     Value::Array(items) => items.iter_mut().for_each(|item| redact(item, secrets)),
     Value::Object(map) => map.values_mut().for_each(|item| redact(item, secrets)),
     _ => {},
@@ -262,6 +351,42 @@ mod tests {
     file.write_all(b"2}\n{\"c\":3}").await.unwrap();
     assert_eq!(tail.lines(false).await, vec![b"{\"b\":2}".to_vec()]);
     assert_eq!(tail.lines(true).await, vec![b"{\"c\":3}".to_vec()]);
+    tokio::fs::remove_dir_all(dir).await.unwrap();
+  }
+
+  #[tokio::test]
+  async fn oversized_stream_lines_are_discarded_and_following_lines_still_parse() {
+    let dir = std::env::temp_dir().join(format!("ferricheck-stream-cap-{}", uuid::Uuid::now_v7()));
+    let files = crate::exec::files::JobFiles::new(&dir, uuid::Uuid::nil(), &dir.join("job"))
+      .await
+      .unwrap();
+    let path = dir.join("job/stream.jsonl");
+    let mut tail = Tail::with_limits(path.clone(), files, 64, 32);
+
+    // First a valid line, then a 100-byte line spanning multiple ticks, then another valid line.
+    let mut data = Vec::new();
+    data.extend_from_slice(b"{\"a\":1}\n");
+    data.extend_from_slice(&[b'x'; 100]);
+    data.push(b'\n');
+    data.extend_from_slice(b"{\"b\":2}\n");
+    // And an unterminated oversized line at EOF.
+    data.extend_from_slice(&[b'y'; 40]);
+    tokio::fs::write(&path, &data).await.unwrap();
+
+    let mut collected = Vec::new();
+    loop {
+      let lines = tail.lines(true).await;
+      assert!(
+        tail.partial.len() <= 32,
+        "partial buffer must stay strictly bounded: {}",
+        tail.partial.len()
+      );
+      collected.extend(lines);
+      if !tail.has_more() {
+        break;
+      }
+    }
+    assert_eq!(collected, vec![b"{\"a\":1}".to_vec(), b"{\"b\":2}".to_vec()]);
     tokio::fs::remove_dir_all(dir).await.unwrap();
   }
 

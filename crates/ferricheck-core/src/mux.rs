@@ -31,11 +31,53 @@ pub const WINDOW_MESSAGES: u32 = 64;
 /// Bytes a side may send on a stream before the other consumed them; one
 /// message may take it past this.
 pub const WINDOW_BYTES: u64 = 1024 * 1024;
+/// Byte window for high-bandwidth Wayland (`wland`) display streams so
+/// full-resolution frames do not stall waiting for flow-control credit.
+pub const WLAND_WINDOW_BYTES: u64 = 8 * 1024 * 1024;
 /// Credit is handed back once this much was consumed. Below the window, so
 /// a sender waiting for credit always gets some: what holds it back is
 /// either queued at the receiver or past these.
+#[cfg(all(test, feature = "streams"))]
 const CREDIT_MESSAGES: u32 = WINDOW_MESSAGES / 4;
-const CREDIT_BYTES: u64 = WINDOW_BYTES / 4;
+
+/// Which endpoint on a session a multiplexed stream connects to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum StreamKind {
+  Ferridriver,
+  Cdp,
+  Mcp,
+  Wland,
+}
+
+impl StreamKind {
+  #[must_use]
+  pub const fn as_str(self) -> &'static str {
+    match self {
+      Self::Ferridriver => "ferridriver",
+      Self::Cdp => "cdp",
+      Self::Mcp => "mcp",
+      Self::Wland => "wland",
+    }
+  }
+}
+
+impl std::fmt::Display for StreamKind {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.write_str(self.as_str())
+  }
+}
+
+impl From<SessionKind> for StreamKind {
+  fn from(kind: SessionKind) -> Self {
+    match kind {
+      SessionKind::Ferridriver => Self::Ferridriver,
+      SessionKind::Cdp => Self::Cdp,
+      SessionKind::Mcp => Self::Mcp,
+    }
+  }
+}
 
 /// What a stream's message is: a WebSocket's text or binary message, kept
 /// whole, or a slice of a TCP connection's bytes, whose boundaries mean
@@ -85,7 +127,7 @@ pub enum Control {
   /// An MCP stream carries one request, whose body follows as data.
   StreamOpen {
     stream: u32,
-    endpoint: SessionKind,
+    endpoint: StreamKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     request: Option<HttpRequestHead>,
   },
@@ -130,13 +172,12 @@ impl Control {
   /// message of the socket's own protocol).
   #[must_use]
   pub fn parse(text: &str) -> Option<Self> {
-    let value: serde_json::Value = serde_json::from_str(text).ok()?;
-    let kind = value.get("type")?.as_str()?;
-    if kind == "touch" || kind.starts_with("stream_") {
-      serde_json::from_value(value).ok()
-    } else {
-      None
+    // Reject non-mux messages (CDP events, live-view commands) before JSON
+    // parsing so large protocol frames never allocate a temporary DOM.
+    if !text.contains("\"stream_") && !text.contains("\"touch\"") {
+      return None;
     }
+    serde_json::from_str(text).ok()
   }
 }
 
@@ -175,15 +216,16 @@ pub use streams::{
 
 #[cfg(feature = "streams")]
 mod streams {
-  use std::collections::HashMap;
+  use std::sync::Arc;
   use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-  use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
   use bytes::Bytes;
+  use parking_lot::Mutex;
+  use rustc_hash::FxHashMap;
   use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
   use tokio::sync::{Notify, mpsc};
 
-  use super::{CREDIT_BYTES, CREDIT_MESSAGES, Control, DataKind, WINDOW_BYTES, WINDOW_MESSAGES, encode_data};
+  use super::{Control, DataKind, WINDOW_BYTES, WINDOW_MESSAGES, encode_data};
 
   /// What a side's socket writer sends for the streams.
   #[derive(Debug)]
@@ -218,10 +260,6 @@ mod streams {
   #[error("the stream is closed")]
   pub struct Closed;
 
-  fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-  }
-
   #[derive(Default)]
   struct Window {
     messages: u32,
@@ -230,24 +268,34 @@ mod streams {
   }
 
   /// What this side may still send on a stream.
-  #[derive(Default)]
   struct Credit {
+    max_messages: u32,
+    max_bytes: u64,
     window: Mutex<Window>,
     changed: Notify,
   }
 
   impl Credit {
+    fn new(max_messages: u32, max_bytes: u64) -> Self {
+      Self {
+        max_messages,
+        max_bytes,
+        window: Mutex::new(Window::default()),
+        changed: Notify::new(),
+      }
+    }
+
     async fn reserve(&self, bytes: usize) -> Result<(), Closed> {
       loop {
         let changed = self.changed.notified();
         tokio::pin!(changed);
         changed.as_mut().enable();
         {
-          let mut window = lock(&self.window);
+          let mut window = self.window.lock();
           if window.closed {
             return Err(Closed);
           }
-          if window.messages < WINDOW_MESSAGES && window.bytes < WINDOW_BYTES {
+          if window.messages < self.max_messages && window.bytes < self.max_bytes {
             window.messages += 1;
             window.bytes += bytes as u64;
             return Ok(());
@@ -259,7 +307,7 @@ mod streams {
 
     fn release(&self, messages: u32, bytes: u64) {
       {
-        let mut window = lock(&self.window);
+        let mut window = self.window.lock();
         window.messages = window.messages.saturating_sub(messages);
         window.bytes = window.bytes.saturating_sub(bytes);
       }
@@ -267,7 +315,7 @@ mod streams {
     }
 
     fn close(&self) {
-      lock(&self.window).closed = true;
+      self.window.lock().closed = true;
       self.changed.notify_waiters();
     }
   }
@@ -279,7 +327,7 @@ mod streams {
 
   /// The streams of one socket, on one side of it.
   pub struct Streams {
-    slots: Mutex<HashMap<u32, Slot>>,
+    slots: Mutex<FxHashMap<u32, Slot>>,
     out: mpsc::Sender<Outgoing>,
     next: AtomicU32,
     max: usize,
@@ -316,7 +364,7 @@ mod streams {
     /// How many streams are open.
     #[must_use]
     pub fn len(&self) -> usize {
-      lock(&self.slots).len()
+      self.slots.lock().len()
     }
 
     #[must_use]
@@ -330,14 +378,30 @@ mod streams {
       self.next.fetch_add(1, Ordering::Relaxed)
     }
 
-    /// Takes on stream `id`, opened by either side; `None` when it is
-    /// already open or the socket carries all the streams it may.
+    /// Takes on stream `id`, opened by either side, with the default
+    /// flow-control window ([`WINDOW_MESSAGES`], [`WINDOW_BYTES`]); `None`
+    /// when it is already open or the socket carries all the streams it may.
     #[must_use]
     pub fn open(self: &Arc<Self>, id: u32) -> Option<(StreamSender, StreamReceiver)> {
-      let (sender, receiver) = mpsc::channel(WINDOW_MESSAGES as usize + 4);
-      let credit = Arc::new(Credit::default());
+      self.open_with_window(id, WINDOW_MESSAGES, WINDOW_BYTES)
+    }
+
+    /// Takes on stream `id`, opened by either side, with a custom
+    /// flow-control window (`max_messages`, `max_bytes`); `None` when it is
+    /// already open or the socket carries all the streams it may.
+    #[must_use]
+    pub fn open_with_window(
+      self: &Arc<Self>,
+      id: u32,
+      max_messages: u32,
+      max_bytes: u64,
+    ) -> Option<(StreamSender, StreamReceiver)> {
+      let max_messages = max_messages.max(1);
+      let max_bytes = max_bytes.max(1);
+      let (sender, receiver) = mpsc::channel(max_messages as usize + 4);
+      let credit = Arc::new(Credit::new(max_messages, max_bytes));
       {
-        let mut slots = lock(&self.slots);
+        let mut slots = self.slots.lock();
         if slots.len() >= self.max || slots.contains_key(&id) {
           return None;
         }
@@ -365,6 +429,8 @@ mod streams {
           incoming: receiver,
           messages: 0,
           bytes: 0,
+          credit_messages: (max_messages / 4).max(1),
+          credit_bytes: (max_bytes / 4).max(1),
         },
       ))
     }
@@ -373,7 +439,7 @@ mod streams {
     /// window has broken the protocol, and the stream is ended.
     pub fn deliver(&self, stream: u32, chunk: Chunk) {
       let overran = {
-        let slots = lock(&self.slots);
+        let slots = self.slots.lock();
         let Some(incoming) = slots.get(&stream).and_then(|slot| slot.incoming.as_ref()) else {
           return;
         };
@@ -405,7 +471,7 @@ mod streams {
         ),
         Control::StreamFin { stream } => self.push(*stream, Incoming::End(None)),
         Control::StreamEnd { stream, error } => {
-          let slots = lock(&self.slots);
+          let slots = self.slots.lock();
           if let Some(slot) = slots.get(stream) {
             slot.credit.close();
             if let Some(incoming) = &slot.incoming {
@@ -420,7 +486,7 @@ mod streams {
           messages,
           bytes,
         } => {
-          if let Some(slot) = lock(&self.slots).get(stream) {
+          if let Some(slot) = self.slots.lock().get(stream) {
             slot.credit.release(*messages, *bytes);
           }
         },
@@ -431,7 +497,7 @@ mod streams {
 
     fn push(&self, stream: u32, incoming: Incoming) {
       let overran = {
-        let slots = lock(&self.slots);
+        let slots = self.slots.lock();
         let Some(sender) = slots.get(&stream).and_then(|slot| slot.incoming.as_ref()) else {
           return;
         };
@@ -444,7 +510,7 @@ mod streams {
 
     /// Ends `stream` here and tells the peer why.
     fn fail(&self, stream: u32, error: &str) {
-      if let Some(slot) = lock(&self.slots).get_mut(&stream) {
+      if let Some(slot) = self.slots.lock().get_mut(&stream) {
         slot.credit.close();
         slot.incoming = None;
       }
@@ -464,7 +530,7 @@ mod streams {
 
     /// The socket went: every stream ends, without telling the peer.
     pub fn close_all(&self) {
-      let mut slots = lock(&self.slots);
+      let mut slots = self.slots.lock();
       for slot in slots.values_mut() {
         slot.credit.close();
         slot.incoming = None;
@@ -483,7 +549,7 @@ mod streams {
 
   impl Drop for Shared {
     fn drop(&mut self) {
-      lock(&self.streams.slots).remove(&self.id);
+      self.streams.slots.lock().remove(&self.id);
       if !(self.sent_end.load(Ordering::Relaxed) && self.got_end.load(Ordering::Relaxed)) {
         let _ = self.streams.out.try_send(Outgoing::Control(Control::StreamEnd {
           stream: self.id,
@@ -569,6 +635,8 @@ mod streams {
     incoming: mpsc::Receiver<Incoming>,
     messages: u32,
     bytes: u64,
+    credit_messages: u32,
+    credit_bytes: u64,
   }
 
   impl StreamReceiver {
@@ -580,7 +648,7 @@ mod streams {
         Incoming::Data(chunk) => {
           self.messages += 1;
           self.bytes += chunk.payload.len() as u64;
-          if self.messages >= CREDIT_MESSAGES || self.bytes >= CREDIT_BYTES {
+          if self.messages >= self.credit_messages || self.bytes >= self.credit_bytes {
             let credit = Control::StreamCredit {
               stream: self.shared.id,
               messages: std::mem::take(&mut self.messages),
@@ -820,12 +888,12 @@ mod streams {
         return Ok(None);
       }
       source.advance(PIPED_HEADER);
-      let payload = source.split_to(length).freeze();
+      let payload = source.split_to(length);
       match tag {
-        0 => String::from_utf8(payload.to_vec())
-          .map(|text| Some(Piped::Text(text)))
+        0 => std::str::from_utf8(&payload)
+          .map(|text| Some(Piped::Text(text.to_owned())))
           .map_err(|_| invalid("a piped text message is not UTF-8")),
-        1 => Ok(Some(Piped::Binary(payload))),
+        1 => Ok(Some(Piped::Binary(payload.freeze()))),
         2 => Ok(Some(Piped::Keepalive)),
         _ => Err(invalid("a piped message has an unknown tag")),
       }
@@ -1007,7 +1075,7 @@ mod tests {
     assert_eq!(Control::parse("not json"), None);
     let open = Control::StreamOpen {
       stream: 1,
-      endpoint: SessionKind::Mcp,
+      endpoint: StreamKind::Mcp,
       request: Some(HttpRequestHead {
         method: "POST".into(),
         headers: vec![("content-type".into(), "application/json".into())],
@@ -1024,13 +1092,27 @@ mod tests {
   fn the_session_wire_format_is_unchanged() {
     let open = Control::StreamOpen {
       stream: 2,
-      endpoint: SessionKind::Cdp,
+      endpoint: StreamKind::Cdp,
       request: None,
     };
     assert_eq!(
       serde_json::to_string(&open).unwrap(),
       r#"{"type":"stream_open","stream":2,"endpoint":"cdp"}"#
     );
+    let wland = Control::StreamOpen {
+      stream: 4,
+      endpoint: StreamKind::Wland,
+      request: None,
+    };
+    assert_eq!(
+      serde_json::to_string(&wland).unwrap(),
+      r#"{"type":"stream_open","stream":4,"endpoint":"wland"}"#
+    );
+    assert_eq!(Control::parse(&serde_json::to_string(&wland).unwrap()), Some(wland));
+    assert_eq!(StreamKind::from(SessionKind::Ferridriver), StreamKind::Ferridriver);
+    assert_eq!(StreamKind::from(SessionKind::Cdp), StreamKind::Cdp);
+    assert_eq!(StreamKind::from(SessionKind::Mcp), StreamKind::Mcp);
+    assert_eq!(StreamKind::Wland.to_string(), "wland");
     assert_eq!(
       serde_json::to_string(&Control::StreamEnd { stream: 2, error: None }).unwrap(),
       r#"{"type":"stream_end","stream":2}"#
@@ -1117,7 +1199,7 @@ mod stream_tests {
     sender
       .announce(Control::StreamOpen {
         stream: id,
-        endpoint: SessionKind::Cdp,
+        endpoint: StreamKind::Cdp,
         request: None,
       })
       .await
@@ -1359,5 +1441,63 @@ mod stream_tests {
     assert!(PipeCodec.decode(&mut oversized).is_err(), "past the largest message");
     let mut partial = bytes::BytesMut::from(&[0, 0, 0, 3, 1, 1][..]);
     assert_eq!(PipeCodec.decode(&mut partial).unwrap(), None, "waits for the rest");
+  }
+
+  #[tokio::test]
+  async fn open_with_window_allows_wland_byte_budget() {
+    let (out, mut wire) = mpsc::channel(256);
+    let streams = Streams::new(out, 8);
+    let (sender, mut receiver) = streams
+      .open_with_window(1, WINDOW_MESSAGES, WLAND_WINDOW_BYTES)
+      .unwrap();
+    // Send 4 MiB (well past default 1 MiB WINDOW_BYTES, inside 8 MiB WLAND_WINDOW_BYTES)
+    // without any credit returned yet.
+    let chunk = vec![0xABu8; 512 * 1024];
+    for _ in 0..8 {
+      tokio::time::timeout(Duration::from_millis(200), sender.send(DataKind::Binary, &chunk))
+        .await
+        .expect("send within WLAND_WINDOW_BYTES should not stall")
+        .unwrap();
+    }
+    // Sending past the 8 MiB budget (16 * 512 KiB = 8 MiB) must wait for credit.
+    for _ in 0..8 {
+      tokio::time::timeout(Duration::from_millis(200), sender.send(DataKind::Binary, &chunk))
+        .await
+        .expect("send up to 8 MiB budget")
+        .unwrap();
+    }
+    assert!(
+      tokio::time::timeout(Duration::from_millis(50), sender.send(DataKind::Binary, &chunk))
+        .await
+        .is_err(),
+      "sending past WLAND_WINDOW_BYTES must wait for credit"
+    );
+
+    // Drain outbound wire messages and verify receiver emits credit once 1/4 of
+    // WLAND_WINDOW_BYTES (2 MiB) is consumed.
+    while wire.try_recv().is_ok() {}
+    for _ in 0..4 {
+      streams.deliver(
+        1,
+        Chunk {
+          kind: DataKind::Binary,
+          payload: Bytes::from(chunk.clone()),
+        },
+      );
+    }
+    for _ in 0..4 {
+      assert!(matches!(receiver.recv().await, Some(Incoming::Data(_))));
+    }
+    let Outgoing::Control(credit) = wire.try_recv().unwrap() else {
+      panic!("expected a stream credit message");
+    };
+    assert_eq!(
+      credit,
+      Control::StreamCredit {
+        stream: 1,
+        messages: 4,
+        bytes: 2 * 1024 * 1024,
+      }
+    );
   }
 }

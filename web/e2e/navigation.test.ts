@@ -9,6 +9,7 @@ import {
   accountPath,
   entryLabel,
   entryPath,
+  entryVisibleAt,
   settingsPath,
   tabPath,
   tabsAt,
@@ -64,12 +65,15 @@ const sidebarEntries = (page: Page) =>
     .evaluateAll((links: Element[]) => links.map((link) => link.textContent?.trim() ?? ""));
 
 const expectedEntries = (inProject: boolean) => [
-  ...[...SIDEBAR, ...FOOT].map((entry) => entryLabel(entry, inProject)),
+  ...[...SIDEBAR, ...FOOT]
+    .filter((entry) => entryVisibleAt(entry, inProject))
+    .map((entry) => entryLabel(entry, inProject)),
   "Docs",
 ];
 
 /** Every entry of the sidebar, the sections then the foot. */
 const ENTRIES = [...SIDEBAR, ...FOOT.filter((entry) => entry !== SETTINGS)];
+const entriesAt = (inProject: boolean) => ENTRIES.filter((entry) => entryVisibleAt(entry, inProject));
 
 /** The sections whose page is routed tabs. */
 const TABBED = SIDEBAR.filter((entry) => entry.tabs);
@@ -142,7 +146,7 @@ test("every sidebar entry lands on its page at both levels, and alone carries th
   for (const level of LEVELS) {
     const inProject = level.project !== null;
     await open(page, settingsPath({ path: "" }, org, level.project));
-    for (const entry of ENTRIES) {
+    for (const entry of entriesAt(inProject)) {
       const label = entryLabel(entry, inProject);
       await sidebarOf(page).getByRole("link", { name: label, exact: true }).click();
       await expect(page).toHaveURL(new RegExp(`${entryPath(entry, org, level.project)}(\\?|$)`));
@@ -231,7 +235,7 @@ test("the project switcher searches, creates, and keeps the section", async ({ p
   await page.keyboard.press("Escape");
 
   // Selecting a project keeps the section the page is in.
-  for (const entry of ENTRIES) {
+  for (const entry of entriesAt(true)) {
     await open(page, entryPath(entry, org, FIRST_PROJECT.slug));
     await switchProject(page, FIRST_PROJECT.name, "Payments");
     await expect(page).toHaveURL(new RegExp(`${entryPath(entry, org, payments)}(\\?|$)`));
@@ -472,7 +476,7 @@ for (const level of LEVELS) {
     test.setTimeout(300_000);
     const org = await signUp(page, "Lookup");
     const inProject = level.project !== null;
-    for (const entry of ENTRIES) {
+    for (const entry of entriesAt(inProject)) {
       const label = entryLabel(entry, inProject);
       const targets = [
         { name: label, path: entryPath(entry, org, level.project) },
@@ -500,7 +504,7 @@ for (const level of LEVELS) {
 function declaredPaths(org: string, project: string | null) {
   const inProject = project !== null;
   return [
-    ...ENTRIES.flatMap((entry) => [
+    ...entriesAt(inProject).flatMap((entry) => [
       entryPath(entry, org, project),
       ...tabsAt(entry, inProject)
         .filter((tab) => tab.path)

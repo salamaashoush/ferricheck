@@ -20,10 +20,192 @@ import { parser as xmlParser } from "@lezer/xml";
 // editor's own languages are in languages.ts; the test in
 // test/syntax.test.ts holds this module to the editor's highlighting.
 
-export type CodeLanguage = "typescript" | "javascript" | "json" | "html" | "xml" | "toml" | "shell" | "yaml" | "text";
+export type CodeLanguage =
+  | "typescript"
+  | "javascript"
+  | "json"
+  | "html"
+  | "xml"
+  | "toml"
+  | "shell"
+  | "yaml"
+  | "gherkin"
+  | "feature"
+  | "text";
 
 /** The YAML mode names a key an atom and its colon meta, which would draw keys as numbers and colons as comments. */
 export const YAML_TOKENS: Record<string, Tag> = { atom: t.propertyName, meta: t.punctuation };
+
+/** Token table for the Gherkin stream parser (uses standard legacy token names). */
+export const GHERKIN_TOKENS: Record<string, Tag> = {};
+
+export interface GherkinState {
+  /** Active multiline docstring delimiter (`"""` or triple backticks), or null outside docstrings. */
+  docstring: '"""' | "```" | null;
+  /** Inside a quoted string on the current line. */
+  inString: boolean;
+  /** Inside a Gherkin data/examples table row (`| ... |`). */
+  inTable: boolean;
+  /** Current line started with a `@tag`, so space-separated tags continue to match. */
+  onTagLine: boolean;
+  /** True before the first non-whitespace token on the current line. */
+  atLineStart: boolean;
+}
+
+const GHERKIN_SECTION =
+  /^(?:Feature|Rule|Background|Scenario Outline|Scenario Template|Scenario|Examples|Scenarios)(?=\s*:)/;
+const GHERKIN_STEP = /^(?:Given|When|Then|And|But|\*)(?=\s|$)/;
+const GHERKIN_TEMPLATE_VAR = /^\{\{[A-Za-z_][A-Za-z0-9_]*\}\}/;
+const GHERKIN_OUTLINE_PARAM = /^<[A-Za-z_][A-Za-z0-9_ -]*>/;
+const GHERKIN_TAG = /^@[^\s@#]+/;
+const GHERKIN_NUMBER = /^-?\d+(?:\.\d+)?(?=\b|\s|$|\|)/;
+
+/**
+ * Lightweight, zero-dependency Gherkin stream parser shared by static
+ * highlighting (`syntaxTree`) and the CodeMirror 6 editor (`gherkinLanguage`).
+ */
+export const gherkinStreamParser: StreamParser<GherkinState> = {
+  name: "gherkin",
+  startState: (): GherkinState => ({
+    docstring: null,
+    inString: false,
+    inTable: false,
+    onTagLine: false,
+    atLineStart: true,
+  }),
+  copyState: (state: GherkinState): GherkinState => ({ ...state }),
+  blankLine: (state: GherkinState) => {
+    state.inString = false;
+    state.inTable = false;
+    state.onTagLine = false;
+    state.atLineStart = true;
+  },
+  token(stream, state): string | null {
+    if (state.docstring) {
+      if (stream.sol()) state.atLineStart = true;
+      if (stream.eatSpace()) return null;
+      if (state.atLineStart) {
+        state.atLineStart = false;
+        if (stream.match(state.docstring)) {
+          state.docstring = null;
+          return "string";
+        }
+      }
+      if (stream.match(GHERKIN_TEMPLATE_VAR)) return "property";
+      if (stream.match(GHERKIN_OUTLINE_PARAM)) return "type";
+      stream.next();
+      while (!stream.eol()) {
+        if (stream.match(GHERKIN_TEMPLATE_VAR, false)) break;
+        if (stream.match(GHERKIN_OUTLINE_PARAM, false)) break;
+        stream.next();
+      }
+      return "string";
+    }
+
+    if (stream.sol()) {
+      state.inString = false;
+      state.inTable = false;
+      state.onTagLine = false;
+      state.atLineStart = true;
+    }
+
+    if (state.inString) {
+      if (stream.peek() === '"') {
+        stream.next();
+        state.inString = false;
+        return "string";
+      }
+      if (stream.match(GHERKIN_TEMPLATE_VAR)) return "property";
+      if (stream.match(GHERKIN_OUTLINE_PARAM)) return "type";
+      if (stream.peek() === "\\") {
+        stream.next();
+        stream.next();
+        return "string";
+      }
+      stream.next();
+      while (!stream.eol()) {
+        const ch = stream.peek();
+        if (ch === '"' || ch === "\\") break;
+        if (stream.match(GHERKIN_TEMPLATE_VAR, false)) break;
+        if (stream.match(GHERKIN_OUTLINE_PARAM, false)) break;
+        stream.next();
+      }
+      return "string";
+    }
+
+    if (stream.eatSpace()) return null;
+
+    if (state.atLineStart) {
+      state.atLineStart = false;
+      if (stream.peek() === "#") {
+        stream.skipToEnd();
+        return "comment";
+      }
+      if (stream.match('"""')) {
+        state.docstring = '"""';
+        return "string";
+      }
+      if (stream.match("```")) {
+        state.docstring = "```";
+        return "string";
+      }
+      if (stream.peek() === "|") {
+        state.inTable = true;
+        stream.next();
+        return "punctuation";
+      }
+      if (stream.match(GHERKIN_TAG)) {
+        state.onTagLine = true;
+        return "tag";
+      }
+      if (stream.match(GHERKIN_SECTION)) return "keyword";
+      if (stream.match(GHERKIN_STEP)) return "keyword";
+    }
+
+    if (stream.peek() === "#" && !state.inTable) {
+      stream.skipToEnd();
+      return "comment";
+    }
+    if (state.onTagLine && stream.match(GHERKIN_TAG)) return "tag";
+    if (stream.peek() === ":" && !state.inTable) {
+      stream.next();
+      return "punctuation";
+    }
+    if (state.inTable && stream.peek() === "|") {
+      stream.next();
+      return "punctuation";
+    }
+    if (stream.match(GHERKIN_TEMPLATE_VAR)) return "property";
+    if (stream.match(GHERKIN_OUTLINE_PARAM)) return "type";
+    if (stream.peek() === '"') {
+      stream.next();
+      state.inString = true;
+      return "string";
+    }
+    if (stream.match(GHERKIN_NUMBER)) return "number";
+
+    stream.next();
+    while (!stream.eol()) {
+      const ch = stream.peek();
+      if (!ch || /\s/.test(ch) || ch === '"' || ch === ":" || ch === "#") break;
+      if (state.inTable && ch === "|") break;
+      if (stream.match(GHERKIN_TEMPLATE_VAR, false)) break;
+      if (stream.match(GHERKIN_OUTLINE_PARAM, false)) break;
+      stream.next();
+    }
+    return null;
+  },
+};
+
+/** Whether `source` looks like a Gherkin `.feature` document rather than TypeScript. */
+export function looksLikeGherkin(source: string): boolean {
+  for (const line of source.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("@")) continue;
+    return /^(?:Feature|Rule|Background|Scenario(?:\s+(?:Outline|Template))?)\s*:/.test(trimmed);
+  }
+  return false;
+}
 
 export const codeHighlighter = tagHighlighter([
   { tag: [t.keyword, t.controlKeyword, t.moduleKeyword, t.operatorKeyword, t.definitionKeyword], class: "tok-keyword" },
@@ -107,6 +289,8 @@ const STREAMS: Partial<Record<CodeLanguage, [StreamParser<unknown>, Record<strin
   toml: [toml, {}],
   shell: [shell, {}],
   yaml: [yaml, YAML_TOKENS],
+  gherkin: [gherkinStreamParser as StreamParser<unknown>, GHERKIN_TOKENS],
+  feature: [gherkinStreamParser as StreamParser<unknown>, GHERKIN_TOKENS],
 };
 
 /** `code`'s syntax tree for highlighting, or nothing for a language with none. */
@@ -215,10 +399,12 @@ export function languageOf(contentType: string | null | undefined, body = ""): C
   if (type.includes("html")) return "html";
   if (type.includes("xml")) return "xml";
   if (type.includes("javascript")) return "javascript";
+  if (type.includes("gherkin")) return "gherkin";
   if (type) return "text";
   const start = body.trimStart()[0];
   if (start === "{" || start === "[") return "json";
   if (start === "<") return body.trimStart().toLowerCase().startsWith("<?xml") ? "xml" : "html";
+  if (looksLikeGherkin(body)) return "gherkin";
   return "text";
 }
 

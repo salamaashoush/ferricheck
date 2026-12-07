@@ -254,14 +254,37 @@ pub struct Ephemeral {
 /// Opens a tunnel for `project` reaching `scope`, connects an agent for it
 /// from this process, and starts the config's web servers.
 pub async fn open(remote: &Remote, project: &str, scope: Scope, dir: &Path, out: Output) -> anyhow::Result<Ephemeral> {
+  let ephemeral = open_inner(remote, project, &scope.entries, &scope.servers, Some((dir, out))).await?;
+  out.line(format!(
+    "tunnel {} reaches {} from this machine for the run",
+    ephemeral.name,
+    scope.entries.join(", ")
+  ));
+  Ok(ephemeral)
+}
+
+/// Opens an ephemeral tunnel for `project` reaching `entries` from this
+/// process without printing to stdout (for commands like `session open`
+/// whose stdout carries the connect URL alone).
+pub async fn open_target(remote: &Remote, project: &str, entries: &[String]) -> anyhow::Result<Ephemeral> {
+  open_inner(remote, project, entries, &[], None).await
+}
+
+async fn open_inner(
+  remote: &Remote,
+  project: &str,
+  entries: &[String],
+  servers: &[WebServer],
+  web_server_ctx: Option<(&Path, Output)>,
+) -> anyhow::Result<Ephemeral> {
   let created = remote
     .send(
       Method::POST,
       &crate::projects::path(project, "tunnels/ephemeral"),
-      Some(&json!({ "allowlist": scope.entries })),
+      Some(&json!({ "allowlist": entries })),
     )
     .await
-    .context("opening a tunnel for the run")?;
+    .context("opening an ephemeral tunnel")?;
   let id = created["tunnel"]["id"]
     .as_str()
     .context("the control plane returned no tunnel")?
@@ -274,46 +297,50 @@ pub async fn open(remote: &Remote, project: &str, scope: Scope, dir: &Path, out:
     project: project.to_owned(),
     id,
     name: name.clone(),
-    skips_web_servers: !scope.servers.is_empty(),
+    skips_web_servers: !servers.is_empty(),
     stop: stop.clone(),
     agent: tokio::spawn(std::future::ready(Ok(()))),
     servers: Vec::new(),
   };
-  let connected = async {
-    let mut agent = ferricheck_runner::tunnel::start(
-      ferricheck_runner::tunnel::TunnelConfig {
-        url: remote.base()?,
-        key,
-        name: Some(name),
-        connections: 2,
-        allow: scope.entries.clone(),
-        ca_file: None,
-        health_addr: None,
-      },
-      stop.clone(),
-    )
-    .await?;
-    tokio::time::timeout(CONNECT, agent.ready())
-      .await
-      .context("the tunnel's agent did not connect in time")??;
-    ephemeral.agent = tokio::spawn(agent.wait());
-    for server in &scope.servers {
-      if let Some(started) = start_server(server, dir, out).await? {
-        ephemeral.servers.push(started);
+  let connected = {
+    let startup = async {
+      let mut agent = ferricheck_runner::tunnel::start(
+        ferricheck_runner::tunnel::TunnelConfig {
+          url: remote.base()?,
+          key,
+          name: Some(name),
+          connections: 2,
+          allow: entries.to_vec(),
+          ca_file: None,
+          health_addr: None,
+        },
+        stop.clone(),
+      )
+      .await?;
+      tokio::time::timeout(CONNECT, agent.ready())
+        .await
+        .context("the tunnel's agent did not connect in time")??;
+      ephemeral.agent = tokio::spawn(agent.wait());
+      if let Some((dir, out)) = web_server_ctx {
+        for server in servers {
+          if let Some(started) = start_server(server, dir, out).await? {
+            ephemeral.servers.push(started);
+          }
+        }
       }
+      anyhow::Ok(())
+    };
+    tokio::select! {
+      result = startup => result,
+      () = ferricheck_core::shutdown::signal() => {
+        Err(crate::output::Failure::new("interrupted", "interrupted while opening the tunnel").into())
+      },
     }
-    anyhow::Ok(())
-  }
-  .await;
+  };
   if let Err(error) = connected {
     ephemeral.close().await;
     return Err(error);
   }
-  out.line(format!(
-    "tunnel {} reaches {} from this machine for the run",
-    ephemeral.name,
-    scope.entries.join(", ")
-  ));
   Ok(ephemeral)
 }
 

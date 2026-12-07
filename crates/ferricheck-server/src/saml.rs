@@ -218,18 +218,14 @@ pub fn finish(
       .with_recipient_endpoint(EndpointUrl::try_new(&place.acs_url)?),
   )?;
   let attribute = |name: &str| {
-    session
-      .attributes()
-      .get(name)
-      .map(|attribute| {
-        attribute
-          .values()
-          .iter()
-          .map(|value| value.as_str().trim().to_owned())
-          .filter(|value| !value.is_empty())
-          .collect::<Vec<_>>()
-      })
-      .unwrap_or_default()
+    session.attributes().get(name).map_or_default(|attribute| {
+      attribute
+        .values()
+        .iter()
+        .map(|value| value.as_str().trim().to_owned())
+        .filter(|value| !value.is_empty())
+        .collect::<Vec<_>>()
+    })
   };
   let subject = session.name_id().value().trim().to_owned();
   let email = match mapping.email {

@@ -9,16 +9,17 @@
 //! up at every checkpoint naming the frames already up: a runner that dies
 //! takes only what came since the last one with it.
 
-use std::collections::{HashMap, HashSet};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use bytes::Bytes;
 use ferricheck_core::Viewport;
 use ferricheck_core::detail::{ConsoleEntry, ConsoleSource, Frame, NetworkEntry, RequestPhases};
 use ferricheck_core::protocol::Artifact;
+use ferricheck_core::recording::{MAX_LIVE_HEADERS, MAX_LIVE_TEXT, MAX_LIVE_URL, RunnerEvent};
 use ferricheck_core::session::{
   EVIDENCE_LOG, EvidenceLog, PageEvent, PageEventKind, REPLAY_CONTENT_TYPE, ReplayLimits, SessionEvidence, frame_entry,
   replay_segment,
@@ -26,6 +27,7 @@ use ferricheck_core::session::{
 use ferricheck_core::text::clip_bytes;
 use futures::{SinkExt as _, StreamExt as _};
 use parking_lot::{Mutex, RwLock};
+use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{Value, json};
 use tokio::sync::{Notify, oneshot, watch};
 use tokio_tungstenite::tungstenite::Message;
@@ -38,7 +40,13 @@ use crate::secrets::Secrets;
 const MAX_REQUESTS: usize = 5000;
 const MAX_CONSOLE: usize = 2000;
 const MAX_PAGES: usize = 1000;
+/// Maximum transient in-flight requests retained for live `DevTools`
+/// correlation when not persisting to `kept.network` (live-only mode or
+/// beyond `MAX_REQUESTS` in replay mode).
+const MAX_IN_FLIGHT_REQUESTS: usize = 512;
 const MAX_TEXT: usize = 4000;
+/// Maximum byte length of a single header value streamed in live `DevTools` events.
+const MAX_LIVE_HEADER_VALUE: usize = 256;
 /// The longest the end of a recording waits for its pages to answer.
 const SETTLE_TIME: Duration = Duration::from_secs(5);
 /// How often what the replay kept goes up while the session runs.
@@ -49,16 +57,72 @@ const SEGMENT_BYTES: u64 = 8 * 1024 * 1024;
 /// The longest an upload waits for the writer to close a segment.
 const CLOSE_TIME: Duration = Duration::from_secs(10);
 
+/// Where an in-flight request's entry lives: persisted in `Kept::network` for
+/// replay upload, or held transiently for live `DevTools` correlation only.
+enum InFlightTarget {
+  Kept(usize),
+  Live(Box<NetworkEntry>),
+}
+
+impl InFlightTarget {
+  fn entry_mut<'a>(&'a mut self, network: &'a mut [NetworkEntry]) -> Option<&'a mut NetworkEntry> {
+    match self {
+      Self::Kept(index) => network.get_mut(*index),
+      Self::Live(entry) => Some(entry),
+    }
+  }
+
+  const fn is_live(&self) -> bool {
+    matches!(self, Self::Live(_))
+  }
+}
+
+struct InFlightRequest {
+  target: InFlightTarget,
+  began: f64,
+  seq: u64,
+}
+
+struct FetchedRequest {
+  target: InFlightTarget,
+  seq: u64,
+}
+
+fn evict_oldest_live<V>(map: &mut FxHashMap<String, V>, live_seq: impl Fn(&V) -> Option<u64>) {
+  if map.len() < MAX_IN_FLIGHT_REQUESTS {
+    return;
+  }
+  let mut live_count = 0usize;
+  let mut oldest: Option<(u64, String)> = None;
+  for (key, value) in map.iter() {
+    if let Some(seq) = live_seq(value) {
+      live_count += 1;
+      if oldest.as_ref().is_none_or(|(min_seq, _)| seq < *min_seq) {
+        oldest = Some((seq, key.clone()));
+      }
+    }
+  }
+  if live_count >= MAX_IN_FLIGHT_REQUESTS
+    && let Some((_, key)) = oldest
+  {
+    map.remove(&key);
+  }
+}
+
 /// What the recorder has kept so far.
 #[derive(Default)]
 struct Kept {
+  /// Live-only mode (`replay.is_none()`): stream live `DevTools` events
+  /// without retaining completed console, network, or page history in RAM.
+  live_only: bool,
+  /// Monotonic counter for `NetworkEntry::id` across kept and live-only entries.
+  next_request_id: u64,
   frames: Vec<Frame>,
   frame_bytes: u64,
   last_frame: Option<Instant>,
-  input_since: bool,
   /// The newest frame not kept yet, kept once the interval passes, so the
   /// replay ends on what the page settled on rather than mid-change.
-  pending: Option<(Viewport, Vec<u8>, u32)>,
+  pending: Option<(Viewport, Bytes, u32)>,
   truncated: bool,
   /// The segment frames are written into now.
   segment: u32,
@@ -67,29 +131,36 @@ struct Kept {
   segments: Vec<u32>,
   pages: Vec<PageEvent>,
   /// Each page target, numbered in the order the session opened them.
-  targets: HashMap<String, u32>,
+  targets: FxHashMap<String, u32>,
   /// `DevTools` sessions of this connection on pages still open, by the
   /// target they attach.
-  sessions: HashMap<String, String>,
+  sessions: FxHashMap<String, String>,
   console: Vec<ConsoleEntry>,
   network: Vec<NetworkEntry>,
-  /// Requests under way: their place in `network` and when they began on
+  /// Requests under way: where their entry lives and when they began on
   /// the browser's clock.
-  requests: HashMap<String, (usize, f64)>,
+  requests: FxHashMap<String, InFlightRequest>,
   /// The tabs a script last read, in order: each one's page number and
   /// the URL it showed.
   tabs: Vec<(u32, String)>,
   /// Pages numbered from the tabs scripts read.
   tabs_opened: u32,
-  /// The requests scripts read, by the key the script names each by, and
-  /// their place in `network`.
-  fetched: HashMap<String, usize>,
+  /// In-flight requests scripts read, by the key the script names each by.
+  fetched: FxHashMap<String, FetchedRequest>,
+}
+
+impl Kept {
+  fn next_req_id(&mut self) -> (u64, String) {
+    let seq = self.next_request_id;
+    self.next_request_id = self.next_request_id.saturating_add(1);
+    (seq, format!("req-{seq}"))
+  }
 }
 
 /// What the zip writer is asked to do.
 enum Write {
   /// Write a frame into segment `segment`, closing the one before.
-  Frame { segment: u32, entry: String, jpeg: Vec<u8> },
+  Frame { segment: u32, entry: String, jpeg: Bytes },
   /// Close the segment being written.
   Close,
 }
@@ -103,26 +174,37 @@ struct Sink {
   filled: Notify,
 }
 
+/// Replay persistence configuration; omit to run [`Recorder`] in live-only mode
+/// (streaming redacted console & network events without writing zips or uploading).
+pub(crate) struct ReplayTarget {
+  pub dir: PathBuf,
+  pub limits: ReplayLimits,
+  pub plane: ControlPlane,
+  pub job: Uuid,
+}
+
 pub(crate) struct Recorder {
   kept: Arc<Mutex<Kept>>,
-  limits: ReplayLimits,
+  input_since: Arc<AtomicBool>,
+  limits: Option<ReplayLimits>,
   started: Instant,
   started_at: chrono::DateTime<chrono::Utc>,
   /// What it redacts, which grows as secrets are typed while recording.
   secrets: Arc<RwLock<Secrets>>,
-  sink: Arc<Sink>,
-  writer: std::thread::JoinHandle<std::io::Result<()>>,
+  live: Option<LiveSink>,
+  sink: Option<Arc<Sink>>,
+  writer: Option<std::thread::JoinHandle<std::io::Result<()>>>,
   /// Asks the watcher to read every open page once more before the end.
   settle: oneshot::Sender<oneshot::Sender<()>>,
   watcher: tokio::task::JoinHandle<()>,
-  flusher: tokio::task::JoinHandle<()>,
+  flusher: Option<tokio::task::JoinHandle<()>>,
   /// Uploads what was kept at every checkpoint, until told to stop, and
   /// hands back what went up.
-  checkpoints: tokio::task::JoinHandle<Uploads>,
+  checkpoints: Option<tokio::task::JoinHandle<Uploads>>,
   stop: CancellationToken,
   /// Ends the tasks of a recorder dropped without finishing, as a
   /// discarded recording's is: nothing more of it goes up.
-  _tasks: [Abort; 3],
+  _tasks: Vec<Abort>,
 }
 
 struct Abort(tokio::task::AbortHandle);
@@ -134,12 +216,55 @@ impl Drop for Abort {
 }
 
 /// Where the live view's frames reach the recorder.
-pub(crate) type FrameTap = Arc<dyn Fn(Viewport, &[u8]) + Send + Sync>;
+pub(crate) type FrameTap = Arc<dyn Fn(Viewport, Bytes) + Send + Sync>;
 /// What tells the recorder input reached the page.
 pub(crate) type InputMark = Arc<dyn Fn() + Send + Sync>;
 /// What gives the recorder a value to redact as a name from now on, and
 /// from everything it kept when it next writes it.
 pub(crate) type Redact = Arc<dyn Fn(&str, &str) + Send + Sync>;
+/// Where redacted, clipped live `DevTools` events (console & network) are streamed.
+pub(crate) type LiveSink = Arc<dyn Fn(RunnerEvent) + Send + Sync>;
+
+fn clip_live_console(entry: &ConsoleEntry) -> ConsoleEntry {
+  ConsoleEntry {
+    at_ms: entry.at_ms,
+    source: entry.source,
+    level: entry.level.clone(),
+    text: clip_bytes(&entry.text, MAX_LIVE_TEXT),
+    location: entry.location.as_deref().map(|loc| clip_bytes(loc, MAX_LIVE_URL)),
+  }
+}
+
+fn clip_live_headers(headers: &[(String, String)]) -> Vec<(String, String)> {
+  headers
+    .iter()
+    .take(MAX_LIVE_HEADERS)
+    .map(|(name, value)| (name.clone(), clip_bytes(value, MAX_LIVE_HEADER_VALUE)))
+    .collect()
+}
+
+fn clip_live_network(entry: &NetworkEntry) -> NetworkEntry {
+  NetworkEntry {
+    id: entry.id.clone(),
+    method: entry.method.clone(),
+    url: clip_bytes(&entry.url, MAX_LIVE_URL),
+    status: entry.status,
+    failure: entry
+      .failure
+      .as_deref()
+      .map(|failure| clip_bytes(failure, MAX_LIVE_TEXT)),
+    mime_type: entry.mime_type.clone(),
+    size_bytes: entry.size_bytes,
+    start_ms: entry.start_ms,
+    duration_ms: entry.duration_ms,
+    phases: entry.phases,
+    protocol: entry.protocol.clone(),
+    server_ip: entry.server_ip.clone(),
+    step_id: entry.step_id.clone(),
+    request_headers: clip_live_headers(&entry.request_headers),
+    response_headers: clip_live_headers(&entry.response_headers),
+  }
+}
 
 fn ms_since(started: Instant) -> u32 {
   u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX)
@@ -218,24 +343,29 @@ impl Uploads {
     }
   }
 
-  /// Uploads `log`, holding only the frames of segments up.
-  async fn log(&self, log: &mut EvidenceLog, segments: &[u32]) -> Option<Artifact> {
+  /// Redacts, serializes, gzips (off the Tokio worker pool), and uploads `log`,
+  /// holding only the frames of segments up.
+  async fn log(&self, mut log: EvidenceLog, segments: &[u32], secrets: Secrets) -> Option<(Artifact, EvidenceLog)> {
     if let Some(first) = segments.get(self.artifacts.len()) {
       log.frames.truncate(usize::try_from(*first).unwrap_or(usize::MAX));
     }
     let path = self.dir.join(EVIDENCE_LOG);
-    let packed = serde_json::to_vec(&log).ok().and_then(|json| {
+    let (packed, log) = tokio::task::spawn_blocking(move || {
+      redact_log(&mut log, &secrets);
       let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-      gz.write_all(&json).ok()?;
-      gz.finish().ok()
-    })?;
+      serde_json::to_writer(&mut gz, &log).ok()?;
+      let packed = gz.finish().ok()?;
+      Some((packed, log))
+    })
+    .await
+    .ok()??;
     tokio::fs::write(&path, packed).await.ok()?;
     match self
       .plane
       .upload(self.job, EVIDENCE_LOG, "application/gzip", &path)
       .await
     {
-      Ok(artifact) => Some(artifact),
+      Ok(artifact) => Some((artifact, log)),
       Err(error) => {
         tracing::warn!(job = %self.job, error = %error, "could not upload a session's replay");
         None
@@ -244,11 +374,10 @@ impl Uploads {
   }
 }
 
-/// What the replay holds now, redacted, written `duration_ms` into the
-/// session. Text kept before a value became one to redact (a secret typed
-/// while recording) is redacted here too.
-fn log_of(kept: &Kept, started_at: chrono::DateTime<chrono::Utc>, duration_ms: u64, secrets: &Secrets) -> EvidenceLog {
-  let mut log = EvidenceLog {
+/// Clones the replay's current state without running redaction so callers can
+/// drop `kept`'s lock before redacting and gzipping on a blocking thread.
+fn snapshot_of(kept: &Kept, started_at: chrono::DateTime<chrono::Utc>, duration_ms: u64) -> EvidenceLog {
+  EvidenceLog {
     started_at,
     duration_ms,
     frames: kept.frames.clone(),
@@ -256,28 +385,49 @@ fn log_of(kept: &Kept, started_at: chrono::DateTime<chrono::Utc>, duration_ms: u
     pages: kept.pages.clone(),
     console: kept.console.clone(),
     network: kept.network.clone(),
-  };
+  }
+}
+
+/// Redacts all secrets in-place across `log`. Text kept before a value became
+/// one to redact (a secret typed while recording) is redacted here too.
+fn redact_log(log: &mut EvidenceLog, secrets: &Secrets) {
   if !secrets.hides_anything() {
-    return log;
+    return;
   }
   for page in &mut log.pages {
-    page.url = secrets.redact(&page.url);
-    page.title = page.title.as_deref().map(|title| secrets.redact(title));
+    secrets.redact_in_place(&mut page.url);
+    if let Some(title) = &mut page.title {
+      secrets.redact_in_place(title);
+    }
   }
   for entry in &mut log.console {
-    entry.text = secrets.redact(&entry.text);
-    entry.location = entry.location.as_deref().map(|location| secrets.redact(location));
+    secrets.redact_in_place(&mut entry.text);
+    if let Some(location) = &mut entry.location {
+      secrets.redact_in_place(location);
+    }
   }
   for entry in &mut log.network {
-    entry.url = secrets.redact(&entry.url);
+    secrets.redact_in_place(&mut entry.url);
+    if let Some(failure) = &mut entry.failure {
+      secrets.redact_in_place(failure);
+    }
     for (_, value) in entry
       .request_headers
       .iter_mut()
       .chain(entry.response_headers.iter_mut())
     {
-      *value = secrets.redact(value);
+      secrets.redact_in_place(value);
     }
   }
+}
+
+/// What the replay holds now, redacted, written `duration_ms` into the
+/// session. Text kept before a value became one to redact (a secret typed
+/// while recording) is redacted here too.
+#[cfg(test)]
+fn log_of(kept: &Kept, started_at: chrono::DateTime<chrono::Utc>, duration_ms: u64, secrets: &Secrets) -> EvidenceLog {
+  let mut log = snapshot_of(kept, started_at, duration_ms);
+  redact_log(&mut log, secrets);
   log
 }
 
@@ -294,29 +444,107 @@ fn rotate(kept: &mut Kept, sink: &Sink) {
   kept.segment_bytes = 0;
 }
 
+type ReplayWorkers = (
+  ReplayLimits,
+  Arc<Sink>,
+  std::thread::JoinHandle<std::io::Result<()>>,
+  tokio::task::JoinHandle<()>,
+  tokio::task::JoinHandle<Uploads>,
+);
+
+async fn start_replay(
+  ReplayTarget {
+    dir,
+    limits,
+    plane,
+    job,
+  }: ReplayTarget,
+  kept: Arc<Mutex<Kept>>,
+  input_since: Arc<AtomicBool>,
+  started: Instant,
+  started_at: chrono::DateTime<chrono::Utc>,
+  secrets: Arc<RwLock<Secrets>>,
+  stop: CancellationToken,
+) -> anyhow::Result<ReplayWorkers> {
+  tokio::fs::create_dir_all(&dir).await?;
+  let (frames, written) = std::sync::mpsc::channel::<Write>();
+  let (closed_tx, closed) = watch::channel(0);
+  let writer = {
+    let dir = dir.clone();
+    std::thread::spawn(move || write_segments(&dir, &written, &closed_tx))
+  };
+  let sink = Arc::new(Sink {
+    frames: Mutex::new(Some(frames)),
+    filled: Notify::new(),
+  });
+  let flusher = {
+    let (kept, sink, input_since) = (kept.clone(), sink.clone(), input_since.clone());
+    tokio::spawn(async move {
+      let mut tick = tokio::time::interval(Duration::from_millis(u64::from(limits.frame_interval_ms)));
+      loop {
+        tick.tick().await;
+        let mut kept = kept.lock();
+        let due = kept
+          .last_frame
+          .is_some_and(|last| last.elapsed() >= Duration::from_millis(u64::from(limits.frame_interval_ms)));
+        if due && let Some((viewport, jpeg, at_ms)) = kept.pending.take() {
+          keep(&mut kept, &input_since, &sink, limits, viewport, jpeg, at_ms);
+        }
+      }
+    })
+  };
+  let uploads = Uploads {
+    plane,
+    job,
+    dir,
+    closed,
+    artifacts: Vec::new(),
+  };
+  let checkpoints = {
+    let sink = sink.clone();
+    tokio::spawn(async move {
+      let mut uploads = uploads;
+      let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + CHECKPOINT, CHECKPOINT);
+      loop {
+        tokio::select! {
+          () = stop.cancelled() => return uploads,
+          _ = tick.tick() => {},
+          () = sink.filled.notified() => {},
+        }
+        let (log, segments, through) = {
+          let mut kept = kept.lock();
+          rotate(&mut kept, &sink);
+          let log = snapshot_of(&kept, started_at, u64::from(ms_since(started)));
+          (log, kept.segments.clone(), kept.segment)
+        };
+        let secrets_snapshot = secrets.read().clone();
+        uploads.segments(through).await;
+        uploads.log(log, &segments, secrets_snapshot).await;
+      }
+    })
+  };
+  Ok((limits, sink, writer, flusher, checkpoints))
+}
+
 impl Recorder {
-  /// Starts recording into `dir`, watching every page of the browser at
-  /// `endpoint` over a connection of its own and uploading what it kept as
-  /// `job`'s artifacts at every checkpoint. `secrets` are the values it
+  /// Starts recording (when `replay` is `Some`) and/or live `DevTools`
+  /// streaming (when `live` is `Some`), watching every page of the browser at
+  /// `endpoint` over a connection of its own. `secrets` are the values it
   /// redacts. Without a `DevTools` endpoint (Firefox and `WebKit`) the
   /// pages, console and network come from the live view, through
   /// [`Recorder::observer`].
   pub(crate) async fn start(
     endpoint: Option<&str>,
     local: &reqwest::Client,
-    dir: &Path,
-    limits: ReplayLimits,
+    replay: Option<ReplayTarget>,
     secrets: Secrets,
-    (plane, job): (ControlPlane, Uuid),
+    live: Option<LiveSink>,
   ) -> anyhow::Result<Self> {
-    tokio::fs::create_dir_all(dir).await?;
-    let (frames, written) = std::sync::mpsc::channel::<Write>();
-    let (closed_tx, closed) = watch::channel(0);
-    let writer = {
-      let dir = dir.to_path_buf();
-      std::thread::spawn(move || write_segments(&dir, &written, &closed_tx))
-    };
-    let kept = Arc::new(Mutex::new(Kept::default()));
+    let kept = Arc::new(Mutex::new(Kept {
+      live_only: replay.is_none(),
+      ..Kept::default()
+    }));
+    let input_since = Arc::new(AtomicBool::new(false));
     let started = Instant::now();
     let started_at = chrono::Utc::now();
     let secrets = Arc::new(RwLock::new(secrets));
@@ -324,7 +552,14 @@ impl Recorder {
     let watcher = match endpoint {
       Some(endpoint) => {
         let socket = ferricheck_core::recording::websocket(local.get(endpoint.replacen("ws://", "http://", 1))).await?;
-        tokio::spawn(watch(socket, kept.clone(), started, secrets.clone(), asked))
+        tokio::spawn(watch(
+          socket,
+          kept.clone(),
+          started,
+          secrets.clone(),
+          live.clone(),
+          asked,
+        ))
       },
       None => tokio::spawn(async move {
         if let Ok(settled) = asked.await {
@@ -332,67 +567,34 @@ impl Recorder {
         }
       }),
     };
-    let sink = Arc::new(Sink {
-      frames: Mutex::new(Some(frames)),
-      filled: Notify::new(),
-    });
-    let flusher = {
-      let (kept, sink) = (kept.clone(), sink.clone());
-      tokio::spawn(async move {
-        let mut tick = tokio::time::interval(Duration::from_millis(u64::from(limits.frame_interval_ms)));
-        loop {
-          tick.tick().await;
-          let mut kept = kept.lock();
-          let due = kept
-            .last_frame
-            .is_some_and(|last| last.elapsed() >= Duration::from_millis(u64::from(limits.frame_interval_ms)));
-          if due && let Some((viewport, jpeg, at_ms)) = kept.pending.take() {
-            keep(&mut kept, &sink, limits, viewport, jpeg, at_ms);
-          }
-        }
-      })
-    };
     let stop = CancellationToken::new();
-    let uploads = Uploads {
-      plane,
-      job,
-      dir: dir.to_path_buf(),
-      closed,
-      artifacts: Vec::new(),
+    let mut tasks = vec![Abort(watcher.abort_handle())];
+    let (limits, sink, writer, flusher, checkpoints) = match replay {
+      Some(target) => {
+        let (limits, sink, writer, flusher, checkpoints) = start_replay(
+          target,
+          kept.clone(),
+          input_since.clone(),
+          started,
+          started_at,
+          secrets.clone(),
+          stop.clone(),
+        )
+        .await?;
+        tasks.push(Abort(flusher.abort_handle()));
+        tasks.push(Abort(checkpoints.abort_handle()));
+        (Some(limits), Some(sink), Some(writer), Some(flusher), Some(checkpoints))
+      },
+      None => (None, None, None, None, None),
     };
-    let checkpoints = {
-      let (kept, sink, secrets, stop) = (kept.clone(), sink.clone(), secrets.clone(), stop.clone());
-      tokio::spawn(async move {
-        let mut uploads = uploads;
-        let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + CHECKPOINT, CHECKPOINT);
-        loop {
-          tokio::select! {
-            () = stop.cancelled() => return uploads,
-            _ = tick.tick() => {},
-            () = sink.filled.notified() => {},
-          }
-          let (mut log, segments, through) = {
-            let mut kept = kept.lock();
-            rotate(&mut kept, &sink);
-            let log = log_of(&kept, started_at, u64::from(ms_since(started)), &secrets.read());
-            (log, kept.segments.clone(), kept.segment)
-          };
-          uploads.segments(through).await;
-          uploads.log(&mut log, &segments).await;
-        }
-      })
-    };
-    let tasks = [
-      Abort(watcher.abort_handle()),
-      Abort(flusher.abort_handle()),
-      Abort(checkpoints.abort_handle()),
-    ];
     Ok(Self {
       kept,
+      input_since,
       limits,
       started,
       started_at,
       secrets,
+      live,
       sink,
       writer,
       settle,
@@ -406,22 +608,24 @@ impl Recorder {
 
   /// Where the live view hands the recorder its frames: kept when the
   /// interval passed or input came since the last one, until the frames
-  /// reach the size limit.
-  pub(crate) fn tap(&self) -> FrameTap {
-    let (kept, sink, limits, started) = (self.kept.clone(), self.sink.clone(), self.limits, self.started);
-    Arc::new(move |viewport: Viewport, jpeg: &[u8]| {
+  /// reach the size limit. `None` in live-only mode (no replay limits).
+  pub(crate) fn tap(&self) -> Option<FrameTap> {
+    let (sink, limits) = (self.sink.as_ref()?.clone(), self.limits?);
+    let (kept, input_since, started) = (self.kept.clone(), self.input_since.clone(), self.started);
+    Some(Arc::new(move |viewport: Viewport, jpeg: Bytes| {
       let mut kept = kept.lock();
       let due = kept.last_frame.is_none_or(|last| {
-        kept.input_since || last.elapsed() >= Duration::from_millis(u64::from(limits.frame_interval_ms))
+        input_since.load(Ordering::Relaxed)
+          || last.elapsed() >= Duration::from_millis(u64::from(limits.frame_interval_ms))
       });
       let at_ms = ms_since(started);
       if due {
         kept.pending = None;
-        keep(&mut kept, &sink, limits, viewport, jpeg.to_vec(), at_ms);
+        keep(&mut kept, &input_since, &sink, limits, viewport, jpeg, at_ms);
       } else {
-        kept.pending = Some((viewport, jpeg.to_vec(), at_ms));
+        kept.pending = Some((viewport, jpeg, at_ms));
       }
-    })
+    }))
   }
 
   /// What to call with a secret typed while recording, by its name.
@@ -443,46 +647,54 @@ impl Recorder {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0.0, |since| since.as_secs_f64() * 1000.0),
       secrets: self.secrets.clone(),
+      live: self.live.clone(),
     }
   }
 
   /// What to call when a person's input reached the page: the next frame
   /// is kept whatever the interval, so the replay shows what it did.
-  pub(crate) fn marker(&self) -> InputMark {
-    let kept = self.kept.clone();
-    Arc::new(move || kept.lock().input_since = true)
+  /// `None` in live-only mode (no replay limits).
+  pub(crate) fn marker(&self) -> Option<InputMark> {
+    self.limits?;
+    let input_since = self.input_since.clone();
+    Some(Arc::new(move || input_since.store(true, Ordering::Relaxed)))
   }
 
   /// Ends the recording and uploads what is not up yet; `None` when
-  /// nothing could be kept.
+  /// running in live-only mode or nothing could be kept.
   pub(crate) async fn finish(self) -> Option<SessionEvidence> {
+    let (Some(limits), Some(sink), Some(writer), Some(flusher), Some(checkpoints)) =
+      (self.limits, self.sink, self.writer, self.flusher, self.checkpoints)
+    else {
+      self.watcher.abort();
+      self.stop.cancel();
+      return None;
+    };
     let (settled, answered) = oneshot::channel();
     if self.settle.send(settled).is_ok() {
       let _ = tokio::time::timeout(SETTLE_TIME, answered).await;
     }
     self.watcher.abort();
-    self.flusher.abort();
+    flusher.abort();
     self.stop.cancel();
-    let mut uploads = self.checkpoints.await.ok()?;
+    let mut uploads = checkpoints.await.ok()?;
     {
       let mut kept = self.kept.lock();
       if let Some((viewport, jpeg, at_ms)) = kept.pending.take() {
-        keep(&mut kept, &self.sink, self.limits, viewport, jpeg, at_ms);
+        keep(&mut kept, &self.input_since, &sink, limits, viewport, jpeg, at_ms);
       }
-      rotate(&mut kept, &self.sink);
+      rotate(&mut kept, &sink);
     }
-    self.sink.frames.lock().take();
-    if !matches!(
-      tokio::task::spawn_blocking(move || self.writer.join()).await,
-      Ok(Ok(Ok(())))
-    ) {
+    sink.frames.lock().take();
+    if !matches!(tokio::task::spawn_blocking(move || writer.join()).await, Ok(Ok(Ok(())))) {
       tracing::warn!(job = %uploads.job, "could not write a session's frames");
     }
     let kept = std::mem::take(&mut *self.kept.lock());
     let duration_ms = u64::from(ms_since(self.started));
     uploads.segments(kept.segment).await;
-    let mut log = log_of(&kept, self.started_at, duration_ms, &self.secrets.read());
-    let evidence = uploads.log(&mut log, &kept.segments).await?;
+    let log = snapshot_of(&kept, self.started_at, duration_ms);
+    let secrets_snapshot = self.secrets.read().clone();
+    let (evidence, log) = uploads.log(log, &kept.segments, secrets_snapshot).await?;
     let up = uploads.artifacts.len();
     let mut artifacts = uploads.artifacts;
     artifacts.push(evidence);
@@ -502,7 +714,15 @@ impl Recorder {
 /// Keeps a frame: written into the segment being written and named in the
 /// index, until the frames reach the size limit. A segment that filled
 /// closes and goes up.
-fn keep(kept: &mut Kept, sink: &Sink, limits: ReplayLimits, viewport: Viewport, jpeg: Vec<u8>, at_ms: u32) {
+fn keep(
+  kept: &mut Kept,
+  input_since: &AtomicBool,
+  sink: &Sink,
+  limits: ReplayLimits,
+  viewport: Viewport,
+  jpeg: Bytes,
+  at_ms: u32,
+) {
   if kept.truncated {
     return;
   }
@@ -532,7 +752,7 @@ fn keep(kept: &mut Kept, sink: &Sink, limits: ReplayLimits, viewport: Viewport, 
   kept.frame_bytes += size;
   kept.segment_bytes += size;
   kept.last_frame = Some(Instant::now());
-  kept.input_since = false;
+  input_since.store(false, Ordering::Relaxed);
   kept.frames.push(Frame {
     trace: replay_segment(segment),
     entry,
@@ -555,6 +775,7 @@ async fn watch(
   kept: Arc<Mutex<Kept>>,
   started: Instant,
   secrets: Arc<RwLock<Secrets>>,
+  live: Option<LiveSink>,
   settle: oneshot::Receiver<oneshot::Sender<()>>,
 ) {
   let (mut sink, mut stream) = socket.split();
@@ -583,7 +804,7 @@ async fn watch(
     }
   }
   let mut settle = Some(settle);
-  let mut settling: Option<(oneshot::Sender<()>, HashSet<u64>)> = None;
+  let mut settling: Option<(oneshot::Sender<()>, FxHashSet<u64>)> = None;
   loop {
     let frame = tokio::select! {
       frame = stream.next() => frame,
@@ -598,7 +819,7 @@ async fn watch(
           continue;
         };
         let sessions: Vec<String> = kept.lock().sessions.keys().cloned().collect();
-        let mut waiting = HashSet::new();
+        let mut waiting = FxHashSet::default();
         for session in sessions {
           let (id, read) = call("Page.getFrameTree", json!({}), Some(&session));
           if sink.send(read).await.is_err() {
@@ -623,7 +844,12 @@ async fn watch(
     let Ok(value) = serde_json::from_str::<Value>(&text) else {
       continue;
     };
-    let calls = take(&value, &kept, started, &secrets.read());
+    let (calls, emitted) = take(&value, &kept, started, &secrets.read());
+    if let Some(live) = &live {
+      for event in emitted {
+        live(event);
+      }
+    }
     for (method, params, session) in calls {
       if sink.send(message(method, params, session.as_deref())).await.is_err() {
         return;
@@ -652,6 +878,7 @@ pub(crate) struct Observer {
   /// clock the pages' timestamps are on.
   epoch_ms: f64,
   secrets: Arc<RwLock<Secrets>>,
+  live: Option<LiveSink>,
 }
 
 /// One tab as a script read it.
@@ -668,6 +895,9 @@ impl Observer {
     let at_ms = ms_since(self.started);
     let secrets = self.secrets.read();
     let mut kept = self.kept.lock();
+    if kept.live_only {
+      return;
+    }
     let before = std::mem::take(&mut kept.tabs);
     let mut now: Vec<(u32, String)> = Vec::with_capacity(tabs.len());
     let mut was = 0;
@@ -742,79 +972,149 @@ impl Observer {
         .and_then(|at| Duration::try_from_secs_f64((at - self.epoch_ms).max(0.0) / 1000.0).ok())
         .map_or(at_ms, |since| u32::try_from(since.as_millis()).unwrap_or(u32::MAX))
     };
-    let secrets = self.secrets.read();
-    let mut kept = self.kept.lock();
-    for entry in read["console"].as_array().into_iter().flatten() {
-      if kept.console.len() >= MAX_CONSOLE {
-        break;
-      }
-      let level = match entry["level"].as_str() {
-        Some("warning" | "warn") => "warning",
-        Some("error" | "assert") => "error",
-        Some("debug") => "debug",
-        Some("info") => "info",
-        _ => "log",
-      };
-      let location = entry["url"].as_str().filter(|url| !url.is_empty()).map(|url| {
-        let line = entry["line"].as_u64().unwrap_or(0) + 1;
-        secrets.redact(&format!("{url}:{line}"))
-      });
-      kept.console.push(ConsoleEntry {
-        at_ms: Some(since(entry["at"].as_f64())),
-        source: ConsoleSource::Page,
-        level: level.to_owned(),
-        text: clip_bytes(&secrets.redact(entry["text"].as_str().unwrap_or_default()), MAX_TEXT),
-        location,
-      });
-    }
-    for entry in read["requests"].as_array().into_iter().flatten() {
-      let Some(key) = entry["key"].as_str() else {
-        continue;
-      };
-      let index = match kept.fetched.get(key) {
-        Some(index) => *index,
-        None if kept.network.len() < MAX_REQUESTS => {
-          let index = kept.network.len();
-          kept.network.push(NetworkEntry {
-            id: format!("req-{index}"),
-            method: entry["method"].as_str().unwrap_or("GET").to_owned(),
-            url: entry["url"].as_str().unwrap_or_default().to_owned(),
-            status: 0,
-            failure: None,
-            mime_type: String::new(),
-            size_bytes: None,
-            start_ms: since(entry["start"].as_f64()),
-            duration_ms: 0.0,
-            phases: RequestPhases::default(),
-            protocol: None,
-            server_ip: None,
-            step_id: None,
-            request_headers: headers(&entry["requestHeaders"], &secrets),
-            response_headers: Vec::new(),
+    let mut emitted = Vec::new();
+    {
+      let secrets = self.secrets.read();
+      let mut kept = self.kept.lock();
+      let kept = &mut *kept;
+      for entry in read["console"].as_array().into_iter().flatten() {
+        let level = match entry["level"].as_str() {
+          Some("warning" | "warn") => "warning",
+          Some("error" | "assert") => "error",
+          Some("debug") => "debug",
+          Some("info") => "info",
+          _ => "log",
+        };
+        let location = entry["url"].as_str().filter(|url| !url.is_empty()).map(|url| {
+          let line = entry["line"].as_u64().unwrap_or(0) + 1;
+          secrets.redact(&format!("{url}:{line}"))
+        });
+        let console_entry = ConsoleEntry {
+          at_ms: Some(since(entry["at"].as_f64())),
+          source: ConsoleSource::Page,
+          level: level.to_owned(),
+          text: clip_bytes(&secrets.redact(entry["text"].as_str().unwrap_or_default()), MAX_TEXT),
+          location,
+        };
+        if self.live.is_some() {
+          emitted.push(RunnerEvent::Console {
+            entry: clip_live_console(&console_entry),
           });
-          kept.fetched.insert(key.to_owned(), index);
-          index
-        },
-        None => continue,
-      };
-      let network = &mut kept.network[index];
-      network.status = u16::try_from(entry["status"].as_u64().unwrap_or(0)).unwrap_or(0);
-      network.failure = entry["failure"].as_str().map(str::to_owned);
-      entry["mime"]
-        .as_str()
-        .unwrap_or_default()
-        .split(';')
-        .next()
-        .unwrap_or_default()
-        .trim()
-        .clone_into(&mut network.mime_type);
-      network.response_headers = headers(&entry["responseHeaders"], &secrets);
+        }
+        if !kept.live_only && kept.console.len() < MAX_CONSOLE {
+          kept.console.push(console_entry);
+        }
+      }
+      for entry in read["requests"].as_array().into_iter().flatten() {
+        if let Some(event) = record_observer_request(
+          kept,
+          entry,
+          since(entry["start"].as_f64()),
+          &secrets,
+          self.live.is_some(),
+        ) {
+          emitted.push(event);
+        }
+      }
+    }
+    if let Some(live) = &self.live {
+      for event in emitted {
+        live(event);
+      }
     }
   }
 }
 
+fn apply_observer_response(network: &mut NetworkEntry, entry: &Value, secrets: &Secrets) -> (bool, bool) {
+  let prev_status = network.status;
+  let prev_failure = network.failure.clone();
+  network.status = u16::try_from(entry["status"].as_u64().unwrap_or(0)).unwrap_or(0);
+  network.failure = entry["failure"].as_str().map(|failure| secrets.redact(failure));
+  entry["mime"]
+    .as_str()
+    .unwrap_or_default()
+    .split(';')
+    .next()
+    .unwrap_or_default()
+    .trim()
+    .clone_into(&mut network.mime_type);
+  network.response_headers = headers(&entry["responseHeaders"], secrets);
+  let changed = network.status != prev_status || network.failure != prev_failure;
+  let finished = entry["done"].as_bool() == Some(true) || network.status != 0 || network.failure.is_some();
+  (changed, finished)
+}
+
+fn record_observer_request(
+  kept: &mut Kept,
+  entry: &Value,
+  start_ms: u32,
+  secrets: &Secrets,
+  emit_live: bool,
+) -> Option<RunnerEvent> {
+  let key = entry["key"].as_str()?;
+  if let Some(fetched) = kept.fetched.get_mut(key) {
+    let Some(network) = fetched.target.entry_mut(&mut kept.network) else {
+      kept.fetched.remove(key);
+      return None;
+    };
+    let (changed, finished) = apply_observer_response(network, entry, secrets);
+    let event = (emit_live && (changed || finished)).then(|| RunnerEvent::Network {
+      entry: clip_live_network(network),
+    });
+    if finished {
+      kept.fetched.remove(key);
+    }
+    return event;
+  }
+  let (seq, id) = kept.next_req_id();
+  let mut network = NetworkEntry {
+    id,
+    method: entry["method"].as_str().unwrap_or("GET").to_owned(),
+    url: secrets.redact(entry["url"].as_str().unwrap_or_default()),
+    status: 0,
+    failure: None,
+    mime_type: String::new(),
+    size_bytes: None,
+    start_ms,
+    duration_ms: 0.0,
+    phases: RequestPhases::default(),
+    protocol: None,
+    server_ip: None,
+    step_id: None,
+    request_headers: headers(&entry["requestHeaders"], secrets),
+    response_headers: Vec::new(),
+  };
+  let (_, finished) = apply_observer_response(&mut network, entry, secrets);
+  let event = emit_live.then(|| RunnerEvent::Network {
+    entry: clip_live_network(&network),
+  });
+  if !kept.live_only && kept.network.len() < MAX_REQUESTS {
+    let index = kept.network.len();
+    kept.network.push(network);
+    if !finished {
+      kept.fetched.insert(
+        key.to_owned(),
+        FetchedRequest {
+          target: InFlightTarget::Kept(index),
+          seq,
+        },
+      );
+    }
+  } else if !finished {
+    evict_oldest_live(&mut kept.fetched, |req| req.target.is_live().then_some(req.seq));
+    kept.fetched.insert(
+      key.to_owned(),
+      FetchedRequest {
+        target: InFlightTarget::Live(Box::new(network)),
+        seq,
+      },
+    );
+  }
+  event
+}
+
 fn push_page(kept: &mut Kept, event: PageEvent) {
-  if kept.pages.len() < MAX_PAGES {
+  if !kept.live_only && kept.pages.len() < MAX_PAGES {
     kept.pages.push(event);
   }
 }
@@ -871,11 +1171,12 @@ fn answered(value: &Value, kept: &Mutex<Kept>, started: Instant, secrets: &Secre
   Vec::new()
 }
 
-/// Takes one message into `kept`; answers the calls it leads to: attaching
-/// the pages already open, and turning a newly attached page's events on.
-fn take(value: &Value, kept: &Mutex<Kept>, started: Instant, secrets: &Secrets) -> Vec<Call> {
+/// Takes one message into `kept`; answers the calls it leads to (attaching
+/// pages already open, turning a newly attached page's events on) and any
+/// live `DevTools` events to stream.
+fn take(value: &Value, kept: &Mutex<Kept>, started: Instant, secrets: &Secrets) -> (Vec<Call>, Vec<RunnerEvent>) {
   if value.get("method").is_none() {
-    return answered(value, kept, started, secrets);
+    return (answered(value, kept, started, secrets), Vec::new());
   }
   let params = &value["params"];
   let at_ms = ms_since(started);
@@ -888,24 +1189,25 @@ fn take(value: &Value, kept: &Mutex<Kept>, started: Instant, secrets: &Secrets) 
     && !method.starts_with("Target.")
     && !kept.sessions.contains_key(session)
   {
-    return Vec::new();
+    return (Vec::new(), Vec::new());
   }
   if method.starts_with("Runtime.") {
-    console(&mut kept, method, params, at_ms, secrets);
-    return Vec::new();
+    let emitted = console(&mut kept, method, params, at_ms, secrets);
+    return (Vec::new(), emitted.into_iter().collect());
   }
   if method.starts_with("Network.") {
-    network(&mut kept, method, params, at_ms, secrets);
-    return Vec::new();
+    let emitted = network(&mut kept, method, params, at_ms, secrets);
+    return (Vec::new(), emitted);
   }
   match value["method"].as_str() {
     Some("Target.attachedToTarget") if params["targetInfo"]["type"] == "page" => {
-      return attached(&mut kept, params, at_ms, secrets);
+      return (attached(&mut kept, params, at_ms, secrets), Vec::new());
     },
     Some("Target.targetDestroyed") => {
-      if let Some(page) = params["targetId"]
-        .as_str()
-        .and_then(|target| kept.targets.get(target).copied())
+      if !kept.live_only
+        && let Some(page) = params["targetId"]
+          .as_str()
+          .and_then(|target| kept.targets.get(target).copied())
         && kept.pages.len() < MAX_PAGES
       {
         kept.pages.push(PageEvent {
@@ -923,6 +1225,9 @@ fn take(value: &Value, kept: &Mutex<Kept>, started: Instant, secrets: &Secrets) 
       }
     },
     Some("Target.targetInfoChanged") => {
+      if kept.live_only {
+        return (Vec::new(), Vec::new());
+      }
       let info = &params["targetInfo"];
       let url = info["url"].as_str().unwrap_or_default();
       // The browser names an untitled page by its URL; that is no title.
@@ -940,25 +1245,31 @@ fn take(value: &Value, kept: &Mutex<Kept>, started: Instant, secrets: &Secrets) 
     // The browser tells no connection when a page's title changes, so the
     // page is asked once its document is in.
     Some("Page.domContentEventFired" | "Page.loadEventFired") => {
-      if page_of(&kept, value).is_some()
+      if !kept.live_only
+        && page_of(&kept, value).is_some()
         && let Some(session) = value["sessionId"].as_str()
       {
-        return vec![(
-          "Runtime.evaluate",
-          json!({ "expression": TITLE_EXPRESSION, "returnByValue": true }),
-          Some(session.to_owned()),
-        )];
+        return (
+          vec![(
+            "Runtime.evaluate",
+            json!({ "expression": TITLE_EXPRESSION, "returnByValue": true }),
+            Some(session.to_owned()),
+          )],
+          Vec::new(),
+        );
       }
     },
     Some("Page.frameNavigated") if params["frame"]["parentId"].is_null() => {
-      if let Some(page) = page_of(&kept, value) {
+      if !kept.live_only
+        && let Some(page) = page_of(&kept, value)
+      {
         let url = secrets.redact(params["frame"]["url"].as_str().unwrap_or_default());
         navigated(&mut kept, page, url, at_ms);
       }
     },
     _ => {},
   }
-  Vec::new()
+  (Vec::new(), Vec::new())
 }
 
 /// What a page is asked for its title, answered in a shape no other call's
@@ -968,6 +1279,9 @@ const TITLE_EXPRESSION: &str = "({ replayTitle: document.title })";
 /// Names the page `page` shows now `title`, if it still shows `url` (when
 /// given): a title that arrives after the page moved on is the old page's.
 fn titled(kept: &mut Kept, page: u32, url: Option<&str>, title: &str, secrets: &Secrets) {
+  if kept.live_only {
+    return;
+  }
   if let Some(last) = kept
     .pages
     .iter_mut()
@@ -991,6 +1305,12 @@ fn attached(kept: &mut Kept, params: &Value, at_ms: u32, secrets: &Secrets) -> V
     return vec![("Target.detachFromTarget", json!({ "sessionId": session }), None)];
   }
   kept.sessions.insert(session.to_owned(), target.to_owned());
+  if kept.live_only {
+    return ["Network.enable", "Runtime.enable"]
+      .into_iter()
+      .map(|method| (method, json!({}), Some(session.to_owned())))
+      .collect();
+  }
   if !kept.targets.contains_key(target) {
     let page = u32::try_from(kept.targets.len()).unwrap_or(u32::MAX);
     kept.targets.insert(target.to_owned(), page);
@@ -1015,7 +1335,7 @@ fn attached(kept: &mut Kept, params: &Value, at_ms: u32, secrets: &Secrets) -> V
 /// it once more, and so does a reload; neither is a new page on the
 /// replay's ruler.
 fn navigated(kept: &mut Kept, page: u32, url: String, at_ms: u32) {
-  if kept.pages.len() >= MAX_PAGES {
+  if kept.live_only || kept.pages.len() >= MAX_PAGES {
     return;
   }
   let last = kept
@@ -1036,9 +1356,9 @@ fn navigated(kept: &mut Kept, page: u32, url: String, at_ms: u32) {
 }
 
 /// A page's console message or uncaught error.
-fn console(kept: &mut Kept, method: &str, params: &Value, at_ms: u32, secrets: &Secrets) {
-  match method {
-    "Runtime.consoleAPICalled" if kept.console.len() < MAX_CONSOLE => {
+fn console(kept: &mut Kept, method: &str, params: &Value, at_ms: u32, secrets: &Secrets) -> Option<RunnerEvent> {
+  let entry = match method {
+    "Runtime.consoleAPICalled" => {
       let text = params["args"]
         .as_array()
         .into_iter()
@@ -1067,79 +1387,115 @@ fn console(kept: &mut Kept, method: &str, params: &Value, at_ms: u32, secrets: &
             + 1;
           secrets.redact(&format!("{url}:{line}"))
         });
-      kept.console.push(ConsoleEntry {
+      ConsoleEntry {
         at_ms: Some(at_ms),
         source: ConsoleSource::Page,
         level: level.to_owned(),
         text: clip_bytes(&secrets.redact(&text), MAX_TEXT),
         location,
-      });
+      }
     },
-    "Runtime.exceptionThrown" if kept.console.len() < MAX_CONSOLE => {
+    "Runtime.exceptionThrown" => {
       let details = &params["exceptionDetails"];
       let text = details["exception"]["description"]
         .as_str()
         .or(details["text"].as_str())
         .unwrap_or("uncaught exception");
-      kept.console.push(ConsoleEntry {
+      ConsoleEntry {
         at_ms: Some(at_ms),
         source: ConsoleSource::Page,
         level: "error".to_owned(),
         text: clip_bytes(&secrets.redact(text), MAX_TEXT),
         location: details["url"].as_str().map(|url| secrets.redact(url)),
-      });
+      }
     },
-    _ => {},
+    _ => return None,
+  };
+  let live = RunnerEvent::Console {
+    entry: clip_live_console(&entry),
+  };
+  if !kept.live_only && kept.console.len() < MAX_CONSOLE {
+    kept.console.push(entry);
   }
+  Some(live)
+}
+
+fn network_request_started(
+  kept: &mut Kept,
+  params: &Value,
+  at_ms: u32,
+  secrets: &Secrets,
+  emitted: &mut Vec<RunnerEvent>,
+) {
+  let id = params["requestId"].as_str().unwrap_or_default().to_owned();
+  let time = params["timestamp"].as_f64().unwrap_or(0.0);
+  // A redirect answers the request before it with the hop's status.
+  if let Some(redirect) = params.get("redirectResponse").filter(|redirect| redirect.is_object())
+    && let Some(mut inflight) = kept.requests.remove(&id)
+    && let Some(entry) = inflight.target.entry_mut(&mut kept.network)
+  {
+    entry.status = u16::try_from(redirect["status"].as_u64().unwrap_or(0)).unwrap_or(0);
+    entry.duration_ms = ((time - inflight.began) * 1000.0).max(0.0);
+    entry.response_headers = headers(&redirect["headers"], secrets);
+    emitted.push(RunnerEvent::Network {
+      entry: clip_live_network(entry),
+    });
+  }
+  let request = &params["request"];
+  let (seq, req_id) = kept.next_req_id();
+  // Each hop of a redirect is an entry of its own under the browser's one
+  // request id, so the entry is named by its monotonic counter instead.
+  let entry = NetworkEntry {
+    id: req_id,
+    method: request["method"].as_str().unwrap_or("GET").to_owned(),
+    url: secrets.redact(request["url"].as_str().unwrap_or_default()),
+    status: 0,
+    failure: None,
+    mime_type: String::new(),
+    size_bytes: None,
+    start_ms: at_ms,
+    duration_ms: 0.0,
+    phases: RequestPhases::default(),
+    protocol: None,
+    server_ip: None,
+    step_id: None,
+    request_headers: headers(&request["headers"], secrets),
+    response_headers: Vec::new(),
+  };
+  emitted.push(RunnerEvent::Network {
+    entry: clip_live_network(&entry),
+  });
+  let target = if !kept.live_only && kept.network.len() < MAX_REQUESTS {
+    let index = kept.network.len();
+    kept.network.push(entry);
+    InFlightTarget::Kept(index)
+  } else {
+    evict_oldest_live(&mut kept.requests, |req| req.target.is_live().then_some(req.seq));
+    InFlightTarget::Live(Box::new(entry))
+  };
+  kept.requests.insert(
+    id,
+    InFlightRequest {
+      target,
+      began: time,
+      seq,
+    },
+  );
 }
 
 /// A step of one of the pages' requests.
-fn network(kept: &mut Kept, method: &str, params: &Value, at_ms: u32, secrets: &Secrets) {
+fn network(kept: &mut Kept, method: &str, params: &Value, at_ms: u32, secrets: &Secrets) -> Vec<RunnerEvent> {
+  let mut emitted = Vec::new();
   match method {
-    "Network.requestWillBeSent" => {
-      let id = params["requestId"].as_str().unwrap_or_default().to_owned();
-      let time = params["timestamp"].as_f64().unwrap_or(0.0);
-      // A redirect answers the request before it with the hop's status.
-      if let Some(redirect) = params.get("redirectResponse").filter(|redirect| redirect.is_object())
-        && let Some((index, began)) = kept.requests.remove(&id)
-      {
-        let entry = &mut kept.network[index];
-        entry.status = u16::try_from(redirect["status"].as_u64().unwrap_or(0)).unwrap_or(0);
-        entry.duration_ms = ((time - began) * 1000.0).max(0.0);
-        entry.response_headers = headers(&redirect["headers"], secrets);
-      }
-      if kept.network.len() >= MAX_REQUESTS {
-        return;
-      }
-      let request = &params["request"];
-      let index = kept.network.len();
-      // Each hop of a redirect is an entry of its own under the browser's one
-      // request id, so the entry is named by its place in the log instead.
-      kept.network.push(NetworkEntry {
-        id: format!("req-{index}"),
-        method: request["method"].as_str().unwrap_or("GET").to_owned(),
-        url: request["url"].as_str().unwrap_or_default().to_owned(),
-        status: 0,
-        failure: None,
-        mime_type: String::new(),
-        size_bytes: None,
-        start_ms: at_ms,
-        duration_ms: 0.0,
-        phases: RequestPhases::default(),
-        protocol: None,
-        server_ip: None,
-        step_id: None,
-        request_headers: headers(&request["headers"], secrets),
-        response_headers: Vec::new(),
-      });
-      kept.requests.insert(id, (index, time));
-    },
+    "Network.requestWillBeSent" => network_request_started(kept, params, at_ms, secrets, &mut emitted),
     "Network.responseReceived" => {
       let response = &params["response"];
-      let Some(&(index, _)) = params["requestId"].as_str().and_then(|id| kept.requests.get(id)) else {
-        return;
+      let Some(inflight) = params["requestId"].as_str().and_then(|id| kept.requests.get_mut(id)) else {
+        return emitted;
       };
-      let entry = &mut kept.network[index];
+      let Some(entry) = inflight.target.entry_mut(&mut kept.network) else {
+        return emitted;
+      };
       entry.status = u16::try_from(response["status"].as_u64().unwrap_or(0)).unwrap_or(0);
       response["mimeType"]
         .as_str()
@@ -1151,22 +1507,33 @@ fn network(kept: &mut Kept, method: &str, params: &Value, at_ms: u32, secrets: &
       entry.phases = phases(&response["timing"]);
     },
     "Network.loadingFinished" => {
-      if let Some((index, began)) = params["requestId"].as_str().and_then(|id| kept.requests.remove(id)) {
-        let entry = &mut kept.network[index];
+      if let Some(mut inflight) = params["requestId"].as_str().and_then(|id| kept.requests.remove(id))
+        && let Some(entry) = inflight.target.entry_mut(&mut kept.network)
+      {
         entry.size_bytes = params["encodedDataLength"].as_u64();
-        entry.duration_ms = ((params["timestamp"].as_f64().unwrap_or(began) - began) * 1000.0).max(0.0);
+        entry.duration_ms =
+          ((params["timestamp"].as_f64().unwrap_or(inflight.began) - inflight.began) * 1000.0).max(0.0);
+        emitted.push(RunnerEvent::Network {
+          entry: clip_live_network(entry),
+        });
       }
     },
     "Network.loadingFailed" => {
-      if let Some((index, began)) = params["requestId"].as_str().and_then(|id| kept.requests.remove(id)) {
-        let entry = &mut kept.network[index];
-        entry.failure = params["errorText"].as_str().map(str::to_owned);
+      if let Some(mut inflight) = params["requestId"].as_str().and_then(|id| kept.requests.remove(id))
+        && let Some(entry) = inflight.target.entry_mut(&mut kept.network)
+      {
+        entry.failure = params["errorText"].as_str().map(|text| secrets.redact(text));
         entry.status = 0;
-        entry.duration_ms = ((params["timestamp"].as_f64().unwrap_or(began) - began) * 1000.0).max(0.0);
+        entry.duration_ms =
+          ((params["timestamp"].as_f64().unwrap_or(inflight.began) - inflight.began) * 1000.0).max(0.0);
+        emitted.push(RunnerEvent::Network {
+          entry: clip_live_network(entry),
+        });
       }
     },
     _ => {},
   }
+  emitted
 }
 
 /// A request's or response's headers, credentials and secrets redacted.
@@ -1264,14 +1631,31 @@ mod tests {
       height: 600,
     };
     let mut kept = Kept::default();
+    let input_since = AtomicBool::new(false);
     rotate(&mut kept, &sink);
     assert_eq!(kept.segment, 0, "a checkpoint with no frame since closes nothing");
-    keep(&mut kept, &sink, limits, viewport, b"\xff\xd8first".to_vec(), 10);
+    keep(
+      &mut kept,
+      &input_since,
+      &sink,
+      limits,
+      viewport,
+      Bytes::from_static(b"\xff\xd8first"),
+      10,
+    );
     rotate(&mut kept, &sink);
-    let full = vec![7u8; usize::try_from(SEGMENT_BYTES).unwrap()];
-    keep(&mut kept, &sink, limits, viewport, full, 20);
+    let full = Bytes::from(vec![7u8; usize::try_from(SEGMENT_BYTES).unwrap()]);
+    keep(&mut kept, &input_since, &sink, limits, viewport, full, 20);
     assert_eq!(kept.segment, 2, "a segment that filled closed without a checkpoint");
-    keep(&mut kept, &sink, limits, viewport, b"\xff\xd8third".to_vec(), 30);
+    keep(
+      &mut kept,
+      &input_since,
+      &sink,
+      limits,
+      viewport,
+      Bytes::from_static(b"\xff\xd8third"),
+      30,
+    );
     assert_eq!(kept.segments, [0, 1, 2]);
     let traces: Vec<&str> = kept.frames.iter().map(|frame| frame.trace.as_str()).collect();
     assert_eq!(traces, ["replay-0000.zip", "replay-0001.zip", "replay-0002.zip"]);
@@ -1306,6 +1690,7 @@ mod tests {
       Instant::now(),
       &Secrets::new(Vec::new()),
     )
+    .0
   }
 
   #[test]
@@ -1351,7 +1736,7 @@ mod tests {
     let started = Instant::now();
     let secrets = Secrets::new(Vec::new());
     attached(&kept, "s1", "t1");
-    let at = |method: &str, params: Value| take(&event(method, Some("s1"), &params), &kept, started, &secrets);
+    let at = |method: &str, params: Value| take(&event(method, Some("s1"), &params), &kept, started, &secrets).0;
     at(
       "Page.frameNavigated",
       json!({ "frame": { "url": "http://localhost:2295/" } }),
@@ -1416,7 +1801,7 @@ mod tests {
     let kept = kept();
     let started = Instant::now();
     let secrets = Secrets::new(Vec::new()).redacting("STORAGE_STATE", vec!["cookie-value-123".into()]);
-    let enable = take(
+    let (enable, _) = take(
       &event(
         "Target.attachedToTarget",
         None,
@@ -1518,7 +1903,7 @@ mod tests {
   #[test]
   fn open_pages_are_attached() {
     let kept = kept();
-    let calls = take(
+    let (calls, _) = take(
       &json!({ "id": 3, "result": { "targetInfos": [
         { "type": "page", "targetId": "t1" },
         { "type": "service_worker", "targetId": "w1" },
@@ -1546,7 +1931,7 @@ mod tests {
     let kept = kept();
     let started = Instant::now();
     let secrets = Secrets::default();
-    let calls = take(
+    let (calls, _) = take(
       &event(
         "Target.attachedToTarget",
         None,
@@ -1612,6 +1997,7 @@ mod tests {
       started: Instant::now(),
       epoch_ms: 0.0,
       secrets: Arc::new(RwLock::new(Secrets::new(Vec::new()))),
+      live: None,
     }
   }
 
@@ -1684,5 +2070,430 @@ mod tests {
       kept.network[0].request_headers,
       [("accept".to_owned(), "*/*".to_owned())]
     );
+  }
+
+  #[test]
+  fn network_urls_and_failures_are_redacted_immediately_and_live_events_clipped() {
+    let kept = kept();
+    let started = Instant::now();
+    let secrets = Secrets::new(Vec::new()).redacting("API_TOKEN", vec!["super-secret-999".into()]);
+    attached(&kept, "s1", "t1");
+
+    // Long console text should be clipped to MAX_LIVE_TEXT on live stream.
+    let long_console = format!("secret super-secret-999 {}", "x".repeat(MAX_LIVE_TEXT + 500));
+    let (_, console_events) = take(
+      &event(
+        "Runtime.consoleAPICalled",
+        Some("s1"),
+        &json!({ "type": "log", "args": [{ "type": "string", "value": long_console }] }),
+      ),
+      &kept,
+      started,
+      &secrets,
+    );
+    assert_eq!(console_events.len(), 1);
+    let RunnerEvent::Console { entry: live_console } = &console_events[0] else {
+      panic!("expected Console event");
+    };
+    assert!(!live_console.text.contains("super-secret-999"));
+    assert!(live_console.text.contains("<secret>API_TOKEN</secret>"));
+    assert!(live_console.text.len() <= MAX_LIVE_TEXT + 4);
+
+    // Network request with secret in URL, > MAX_LIVE_HEADERS headers, oversized header value, and credential header.
+    let mut raw_headers = serde_json::Map::new();
+    raw_headers.insert("Authorization".into(), json!("Bearer raw-jwt"));
+    for i in 0..(MAX_LIVE_HEADERS + 10) {
+      raw_headers.insert(format!("X-H-{i:02}"), json!(format!("val-{}", "z".repeat(400))));
+    }
+    let long_url = format!(
+      "https://api.example.com/auth?token=super-secret-999&pad={}",
+      "a".repeat(MAX_LIVE_URL + 300)
+    );
+    let (_, start_events) = take(
+      &event(
+        "Network.requestWillBeSent",
+        Some("s1"),
+        &json!({
+          "requestId": "r1",
+          "timestamp": 1.0,
+          "request": { "method": "GET", "url": long_url, "headers": Value::Object(raw_headers) }
+        }),
+      ),
+      &kept,
+      started,
+      &secrets,
+    );
+    assert_eq!(start_events.len(), 1);
+    let RunnerEvent::Network { entry: started_net } = &start_events[0] else {
+      panic!("expected Network event on start");
+    };
+    assert!(!started_net.url.contains("super-secret-999"));
+    assert!(started_net.url.contains("<secret>API_TOKEN</secret>"));
+    assert!(started_net.url.len() <= MAX_LIVE_URL + 4);
+    assert_eq!(started_net.request_headers.len(), MAX_LIVE_HEADERS);
+    assert!(
+      started_net
+        .request_headers
+        .contains(&("Authorization".to_owned(), "<secret>credentials</secret>".to_owned()))
+    );
+    assert!(
+      started_net
+        .request_headers
+        .iter()
+        .all(|(_, v)| v.len() <= MAX_LIVE_HEADER_VALUE + 4)
+    );
+    // Stored entry must ALSO be immediately redacted on insert.
+    assert!(!kept.lock().network[0].url.contains("super-secret-999"));
+  }
+
+  #[test]
+  fn network_failure_redirect_and_finish_stream_redacted_events() {
+    let kept = kept();
+    let started = Instant::now();
+    let secrets = Secrets::new(Vec::new()).redacting("API_TOKEN", vec!["super-secret-999".into()]);
+    attached(&kept, "s1", "t1");
+
+    take(
+      &event(
+        "Network.requestWillBeSent",
+        Some("s1"),
+        &json!({ "requestId": "r1", "timestamp": 1.0, "request": { "method": "GET", "url": "https://a.example/fail" } }),
+      ),
+      &kept,
+      started,
+      &secrets,
+    );
+    // Network failure redacts secret in errorText immediately and emits Network event.
+    let (_, fail_events) = take(
+      &event(
+        "Network.loadingFailed",
+        Some("s1"),
+        &json!({ "requestId": "r1", "timestamp": 1.2, "errorText": "ERR_FAILED super-secret-999" }),
+      ),
+      &kept,
+      started,
+      &secrets,
+    );
+    assert_eq!(fail_events.len(), 1);
+    let RunnerEvent::Network { entry: failed_net } = &fail_events[0] else {
+      panic!("expected Network event on failure");
+    };
+    let failure = failed_net.failure.as_deref().unwrap();
+    assert!(!failure.contains("super-secret-999"));
+    assert!(failure.contains("<secret>API_TOKEN</secret>"));
+    assert_eq!(kept.lock().network[0].failure.as_deref(), Some(failure));
+
+    // Redirect emits both the completed hop and the new hop.
+    let (_, redir_start) = take(
+      &event(
+        "Network.requestWillBeSent",
+        Some("s1"),
+        &json!({ "requestId": "r2", "timestamp": 2.0, "request": { "method": "GET", "url": "https://a.example/old" } }),
+      ),
+      &kept,
+      started,
+      &secrets,
+    );
+    assert_eq!(redir_start.len(), 1);
+    let (_, redir_hop) = take(
+      &event(
+        "Network.requestWillBeSent",
+        Some("s1"),
+        &json!({
+          "requestId": "r2",
+          "timestamp": 2.1,
+          "redirectResponse": { "status": 302, "headers": {} },
+          "request": { "method": "GET", "url": "https://a.example/new" }
+        }),
+      ),
+      &kept,
+      started,
+      &secrets,
+    );
+    assert_eq!(redir_hop.len(), 2, "redirect emits completed previous hop and new hop");
+    let (_, finish_events) = take(
+      &event(
+        "Network.loadingFinished",
+        Some("s1"),
+        &json!({ "requestId": "r2", "timestamp": 2.3, "encodedDataLength": 128 }),
+      ),
+      &kept,
+      started,
+      &secrets,
+    );
+    assert_eq!(finish_events.len(), 1);
+  }
+
+  #[tokio::test]
+  async fn live_only_recorder_streams_without_writing_replay() {
+    let streamed = Arc::new(Mutex::new(Vec::<RunnerEvent>::new()));
+    let sink: LiveSink = {
+      let streamed = streamed.clone();
+      Arc::new(move |event| streamed.lock().push(event))
+    };
+    let secrets = Secrets::new(Vec::new()).redacting("TOK", vec!["tok-live-secret".into()]);
+    let client = reqwest::Client::new();
+    let recorder = Recorder::start(None, &client, None, secrets, Some(sink)).await.unwrap();
+    assert!(recorder.tap().is_none(), "live-only mode has no frame tap");
+    assert!(recorder.marker().is_none(), "live-only mode has no input marker");
+
+    let observer = recorder.observer();
+    observer.logs(&json!({
+      "console": [{ "level": "info", "text": "hi tok-live-secret", "url": "", "line": 0, "at": 0 }],
+      "requests": [{
+        "key": "k1",
+        "method": "GET",
+        "url": "https://example.com/?t=tok-live-secret",
+        "start": 1.0,
+        "status": 0,
+        "failure": "ERR tok-live-secret",
+        "mime": "",
+        "requestHeaders": { "Cookie": "sid=abc" },
+        "responseHeaders": {},
+        "done": true
+      }]
+    }));
+    let events = streamed.lock().clone();
+    assert_eq!(events.len(), 2);
+    let serialized = serde_json::to_string(&events).unwrap();
+    assert!(!serialized.contains("tok-live-secret"), "{serialized}");
+    assert!(!serialized.contains("sid=abc"), "{serialized}");
+    assert!(serialized.contains("<secret>TOK</secret>"), "{serialized}");
+
+    assert!(recorder.finish().await.is_none(), "live-only mode uploads no replay");
+  }
+
+  #[test]
+  fn live_only_cdp_streams_past_caps_and_keeps_history_empty() {
+    let live_kept = Mutex::new(Kept {
+      live_only: true,
+      ..Kept::default()
+    });
+    let started = Instant::now();
+    let secrets = Secrets::default();
+    let calls = attached(&live_kept, "s1", "t1");
+    let methods: Vec<&str> = calls.iter().map(|(m, _, _)| *m).collect();
+    assert_eq!(methods, ["Network.enable", "Runtime.enable"]);
+
+    let mut console_emitted = 0usize;
+    for i in 0..(MAX_CONSOLE + 25) {
+      let (_, events) = take(
+        &event(
+          "Runtime.consoleAPICalled",
+          Some("s1"),
+          &json!({ "type": "log", "args": [{ "type": "string", "value": format!("msg-{i}") }] }),
+        ),
+        &live_kept,
+        started,
+        &secrets,
+      );
+      console_emitted += events.len();
+    }
+    assert_eq!(console_emitted, MAX_CONSOLE + 25);
+
+    // Request start -> response -> finish correlates under one id and leaves kept empty.
+    let (_, start_ev) = take(
+      &event(
+        "Network.requestWillBeSent",
+        Some("s1"),
+        &json!({ "requestId": "req-live", "timestamp": 1.0, "request": { "method": "GET", "url": "https://a.example/ok" } }),
+      ),
+      &live_kept,
+      started,
+      &secrets,
+    );
+    take(
+      &event(
+        "Network.responseReceived",
+        Some("s1"),
+        &json!({ "requestId": "req-live", "response": { "status": 200, "mimeType": "text/plain", "headers": {} } }),
+      ),
+      &live_kept,
+      started,
+      &secrets,
+    );
+    let (_, finish_ev) = take(
+      &event(
+        "Network.loadingFinished",
+        Some("s1"),
+        &json!({ "requestId": "req-live", "timestamp": 1.2, "encodedDataLength": 99 }),
+      ),
+      &live_kept,
+      started,
+      &secrets,
+    );
+    let (RunnerEvent::Network { entry: started_req }, RunnerEvent::Network { entry: finished_req }) =
+      (&start_ev[0], &finish_ev[0])
+    else {
+      panic!("expected Network events");
+    };
+    assert_eq!(started_req.id, finished_req.id);
+    assert_eq!(finished_req.status, 200);
+    assert_eq!(finished_req.size_bytes, Some(99));
+    {
+      let guard = live_kept.lock();
+      assert_eq!(guard.console.len(), 0);
+      assert_eq!(guard.network.len(), 0);
+      assert_eq!(guard.pages.len(), 0);
+      assert_eq!(guard.requests.len(), 0);
+    }
+
+    // Never-finishing requests stay bounded at MAX_IN_FLIGHT_REQUESTS.
+    for i in 0..(MAX_IN_FLIGHT_REQUESTS + 30) {
+      take(
+        &event(
+          "Network.requestWillBeSent",
+          Some("s1"),
+          &json!({ "requestId": format!("hang-{i}"), "timestamp": 2.0, "request": { "method": "GET", "url": "https://a.example/hang" } }),
+        ),
+        &live_kept,
+        started,
+        &secrets,
+      );
+    }
+    {
+      let guard = live_kept.lock();
+      assert_eq!(guard.network.len(), 0);
+      assert_eq!(guard.requests.len(), MAX_IN_FLIGHT_REQUESTS);
+    }
+  }
+
+  #[tokio::test]
+  async fn live_only_observer_streams_past_caps_and_keeps_history_empty() {
+    let streamed = Arc::new(Mutex::new(Vec::<RunnerEvent>::new()));
+    let sink: LiveSink = {
+      let streamed = streamed.clone();
+      Arc::new(move |ev| streamed.lock().push(ev))
+    };
+    let client = reqwest::Client::new();
+    let recorder = Recorder::start(None, &client, None, Secrets::default(), Some(sink))
+      .await
+      .unwrap();
+    let observer = recorder.observer();
+    observer.tabs(&[Tab {
+      url: "https://example.com/",
+      title: "Example",
+    }]);
+    let console_batch: Vec<Value> = (0..(MAX_CONSOLE + 10))
+      .map(|i| json!({ "level": "log", "text": format!("obs-{i}"), "url": "", "line": 0, "at": 0 }))
+      .collect();
+    observer.logs(&json!({
+      "console": console_batch,
+      "requests": [{
+        "key": "k-pending",
+        "method": "GET",
+        "url": "https://example.com/data",
+        "start": 1.0,
+        "status": null,
+        "failure": null,
+        "mime": null,
+        "requestHeaders": {},
+        "responseHeaders": {},
+        "done": false
+      }]
+    }));
+    observer.logs(&json!({
+      "console": [],
+      "requests": [{
+        "key": "k-pending",
+        "method": "GET",
+        "url": "https://example.com/data",
+        "start": 1.0,
+        "status": 201,
+        "failure": null,
+        "mime": "application/json",
+        "requestHeaders": {},
+        "responseHeaders": {},
+        "done": true
+      }]
+    }));
+    let events = streamed.lock().clone();
+    assert_eq!(events.len(), MAX_CONSOLE + 10 + 2);
+    let (RunnerEvent::Network { entry: obs_start }, RunnerEvent::Network { entry: obs_done }) =
+      (&events[MAX_CONSOLE + 10], &events[MAX_CONSOLE + 11])
+    else {
+      panic!("expected two correlated Observer network events");
+    };
+    assert_eq!(obs_start.id, obs_done.id);
+    assert_eq!(obs_done.status, 201);
+    {
+      let guard = recorder.kept.lock();
+      assert_eq!(guard.console.len(), 0);
+      assert_eq!(guard.network.len(), 0);
+      assert_eq!(guard.pages.len(), 0);
+      assert_eq!(guard.fetched.len(), 0);
+    }
+    assert!(recorder.finish().await.is_none());
+  }
+
+  #[test]
+  fn replay_mode_keeps_artifact_caps_while_continuing_live_streaming() {
+    let kept = kept();
+    let started = Instant::now();
+    let secrets = Secrets::default();
+    attached(&kept, "s1", "t1");
+
+    let mut console_streamed = 0usize;
+    for i in 0..(MAX_CONSOLE + 5) {
+      let (_, events) = take(
+        &event(
+          "Runtime.consoleAPICalled",
+          Some("s1"),
+          &json!({ "type": "log", "args": [{ "type": "string", "value": format!("c-{i}") }] }),
+        ),
+        &kept,
+        started,
+        &secrets,
+      );
+      console_streamed += events.len();
+    }
+    assert_eq!(console_streamed, MAX_CONSOLE + 5);
+    assert_eq!(kept.lock().console.len(), MAX_CONSOLE);
+
+    let mut finished_ids = Vec::new();
+    for i in 0..(MAX_REQUESTS + 3) {
+      let rid = format!("r-{i}");
+      let (_, s_ev) = take(
+        &event(
+          "Network.requestWillBeSent",
+          Some("s1"),
+          &json!({ "requestId": rid, "timestamp": 1.0, "request": { "method": "GET", "url": "https://a.example/" } }),
+        ),
+        &kept,
+        started,
+        &secrets,
+      );
+      assert_eq!(s_ev.len(), 1);
+      take(
+        &event(
+          "Network.responseReceived",
+          Some("s1"),
+          &json!({ "requestId": rid, "response": { "status": 200, "mimeType": "text/plain", "headers": {} } }),
+        ),
+        &kept,
+        started,
+        &secrets,
+      );
+      let (_, f_ev) = take(
+        &event(
+          "Network.loadingFinished",
+          Some("s1"),
+          &json!({ "requestId": rid, "timestamp": 1.1, "encodedDataLength": 10 }),
+        ),
+        &kept,
+        started,
+        &secrets,
+      );
+      assert_eq!(f_ev.len(), 1);
+      if let RunnerEvent::Network { entry } = &f_ev[0] {
+        assert_eq!(entry.status, 200);
+        finished_ids.push(entry.id.clone());
+      }
+    }
+    assert_eq!(kept.lock().network.len(), MAX_REQUESTS);
+    assert!(kept.lock().requests.is_empty());
+    assert_eq!(finished_ids.len(), MAX_REQUESTS + 3);
+    assert_eq!(finished_ids[MAX_REQUESTS], format!("req-{MAX_REQUESTS}"));
+    assert_eq!(finished_ids[MAX_REQUESTS + 2], format!("req-{}", MAX_REQUESTS + 2));
   }
 }

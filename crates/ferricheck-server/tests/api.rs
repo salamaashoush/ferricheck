@@ -3069,15 +3069,15 @@ async fn browser_files_are_sealed_summarized_and_held_by_their_checks(pool: PgPo
   );
   let archive = check(json!({ "har": { "archive": "shop.har" } })).await;
   assert_eq!(archive.body["error"]["field"], "config.context.har.archive");
-  let firefox_dark = app
+  let firefox_motion = app
     .post(
       &checks,
       &cookie,
-      json!({ "name": "Dark", "kind": "browser", "intervalSeconds": 900, "locations": [location],
-              "config": { "script": "x", "browsers": ["chromium", "firefox"], "context": { "colorScheme": "dark" } } }),
+      json!({ "name": "ReducedMotion", "kind": "browser", "intervalSeconds": 900, "locations": [location],
+              "config": { "script": "x", "browsers": ["chromium", "firefox"], "context": { "reducedMotion": "reduce" } } }),
     )
     .await;
-  assert_eq!(firefox_dark.body["error"]["field"], "config.context.colorScheme");
+  assert_eq!(firefox_motion.body["error"]["field"], "config.context.reducedMotion");
   let tunnel = app
     .post(
       &format!("/api/v1/orgs/{org}/projects/web/tunnels"),

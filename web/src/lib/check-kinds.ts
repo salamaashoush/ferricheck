@@ -2,10 +2,11 @@ import type { Schemas } from "#/api/client";
 
 type CheckKind = Schemas["CheckKind"];
 
-/** Three families of three, so the grid is always full. */
+/** Grouped by execution family for the check-kind picker and filters. */
 export const KIND_GROUPS: { label: string; kinds: CheckKind[] }[] = [
   { label: "APIs and jobs", kinds: ["http", "multistep", "heartbeat"] },
-  { label: "Browser", kinds: ["browser", "performance", "accessibility"] },
+  { label: "Browser", kinds: ["browser", "performance", "accessibility", "audit", "heap"] },
+  { label: "AI and MCP", kinds: ["mcp", "llm", "webmcp"] },
   { label: "Network", kinds: ["tcp", "dns", "ssl"] },
 ];
 

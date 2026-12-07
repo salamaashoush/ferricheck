@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM slo_alert_states\n     WHERE slo_id = $1 AND NOT (rule_name = ANY($2))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "98bc029f7172eb11c6156927941bc43ff7024a81c88dfab9902901b9f819f1de"
+}

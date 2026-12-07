@@ -1,4 +1,4 @@
-import { useNavigate, useParams } from "@tanstack/react-router";
+import { useLocation, useNavigate, useParams } from "@tanstack/react-router";
 import {
   useInfiniteQuery,
   useMutation,
@@ -16,12 +16,16 @@ import {
   BellRing,
   BookOpen,
   Bot,
+  Building2,
   CalendarDays,
+  Check as CheckMark,
+  CheckCheck,
   CircleAlert,
   CircleCheck,
   FlaskConical,
-  Link2,
+  FolderKanban,
   FolderPlus,
+  Link2,
   ListChecks,
   MapPin,
   Megaphone,
@@ -30,6 +34,7 @@ import {
   Pause,
   Play,
   Plus,
+  Radar,
   Search,
   Sun,
   Zap,
@@ -40,15 +45,16 @@ import type { Check } from "#/api/queries";
 import {
   browserSessionsQuery,
   channelsQuery,
-  checkQuery,
   checkChoicesQuery,
+  checkQuery,
   incidentQuery,
   incidentsQuery,
+  keys,
   locationsQuery,
+  meQuery,
   orgQuery,
   projectsQuery,
   resolveQuery,
-  keys,
   schedulesQuery,
   setupQuery,
   statusPagesQuery,
@@ -56,6 +62,7 @@ import {
 } from "#/api/queries";
 import { useCheckActions } from "#/components/app/check-actions";
 import { useConnectAgent } from "#/components/app/connect-agent";
+import { detectPastedUrl, useUrlProbe } from "#/components/app/url-probe";
 import { useThemePreference } from "#/components/app/theme";
 import { searchDocs } from "#/components/app/docs/search";
 import { ACTIVE, incidentRef } from "#/lib/incidents";
@@ -76,7 +83,18 @@ import { SidebarMenuButton } from "#/components/ui/sidebar";
 import { useAction } from "#/hooks/use-action";
 import { useGateRights, useRights } from "#/hooks/use-rights";
 import { kindLabel, sessionTitle } from "#/lib/browser-sessions";
-import { FOOT, SIDEBAR, allowed, entryLabel, entryPath, settingsPath, tabPath, tabsAt } from "#/lib/navigation";
+import {
+  FOOT,
+  SIDEBAR,
+  allowed,
+  entryLabel,
+  entryPath,
+  entryVisibleAt,
+  settingsPath,
+  switchedPath,
+  tabPath,
+  tabsAt,
+} from "#/lib/navigation";
 
 /** ⌘K on a Mac, Ctrl K elsewhere; known only once the page runs in the browser. */
 function useShortcut() {
@@ -96,6 +114,12 @@ const FindContext = createContext<FindState>({ open: false, setOpen: () => {} })
 export function FindProvider({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   return <FindContext value={{ open, setOpen }}>{children}</FindContext>;
+}
+
+/** Opens the command menu from anywhere inside FindProvider. */
+export function useOpenFind() {
+  const { setOpen } = useContext(FindContext);
+  return () => setOpen(true);
 }
 
 /** The sidebar's way into Find, with its shortcut. */
@@ -162,7 +186,7 @@ function CheckActions({ org, check, close }: { org: string; check: Check; close:
   );
 }
 
-/** Acknowledge for the open incident the page shows. */
+/** Acknowledge and resolve for the active incident the page shows. */
 function IncidentActions({
   org,
   incident,
@@ -172,6 +196,8 @@ function IncidentActions({
   incident: Pick<Schemas["Incident"], "id" | "number" | "status" | "title" | "projectSlug">;
   close: () => void;
 }) {
+  const can = useRights(org);
+  const invalidates = [keys.incidents(org), keys.checks(org), [...keys.org(org), "overview"]];
   const acknowledge = useAction(
     () =>
       unwrap(
@@ -179,20 +205,44 @@ function IncidentActions({
           params: { path: { org, project: incident.projectSlug, id: incident.id } },
         }),
       ),
-    { success: `${incidentRef(incident)} acknowledged`, invalidates: [keys.incidents(org)] },
+    { success: `${incidentRef(incident)} acknowledged`, invalidates },
   );
-  if (incident.status !== "open") return null;
+  const resolve = useAction(
+    () =>
+      unwrap(
+        api.POST("/api/v1/orgs/{org}/projects/{project}/incidents/{id}/resolve", {
+          params: { path: { org, project: incident.projectSlug, id: incident.id } },
+          body: {},
+        }),
+      ),
+    { success: `${incidentRef(incident)} resolved`, invalidates },
+  );
+  if (!can.project(incident.projectSlug, "incidents.respond") || incident.status === "resolved") return null;
   return (
-    <CommandItem
-      value={`Acknowledge ${incidentRef(incident)} ${incident.title}`}
-      onSelect={() => {
-        close();
-        acknowledge.mutate(undefined);
-      }}
-    >
-      <CircleCheck />
-      Acknowledge {incidentRef(incident)}
-    </CommandItem>
+    <>
+      {incident.status === "open" && (
+        <CommandItem
+          value={`Acknowledge ${incidentRef(incident)} ${incident.title}`}
+          onSelect={() => {
+            close();
+            acknowledge.mutate(undefined);
+          }}
+        >
+          <CircleCheck />
+          Acknowledge {incidentRef(incident)}
+        </CommandItem>
+      )}
+      <CommandItem
+        value={`Resolve ${incidentRef(incident)} ${incident.title}`}
+        onSelect={() => {
+          close();
+          resolve.mutate(undefined);
+        }}
+      >
+        <CheckCheck />
+        Resolve {incidentRef(incident)}
+      </CommandItem>
+    </>
   );
 }
 
@@ -210,23 +260,33 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
   const { open, setOpen } = useContext(FindContext);
   const [query, setQuery] = useState("");
   const navigate = useNavigate();
+  const pathname = useLocation({ select: (location) => location.pathname });
   const connectAgent = useConnectAgent();
+  const openUrlProbe = useUrlProbe();
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
   const { data: organization } = useSuspenseQuery(orgQuery(org));
+  const me = useQuery({ ...meQuery, enabled: open });
   const slug = project?.slug;
+  const hasQuery = query.trim().length > 0;
   const rights = useGateRights(org, slug);
   const orgSettings = useSettingsGroups("organization", org);
   const projectSettings = useSettingsGroups("project", org, slug);
   // The server finds checks by what is typed, a page of them, however many
   // the project holds.
-  const checks = useQuery({ ...checkChoicesQuery(org, slug ?? null, [], query), enabled: open });
-  const locations = useQuery({ ...locationsQuery(org), enabled: open });
-  const statusPages = useQuery({ ...statusPagesQuery(org), enabled: open });
-  const incidents = useInfiniteQuery({ ...incidentsQuery(org, slug ?? null, ACTIVE), enabled: open });
+  const checks = useQuery({ ...checkChoicesQuery(org, slug ?? null, [], query), enabled: open && hasQuery });
+  const locations = useQuery({ ...locationsQuery(org), enabled: open && hasQuery });
+  const statusPages = useQuery({ ...statusPagesQuery(org), enabled: open && hasQuery });
+  const incidents = useInfiniteQuery({ ...incidentsQuery(org, slug ?? null, ACTIVE), enabled: open && hasQuery });
   const active = incidents.data?.pages[0]?.items ?? [];
-  const channels = useQuery({ ...channelsQuery(org), enabled: open && organization.can.includes("alerts.read") });
-  const schedules = useQuery({ ...schedulesQuery(org), enabled: open && organization.can.includes("alerts.read") });
-  const setup = useQuery({ ...setupQuery(org, slug ?? ""), enabled: open && Boolean(slug) });
+  const channels = useQuery({
+    ...channelsQuery(org),
+    enabled: open && hasQuery && organization.can.includes("alerts.read"),
+  });
+  const schedules = useQuery({
+    ...schedulesQuery(org),
+    enabled: open && hasQuery && organization.can.includes("alerts.read"),
+  });
+  const setup = useQuery({ ...setupQuery(org, slug ?? ""), enabled: open && hasQuery && Boolean(slug) });
   const here = useParams({ strict: false }) as { checkId?: string; incidentId?: string };
   const currentCheck = useQuery({
     ...checkQuery(org, slug ?? "", here.checkId ?? ""),
@@ -236,10 +296,10 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
     ...incidentQuery(org, slug ?? "", here.incidentId ?? ""),
     enabled: open && Boolean(slug && here.incidentId),
   });
-  const suites = useQuery({ ...suitesQuery(org, slug ?? null, {}), enabled: open });
+  const suites = useQuery({ ...suitesQuery(org, slug ?? null, {}), enabled: open && hasQuery });
   const sessions = useInfiniteQuery({
     ...browserSessionsQuery(org, slug ?? null, { status: "live" }),
-    enabled: open,
+    enabled: open && hasQuery,
   });
   const liveSessions = sessions.data?.pages[0]?.items ?? [];
   const pasted = query.trim();
@@ -254,6 +314,7 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
   const { setTheme } = useThemePreference();
   const can = useRights(org);
   const canEdit = slug ? can.project(slug, "checks.edit") : false;
+  const canProbeInProject = slug ? can.project(slug, "checks.run") || canEdit : false;
   const canRun = slug ? can.project(slug, "sessions.run") : false;
   const queryClient = useQueryClient();
   const reopenGuide = useMutation({
@@ -305,12 +366,20 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
     void navigate({ to, search });
   };
   const recent = new Set(recentProjects(projects).map((p) => p.id));
-  const reachable = query.trim() ? projects : projects.filter((p) => !p.archivedAt);
+  const reachable = hasQuery ? projects : projects.filter((p) => !p.archivedAt);
   const ordered = [...reachable.filter((p) => recent.has(p.id)), ...reachable.filter((p) => !recent.has(p.id))];
-  const pages = [...SIDEBAR, ...FOOT].filter((entry) => entry.key !== "settings" && allowed(entry.gate, rights));
+  const organizations = me.data?.organizations ?? [];
   const inProject = Boolean(project);
+  const pages = [...SIDEBAR, ...FOOT].filter(
+    (entry) => entry.key !== "settings" && entryVisibleAt(entry, inProject) && allowed(entry.gate, rights),
+  );
   const scope = project?.name ?? organization.name;
   const names = new Map(projects.map((p) => [p.slug, p.name]));
+  const pastedUrl = detectPastedUrl(query);
+  const probeProjectSlug =
+    slug ??
+    ordered.find((p) => !p.archivedAt && (can.project(p.slug, "checks.run") || can.project(p.slug, "checks.edit")))
+      ?.slug;
   return (
     <>
       <CommandDialog
@@ -323,6 +392,24 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
         <CommandInput placeholder="Find a check, project, location or page…" value={query} onValueChange={setQuery} />
         <CommandList>
           <CommandEmpty>Nothing matches.</CommandEmpty>
+          {pastedUrl && probeProjectSlug && (
+            <CommandGroup heading="Quick probe" forceMount>
+              <CommandItem
+                value={`Probe ${pastedUrl} now`}
+                forceMount
+                onSelect={() => {
+                  close();
+                  openUrlProbe({ org, project: probeProjectSlug, url: pastedUrl, autoRun: true });
+                }}
+              >
+                <Radar />
+                <span className="min-w-0 flex-1 truncate">
+                  Probe <span className="font-mono">{pastedUrl}</span> now
+                </span>
+                {!slug && <span className="shrink-0 type-meta text-faint">{names.get(probeProjectSlug)}</span>}
+              </CommandItem>
+            </CommandGroup>
+          )}
           {UUID.test(pasted) && resolved.some((found) => found.data) && (
             <CommandGroup heading="Go to" forceMount>
               {resolved.map((found, index) =>
@@ -344,6 +431,18 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
           <CommandGroup heading="Actions">
             {currentCheck.data && <CheckActions org={org} check={currentCheck.data} close={close} />}
             {currentIncident.data && <IncidentActions org={org} incident={currentIncident.data} close={close} />}
+            {slug && canProbeInProject && (
+              <CommandItem
+                value="Probe a URL check latency lighthouse ssl accessibility"
+                onSelect={() => {
+                  close();
+                  openUrlProbe({ org, project: slug });
+                }}
+              >
+                <Radar />
+                Probe a URL…
+              </CommandItem>
+            )}
             {slug && canEdit && (
               <CommandItem value="New check" onSelect={() => go(`/${org}/${slug}/checks/new`)}>
                 <Plus />
@@ -380,7 +479,7 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
               Copy link to this page
             </CommandItem>
           </CommandGroup>
-          {suites.data && suites.data.length > 0 && (
+          {hasQuery && suites.data && suites.data.length > 0 && (
             <CommandGroup heading="Suites">
               {suites.data.map((suite) => (
                 <CommandItem
@@ -395,7 +494,7 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
               ))}
             </CommandGroup>
           )}
-          {liveSessions.length > 0 && (
+          {hasQuery && liveSessions.length > 0 && (
             <CommandGroup heading="Live sessions">
               {liveSessions.map((session) => (
                 <CommandItem
@@ -410,7 +509,7 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
               ))}
             </CommandGroup>
           )}
-          {checks.data && checks.data.items.length > 0 && (
+          {hasQuery && checks.data && checks.data.items.length > 0 && (
             <CommandGroup heading={project ? `Checks in ${project.name}` : "Checks"}>
               {checks.data.items.map((check) => (
                 <CommandItem
@@ -425,12 +524,26 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
               ))}
             </CommandGroup>
           )}
-          <CommandGroup heading="Projects">
-            {ordered.map((p) => (
-              <CommandItem key={p.id} value={`Go to ${p.name} ${p.slug}`} onSelect={() => go(`/${org}/${p.slug}`)}>
+          <CommandGroup heading="Switch project">
+            {project && (
+              <CommandItem
+                value="All projects organization"
+                onSelect={() => go(switchedPath(pathname, org, project.slug, null))}
+              >
+                <FolderKanban />
+                <span className="flex-1">All projects</span>
+              </CommandItem>
+            )}
+            {(hasQuery ? ordered : ordered.slice(0, 6)).map((p) => (
+              <CommandItem
+                key={p.id}
+                value={`Go to ${p.name} ${p.slug}`}
+                onSelect={() => go(switchedPath(pathname, org, project?.slug, p.slug))}
+              >
                 <StatusDot tone={projectTone(p.status)} className="mx-1" />
                 <span className="flex-1">Go to {p.name}</span>
                 {p.archivedAt && <span className="type-meta text-faint">Archived</span>}
+                {p.slug === project?.slug && <CheckMark aria-label="Current" className="text-muted-foreground" />}
               </CommandItem>
             ))}
             {organization.can.includes("projects.create") && (
@@ -440,7 +553,22 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
               </CommandItem>
             )}
           </CommandGroup>
-          {project && setup.data && setup.data.steps.some((item) => !item.done) && (
+          {organizations.length > 1 && (
+            <CommandGroup heading="Switch organization">
+              {organizations.map((o) => (
+                <CommandItem
+                  key={o.id}
+                  value={`Switch organization ${o.name} ${o.slug}`}
+                  onSelect={() => go(`/${o.slug}`)}
+                >
+                  <Building2 />
+                  <span className="flex-1 truncate">{o.name}</span>
+                  {o.slug === org && <CheckMark aria-label="Current" className="text-muted-foreground" />}
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          )}
+          {hasQuery && project && setup.data && setup.data.steps.some((item) => !item.done) && (
             <CommandGroup heading="Get started">
               <CommandItem
                 value={`Set up ${project.name} setup guide get started`}
@@ -454,23 +582,27 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
               </CommandItem>
             </CommandGroup>
           )}
-          <CommandGroup heading="Agents">
-            <CommandItem
-              value="Connect an agent MCP Claude Code Cursor VS Code CLI"
-              onSelect={() => {
-                close();
-                connectAgent();
-              }}
-            >
-              <Bot />
-              Connect an agent…
-            </CommandItem>
-          </CommandGroup>
-          <CommandGroup heading={scope}>
+          {hasQuery && (
+            <CommandGroup heading="Agents">
+              <CommandItem
+                value="Connect an agent MCP Claude Code Cursor VS Code CLI"
+                onSelect={() => {
+                  close();
+                  connectAgent();
+                }}
+              >
+                <Bot />
+                Connect an agent…
+              </CommandItem>
+            </CommandGroup>
+          )}
+          <CommandGroup heading={hasQuery ? scope : "Quick navigation"}>
             {pages.flatMap((entry) => {
               const label = entryLabel(entry, inProject);
               const Icon = sectionIcon(entry.key, inProject);
-              const tabs = tabsAt(entry, inProject).filter((tab) => tab.path && allowed(tab.gate, rights));
+              const tabs = hasQuery
+                ? tabsAt(entry, inProject).filter((tab) => tab.path && allowed(tab.gate, rights))
+                : [];
               return [
                 <CommandItem
                   key={entry.key}
@@ -495,7 +627,7 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
               ];
             })}
           </CommandGroup>
-          {locations.data && locations.data.length > 0 && (
+          {hasQuery && locations.data && locations.data.length > 0 && (
             <CommandGroup heading="Locations">
               {locations.data.map((location) => (
                 <CommandItem
@@ -509,7 +641,7 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
               ))}
             </CommandGroup>
           )}
-          {active.length > 0 && (
+          {hasQuery && active.length > 0 && (
             <CommandGroup heading={project ? `Open incidents in ${project.name}` : "Open incidents"}>
               {active.map((incident) => (
                 <CommandItem
@@ -525,7 +657,7 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
               ))}
             </CommandGroup>
           )}
-          {statusPages.data && statusPages.data.length > 0 && (
+          {hasQuery && statusPages.data && statusPages.data.length > 0 && (
             <CommandGroup heading="Status pages">
               {statusPages.data.map((statusPage) => (
                 <CommandItem
@@ -539,7 +671,7 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
               ))}
             </CommandGroup>
           )}
-          {channels.data && channels.data.length > 0 && (
+          {hasQuery && channels.data && channels.data.length > 0 && (
             <CommandGroup heading="Channels">
               {channels.data.map((channel) => (
                 <CommandItem
@@ -553,7 +685,7 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
               ))}
             </CommandGroup>
           )}
-          {schedules.data && schedules.data.length > 0 && (
+          {hasQuery && schedules.data && schedules.data.length > 0 && (
             <CommandGroup heading="On-call schedules">
               {schedules.data.map((schedule) => (
                 <CommandItem
@@ -567,7 +699,7 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
               ))}
             </CommandGroup>
           )}
-          {project && projectSettings.length > 0 && (
+          {hasQuery && project && projectSettings.length > 0 && (
             <CommandGroup heading="Project settings">
               {projectSettings
                 .flatMap((group) => group.items)
@@ -586,23 +718,25 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
                 })}
             </CommandGroup>
           )}
-          <CommandGroup heading="Organization settings">
-            {orgSettings
-              .flatMap((group) => group.items)
-              .map((item) => {
-                const Icon = settingsIcon("organization", item.key);
-                return (
-                  <CommandItem
-                    key={item.key}
-                    value={`Organization settings ${item.label}`}
-                    onSelect={() => go(settingsPath(item, org))}
-                  >
-                    <Icon />
-                    {item.label}
-                  </CommandItem>
-                );
-              })}
-          </CommandGroup>
+          {hasQuery && (
+            <CommandGroup heading="Organization settings">
+              {orgSettings
+                .flatMap((group) => group.items)
+                .map((item) => {
+                  const Icon = settingsIcon("organization", item.key);
+                  return (
+                    <CommandItem
+                      key={item.key}
+                      value={`Organization settings ${item.label}`}
+                      onSelect={() => go(settingsPath(item, org))}
+                    >
+                      <Icon />
+                      {item.label}
+                    </CommandItem>
+                  );
+                })}
+            </CommandGroup>
+          )}
           {docs.length > 0 && (
             <CommandGroup heading="Documentation" forceMount>
               {docs.map((hit) => (

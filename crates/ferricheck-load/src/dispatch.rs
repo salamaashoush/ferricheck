@@ -263,6 +263,7 @@ fn capabilities(slots: u32, free: u32) -> Capabilities {
     browsers: Vec::new(),
     browsers_probed: true,
     ferridriver: None,
+    wlandr: None,
     os: "linux".to_owned(),
     arch: "aarch64".to_owned(),
     slots: ResourceSlots {
@@ -271,6 +272,9 @@ fn capabilities(slots: u32, free: u32) -> Capabilities {
     },
     labels: Vec::new(),
     isolation: Isolation::Sandbox,
+    worker_pool: false,
+    standby_sandboxes: 0,
+    mobile_devices: Vec::new(),
   }
 }
 
@@ -306,7 +310,7 @@ async fn runner(
         let request = HeartbeatRequest {
           version: env!("CARGO_PKG_VERSION").to_owned(),
           protocol: PROTOCOL_VERSION,
-          running: running.lock().map(|held| held.clone()).unwrap_or_default(),
+          running: running.lock().map_or_default(|held| held.clone()),
           capabilities: capabilities(slots, free.load(Ordering::Relaxed)),
           wait_ms: 10_000,
         };

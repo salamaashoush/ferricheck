@@ -133,6 +133,9 @@ fn covers(kind: ShareKind, object: Uuid, method: &axum::http::Method, template: 
 /// The caller a share cookie makes of a request its link covers, and the
 /// link's budget; none when no live link covers it.
 pub(crate) async fn actor(parts: &mut Parts, state: &AppState) -> ApiResult<Option<(Actor, Vec<(String, Quota)>)>> {
+  if parts.method != axum::http::Method::GET && parts.method != axum::http::Method::HEAD {
+    return Ok(None);
+  }
   let jar = CookieJar::from_headers(&parts.headers);
   let tokens: Vec<String> = jar
     .iter()
@@ -398,7 +401,7 @@ async fn create_link(
   Json(input): Json<ShareInput>,
 ) -> ApiResult<(StatusCode, Json<ShareLink>)> {
   access.allow(ProjectAction::ShareLinks)?;
-  let max = crate::api::data::effective(&state.db, access.org_id)
+  let max = crate::api::data::effective_for(&state, &state.db, access.org_id)
     .await?
     .max_share_link_days;
   let days = match input.expires_in_days {

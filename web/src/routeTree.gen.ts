@@ -15,6 +15,8 @@ import { Route as AuthRouteImport } from './routes/_auth'
 import { Route as DesignRouteImport } from './routes/[_]design'
 import { Route as SiteRouteImport } from './routes/_site'
 import { Route as DocsRouteImport } from './routes/docs'
+import { Route as LlmsFullDottxtRouteImport } from './routes/llms-full[.]txt'
+import { Route as LlmsDottxtRouteImport } from './routes/llms[.]txt'
 import { Route as RobotsDottxtRouteImport } from './routes/robots[.]txt'
 import { Route as SitemapDotxmlRouteImport } from './routes/sitemap[.]xml'
 import { Route as AppOrgRouteImport } from './routes/_app/$org'
@@ -82,6 +84,7 @@ import { Route as StatusSlugSubscriptionRouteImport } from './routes/status.$slu
 import { Route as AppOrgProjectIndexRouteImport } from './routes/_app/$org/$project/index'
 import { Route as AppOrgProjectAgentRunsRouteRouteImport } from './routes/_app/$org/$project/agent-runs/route'
 import { Route as AppOrgProjectAlertsRouteRouteImport } from './routes/_app/$org/$project/alerts/route'
+import { Route as AppOrgProjectChangeEventsRouteRouteImport } from './routes/_app/$org/$project/change-events/route'
 import { Route as AppOrgProjectChecksRouteRouteImport } from './routes/_app/$org/$project/checks/route'
 import { Route as AppOrgProjectIncidentsRouteRouteImport } from './routes/_app/$org/$project/incidents/route'
 import { Route as AppOrgProjectMaintenanceRouteRouteImport } from './routes/_app/$org/$project/maintenance/route'
@@ -89,6 +92,7 @@ import { Route as AppOrgProjectReportsRouteImport } from './routes/_app/$org/$pr
 import { Route as AppOrgProjectRunsRouteRouteImport } from './routes/_app/$org/$project/runs/route'
 import { Route as AppOrgProjectSessionsRouteRouteImport } from './routes/_app/$org/$project/sessions/route'
 import { Route as AppOrgProjectSettingsRouteRouteImport } from './routes/_app/$org/$project/settings/route'
+import { Route as AppOrgProjectSlosRouteRouteImport } from './routes/_app/$org/$project/slos/route'
 import { Route as AppOrgProjectSuitesRouteRouteImport } from './routes/_app/$org/$project/suites/route'
 import { Route as AppOrgProjectTunnelsRouteRouteImport } from './routes/_app/$org/$project/tunnels/route'
 import { Route as AppOrgProjectUsageRouteImport } from './routes/_app/$org/$project/usage'
@@ -106,6 +110,7 @@ import { Route as AppOrgRunsIndexRouteImport } from './routes/_app/$org/runs/ind
 import { Route as AppOrgSessionsSectionRouteRouteImport } from './routes/_app/$org/sessions/_section/route'
 import { Route as AppOrgSettingsIndexRouteImport } from './routes/_app/$org/settings/index'
 import { Route as AppOrgSettingsAgentsRouteImport } from './routes/_app/$org/settings/agents'
+import { Route as AppOrgSettingsAiRouteImport } from './routes/_app/$org/settings/ai'
 import { Route as AppOrgSettingsApiKeysRouteImport } from './routes/_app/$org/settings/api-keys'
 import { Route as AppOrgSettingsAuditRouteImport } from './routes/_app/$org/settings/audit'
 import { Route as AppOrgSettingsAuditDestinationsRouteImport } from './routes/_app/$org/settings/audit-destinations'
@@ -128,6 +133,7 @@ import { Route as StatusSlugIncidentsReportIdRouteImport } from './routes/status
 import { Route as AppOrgProjectAgentRunsIndexRouteImport } from './routes/_app/$org/$project/agent-runs/index'
 import { Route as AppOrgProjectAgentRunsRunIdRouteImport } from './routes/_app/$org/$project/agent-runs/$runId'
 import { Route as AppOrgProjectAlertsTabsRouteRouteImport } from './routes/_app/$org/$project/alerts/_tabs/route'
+import { Route as AppOrgProjectChangeEventsIndexRouteImport } from './routes/_app/$org/$project/change-events/index'
 import { Route as AppOrgProjectChecksIndexRouteImport } from './routes/_app/$org/$project/checks/index'
 import { Route as AppOrgProjectChecksCheckIdRouteRouteImport } from './routes/_app/$org/$project/checks/$checkId/route'
 import { Route as AppOrgProjectChecksNewRouteImport } from './routes/_app/$org/$project/checks/new'
@@ -145,8 +151,10 @@ import { Route as AppOrgProjectSettingsIndexRouteImport } from './routes/_app/$o
 import { Route as AppOrgProjectSettingsAccessRouteImport } from './routes/_app/$org/$project/settings/access'
 import { Route as AppOrgProjectSettingsAgentRouteImport } from './routes/_app/$org/$project/settings/agent'
 import { Route as AppOrgProjectSettingsAuditRouteImport } from './routes/_app/$org/$project/settings/audit'
+import { Route as AppOrgProjectSettingsBotAuthRouteImport } from './routes/_app/$org/$project/settings/bot-auth'
 import { Route as AppOrgProjectSettingsCiRouteRouteImport } from './routes/_app/$org/$project/settings/ci/route'
 import { Route as AppOrgProjectSettingsShareLinksRouteImport } from './routes/_app/$org/$project/settings/share-links'
+import { Route as AppOrgProjectSlosIndexRouteImport } from './routes/_app/$org/$project/slos/index'
 import { Route as AppOrgProjectStatusPagesIndexRouteImport } from './routes/_app/$org/$project/status-pages/index'
 import { Route as AppOrgProjectSuitesSuiteIdRouteRouteImport } from './routes/_app/$org/$project/suites/$suiteId/route'
 import { Route as AppOrgProjectSuitesSectionRouteRouteImport } from './routes/_app/$org/$project/suites/_section/route'
@@ -309,6 +317,16 @@ const SiteRoute = SiteRouteImport.update({
 const DocsRoute = DocsRouteImport.update({
   id: '/docs',
   path: '/docs',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LlmsFullDottxtRoute = LlmsFullDottxtRouteImport.update({
+  id: '/llms-full.txt',
+  path: '/llms-full.txt',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LlmsDottxtRoute = LlmsDottxtRouteImport.update({
+  id: '/llms.txt',
+  path: '/llms.txt',
   getParentRoute: () => rootRouteImport,
 } as any)
 const RobotsDottxtRoute = RobotsDottxtRouteImport.update({
@@ -650,6 +668,12 @@ const AppOrgProjectAlertsRouteRoute =
     path: '/alerts',
     getParentRoute: () => AppOrgProjectRouteRoute,
   } as any)
+const AppOrgProjectChangeEventsRouteRoute =
+  AppOrgProjectChangeEventsRouteRouteImport.update({
+    id: '/change-events',
+    path: '/change-events',
+    getParentRoute: () => AppOrgProjectRouteRoute,
+  } as any)
 const AppOrgProjectChecksRouteRoute =
   AppOrgProjectChecksRouteRouteImport.update({
     id: '/checks',
@@ -690,6 +714,11 @@ const AppOrgProjectSettingsRouteRoute =
     path: '/settings',
     getParentRoute: () => AppOrgProjectRouteRoute,
   } as any)
+const AppOrgProjectSlosRouteRoute = AppOrgProjectSlosRouteRouteImport.update({
+  id: '/slos',
+  path: '/slos',
+  getParentRoute: () => AppOrgProjectRouteRoute,
+} as any)
 const AppOrgProjectSuitesRouteRoute =
   AppOrgProjectSuitesRouteRouteImport.update({
     id: '/suites',
@@ -777,6 +806,11 @@ const AppOrgSettingsIndexRoute = AppOrgSettingsIndexRouteImport.update({
 const AppOrgSettingsAgentsRoute = AppOrgSettingsAgentsRouteImport.update({
   id: '/agents',
   path: '/agents',
+  getParentRoute: () => AppOrgSettingsRouteRoute,
+} as any)
+const AppOrgSettingsAiRoute = AppOrgSettingsAiRouteImport.update({
+  id: '/ai',
+  path: '/ai',
   getParentRoute: () => AppOrgSettingsRouteRoute,
 } as any)
 const AppOrgSettingsApiKeysRoute = AppOrgSettingsApiKeysRouteImport.update({
@@ -895,6 +929,12 @@ const AppOrgProjectAlertsTabsRouteRoute =
     id: '/_tabs',
     getParentRoute: () => AppOrgProjectAlertsRouteRoute,
   } as any)
+const AppOrgProjectChangeEventsIndexRoute =
+  AppOrgProjectChangeEventsIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AppOrgProjectChangeEventsRouteRoute,
+  } as any)
 const AppOrgProjectChecksIndexRoute =
   AppOrgProjectChecksIndexRouteImport.update({
     id: '/',
@@ -993,6 +1033,12 @@ const AppOrgProjectSettingsAuditRoute =
     path: '/audit',
     getParentRoute: () => AppOrgProjectSettingsRouteRoute,
   } as any)
+const AppOrgProjectSettingsBotAuthRoute =
+  AppOrgProjectSettingsBotAuthRouteImport.update({
+    id: '/bot-auth',
+    path: '/bot-auth',
+    getParentRoute: () => AppOrgProjectSettingsRouteRoute,
+  } as any)
 const AppOrgProjectSettingsCiRouteRoute =
   AppOrgProjectSettingsCiRouteRouteImport.update({
     id: '/ci',
@@ -1005,6 +1051,11 @@ const AppOrgProjectSettingsShareLinksRoute =
     path: '/share-links',
     getParentRoute: () => AppOrgProjectSettingsRouteRoute,
   } as any)
+const AppOrgProjectSlosIndexRoute = AppOrgProjectSlosIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AppOrgProjectSlosRouteRoute,
+} as any)
 const AppOrgProjectStatusPagesIndexRoute =
   AppOrgProjectStatusPagesIndexRouteImport.update({
     id: '/status-pages/',
@@ -1810,6 +1861,8 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/_design': typeof DesignRouteWithChildren
   '/docs': typeof DocsRouteWithChildren
+  '/llms-full.txt': typeof LlmsFullDottxtRoute
+  '/llms.txt': typeof LlmsDottxtRoute
   '/robots.txt': typeof RobotsDottxtRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/account': typeof AppAccountRouteRouteWithChildren
@@ -1876,12 +1929,14 @@ export interface FileRoutesByFullPath {
   '/status/$slug/': typeof StatusSlugIndexRoute
   '/$org/$project/agent-runs': typeof AppOrgProjectAgentRunsRouteRouteWithChildren
   '/$org/$project/alerts': typeof AppOrgProjectAlertsRouteRouteWithChildren
+  '/$org/$project/change-events': typeof AppOrgProjectChangeEventsRouteRouteWithChildren
   '/$org/$project/checks': typeof AppOrgProjectChecksRouteRouteWithChildren
   '/$org/$project/incidents': typeof AppOrgProjectIncidentsRouteRouteWithChildren
   '/$org/$project/maintenance': typeof AppOrgProjectMaintenanceRouteRouteWithChildren
   '/$org/$project/runs': typeof AppOrgProjectRunsRouteRouteWithChildren
   '/$org/$project/sessions': typeof AppOrgProjectSessionsRouteRouteWithChildren
   '/$org/$project/settings': typeof AppOrgProjectSettingsRouteRouteWithChildren
+  '/$org/$project/slos': typeof AppOrgProjectSlosRouteRouteWithChildren
   '/$org/$project/suites': typeof AppOrgProjectSuitesRouteRouteWithChildren
   '/$org/$project/tunnels': typeof AppOrgProjectTunnelsRouteRouteWithChildren
   '/$org/$project/variables': typeof AppOrgProjectVariablesRouteRouteWithChildren
@@ -1893,6 +1948,7 @@ export interface FileRoutesByFullPath {
   '/$org/maintenance/$windowId': typeof AppOrgMaintenanceWindowIdRoute
   '/$org/maintenance/new': typeof AppOrgMaintenanceNewRoute
   '/$org/settings/agents': typeof AppOrgSettingsAgentsRoute
+  '/$org/settings/ai': typeof AppOrgSettingsAiRoute
   '/$org/settings/api-keys': typeof AppOrgSettingsApiKeysRoute
   '/$org/settings/audit': typeof AppOrgSettingsAuditRoute
   '/$org/settings/audit-destinations': typeof AppOrgSettingsAuditDestinationsRoute
@@ -1932,6 +1988,7 @@ export interface FileRoutesByFullPath {
   '/$org/$project/settings/access': typeof AppOrgProjectSettingsAccessRoute
   '/$org/$project/settings/agent': typeof AppOrgProjectSettingsAgentRoute
   '/$org/$project/settings/audit': typeof AppOrgProjectSettingsAuditRoute
+  '/$org/$project/settings/bot-auth': typeof AppOrgProjectSettingsBotAuthRoute
   '/$org/$project/settings/share-links': typeof AppOrgProjectSettingsShareLinksRoute
   '/$org/$project/suites/setup': typeof AppOrgProjectSuitesSetupRoute
   '/$org/$project/variables/$': typeof AppOrgProjectVariablesSplatRoute
@@ -1957,11 +2014,13 @@ export interface FileRoutesByFullPath {
   '/$org/variables/stores': typeof AppOrgVariablesTabsStoresRoute
   '/$org/variables/stores/new': typeof AppOrgVariablesStoresNewRoute
   '/$org/$project/agent-runs/': typeof AppOrgProjectAgentRunsIndexRoute
+  '/$org/$project/change-events/': typeof AppOrgProjectChangeEventsIndexRoute
   '/$org/$project/checks/': typeof AppOrgProjectChecksIndexRoute
   '/$org/$project/locations/': typeof AppOrgProjectLocationsIndexRoute
   '/$org/$project/maintenance/': typeof AppOrgProjectMaintenanceIndexRoute
   '/$org/$project/runs/': typeof AppOrgProjectRunsIndexRoute
   '/$org/$project/settings/': typeof AppOrgProjectSettingsIndexRoute
+  '/$org/$project/slos/': typeof AppOrgProjectSlosIndexRoute
   '/$org/$project/status-pages/': typeof AppOrgProjectStatusPagesIndexRoute
   '/$org/$project/tunnels/': typeof AppOrgProjectTunnelsIndexRoute
   '/$org/$project/variables/': typeof AppOrgProjectVariablesIndexRoute
@@ -2064,6 +2123,8 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/llms-full.txt': typeof LlmsFullDottxtRoute
+  '/llms.txt': typeof LlmsDottxtRoute
   '/robots.txt': typeof RobotsDottxtRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/authorize': typeof AppAuthorizeRoute
@@ -2127,6 +2188,7 @@ export interface FileRoutesByTo {
   '/$org/maintenance/$windowId': typeof AppOrgMaintenanceWindowIdRoute
   '/$org/maintenance/new': typeof AppOrgMaintenanceNewRoute
   '/$org/settings/agents': typeof AppOrgSettingsAgentsRoute
+  '/$org/settings/ai': typeof AppOrgSettingsAiRoute
   '/$org/settings/api-keys': typeof AppOrgSettingsApiKeysRoute
   '/$org/settings/audit': typeof AppOrgSettingsAuditRoute
   '/$org/settings/audit-destinations': typeof AppOrgSettingsAuditDestinationsRoute
@@ -2163,6 +2225,7 @@ export interface FileRoutesByTo {
   '/$org/$project/settings/access': typeof AppOrgProjectSettingsAccessRoute
   '/$org/$project/settings/agent': typeof AppOrgProjectSettingsAgentRoute
   '/$org/$project/settings/audit': typeof AppOrgProjectSettingsAuditRoute
+  '/$org/$project/settings/bot-auth': typeof AppOrgProjectSettingsBotAuthRoute
   '/$org/$project/settings/share-links': typeof AppOrgProjectSettingsShareLinksRoute
   '/$org/$project/suites/setup': typeof AppOrgProjectSuitesSetupRoute
   '/$org/$project/variables/$': typeof AppOrgProjectVariablesSplatRoute
@@ -2188,11 +2251,13 @@ export interface FileRoutesByTo {
   '/$org/variables/stores': typeof AppOrgVariablesTabsStoresRoute
   '/$org/variables/stores/new': typeof AppOrgVariablesStoresNewRoute
   '/$org/$project/agent-runs': typeof AppOrgProjectAgentRunsIndexRoute
+  '/$org/$project/change-events': typeof AppOrgProjectChangeEventsIndexRoute
   '/$org/$project/checks': typeof AppOrgProjectChecksIndexRoute
   '/$org/$project/locations': typeof AppOrgProjectLocationsIndexRoute
   '/$org/$project/maintenance': typeof AppOrgProjectMaintenanceIndexRoute
   '/$org/$project/runs': typeof AppOrgProjectRunsIndexRoute
   '/$org/$project/settings': typeof AppOrgProjectSettingsIndexRoute
+  '/$org/$project/slos': typeof AppOrgProjectSlosIndexRoute
   '/$org/$project/status-pages': typeof AppOrgProjectStatusPagesIndexRoute
   '/$org/$project/tunnels': typeof AppOrgProjectTunnelsIndexRoute
   '/$org/$project/variables': typeof AppOrgProjectVariablesIndexRoute
@@ -2283,6 +2348,8 @@ export interface FileRoutesById {
   '/_design': typeof DesignRouteWithChildren
   '/_site': typeof SiteRouteWithChildren
   '/docs': typeof DocsRouteWithChildren
+  '/llms-full.txt': typeof LlmsFullDottxtRoute
+  '/llms.txt': typeof LlmsDottxtRoute
   '/robots.txt': typeof RobotsDottxtRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/_app/account': typeof AppAccountRouteRouteWithChildren
@@ -2349,12 +2416,14 @@ export interface FileRoutesById {
   '/status/$slug/': typeof StatusSlugIndexRoute
   '/_app/$org/$project/agent-runs': typeof AppOrgProjectAgentRunsRouteRouteWithChildren
   '/_app/$org/$project/alerts': typeof AppOrgProjectAlertsRouteRouteWithChildren
+  '/_app/$org/$project/change-events': typeof AppOrgProjectChangeEventsRouteRouteWithChildren
   '/_app/$org/$project/checks': typeof AppOrgProjectChecksRouteRouteWithChildren
   '/_app/$org/$project/incidents': typeof AppOrgProjectIncidentsRouteRouteWithChildren
   '/_app/$org/$project/maintenance': typeof AppOrgProjectMaintenanceRouteRouteWithChildren
   '/_app/$org/$project/runs': typeof AppOrgProjectRunsRouteRouteWithChildren
   '/_app/$org/$project/sessions': typeof AppOrgProjectSessionsRouteRouteWithChildren
   '/_app/$org/$project/settings': typeof AppOrgProjectSettingsRouteRouteWithChildren
+  '/_app/$org/$project/slos': typeof AppOrgProjectSlosRouteRouteWithChildren
   '/_app/$org/$project/suites': typeof AppOrgProjectSuitesRouteRouteWithChildren
   '/_app/$org/$project/tunnels': typeof AppOrgProjectTunnelsRouteRouteWithChildren
   '/_app/$org/$project/variables': typeof AppOrgProjectVariablesRouteRouteWithChildren
@@ -2370,6 +2439,7 @@ export interface FileRoutesById {
   '/_app/$org/maintenance/$windowId': typeof AppOrgMaintenanceWindowIdRoute
   '/_app/$org/maintenance/new': typeof AppOrgMaintenanceNewRoute
   '/_app/$org/settings/agents': typeof AppOrgSettingsAgentsRoute
+  '/_app/$org/settings/ai': typeof AppOrgSettingsAiRoute
   '/_app/$org/settings/api-keys': typeof AppOrgSettingsApiKeysRoute
   '/_app/$org/settings/audit': typeof AppOrgSettingsAuditRoute
   '/_app/$org/settings/audit-destinations': typeof AppOrgSettingsAuditDestinationsRoute
@@ -2415,6 +2485,7 @@ export interface FileRoutesById {
   '/_app/$org/$project/settings/access': typeof AppOrgProjectSettingsAccessRoute
   '/_app/$org/$project/settings/agent': typeof AppOrgProjectSettingsAgentRoute
   '/_app/$org/$project/settings/audit': typeof AppOrgProjectSettingsAuditRoute
+  '/_app/$org/$project/settings/bot-auth': typeof AppOrgProjectSettingsBotAuthRoute
   '/_app/$org/$project/settings/share-links': typeof AppOrgProjectSettingsShareLinksRoute
   '/_app/$org/$project/suites/setup': typeof AppOrgProjectSuitesSetupRoute
   '/_app/$org/$project/variables/$': typeof AppOrgProjectVariablesSplatRoute
@@ -2440,11 +2511,13 @@ export interface FileRoutesById {
   '/_app/$org/variables/_tabs/stores': typeof AppOrgVariablesTabsStoresRoute
   '/_app/$org/variables/stores_/new': typeof AppOrgVariablesStoresNewRoute
   '/_app/$org/$project/agent-runs/': typeof AppOrgProjectAgentRunsIndexRoute
+  '/_app/$org/$project/change-events/': typeof AppOrgProjectChangeEventsIndexRoute
   '/_app/$org/$project/checks/': typeof AppOrgProjectChecksIndexRoute
   '/_app/$org/$project/locations/': typeof AppOrgProjectLocationsIndexRoute
   '/_app/$org/$project/maintenance/': typeof AppOrgProjectMaintenanceIndexRoute
   '/_app/$org/$project/runs/': typeof AppOrgProjectRunsIndexRoute
   '/_app/$org/$project/settings/': typeof AppOrgProjectSettingsIndexRoute
+  '/_app/$org/$project/slos/': typeof AppOrgProjectSlosIndexRoute
   '/_app/$org/$project/status-pages/': typeof AppOrgProjectStatusPagesIndexRoute
   '/_app/$org/$project/tunnels/': typeof AppOrgProjectTunnelsIndexRoute
   '/_app/$org/$project/variables/': typeof AppOrgProjectVariablesIndexRoute
@@ -2558,6 +2631,8 @@ export interface FileRouteTypes {
     | '/'
     | '/_design'
     | '/docs'
+    | '/llms-full.txt'
+    | '/llms.txt'
     | '/robots.txt'
     | '/sitemap.xml'
     | '/account'
@@ -2624,12 +2699,14 @@ export interface FileRouteTypes {
     | '/status/$slug/'
     | '/$org/$project/agent-runs'
     | '/$org/$project/alerts'
+    | '/$org/$project/change-events'
     | '/$org/$project/checks'
     | '/$org/$project/incidents'
     | '/$org/$project/maintenance'
     | '/$org/$project/runs'
     | '/$org/$project/sessions'
     | '/$org/$project/settings'
+    | '/$org/$project/slos'
     | '/$org/$project/suites'
     | '/$org/$project/tunnels'
     | '/$org/$project/variables'
@@ -2641,6 +2718,7 @@ export interface FileRouteTypes {
     | '/$org/maintenance/$windowId'
     | '/$org/maintenance/new'
     | '/$org/settings/agents'
+    | '/$org/settings/ai'
     | '/$org/settings/api-keys'
     | '/$org/settings/audit'
     | '/$org/settings/audit-destinations'
@@ -2680,6 +2758,7 @@ export interface FileRouteTypes {
     | '/$org/$project/settings/access'
     | '/$org/$project/settings/agent'
     | '/$org/$project/settings/audit'
+    | '/$org/$project/settings/bot-auth'
     | '/$org/$project/settings/share-links'
     | '/$org/$project/suites/setup'
     | '/$org/$project/variables/$'
@@ -2705,11 +2784,13 @@ export interface FileRouteTypes {
     | '/$org/variables/stores'
     | '/$org/variables/stores/new'
     | '/$org/$project/agent-runs/'
+    | '/$org/$project/change-events/'
     | '/$org/$project/checks/'
     | '/$org/$project/locations/'
     | '/$org/$project/maintenance/'
     | '/$org/$project/runs/'
     | '/$org/$project/settings/'
+    | '/$org/$project/slos/'
     | '/$org/$project/status-pages/'
     | '/$org/$project/tunnels/'
     | '/$org/$project/variables/'
@@ -2812,6 +2893,8 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/llms-full.txt'
+    | '/llms.txt'
     | '/robots.txt'
     | '/sitemap.xml'
     | '/authorize'
@@ -2875,6 +2958,7 @@ export interface FileRouteTypes {
     | '/$org/maintenance/$windowId'
     | '/$org/maintenance/new'
     | '/$org/settings/agents'
+    | '/$org/settings/ai'
     | '/$org/settings/api-keys'
     | '/$org/settings/audit'
     | '/$org/settings/audit-destinations'
@@ -2911,6 +2995,7 @@ export interface FileRouteTypes {
     | '/$org/$project/settings/access'
     | '/$org/$project/settings/agent'
     | '/$org/$project/settings/audit'
+    | '/$org/$project/settings/bot-auth'
     | '/$org/$project/settings/share-links'
     | '/$org/$project/suites/setup'
     | '/$org/$project/variables/$'
@@ -2936,11 +3021,13 @@ export interface FileRouteTypes {
     | '/$org/variables/stores'
     | '/$org/variables/stores/new'
     | '/$org/$project/agent-runs'
+    | '/$org/$project/change-events'
     | '/$org/$project/checks'
     | '/$org/$project/locations'
     | '/$org/$project/maintenance'
     | '/$org/$project/runs'
     | '/$org/$project/settings'
+    | '/$org/$project/slos'
     | '/$org/$project/status-pages'
     | '/$org/$project/tunnels'
     | '/$org/$project/variables'
@@ -3030,6 +3117,8 @@ export interface FileRouteTypes {
     | '/_design'
     | '/_site'
     | '/docs'
+    | '/llms-full.txt'
+    | '/llms.txt'
     | '/robots.txt'
     | '/sitemap.xml'
     | '/_app/account'
@@ -3096,12 +3185,14 @@ export interface FileRouteTypes {
     | '/status/$slug/'
     | '/_app/$org/$project/agent-runs'
     | '/_app/$org/$project/alerts'
+    | '/_app/$org/$project/change-events'
     | '/_app/$org/$project/checks'
     | '/_app/$org/$project/incidents'
     | '/_app/$org/$project/maintenance'
     | '/_app/$org/$project/runs'
     | '/_app/$org/$project/sessions'
     | '/_app/$org/$project/settings'
+    | '/_app/$org/$project/slos'
     | '/_app/$org/$project/suites'
     | '/_app/$org/$project/tunnels'
     | '/_app/$org/$project/variables'
@@ -3117,6 +3208,7 @@ export interface FileRouteTypes {
     | '/_app/$org/maintenance/$windowId'
     | '/_app/$org/maintenance/new'
     | '/_app/$org/settings/agents'
+    | '/_app/$org/settings/ai'
     | '/_app/$org/settings/api-keys'
     | '/_app/$org/settings/audit'
     | '/_app/$org/settings/audit-destinations'
@@ -3162,6 +3254,7 @@ export interface FileRouteTypes {
     | '/_app/$org/$project/settings/access'
     | '/_app/$org/$project/settings/agent'
     | '/_app/$org/$project/settings/audit'
+    | '/_app/$org/$project/settings/bot-auth'
     | '/_app/$org/$project/settings/share-links'
     | '/_app/$org/$project/suites/setup'
     | '/_app/$org/$project/variables/$'
@@ -3187,11 +3280,13 @@ export interface FileRouteTypes {
     | '/_app/$org/variables/_tabs/stores'
     | '/_app/$org/variables/stores_/new'
     | '/_app/$org/$project/agent-runs/'
+    | '/_app/$org/$project/change-events/'
     | '/_app/$org/$project/checks/'
     | '/_app/$org/$project/locations/'
     | '/_app/$org/$project/maintenance/'
     | '/_app/$org/$project/runs/'
     | '/_app/$org/$project/settings/'
+    | '/_app/$org/$project/slos/'
     | '/_app/$org/$project/status-pages/'
     | '/_app/$org/$project/tunnels/'
     | '/_app/$org/$project/variables/'
@@ -3307,6 +3402,8 @@ export interface RootRouteChildren {
   DesignRoute: typeof DesignRouteWithChildren
   SiteRoute: typeof SiteRouteWithChildren
   DocsRoute: typeof DocsRouteWithChildren
+  LlmsFullDottxtRoute: typeof LlmsFullDottxtRoute
+  LlmsDottxtRoute: typeof LlmsDottxtRoute
   RobotsDottxtRoute: typeof RobotsDottxtRoute
   SitemapDotxmlRoute: typeof SitemapDotxmlRoute
   SharedTokenRoute: typeof SharedTokenRoute
@@ -3358,6 +3455,20 @@ declare module '@tanstack/react-router' {
       path: '/docs'
       fullPath: '/docs'
       preLoaderRoute: typeof DocsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/llms-full.txt': {
+      id: '/llms-full.txt'
+      path: '/llms-full.txt'
+      fullPath: '/llms-full.txt'
+      preLoaderRoute: typeof LlmsFullDottxtRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/llms.txt': {
+      id: '/llms.txt'
+      path: '/llms.txt'
+      fullPath: '/llms.txt'
+      preLoaderRoute: typeof LlmsDottxtRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/robots.txt': {
@@ -3829,6 +3940,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrgProjectAlertsRouteRouteImport
       parentRoute: typeof AppOrgProjectRouteRoute
     }
+    '/_app/$org/$project/change-events': {
+      id: '/_app/$org/$project/change-events'
+      path: '/change-events'
+      fullPath: '/$org/$project/change-events'
+      preLoaderRoute: typeof AppOrgProjectChangeEventsRouteRouteImport
+      parentRoute: typeof AppOrgProjectRouteRoute
+    }
     '/_app/$org/$project/checks': {
       id: '/_app/$org/$project/checks'
       path: '/checks'
@@ -3876,6 +3994,13 @@ declare module '@tanstack/react-router' {
       path: '/settings'
       fullPath: '/$org/$project/settings'
       preLoaderRoute: typeof AppOrgProjectSettingsRouteRouteImport
+      parentRoute: typeof AppOrgProjectRouteRoute
+    }
+    '/_app/$org/$project/slos': {
+      id: '/_app/$org/$project/slos'
+      path: '/slos'
+      fullPath: '/$org/$project/slos'
+      preLoaderRoute: typeof AppOrgProjectSlosRouteRouteImport
       parentRoute: typeof AppOrgProjectRouteRoute
     }
     '/_app/$org/$project/suites': {
@@ -3995,6 +4120,13 @@ declare module '@tanstack/react-router' {
       path: '/agents'
       fullPath: '/$org/settings/agents'
       preLoaderRoute: typeof AppOrgSettingsAgentsRouteImport
+      parentRoute: typeof AppOrgSettingsRouteRoute
+    }
+    '/_app/$org/settings/ai': {
+      id: '/_app/$org/settings/ai'
+      path: '/ai'
+      fullPath: '/$org/settings/ai'
+      preLoaderRoute: typeof AppOrgSettingsAiRouteImport
       parentRoute: typeof AppOrgSettingsRouteRoute
     }
     '/_app/$org/settings/api-keys': {
@@ -4151,6 +4283,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrgProjectAlertsTabsRouteRouteImport
       parentRoute: typeof AppOrgProjectAlertsRouteRoute
     }
+    '/_app/$org/$project/change-events/': {
+      id: '/_app/$org/$project/change-events/'
+      path: '/'
+      fullPath: '/$org/$project/change-events/'
+      preLoaderRoute: typeof AppOrgProjectChangeEventsIndexRouteImport
+      parentRoute: typeof AppOrgProjectChangeEventsRouteRoute
+    }
     '/_app/$org/$project/checks/': {
       id: '/_app/$org/$project/checks/'
       path: '/'
@@ -4270,6 +4409,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrgProjectSettingsAuditRouteImport
       parentRoute: typeof AppOrgProjectSettingsRouteRoute
     }
+    '/_app/$org/$project/settings/bot-auth': {
+      id: '/_app/$org/$project/settings/bot-auth'
+      path: '/bot-auth'
+      fullPath: '/$org/$project/settings/bot-auth'
+      preLoaderRoute: typeof AppOrgProjectSettingsBotAuthRouteImport
+      parentRoute: typeof AppOrgProjectSettingsRouteRoute
+    }
     '/_app/$org/$project/settings/ci': {
       id: '/_app/$org/$project/settings/ci'
       path: '/ci'
@@ -4283,6 +4429,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/$org/$project/settings/share-links'
       preLoaderRoute: typeof AppOrgProjectSettingsShareLinksRouteImport
       parentRoute: typeof AppOrgProjectSettingsRouteRoute
+    }
+    '/_app/$org/$project/slos/': {
+      id: '/_app/$org/$project/slos/'
+      path: '/'
+      fullPath: '/$org/$project/slos/'
+      preLoaderRoute: typeof AppOrgProjectSlosIndexRouteImport
+      parentRoute: typeof AppOrgProjectSlosRouteRoute
     }
     '/_app/$org/$project/status-pages/': {
       id: '/_app/$org/$project/status-pages/'
@@ -5314,6 +5467,20 @@ const AppOrgProjectAlertsRouteRouteWithChildren =
     AppOrgProjectAlertsRouteRouteChildren,
   )
 
+interface AppOrgProjectChangeEventsRouteRouteChildren {
+  AppOrgProjectChangeEventsIndexRoute: typeof AppOrgProjectChangeEventsIndexRoute
+}
+
+const AppOrgProjectChangeEventsRouteRouteChildren: AppOrgProjectChangeEventsRouteRouteChildren =
+  {
+    AppOrgProjectChangeEventsIndexRoute: AppOrgProjectChangeEventsIndexRoute,
+  }
+
+const AppOrgProjectChangeEventsRouteRouteWithChildren =
+  AppOrgProjectChangeEventsRouteRoute._addFileChildren(
+    AppOrgProjectChangeEventsRouteRouteChildren,
+  )
+
 interface AppOrgProjectChecksCheckIdDetailRouteRouteChildren {
   AppOrgProjectChecksCheckIdDetailSplatRoute: typeof AppOrgProjectChecksCheckIdDetailSplatRoute
   AppOrgProjectChecksCheckIdDetailAlertsRoute: typeof AppOrgProjectChecksCheckIdDetailAlertsRoute
@@ -5625,6 +5792,7 @@ interface AppOrgProjectSettingsRouteRouteChildren {
   AppOrgProjectSettingsAccessRoute: typeof AppOrgProjectSettingsAccessRoute
   AppOrgProjectSettingsAgentRoute: typeof AppOrgProjectSettingsAgentRoute
   AppOrgProjectSettingsAuditRoute: typeof AppOrgProjectSettingsAuditRoute
+  AppOrgProjectSettingsBotAuthRoute: typeof AppOrgProjectSettingsBotAuthRoute
   AppOrgProjectSettingsShareLinksRoute: typeof AppOrgProjectSettingsShareLinksRoute
   AppOrgProjectSettingsIndexRoute: typeof AppOrgProjectSettingsIndexRoute
 }
@@ -5636,6 +5804,7 @@ const AppOrgProjectSettingsRouteRouteChildren: AppOrgProjectSettingsRouteRouteCh
     AppOrgProjectSettingsAccessRoute: AppOrgProjectSettingsAccessRoute,
     AppOrgProjectSettingsAgentRoute: AppOrgProjectSettingsAgentRoute,
     AppOrgProjectSettingsAuditRoute: AppOrgProjectSettingsAuditRoute,
+    AppOrgProjectSettingsBotAuthRoute: AppOrgProjectSettingsBotAuthRoute,
     AppOrgProjectSettingsShareLinksRoute: AppOrgProjectSettingsShareLinksRoute,
     AppOrgProjectSettingsIndexRoute: AppOrgProjectSettingsIndexRoute,
   }
@@ -5643,6 +5812,20 @@ const AppOrgProjectSettingsRouteRouteChildren: AppOrgProjectSettingsRouteRouteCh
 const AppOrgProjectSettingsRouteRouteWithChildren =
   AppOrgProjectSettingsRouteRoute._addFileChildren(
     AppOrgProjectSettingsRouteRouteChildren,
+  )
+
+interface AppOrgProjectSlosRouteRouteChildren {
+  AppOrgProjectSlosIndexRoute: typeof AppOrgProjectSlosIndexRoute
+}
+
+const AppOrgProjectSlosRouteRouteChildren: AppOrgProjectSlosRouteRouteChildren =
+  {
+    AppOrgProjectSlosIndexRoute: AppOrgProjectSlosIndexRoute,
+  }
+
+const AppOrgProjectSlosRouteRouteWithChildren =
+  AppOrgProjectSlosRouteRoute._addFileChildren(
+    AppOrgProjectSlosRouteRouteChildren,
   )
 
 interface AppOrgProjectSuitesSuiteIdDetailRouteRouteChildren {
@@ -5854,12 +6037,14 @@ const AppOrgProjectVariablesRouteRouteWithChildren =
 interface AppOrgProjectRouteRouteChildren {
   AppOrgProjectAgentRunsRouteRoute: typeof AppOrgProjectAgentRunsRouteRouteWithChildren
   AppOrgProjectAlertsRouteRoute: typeof AppOrgProjectAlertsRouteRouteWithChildren
+  AppOrgProjectChangeEventsRouteRoute: typeof AppOrgProjectChangeEventsRouteRouteWithChildren
   AppOrgProjectChecksRouteRoute: typeof AppOrgProjectChecksRouteRouteWithChildren
   AppOrgProjectIncidentsRouteRoute: typeof AppOrgProjectIncidentsRouteRouteWithChildren
   AppOrgProjectMaintenanceRouteRoute: typeof AppOrgProjectMaintenanceRouteRouteWithChildren
   AppOrgProjectRunsRouteRoute: typeof AppOrgProjectRunsRouteRouteWithChildren
   AppOrgProjectSessionsRouteRoute: typeof AppOrgProjectSessionsRouteRouteWithChildren
   AppOrgProjectSettingsRouteRoute: typeof AppOrgProjectSettingsRouteRouteWithChildren
+  AppOrgProjectSlosRouteRoute: typeof AppOrgProjectSlosRouteRouteWithChildren
   AppOrgProjectSuitesRouteRoute: typeof AppOrgProjectSuitesRouteRouteWithChildren
   AppOrgProjectTunnelsRouteRoute: typeof AppOrgProjectTunnelsRouteRouteWithChildren
   AppOrgProjectVariablesRouteRoute: typeof AppOrgProjectVariablesRouteRouteWithChildren
@@ -5874,6 +6059,8 @@ const AppOrgProjectRouteRouteChildren: AppOrgProjectRouteRouteChildren = {
   AppOrgProjectAgentRunsRouteRoute:
     AppOrgProjectAgentRunsRouteRouteWithChildren,
   AppOrgProjectAlertsRouteRoute: AppOrgProjectAlertsRouteRouteWithChildren,
+  AppOrgProjectChangeEventsRouteRoute:
+    AppOrgProjectChangeEventsRouteRouteWithChildren,
   AppOrgProjectChecksRouteRoute: AppOrgProjectChecksRouteRouteWithChildren,
   AppOrgProjectIncidentsRouteRoute:
     AppOrgProjectIncidentsRouteRouteWithChildren,
@@ -5882,6 +6069,7 @@ const AppOrgProjectRouteRouteChildren: AppOrgProjectRouteRouteChildren = {
   AppOrgProjectRunsRouteRoute: AppOrgProjectRunsRouteRouteWithChildren,
   AppOrgProjectSessionsRouteRoute: AppOrgProjectSessionsRouteRouteWithChildren,
   AppOrgProjectSettingsRouteRoute: AppOrgProjectSettingsRouteRouteWithChildren,
+  AppOrgProjectSlosRouteRoute: AppOrgProjectSlosRouteRouteWithChildren,
   AppOrgProjectSuitesRouteRoute: AppOrgProjectSuitesRouteRouteWithChildren,
   AppOrgProjectTunnelsRouteRoute: AppOrgProjectTunnelsRouteRouteWithChildren,
   AppOrgProjectVariablesRouteRoute:
@@ -6238,6 +6426,7 @@ const AppOrgSettingsSsoRouteRouteWithChildren =
 interface AppOrgSettingsRouteRouteChildren {
   AppOrgSettingsSsoRouteRoute: typeof AppOrgSettingsSsoRouteRouteWithChildren
   AppOrgSettingsAgentsRoute: typeof AppOrgSettingsAgentsRoute
+  AppOrgSettingsAiRoute: typeof AppOrgSettingsAiRoute
   AppOrgSettingsApiKeysRoute: typeof AppOrgSettingsApiKeysRoute
   AppOrgSettingsAuditRoute: typeof AppOrgSettingsAuditRoute
   AppOrgSettingsAuditDestinationsRoute: typeof AppOrgSettingsAuditDestinationsRoute
@@ -6253,6 +6442,7 @@ interface AppOrgSettingsRouteRouteChildren {
 const AppOrgSettingsRouteRouteChildren: AppOrgSettingsRouteRouteChildren = {
   AppOrgSettingsSsoRouteRoute: AppOrgSettingsSsoRouteRouteWithChildren,
   AppOrgSettingsAgentsRoute: AppOrgSettingsAgentsRoute,
+  AppOrgSettingsAiRoute: AppOrgSettingsAiRoute,
   AppOrgSettingsApiKeysRoute: AppOrgSettingsApiKeysRoute,
   AppOrgSettingsAuditRoute: AppOrgSettingsAuditRoute,
   AppOrgSettingsAuditDestinationsRoute: AppOrgSettingsAuditDestinationsRoute,
@@ -6562,6 +6752,8 @@ const rootRouteChildren: RootRouteChildren = {
   DesignRoute: DesignRouteWithChildren,
   SiteRoute: SiteRouteWithChildren,
   DocsRoute: DocsRouteWithChildren,
+  LlmsFullDottxtRoute: LlmsFullDottxtRoute,
+  LlmsDottxtRoute: LlmsDottxtRoute,
   RobotsDottxtRoute: RobotsDottxtRoute,
   SitemapDotxmlRoute: SitemapDotxmlRoute,
   SharedTokenRoute: SharedTokenRoute,

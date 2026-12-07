@@ -2,11 +2,19 @@
 summary: Selling plans through Stripe, step by step: the meters, the products and prices, the webhook and the settings.
 ---
 
-Billing is off until it is configured, and an install that never sells
-anything leaves it off: its operator assigns plans (the Admin page) and
-browser time is not metered.
-This page turns it on. Do it in a Stripe sandbox first; every step is the
-same in live mode.
+Commercial plan tiers and Stripe billing are off by default: every
+self-hosted install runs unrestricted with no paywalls, quotas, or browser
+minute metering. `FERRICHECK_PLANS_ENABLED` auto-detects from
+`STRIPE_SECRET_KEY`: leaving Stripe unset keeps plans disabled for
+self-hosting, while setting `STRIPE_SECRET_KEY` (on a binary built with the
+`cloud` feature, included in the default `CARGO_FEATURES=otel,cloud` image)
+automatically enables commercial plans with zero extra configuration. You can
+also override the auto-detection explicitly with `FERRICHECK_PLANS_ENABLED=off`
+or `on`, or build a stripped self-hosted-only binary with
+`--build-arg CARGO_FEATURES=otel` to omit the `cloud` feature altogether.
+
+This page turns Stripe billing on for a hosted deployment. Do it in a Stripe
+sandbox first; every step is the same in live mode.
 
 What is written where:
 

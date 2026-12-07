@@ -47,6 +47,16 @@ pub struct CheckState {
   pub last_duration_ms: i32,
 }
 
+/// One bar in a check's recent-runs strip.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentRunSummary {
+  pub id: Uuid,
+  pub status: String,
+  pub duration_ms: Option<i32>,
+  pub started_at: DateTime<Utc>,
+}
+
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Check {
@@ -92,6 +102,9 @@ pub struct Check {
   /// `pending` (never ran) or `paused`.
   pub status: String,
   pub states: Vec<CheckState>,
+  /// Up to the last 20 settled runs over the past 30 days, oldest first.
+  #[serde(default)]
+  pub recent_runs: Vec<RecentRunSummary>,
   pub open_incident: Option<Uuid>,
   pub uptime_24h: Option<f64>,
   /// Percent of the last 7 days' runs that passed only on a retry.
@@ -509,6 +522,7 @@ fn to_check(state: &AppState, row: CheckRow) -> ApiResult<Check> {
     ping_url: row.ping_token.map(|token| state.config.link(&format!("/ping/{token}"))),
     status: row.status,
     states: per_location,
+    recent_runs: Vec::new(),
     open_incident: row.open_incident,
     uptime_24h: row.uptime_24h,
     flake_rate_7d: row.flake_rate_7d,
@@ -519,19 +533,72 @@ fn to_check(state: &AppState, row: CheckRow) -> ApiResult<Check> {
   })
 }
 
+#[derive(sqlx::FromRow)]
+struct RecentRunRow {
+  check_id: Uuid,
+  id: Uuid,
+  status: String,
+  duration_ms: Option<i32>,
+  started_at: DateTime<Utc>,
+}
+
+/// Populates up to the last 20 settled runs (over the past 30 days, oldest first)
+/// for each check in one batched query.
+async fn populate_recent_runs(db: &sqlx::PgPool, checks: &mut [Check]) -> ApiResult<()> {
+  if checks.is_empty() {
+    return Ok(());
+  }
+  let ids: Vec<Uuid> = checks.iter().map(|check| check.id).collect();
+  let floor = crate::engine::history::uuid_floor(Utc::now() - chrono::Duration::days(30));
+  // Static SQL with bound parameters; kept as runtime query so SQLX_OFFLINE builds stay green until `just prepare`.
+  let rows = sqlx::query_as::<_, RecentRunRow>(
+    "SELECT check_id, id, status, duration_ms, started_at
+     FROM (
+       SELECT check_id, id, status, duration_ms, started_at,
+              ROW_NUMBER() OVER (PARTITION BY check_id ORDER BY id DESC) AS rn
+       FROM runs
+       WHERE check_id = ANY($1) AND id >= $2
+     ) t
+     WHERE rn <= 20
+     ORDER BY check_id, id ASC",
+  )
+  .bind(&ids)
+  .bind(floor)
+  .fetch_all(db)
+  .await?;
+  let mut by_check: rustc_hash::FxHashMap<Uuid, Vec<RecentRunSummary>> = rustc_hash::FxHashMap::default();
+  for row in rows {
+    by_check.entry(row.check_id).or_default().push(RecentRunSummary {
+      id: row.id,
+      status: row.status,
+      duration_ms: row.duration_ms,
+      started_at: row.started_at,
+    });
+  }
+  for check in checks {
+    if let Some(runs) = by_check.remove(&check.id) {
+      check.recent_runs = runs;
+    }
+  }
+  Ok(())
+}
+
 /// A check of `project`.
 pub async fn load(state: &AppState, project: Uuid, id: Uuid) -> ApiResult<Check> {
-  fetch(state, &Within::one(project), Some(id), &CheckFilter::default(), None)
+  let mut check = fetch(state, &Within::one(project), Some(id), &CheckFilter::default(), None)
     .await?
     .0
     .into_iter()
     .next()
-    .ok_or(ApiError::NotFound("check"))
+    .ok_or(ApiError::NotFound("check"))?;
+  populate_recent_runs(&state.db, std::slice::from_mut(&mut check)).await?;
+  Ok(check)
 }
 
 async fn page(state: &AppState, within: &Within, filter: &CheckFilter) -> ApiResult<CheckPage> {
   let paging = Paging::of(filter)?;
-  let (items, next_cursor, matched) = fetch(state, within, None, filter, Some(&paging)).await?;
+  let (mut items, next_cursor, matched) = fetch(state, within, None, filter, Some(&paging)).await?;
+  populate_recent_runs(&state.db, &mut items).await?;
   Ok(CheckPage {
     items,
     next_cursor,
@@ -726,7 +793,7 @@ pub(crate) async fn validate_with(
     tunnel_for_config(state, project, tunnel, &config).await?;
   }
   let (plan, controls) = crate::api::data::load(&state.db, org).await?;
-  let limits = plans::limits(&plan);
+  let limits = state.effective_limits(&plan);
 
   if kind == CheckKind::Heartbeat {
     // A heartbeat's schedule is its period; the interval only bounds the sweep.
@@ -802,7 +869,10 @@ async fn within_plan(
   limits: &plans::Limits,
 ) -> ApiResult<()> {
   let counts = sqlx::query!(
-    r#"SELECT count(*) AS "all!", count(*) FILTER (WHERE kind IN ('browser', 'performance')) AS "browser!"
+    r#"SELECT count(*) AS "all!",
+              count(*) FILTER (
+                WHERE kind IN ('browser', 'performance', 'accessibility', 'audit', 'heap', 'webmcp')
+              ) AS "browser!"
        FROM checks WHERE org_id = $1 AND ($2::uuid IS NULL OR id <> $2)"#,
     org,
     existing,
@@ -974,8 +1044,13 @@ pub(crate) async fn check_references(
       format!("{device} is not a device ferridriver can emulate"),
     ));
   }
-  if let CheckConfig::Accessibility(audit) = config
-    && let Some(device) = &audit.device
+  let device = match config {
+    CheckConfig::Accessibility(a11y) => a11y.device.as_deref(),
+    CheckConfig::Audit(audit) => audit.device.as_deref(),
+    CheckConfig::Heap(heap) => heap.device.as_deref(),
+    _ => None,
+  };
+  if let Some(device) = device
     && !crate::api::editor::is_device(device)
   {
     return Err(ApiError::invalid(
@@ -986,8 +1061,16 @@ pub(crate) async fn check_references(
   crate::api::browser_files::check_named(state, scope.project, config).await?;
   let mut wanted = config.references();
   // A page load's trace keeps every URL as Chromium loaded it, where no
-  // redaction reaches, so its page may use variables only.
-  let page = matches!(config, CheckConfig::Performance(_) | CheckConfig::Accessibility(_));
+  // redaction reaches, so its page URL may use variables only.
+  let page_url = match config {
+    CheckConfig::Performance(perf) => Some(perf.url.as_str()),
+    CheckConfig::Accessibility(a11y) => Some(a11y.url.as_str()),
+    CheckConfig::Audit(audit) => Some(audit.url.as_str()),
+    CheckConfig::Heap(heap) => Some(heap.url.as_str()),
+    CheckConfig::Webmcp(webmcp) => Some(webmcp.url.as_str()),
+    _ => None,
+  };
+  let in_page_url = |name: &str| page_url.is_some_and(|url| has_placeholder(url, name));
   let no_secret = |name: &str| {
     ApiError::invalid(
       "config.url",
@@ -996,10 +1079,9 @@ pub(crate) async fn check_references(
       ),
     )
   };
-  if page
-    && let Some(name) = wanted
-      .iter()
-      .find(|name| scope.supplied.iter().any(|var| var.name == **name))
+  if let Some(name) = wanted
+    .iter()
+    .find(|name| in_page_url(name) && scope.supplied.iter().any(|var| var.name == **name))
   {
     return Err(no_secret(name));
   }
@@ -1012,7 +1094,10 @@ pub(crate) async fn check_references(
     return Ok(());
   }
   let known = crate::api::variables::resolve(&state.db, org, scope.project, scope.environment).await?;
-  if page && let Some(secret) = known.iter().find(|value| value.secret && wanted.contains(&value.name)) {
+  if let Some(secret) = known
+    .iter()
+    .find(|value| value.secret && wanted.contains(&value.name) && in_page_url(&value.name))
+  {
     return Err(no_secret(&secret.name));
   }
   let unknown: Vec<&String> = wanted
@@ -1031,14 +1116,22 @@ pub(crate) async fn check_references(
   Err(ApiError::invalid(secret_field(config, first), message))
 }
 
+/// Whether `text` contains a `{{name}}` placeholder (matching trimmed inner identifier).
+fn has_placeholder(mut rest: &str, name: &str) -> bool {
+  while let Some(start) = rest.find("{{") {
+    let after = &rest[start + 2..];
+    let Some(end) = after.find("}}") else { break };
+    if after[..end].trim() == name {
+      return true;
+    }
+    rest = &after[end + 2..];
+  }
+  false
+}
+
 /// The input field a secret reference was found in.
 fn secret_field(config: &CheckConfig, name: &str) -> String {
-  let placeholder = |text: &str| {
-    text
-      .split("{{")
-      .skip(1)
-      .any(|rest| rest.split("}}").next().is_some_and(|inner| inner.trim() == name))
-  };
+  let placeholder = |text: &str| has_placeholder(text, name);
   let field = match config {
     CheckConfig::Multistep(multistep) => {
       let step = multistep
@@ -1061,6 +1154,35 @@ fn secret_field(config: &CheckConfig, name: &str) -> String {
     CheckConfig::Browser(browser) if browser.script.contains(name) => "config.script",
     CheckConfig::Browser(_) => "config.context",
     CheckConfig::Performance(_) | CheckConfig::Accessibility(_) => "config.url",
+    CheckConfig::Audit(audit) if placeholder(&audit.url) => "config.url",
+    CheckConfig::Audit(_) => "config.extraHeaders",
+    CheckConfig::Heap(heap) if placeholder(&heap.url) => "config.url",
+    CheckConfig::Heap(heap) if heap.setup_script.as_deref().is_some_and(|s| s.contains(name)) => "config.setupScript",
+    CheckConfig::Heap(_) => "config.actionScript",
+    CheckConfig::Mcp(mcp) if placeholder(&mcp.url) => "config.url",
+    CheckConfig::Mcp(mcp)
+      if mcp
+        .headers
+        .iter()
+        .any(|h| placeholder(&h.value) || placeholder(&h.name)) =>
+    {
+      "config.headers"
+    },
+    CheckConfig::Llm(llm) if placeholder(&llm.url) => "config.url",
+    CheckConfig::Llm(llm)
+      if llm
+        .headers
+        .iter()
+        .any(|h| placeholder(&h.value) || placeholder(&h.name)) =>
+    {
+      "config.headers"
+    },
+    CheckConfig::Llm(_) => "config.prompt",
+    CheckConfig::Webmcp(webmcp) if placeholder(&webmcp.url) => "config.url",
+    CheckConfig::Webmcp(webmcp) if webmcp.setup_script.as_deref().is_some_and(|s| s.contains(name)) => {
+      "config.setupScript"
+    },
+    CheckConfig::Mcp(_) | CheckConfig::Webmcp(_) => "config.toolCalls",
     CheckConfig::Tcp(tcp) if tcp.send.as_deref().is_some_and(placeholder) => "config.send",
     CheckConfig::Tcp(_) | CheckConfig::Ssl(_) => "config.host",
     CheckConfig::Dns(_) => "config.name",

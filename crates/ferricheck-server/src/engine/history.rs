@@ -417,8 +417,15 @@ pub async fn run_backfill(state: AppState) {
   let mut tick = tokio::time::interval(Elapsed::from_secs(60));
   tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
   loop {
-    tick.tick().await;
+    tokio::select! {
+      biased;
+      () = state.shutdown.cancelled() => return,
+      _ = tick.tick() => {},
+    }
     loop {
+      if state.shutdown.is_cancelled() {
+        return;
+      }
       match backfill_step(&state).await {
         Ok(Backfill::More) => {},
         Ok(_) => break,
@@ -445,6 +452,17 @@ pub fn retentions() -> (Vec<String>, Vec<i32>) {
       )
     })
     .unzip()
+}
+
+/// Like [`retentions`], honoring self-hosted unrestricted limits when
+/// commercial plans are disabled.
+#[must_use]
+pub fn retentions_for(state: &AppState) -> (Vec<String>, Vec<i32>) {
+  if state.config.plans_active() {
+    return retentions();
+  }
+  let server = i32::try_from(state.config.retention_days).unwrap_or(i32::MAX);
+  Plan::ALL.iter().map(|plan| (plan.as_str().to_owned(), server)).unzip()
 }
 
 /// A compaction as it stands.
@@ -490,7 +508,7 @@ pub async fn compact(state: &AppState, budget: Elapsed) -> anyhow::Result<()> {
   .fetch_all(&state.db)
   .await?;
   for compaction in compactions {
-    if Instant::now() >= deadline {
+    if Instant::now() >= deadline || state.shutdown.is_cancelled() {
       break;
     }
     if swapping || compaction.swapped {
@@ -625,7 +643,7 @@ async fn work(state: &AppState, target: &str, deadline: Option<Instant>) -> anyh
       return Ok(());
     }
     loop {
-      if late(deadline) {
+      if late(deadline) || state.shutdown.is_cancelled() {
         return Ok(());
       }
       match copy(state, &compaction).await? {
@@ -654,7 +672,7 @@ async fn work(state: &AppState, target: &str, deadline: Option<Instant>) -> anyh
 /// `deadline` if one is given; `true` once nothing of it is left.
 async fn finish(state: &AppState, compaction: &Compaction, deadline: Option<Instant>) -> anyhow::Result<bool> {
   loop {
-    if late(deadline) {
+    if late(deadline) || state.shutdown.is_cancelled() {
       return Ok(false);
     }
     match clear(state, compaction).await? {
@@ -861,7 +879,7 @@ async fn copy(state: &AppState, compaction: &Compaction) -> anyhow::Result<Batch
     return Ok(Batch::Done);
   }
   let to = uuid_floor(uuid_time(from) + STEP).min(end);
-  let (plans, days) = retentions();
+  let (plans, days) = retentions_for(state);
   for source in &compaction.sources {
     let statement = if compaction.everything {
       format!(
@@ -929,12 +947,126 @@ async fn verify(state: &AppState, compaction: &Compaction) -> anyhow::Result<()>
   Ok(())
 }
 
-/// Puts the target in the sources' place in one transaction: under a lock
-/// on `runs`, the target is made to hold exactly the runs its sources hold
-/// now (their kept runs, for a week), then they are detached and it is
-/// attached. `false` when `runs` stayed busy past the lock timeout, for the
-/// next pass to retry.
+/// Pre-lock state captured right before acquiring `ACCESS EXCLUSIVE` on
+/// `runs`: each source partition's highest id already synced into `target`,
+/// and a fingerprint of organization retention policies so the lock phase
+/// only inspects rows created after the watermark or recorded in
+/// `run_compaction_changes`.
+struct SwapWatermark {
+  sources: Vec<(String, Uuid)>,
+  retention_fingerprint: String,
+}
+
+async fn retention_fingerprint<'e, E>(executor: E) -> sqlx::Result<String>
+where
+  E: sqlx::Executor<'e, Database = Postgres>,
+{
+  // Static SQL with no user input: hashes each organization's retention inputs
+  // so `swap_in` detects any policy change between pre-lock catchup and lock.
+  sqlx::query_scalar(
+    "SELECT md5(coalesce(string_agg(id::text || ':' || plan || ':' || coalesce(run_retention_days::text, ''), ',' ORDER BY id), ''))
+     FROM organizations",
+  )
+  .fetch_one(executor)
+  .await
+}
+
+/// Reconciles `target` with `sources` BEFORE taking `ACCESS EXCLUSIVE` on
+/// `runs`, returning per-source watermarks so the subsequent lock phase only
+/// copies rows created after the watermark or modified via `run_compaction_changes`.
+/// Returns `Ok(None)` if another replica holds the compaction or already swapped it.
+async fn sync_before_swap(state: &AppState, compaction: &Compaction) -> sqlx::Result<Option<SwapWatermark>> {
+  let target = &compaction.target;
+  let (plans, days) = retentions_for(state);
+  let mut tx = state.db.begin().await?;
+  let held = sqlx::query_scalar!(
+    "SELECT target FROM run_compactions WHERE target = $1 AND swapped_at IS NULL FOR UPDATE SKIP LOCKED",
+    compaction.target
+  )
+  .fetch_optional(&mut *tx)
+  .await?;
+  if held.is_none() {
+    return Ok(None);
+  }
+  let retention_fingerprint = retention_fingerprint(&mut *tx).await?;
+  let mut watermarks = Vec::with_capacity(compaction.sources.len());
+  for source in &compaction.sources {
+    // Source name comes from `load` which validated it with `safe()`.
+    // PostgreSQL has no `max(uuid)` aggregate; an index-only descending scan
+    // on the primary key retrieves the highest UUIDv7 in O(1).
+    let max_id: Uuid = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+      "SELECT id FROM {source} ORDER BY id DESC LIMIT 1"
+    )))
+    .fetch_optional(&mut *tx)
+    .await?
+    .unwrap_or_else(Uuid::nil);
+    watermarks.push((source.clone(), max_id));
+  }
+  sqlx::query(sqlx::AssertSqlSafe(format!(
+    "DELETE FROM {target} t USING run_compaction_changes c WHERE c.source = ANY($1) AND c.id = t.id"
+  )))
+  .bind(&compaction.sources)
+  .execute(&mut *tx)
+  .await?;
+  if !compaction.everything {
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+      "DELETE FROM {target} r USING organizations o
+       WHERE o.id = r.org_id AND r.id >= $1 AND r.id < $2 AND NOT ({KEPT_RUNS})"
+    )))
+    .bind(uuid_floor(compaction.starts))
+    .bind(uuid_floor(compaction.ends))
+    .bind(&plans)
+    .bind(&days)
+    .bind(i32::try_from(state.config.retention_days).unwrap_or(i32::MAX))
+    .bind(i32::try_from(state.config.detail_days()).unwrap_or(i32::MAX))
+    .execute(&mut *tx)
+    .await?;
+  }
+  for (source, max_id) in &watermarks {
+    if compaction.everything {
+      sqlx::query(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO {target} SELECT r.* FROM {source} r
+         WHERE r.id <= $1 AND NOT EXISTS (SELECT 1 FROM {target} t WHERE t.id = r.id)
+         ON CONFLICT (id) DO NOTHING"
+      )))
+      .bind(max_id)
+      .execute(&mut *tx)
+      .await?;
+    } else {
+      sqlx::query(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO {target} SELECT r.* FROM {source} r JOIN organizations o ON o.id = r.org_id
+         WHERE r.id >= $1 AND r.id < $2 AND r.id <= $7 AND {KEPT_RUNS}
+           AND NOT EXISTS (SELECT 1 FROM {target} t WHERE t.id = r.id)
+         ON CONFLICT (id) DO NOTHING"
+      )))
+      .bind(uuid_floor(compaction.starts))
+      .bind(uuid_floor(compaction.ends))
+      .bind(&plans)
+      .bind(&days)
+      .bind(i32::try_from(state.config.retention_days).unwrap_or(i32::MAX))
+      .bind(i32::try_from(state.config.detail_days()).unwrap_or(i32::MAX))
+      .bind(max_id)
+      .execute(&mut *tx)
+      .await?;
+    }
+  }
+  tx.commit().await?;
+  Ok(Some(SwapWatermark {
+    sources: watermarks,
+    retention_fingerprint,
+  }))
+}
+
+/// Puts the target in the sources' place in one transaction: first reconciles
+/// the target outside any lock on `runs`, then under an `ACCESS EXCLUSIVE`
+/// lock on `runs` applies only deltas after the pre-lock watermark and
+/// `run_compaction_changes`, detaches the sources and attaches the target.
+/// `false` when `runs` stayed busy past the lock timeout, for the next pass
+/// to retry.
 async fn swap(state: &AppState, compaction: &Compaction) -> anyhow::Result<bool> {
+  let Some(watermark) = sync_before_swap(state, compaction).await? else {
+    return Ok(false);
+  };
   let mut tx = state.db.begin().await?;
   sqlx::query!("SELECT FROM set_config('lock_timeout', $1, true)", LOCK_TIMEOUT)
     .execute(&mut *tx)
@@ -948,7 +1080,7 @@ async fn swap(state: &AppState, compaction: &Compaction) -> anyhow::Result<bool>
   if held.is_none() {
     return Ok(false);
   }
-  match swap_in(state, &mut tx, compaction).await {
+  match swap_in(state, &mut tx, compaction, &watermark).await {
     Ok(()) => {
       tx.commit().await?;
       Ok(true)
@@ -964,29 +1096,33 @@ async fn swap(state: &AppState, compaction: &Compaction) -> anyhow::Result<bool>
   }
 }
 
-async fn swap_in(state: &AppState, tx: &mut Transaction<'_, Postgres>, compaction: &Compaction) -> sqlx::Result<()> {
+async fn swap_in(
+  state: &AppState,
+  tx: &mut Transaction<'_, Postgres>,
+  compaction: &Compaction,
+  watermark: &SwapWatermark,
+) -> sqlx::Result<()> {
   let target = &compaction.target;
-  let (plans, days) = retentions();
+  let (plans, days) = retentions_for(state);
   // Every writer to runs locks the table before its partitions, so the swap
   // takes the one lock it needs, on the table, before anything else: held
   // from here, no run of a source changes or goes until they are detached.
   sqlx::query("LOCK TABLE runs IN ACCESS EXCLUSIVE MODE")
     .execute(&mut **tx)
     .await?;
-  // Every run that changed or went in a source since the compaction began
-  // leaves the copy: one deleted with its check, project or organization,
-  // or by an organization's retention, stays out, and one changed (an
-  // explanation written, a change of status marking it) is copied again
-  // below as it is now.
+  // Remove any rows updated or deleted in a source (captured by the trigger)
+  // so deleted rows stay out and updated rows are re-copied below via PK lookup.
   sqlx::query(sqlx::AssertSqlSafe(format!(
     "DELETE FROM {target} t USING run_compaction_changes c WHERE c.source = ANY($1) AND c.id = t.id"
   )))
   .bind(&compaction.sources)
   .execute(&mut **tx)
   .await?;
-  if !compaction.everything {
-    // An organization's history shortened to the detail term keeps none
-    // of the week, though none of its runs changed.
+  let retention_changed =
+    !compaction.everything && retention_fingerprint(&mut **tx).await? != watermark.retention_fingerprint;
+  if retention_changed {
+    // Rare: an organization changed its plan or run_retention_days between
+    // `sync_before_swap` and taking the lock.
     sqlx::query(sqlx::AssertSqlSafe(format!(
       "DELETE FROM {target} r USING organizations o
        WHERE o.id = r.org_id AND r.id >= $1 AND r.id < $2 AND NOT ({KEPT_RUNS})"
@@ -1000,18 +1136,24 @@ async fn swap_in(state: &AppState, tx: &mut Transaction<'_, Postgres>, compactio
     .execute(&mut **tx)
     .await?;
   }
-  for source in &compaction.sources {
+  for (source, max_id) in &watermark.sources {
     if compaction.everything {
+      // Only copy rows created after the pre-lock watermark or mutated via trigger.
       sqlx::query(sqlx::AssertSqlSafe(format!(
-        "INSERT INTO {target} SELECT r.* FROM {source} r WHERE NOT EXISTS (SELECT 1 FROM {target} t WHERE t.id = r.id)"
+        "INSERT INTO {target} SELECT r.* FROM {source} r
+         WHERE r.id > $1 OR r.id IN (SELECT c.id FROM run_compaction_changes c WHERE c.source = $2)
+         ON CONFLICT (id) DO NOTHING"
       )))
+      .bind(max_id)
+      .bind(source)
       .execute(&mut **tx)
       .await?;
-    } else {
+    } else if retention_changed {
       sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO {target} SELECT r.* FROM {source} r JOIN organizations o ON o.id = r.org_id
          WHERE r.id >= $1 AND r.id < $2 AND {KEPT_RUNS}
-           AND NOT EXISTS (SELECT 1 FROM {target} t WHERE t.id = r.id)"
+           AND NOT EXISTS (SELECT 1 FROM {target} t WHERE t.id = r.id)
+         ON CONFLICT (id) DO NOTHING"
       )))
       .bind(uuid_floor(compaction.starts))
       .bind(uuid_floor(compaction.ends))
@@ -1019,6 +1161,26 @@ async fn swap_in(state: &AppState, tx: &mut Transaction<'_, Postgres>, compactio
       .bind(&days)
       .bind(i32::try_from(state.config.retention_days).unwrap_or(i32::MAX))
       .bind(i32::try_from(state.config.detail_days()).unwrap_or(i32::MAX))
+      .execute(&mut **tx)
+      .await?;
+    } else {
+      // Fast path under lock: only rows created after the pre-lock watermark
+      // or explicitly flagged in `run_compaction_changes`.
+      sqlx::query(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO {target} SELECT r.* FROM {source} r JOIN organizations o ON o.id = r.org_id
+         WHERE r.id >= $1 AND r.id < $2
+           AND (r.id > $7 OR r.id IN (SELECT c.id FROM run_compaction_changes c WHERE c.source = $8))
+           AND {KEPT_RUNS}
+         ON CONFLICT (id) DO NOTHING"
+      )))
+      .bind(uuid_floor(compaction.starts))
+      .bind(uuid_floor(compaction.ends))
+      .bind(&plans)
+      .bind(&days)
+      .bind(i32::try_from(state.config.retention_days).unwrap_or(i32::MAX))
+      .bind(i32::try_from(state.config.detail_days()).unwrap_or(i32::MAX))
+      .bind(max_id)
+      .bind(source)
       .execute(&mut **tx)
       .await?;
     }

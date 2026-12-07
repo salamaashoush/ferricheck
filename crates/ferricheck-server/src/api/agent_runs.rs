@@ -6,6 +6,7 @@
 use axum::extract::State;
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
+use ferricheck_core::{BrowserName, ColorScheme, Geolocation, Viewport};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use utoipa_axum::router::OpenApiRouter;
@@ -13,7 +14,7 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::access::ProjectAction;
-use crate::agent::{self, Autonomy, Budget, Kind, NewRun, Settings};
+use crate::agent::{self, AgentSessionOptions, Autonomy, Budget, Kind, NewRun, Settings};
 use crate::api::audit;
 use crate::api::types::{Cursor, Page, ProjectFacet, non_empty};
 use crate::auth::{OrgAccess, ProjectAccess, Within};
@@ -105,6 +106,12 @@ pub struct AgentRun {
   pub goal: Option<String>,
   pub url: Option<String>,
   pub location_id: Option<Uuid>,
+  /// The project's tunnel the run's browser leaves through, if any.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub tunnel_id: Option<Uuid>,
+  /// Browser and emulation options the run's session opens with, if any.
+  #[serde(default, skip_serializing_if = "AgentSessionOptions::is_empty")]
+  pub session_options: AgentSessionOptions,
   pub incident_id: Option<Uuid>,
   pub check_id: Option<Uuid>,
   /// The run's browser: an ordinary session, live while the run works.
@@ -189,6 +196,8 @@ impl RunRow {
       goal: self.goal,
       url: self.url,
       location_id: self.location_id,
+      tunnel_id: None,
+      session_options: AgentSessionOptions::default(),
       incident_id: self.incident_id,
       check_id: self.check_id,
       session_id: self.session_id,
@@ -303,8 +312,21 @@ async fn runs(state: &AppState, within: &Within, cursor: &Cursor, incident: Opti
   )
   .fetch_all(&state.db)
   .await?;
+  let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
+  let mut options_map = agent::load_session_options_map(&state.db, &ids).await?;
   Ok(Page::from_overfetch(
-    rows.into_iter().map(|row| row.into_run(false)).collect(),
+    rows
+      .into_iter()
+      .map(|row| {
+        let id = row.id;
+        let mut run = row.into_run(false);
+        if let Some((tunnel_id, session_options)) = options_map.remove(&id) {
+          run.tunnel_id = tunnel_id;
+          run.session_options = session_options;
+        }
+        run
+      })
+      .collect(),
     limit,
     |run| run.id,
   ))
@@ -380,7 +402,10 @@ pub(crate) async fn one(state: &AppState, access: &ProjectAccess, id: Uuid) -> A
   )
   .fetch_all(&state.db)
   .await?;
+  let (tunnel_id, session_options) = agent::load_session_options(&state.db, id).await?;
   let mut run = row.into_run(true);
+  run.tunnel_id = tunnel_id;
+  run.session_options = session_options;
   run.actions = Some(actions);
   Ok(run)
 }
@@ -413,6 +438,35 @@ pub struct StartInput {
   /// model.
   #[serde(default)]
   pub credentials: Vec<String>,
+  /// One of the project's tunnels for the browser to reach hosts on the
+  /// tunnel's network.
+  #[serde(default)]
+  pub tunnel_id: Option<Uuid>,
+  /// Browser engine (`chromium` by default, `firefox`, `webkit`, or `lightpanda`).
+  #[serde(default)]
+  pub browser: Option<BrowserName>,
+  /// Device preset from the editor's device list.
+  #[serde(default)]
+  pub device: Option<String>,
+  /// Custom viewport dimensions (200 to 4000 pixels each way), overriding device.
+  #[serde(default)]
+  pub viewport: Option<Viewport>,
+  /// Preferred color scheme (`light` or `dark`).
+  #[serde(default)]
+  pub color_scheme: Option<ColorScheme>,
+  /// BCP 47 locale such as `en-GB`.
+  #[serde(default)]
+  pub locale: Option<String>,
+  /// IANA time zone such as `Europe/Berlin`.
+  #[serde(default)]
+  pub timezone: Option<String>,
+  /// Emulated geolocation.
+  #[serde(default)]
+  pub geolocation: Option<Geolocation>,
+  /// Extra HTTP headers added to every request of the agent's browser session (max 32).
+  /// Values may reference project variables or secrets as `{{NAME}}`.
+  #[serde(default)]
+  pub extra_headers: Vec<ferricheck_core::check::Header>,
 }
 
 /// Write a check with the agent.
@@ -452,6 +506,36 @@ async fn start(
     ));
   }
   usable_location(&state, &access, input.location_id).await?;
+  if let Some(tunnel) = input.tunnel_id {
+    let usable = crate::api::tunnels::usable(
+      &state,
+      access.project_id,
+      tunnel,
+      crate::auth::Opener::of(&access.actor),
+    )
+    .await?;
+    if !usable {
+      return Err(ApiError::invalid("tunnelId", "the project has no such tunnel"));
+    }
+    // Static SQL with no user input (bound parameters only); keeps SQLX_OFFLINE green until `just prepare`.
+    let ephemeral: Option<bool> =
+      sqlx::query_scalar("SELECT ephemeral FROM tunnels WHERE id = $1 AND project_id = $2 AND closed_at IS NULL")
+        .bind(tunnel)
+        .bind(access.project_id)
+        .fetch_optional(&state.db)
+        .await?;
+    match ephemeral {
+      None => return Err(ApiError::invalid("tunnelId", "the project has no such tunnel")),
+      Some(true) => {
+        return Err(ApiError::invalid(
+          "tunnelId",
+          "use a named tunnel for agent runs; ephemeral tunnels belong to a single CLI session",
+        ));
+      },
+      Some(false) => {},
+    }
+  }
+  let session_options = validate_session_options(&state, &input).await?;
   crate::billing::agent::credit(&state, access.org_id).await?;
   let app = state
     .routes()
@@ -466,6 +550,8 @@ async fn start(
       goal: Some(goal),
       url: Some(url.as_str().to_owned()),
       location: Some(input.location_id),
+      tunnel_id: input.tunnel_id,
+      session_options,
       credentials: input.credentials,
       incident: None,
       check: None,
@@ -490,6 +576,88 @@ async fn start(
     return Err(error);
   }
   Ok((StatusCode::ACCEPTED, Json(one(&state, &access, run).await?)))
+}
+
+async fn validate_session_options(state: &AppState, input: &StartInput) -> ApiResult<AgentSessionOptions> {
+  let browser = input.browser.unwrap_or_default();
+  let device = input
+    .device
+    .as_deref()
+    .map(str::trim)
+    .filter(|name| !name.is_empty())
+    .map(str::to_owned);
+  if let Some(ref name) = device {
+    if !crate::api::editor::is_device(name) {
+      return Err(ApiError::invalid("device", format!("no device is called {name}")));
+    }
+    let is_mobile = crate::api::editor::device(name).is_some_and(|dev| dev.is_mobile);
+    if browser == BrowserName::Firefox && is_mobile {
+      return Err(ApiError::invalid(
+        "device",
+        "Firefox has no phone's mobile viewport to emulate; open this device on Chromium or WebKit",
+      ));
+    }
+  }
+  if let Some(viewport) = input.viewport
+    && !((200..=4000).contains(&viewport.width) && (200..=4000).contains(&viewport.height))
+  {
+    return Err(ApiError::invalid(
+      "viewport",
+      "the viewport must be between 200 and 4000 pixels each way",
+    ));
+  }
+  let locale = match input.locale.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+    Some(locale) => {
+      if !ferricheck_core::recording::is_bcp47_locale(locale) {
+        return Err(ApiError::invalid(
+          "locale",
+          format!("{locale} is not a locale such as en-GB"),
+        ));
+      }
+      Some(locale.to_owned())
+    },
+    None => None,
+  };
+  let timezone = match input.timezone.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+    Some(zone) => {
+      if zone.len() > 64
+        || zone.contains(char::is_whitespace)
+        || !crate::api::types::known_time_zone(&state.db, zone).await?
+      {
+        return Err(ApiError::invalid(
+          "timezone",
+          format!("{zone} is not a known time zone such as Europe/Berlin"),
+        ));
+      }
+      Some(zone.to_owned())
+    },
+    None => None,
+  };
+  if let Some(geo) = input.geolocation {
+    let lat_ok = geo.latitude.is_finite() && (-90.0..=90.0).contains(&geo.latitude);
+    let lon_ok = geo.longitude.is_finite() && (-180.0..=180.0).contains(&geo.longitude);
+    let acc_ok = geo
+      .accuracy
+      .is_none_or(|a| a.is_finite() && (0.0..=1_000_000.0).contains(&a));
+    if !(lat_ok && lon_ok && acc_ok) {
+      return Err(ApiError::invalid(
+        "geolocation",
+        "latitude must be between -90 and 90, longitude between -180 and 180, and accuracy between 0 and 1000000",
+      ));
+    }
+  }
+  let extra_headers = ferricheck_core::session::validate_extra_headers(&input.extra_headers)
+    .map_err(|message| ApiError::invalid("extraHeaders", message))?;
+  Ok(AgentSessionOptions {
+    browser: input.browser,
+    device,
+    viewport: input.viewport,
+    color_scheme: input.color_scheme,
+    locale,
+    timezone,
+    geolocation: input.geolocation,
+    extra_headers,
+  })
 }
 
 fn via(access: &ProjectAccess) -> &'static str {
@@ -669,6 +837,10 @@ async fn start_incident(
     ));
   }
   crate::billing::agent::credit(&state, access.org_id).await?;
+  let (tunnel_id, session_options) = match row.check_id {
+    Some(check_id) => agent::check_session_defaults(&state.db, check_id).await?,
+    None => (None, AgentSessionOptions::default()),
+  };
   let mut tx = state.db.begin().await?;
   let (run, _) = agent::insert(
     &mut tx,
@@ -679,6 +851,8 @@ async fn start_incident(
       goal: None,
       url: None,
       location: row.location,
+      tunnel_id,
+      session_options,
       credentials: Vec::new(),
       incident: Some(incident),
       check: row.check_id,
@@ -696,7 +870,7 @@ async fn start_incident(
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/agent-settings", tag = "agent",
   params(("org" = String, Path), ("project" = String, Path)), responses((status = 200, body = Settings)))]
 async fn get_settings(State(state): State<AppState>, access: ProjectAccess) -> ApiResult<Json<Settings>> {
-  Ok(Json(agent::settings(&state.db, access.project_id).await?))
+  Ok(Json(agent::settings_for(&state, access.project_id).await?))
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -723,7 +897,7 @@ async fn put_settings(
   Json(input): Json<SettingsInput>,
 ) -> ApiResult<Json<Settings>> {
   access.allow(ProjectAction::ProjectEdit)?;
-  let before = agent::settings(&state.db, access.project_id).await?;
+  let before = agent::settings_for(&state, access.project_id).await?;
   for (field, budget) in [
     ("authorBudget", input.author_budget),
     ("incidentBudget", input.incident_budget),
@@ -764,5 +938,5 @@ async fn put_settings(
   )
   .await?;
   tx.commit().await?;
-  Ok(Json(agent::settings(&state.db, access.project_id).await?))
+  Ok(Json(agent::settings_for(&state, access.project_id).await?))
 }

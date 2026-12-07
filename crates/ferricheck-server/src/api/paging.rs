@@ -170,8 +170,7 @@ async fn paging(
     let targets = usize::try_from(row.next_step)
       .ok()
       .and_then(|step| plan.steps.get(step))
-      .map(|step| step.targets.clone())
-      .unwrap_or_default();
+      .map_or_default(|step| step.targets.clone());
     let next = names(&state, &targets, row.due_at).await?;
     runs.push(PagingRun {
       id: row.id,

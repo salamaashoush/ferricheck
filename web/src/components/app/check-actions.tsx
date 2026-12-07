@@ -21,7 +21,7 @@ import type { Mute } from "#/components/app/mute-dialog";
 
 export function useCheckActions(org: string, check: Check) {
   const params = { path: { org, project: check.projectSlug, id: check.id } };
-  const invalidates = [keys.checks(org)];
+  const invalidates = [keys.checks(org), [...keys.org(org), "overview"]];
   const runNow = useAction(
     () => unwrap(api.POST("/api/v1/orgs/{org}/projects/{project}/checks/{id}/run", { params, body: {} })),
     {
@@ -53,6 +53,56 @@ export function useCheckActions(org: string, check: Check) {
     inline: true,
   });
   return { runNow, toggle, mute, muteFromDialog, remove, duplicate };
+}
+
+/** Hover quick actions (Run now, Pause/Resume) beside the row menu. */
+export function CheckRowActions({ org, check }: { org: string; check: Check }) {
+  const { runNow, toggle } = useCheckActions(org, check);
+  const can = useRights(org);
+  const run = check.kind !== "heartbeat" && can.project(check.projectId, "checks.run");
+  const edit = can.project(check.projectId, "checks.edit");
+  if (!run && !edit) return null;
+  return (
+    <div className="flex items-center justify-end gap-0.5">
+      <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 [tr:hover_&]:opacity-100 [tr:focus-within_&]:opacity-100 [@media(hover:none)]:opacity-100">
+        {run && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label={`Run ${check.name} now`}
+            title="Run now"
+            disabled={runNow.isPending}
+            className="text-muted-foreground hover:text-foreground"
+            onClick={(event) => {
+              event.stopPropagation();
+              runNow.mutate(undefined);
+            }}
+          >
+            <Zap />
+          </Button>
+        )}
+        {edit && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label={`${check.enabled ? "Pause" : "Resume"} ${check.name}`}
+            title={check.enabled ? "Pause" : "Resume"}
+            disabled={toggle.isPending}
+            className="text-muted-foreground hover:text-foreground"
+            onClick={(event) => {
+              event.stopPropagation();
+              toggle.mutate(undefined);
+            }}
+          >
+            {check.enabled ? <Pause /> : <Play />}
+          </Button>
+        )}
+      </div>
+      <CheckMenu org={org} check={check} />
+    </div>
+  );
 }
 
 export function CheckMenu({

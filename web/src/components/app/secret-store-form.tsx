@@ -1,7 +1,7 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { useRef, useState } from "react";
-import { api, unwrap } from "#/api/client";
+import { ApiError, api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { keys, projectsQuery, tunnelsQuery } from "#/api/queries";
 import { FormSection } from "#/components/app/form";
@@ -250,6 +250,7 @@ export function StoreForm({ org, store }: { org: string; store?: Store }) {
   const { data: tunnels } = useSuspenseQuery(tunnelsQuery(org, null));
   const initial = useRef(draftOf(store)).current;
   const [draft, setDraft] = useState<Draft>(initial);
+  const [submitCount, setSubmitCount] = useState(0);
   const saved = useRef(false);
   const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
   const set = (change: Partial<Draft>) => setDraft((current) => ({ ...current, ...change }));
@@ -309,12 +310,34 @@ export function StoreForm({ org, store }: { org: string; store?: Store }) {
     !draft.name.trim() ||
     SETTINGS[draft.provider].some((setting) => !setting.optional && !draft.settings[setting.key]?.trim()) ||
     (token && !draft.token && (retype || !(store?.hasToken && !draft.dropToken)));
+  const errorField = save.error instanceof ApiError ? save.error.field : undefined;
+  const fieldMatches = (prefixes: readonly string[]) =>
+    Boolean(
+      errorField &&
+      prefixes.some((f) => errorField === f || errorField.startsWith(`${f}.`) || errorField.startsWith(`${f}[`)),
+    );
+  const wherePrimary =
+    draft.provider === "vault" || draft.provider === "onepassword"
+      ? draft.settings.address?.trim()
+      : draft.provider === "aws"
+        ? draft.settings.region?.trim()
+        : draft.provider === "gcp"
+          ? draft.settings.project?.trim()
+          : draft.settings.vaultUrl?.trim();
+  const whereConfigured = SETTINGS[draft.provider].filter((s) => draft.settings[s.key]?.trim()).length;
+  const cacheSummary =
+    draft.cacheSeconds.trim() === "0"
+      ? "No caching"
+      : Number.isFinite(cache) && draft.cacheSeconds.trim() !== ""
+        ? `Cache ${cache} s`
+        : "Default cache";
   return (
     <form
       method="post"
       aria-label={store ? `Edit ${store.name}` : "New secret store"}
       onSubmit={(event) => {
         event.preventDefault();
+        setSubmitCount((n) => n + 1);
         save.mutate(undefined);
       }}
     >
@@ -322,6 +345,11 @@ export function StoreForm({ org, store }: { org: string; store?: Store }) {
       <FormSection
         title="Store"
         description="Secrets name the store and where in it their value is, such as web/stripe#api_key."
+        collapsible
+        defaultOpen={true}
+        summary={[draft.name.trim() || "Unnamed", PROVIDER[draft.provider]]}
+        invalid={fieldMatches(["name", "provider"])}
+        expandSignal={submitCount}
       >
         <div className="grid gap-4 sm:grid-cols-2">
           <Field>
@@ -368,6 +396,14 @@ export function StoreForm({ org, store }: { org: string; store?: Store }) {
       <FormSection
         title="Where"
         description={`Where ${PROVIDER[draft.provider]} is, and the identity ferricheck uses there.`}
+        collapsible
+        defaultOpen={true}
+        summary={[
+          wherePrimary || "Not configured",
+          whereConfigured > 0 ? `${whereConfigured} of ${SETTINGS[draft.provider].length} fields` : false,
+        ]}
+        invalid={fieldMatches(["config", ...SETTINGS[draft.provider].map((s) => s.key)])}
+        expandSignal={submitCount}
       >
         {SETTINGS[draft.provider].map((setting) => (
           <Field key={`${draft.provider}-${setting.key}`}>
@@ -395,6 +431,18 @@ export function StoreForm({ org, store }: { org: string; store?: Store }) {
             ? "ferricheck signs in with a token kept for this store, encrypted and never shown again."
             : "ferricheck signs a short-lived token for each read, which the store's trust setup accepts. No credential is kept; the setup to copy is shown once the store is saved."
         }
+        collapsible
+        defaultOpen={true}
+        summary={
+          token
+            ? [
+                draft.provider === "onepassword" ? "Connect token" : "Vault token",
+                draft.token ? "New token entered" : store?.hasToken && !retype ? "Token kept" : "Token required",
+              ]
+            : ["Short-lived OIDC token", store?.hasToken && draft.dropToken ? "Forgetting old token" : false]
+        }
+        invalid={fieldMatches(["token"])}
+        expandSignal={submitCount}
       >
         {token ? (
           <Field>
@@ -435,6 +483,17 @@ export function StoreForm({ org, store }: { org: string; store?: Store }) {
       <FormSection
         title="Projects"
         description="Whose secrets may read from this store. It reads anything its identity reaches, so share it only with the projects that belong there. The organization's own secrets read from it either way, in every project."
+        collapsible
+        defaultOpen={true}
+        summary={[
+          draft.projects.length === 0
+            ? "Organization secrets only"
+            : draft.projects.length === 1
+              ? "1 project"
+              : `${draft.projects.length} projects`,
+        ]}
+        invalid={fieldMatches(["projects"])}
+        expandSignal={submitCount}
       >
         <FieldSet>
           <FieldLegend variant="label">Shared with</FieldLegend>
@@ -465,6 +524,14 @@ export function StoreForm({ org, store }: { org: string; store?: Store }) {
       <FormSection
         title="Network"
         description="A store on a private network is reached through one of a project's tunnels, and then only that project's secrets read from it."
+        collapsible
+        defaultOpen={true}
+        summary={[
+          tunnel ? `Tunnel: ${tunnel.name}` : "Over the internet",
+          draft.caCertificate.trim() ? "Custom CA" : false,
+        ]}
+        invalid={fieldMatches(["tunnelId", "tunnel_id", "caCertificate", "ca_certificate"])}
+        expandSignal={submitCount}
       >
         <Field>
           <FieldLabel>Reached</FieldLabel>
@@ -529,6 +596,11 @@ export function StoreForm({ org, store }: { org: string; store?: Store }) {
       <FormSection
         title="Reading"
         description="A value read is reused for a while, so a check every minute does not ask every minute."
+        collapsible
+        defaultOpen={initial.cacheSeconds !== "300"}
+        summary={[cacheSummary]}
+        invalid={fieldMatches(["cacheSeconds", "cache_seconds"])}
+        expandSignal={submitCount}
       >
         <Field>
           <FieldLabel htmlFor="store-cache">Kept in memory for</FieldLabel>

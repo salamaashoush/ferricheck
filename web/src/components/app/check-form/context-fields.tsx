@@ -7,7 +7,7 @@ import { browserFilesQuery } from "#/api/queries";
 import { Errors, HeaderRows } from "#/components/app/check-form/shared";
 import { defaults } from "#/components/app/check-form/values";
 import type { BrowserName, ContextValues } from "#/components/app/check-form/values";
-import { OptionGroup, withForm } from "#/components/app/form";
+import { OptionGroup, sectionErrorCount, withForm } from "#/components/app/form";
 import { SegmentedControl } from "#/components/app/toolbar";
 import { Checkbox } from "#/components/ui/checkbox";
 import { Field, FieldDescription, FieldLabel, FieldLegend, FieldSet } from "#/components/ui/field";
@@ -143,20 +143,42 @@ function HostList({ id, hosts, onChange }: { id: string; hosts: string[]; onChan
 const NONE = "none";
 
 const GROUPS = {
-  start: ["baseUrl", "storageState", "harArchive", "harNotFound", "harUrl"],
-  emulation: ["locale", "timezone", "colorScheme", "reducedMotion", "viewportWidth", "userAgent", "latitude", "device"],
-  permissions: ["permissions"],
+  start: [
+    "browser.context.baseUrl",
+    "browser.context.storageState",
+    "browser.context.harArchive",
+    "browser.context.harNotFound",
+    "browser.context.harUrl",
+  ],
+  emulation: [
+    "browser.context.locale",
+    "browser.context.timezone",
+    "browser.context.colorScheme",
+    "browser.context.reducedMotion",
+    "browser.context.viewportWidth",
+    "browser.context.viewportHeight",
+    "browser.context.userAgent",
+    "browser.context.latitude",
+    "browser.context.longitude",
+    "browser.context.device",
+  ],
+  permissions: ["browser.context.permissions"],
   network: [
-    "offline",
-    "network",
-    "cpuSlowdown",
-    "extraHeaders",
-    "username",
-    "proxyServer",
-    "proxyBypass",
-    "proxyUsername",
-    "proxyPassword",
-    "ignoreHttpsErrors",
+    "browser.context.offline",
+    "browser.context.network",
+    "browser.context.latencyMs",
+    "browser.context.downloadKbps",
+    "browser.context.uploadKbps",
+    "browser.context.cpuSlowdown",
+    "browser.context.extraHeaders",
+    "browser.context.username",
+    "browser.context.password",
+    "browser.context.proxyServer",
+    "browser.context.proxyBypass",
+    "browser.context.proxyUsername",
+    "browser.context.proxyPassword",
+    "browser.context.ignoreHttpsErrors",
+    "browser.traceHosts",
   ],
 } as const;
 
@@ -173,16 +195,8 @@ export const ContextFields = withForm({
     const browsers = useStore(form.store, (state) => state.values.browser.browsers);
     const context = useStore(form.store, (state) => state.values.browser.context);
     const traceHosts = useStore(form.store, (state) => state.values.browser.traceHosts.length);
-    const invalid = useStore(form.store, (state) => {
-      const failing = (name: string) => (state.fieldMeta[name as keyof typeof state.fieldMeta]?.errors.length ?? 0) > 0;
-      const group = (names: readonly string[]) => names.some((name) => failing(`browser.context.${name}`));
-      return {
-        start: group(GROUPS.start),
-        emulation: group(GROUPS.emulation),
-        permissions: group(GROUPS.permissions),
-        network: group(GROUPS.network) || failing("browser.traceHosts"),
-      };
-    });
+    const fieldMeta = useStore(form.store, (state) => state.fieldMeta);
+    const submissionAttempts = useStore(form.store, (state) => state.submissionAttempts);
     const { data: files = [] } = useQuery({ ...browserFilesQuery(org, project), enabled: Boolean(org && project) });
     const states = files.filter((file) => file.kind === "storage_state");
     const archives = files.filter((file) => file.kind === "har");
@@ -190,7 +204,12 @@ export const ContextFields = withForm({
 
     return (
       <div className="flex flex-col gap-3">
-        <OptionGroup title="Starting state" summary={startSummary(context)} invalid={invalid.start}>
+        <OptionGroup
+          title="Starting state"
+          summary={startSummary(context)}
+          invalid={sectionErrorCount(fieldMeta, GROUPS.start)}
+          expandSignal={submissionAttempts}
+        >
           <form.AppField name="browser.context.baseUrl">
             {(field) => (
               <field.TextField
@@ -332,7 +351,12 @@ export const ContextFields = withForm({
           </FieldSet>
         </OptionGroup>
 
-        <OptionGroup title="Emulation" summary={emulationSummary(context)} invalid={invalid.emulation}>
+        <OptionGroup
+          title="Emulation"
+          summary={emulationSummary(context)}
+          invalid={sectionErrorCount(fieldMeta, GROUPS.emulation)}
+          expandSignal={submissionAttempts}
+        >
           <div className="grid gap-4 @xl:grid-cols-2">
             <form.Field name="browser.context.locale">
               {(field) => (
@@ -404,7 +428,7 @@ export const ContextFields = withForm({
                     <Errors meta={field.state.meta} />
                   ) : (
                     <FieldDescription>
-                      What prefers-color-scheme matches.{on("firefox") && " Firefox cannot emulate it."}
+                      What prefers-color-scheme matches.{on("lightpanda") && " Lightpanda cannot emulate it."}
                     </FieldDescription>
                   )}
                 </Field>
@@ -430,7 +454,13 @@ export const ContextFields = withForm({
                   ) : (
                     <FieldDescription>
                       What prefers-reduced-motion matches, for pages that calm their animations.
-                      {on("firefox") && " Firefox cannot emulate it."}
+                      {on("firefox") && on("lightpanda")
+                        ? " Firefox and Lightpanda cannot emulate it."
+                        : on("firefox")
+                          ? " Firefox cannot emulate it."
+                          : on("lightpanda")
+                            ? " Lightpanda cannot emulate it."
+                            : ""}
                     </FieldDescription>
                   )}
                 </Field>
@@ -534,7 +564,12 @@ export const ContextFields = withForm({
           </FieldSet>
         </OptionGroup>
 
-        <OptionGroup title="Permissions" summary={permissionSummary(context)} invalid={invalid.permissions}>
+        <OptionGroup
+          title="Permissions"
+          summary={permissionSummary(context)}
+          invalid={sectionErrorCount(fieldMeta, GROUPS.permissions)}
+          expandSignal={submissionAttempts}
+        >
           <form.Field name="browser.context.permissions">
             {(field) => (
               <FieldSet>
@@ -571,7 +606,12 @@ export const ContextFields = withForm({
           </form.Field>
         </OptionGroup>
 
-        <OptionGroup title="Network" summary={networkSummary(context, traceHosts)} invalid={invalid.network}>
+        <OptionGroup
+          title="Network"
+          summary={networkSummary(context, traceHosts)}
+          invalid={sectionErrorCount(fieldMeta, GROUPS.network)}
+          expandSignal={submissionAttempts}
+        >
           <form.Field name="browser.context.offline">
             {(field) => (
               <Field orientation="horizontal" className="justify-between">
@@ -579,6 +619,7 @@ export const ContextFields = withForm({
                   <FieldLabel htmlFor="ctx-offline">Pretend to be offline</FieldLabel>
                   <FieldDescription>
                     navigator.onLine is false and every request fails, to watch an offline mode or a service worker.
+                    {on("lightpanda") && " Lightpanda cannot emulate offline mode."}
                   </FieldDescription>
                   <Errors meta={field.state.meta} />
                 </div>
@@ -821,9 +862,7 @@ export const ContextFields = withForm({
               <Field orientation="horizontal" className="justify-between">
                 <div className="flex flex-col gap-1">
                   <FieldLabel htmlFor="ctx-https">Ignore HTTPS errors</FieldLabel>
-                  <FieldDescription>
-                    For staging sites with self-signed certificates.{on("webkit") && " WebKit cannot ignore them."}
-                  </FieldDescription>
+                  <FieldDescription>For staging sites with self-signed certificates.</FieldDescription>
                   <Errors meta={field.state.meta} />
                 </div>
                 <Switch id="ctx-https" checked={field.state.value} onCheckedChange={field.handleChange} />

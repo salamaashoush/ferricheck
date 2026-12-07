@@ -38,6 +38,16 @@ pub struct OperatorArgs {
     default_value = "http://localhost:3000"
   )]
   public_url: url::Url,
+  /// Whether email is enabled on this server (`off` verifies unverified
+  /// addresses when granting staff/roles).
+  #[arg(
+    long,
+    env = "FERRICHECK_EMAIL",
+    value_enum,
+    global = true,
+    default_value_t = ferricheck_server::config::Email::Required
+  )]
+  email: ferricheck_server::config::Email,
   #[command(subcommand)]
   command: OperatorCommand,
 }
@@ -69,6 +79,9 @@ struct Grant {
   /// The role to hold in the operator's organization.
   #[arg(long, value_parser = ["owner", "admin", "member", "viewer"])]
   role: Option<String>,
+  /// Mark an unverified email address as verified before granting.
+  #[arg(long)]
+  verify: bool,
 }
 
 #[derive(Debug, clap::Args)]
@@ -94,9 +107,7 @@ pub async fn run(args: OperatorArgs, out: Output) -> anyhow::Result<Value> {
   let database_url = args
     .database_url
     .ok_or_else(|| anyhow::anyhow!("DATABASE_URL names the control plane's database"))?;
-  let org = args
-    .operator_org
-    .ok_or_else(|| anyhow::anyhow!("FERRICHECK_OPERATOR_ORG names the operator's organization"))?;
+  let org = args.operator_org.as_deref();
   let pool = sqlx::PgPool::connect(&database_url).await?;
   match args.command {
     OperatorCommand::Grant(grant) => {
@@ -104,13 +115,18 @@ pub async fn run(args: OperatorArgs, out: Output) -> anyhow::Result<Value> {
         staff: grant.staff,
         role: grant.role.as_deref().map(role).transpose()?,
       };
-      let crypto = crypto(args.secret_key.as_deref(), &args.secret_keys_previous)?;
-      let mailer = Mailer {
-        crypto: &crypto,
-        public_url: &args.public_url,
+      let verify = grant.verify || args.email == ferricheck_server::config::Email::Off;
+      let loaded_crypto = if change.role.is_some() {
+        Some(crypto(args.secret_key.as_deref(), &args.secret_keys_previous)?)
+      } else {
+        None
       };
-      let operator = operator::grant(&pool, mailer, &org, grant.email.trim(), change).await?;
-      out.line(describe(&operator, &org));
+      let mailer = loaded_crypto.as_ref().map(|crypto| Mailer {
+        crypto,
+        public_url: &args.public_url,
+      });
+      let operator = operator::grant_with(&pool, mailer, org, grant.email.trim(), change, verify).await?;
+      out.line(describe(&operator, org));
       Ok(serde_json::to_value(operator)?)
     },
     OperatorCommand::Revoke(revoke) => {
@@ -118,17 +134,21 @@ pub async fn run(args: OperatorArgs, out: Output) -> anyhow::Result<Value> {
         staff: revoke.staff,
         role: revoke.role.then_some(Role::Member),
       };
-      let crypto = crypto(args.secret_key.as_deref(), &args.secret_keys_previous)?;
-      let mailer = Mailer {
-        crypto: &crypto,
-        public_url: &args.public_url,
+      let loaded_crypto = if change.role.is_some() {
+        Some(crypto(args.secret_key.as_deref(), &args.secret_keys_previous)?)
+      } else {
+        None
       };
-      let operator = operator::revoke(&pool, mailer, &org, revoke.email.trim(), change).await?;
-      out.line(describe(&operator, &org));
+      let mailer = loaded_crypto.as_ref().map(|crypto| Mailer {
+        crypto,
+        public_url: &args.public_url,
+      });
+      let operator = operator::revoke_with(&pool, mailer, org, revoke.email.trim(), change).await?;
+      out.line(describe(&operator, org));
       Ok(serde_json::to_value(operator)?)
     },
     OperatorCommand::List => {
-      let operators = operator::list(&pool, &org).await?;
+      let operators = operator::list_with(&pool, org).await?;
       let rows: Vec<Vec<String>> = operators
         .iter()
         .map(|operator| {
@@ -142,7 +162,7 @@ pub async fn run(args: OperatorArgs, out: Output) -> anyhow::Result<Value> {
       if rows.is_empty() {
         out.line("Nobody is staff or in the operator's organization.");
       } else {
-        out.line(table(&["ACCOUNT", "STAFF", org.as_str()], &rows));
+        out.line(table(&["ACCOUNT", "STAFF", org.unwrap_or("ORG")], &rows));
       }
       Ok(serde_json::to_value(operators)?)
     },
@@ -159,10 +179,11 @@ fn role(name: &str) -> anyhow::Result<Role> {
   })
 }
 
-fn describe(operator: &Operator, org: &str) -> String {
+fn describe(operator: &Operator, org: Option<&str>) -> String {
   let staff = if operator.staff { "staff" } else { "not staff" };
-  match &operator.role {
-    Some(role) => format!("{} is {staff}, {role} of {org}.", operator.email),
-    None => format!("{} is {staff}, with no place in {org}.", operator.email),
+  match (&operator.role, org) {
+    (Some(role), Some(org)) => format!("{} is {staff}, {role} of {org}.", operator.email),
+    (None, Some(org)) => format!("{} is {staff}, with no place in {org}.", operator.email),
+    _ => format!("{} is {staff}.", operator.email),
   }
 }

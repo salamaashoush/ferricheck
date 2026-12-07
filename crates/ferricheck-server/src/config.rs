@@ -173,6 +173,27 @@ pub struct ServerConfig {
   #[arg(long, env = "FERRICHECK_VENDOR_TEST_BASE", hide = true)]
   pub vendor_test_base: Option<url::Url>,
 
+  /// Enforce commercial plan tiers and quotas (`true`/`false` or `on`/`off`).
+  /// Unset, defaults to `true` only when compiled with the `cloud` feature
+  /// and `STRIPE_SECRET_KEY` is configured; otherwise `false` so self-hosted
+  /// installs run unrestricted with no paywalls.
+  #[arg(
+    long = "plans-enabled",
+    env = "FERRICHECK_PLANS_ENABLED",
+    value_parser = parse_toggle
+  )]
+  pub plans_enabled: Option<bool>,
+
+  /// Initial administrator email for headless zero-SMTP bootstrap. Created as
+  /// a verified staff account at startup if no account with this address
+  /// exists yet; requires `FERRICHECK_ADMIN_PASSWORD`.
+  #[arg(long, env = "FERRICHECK_ADMIN_EMAIL")]
+  pub admin_email: Option<String>,
+
+  /// Password for `FERRICHECK_ADMIN_EMAIL` (at least 10 characters).
+  #[arg(long, env = "FERRICHECK_ADMIN_PASSWORD", hide_env_values = true)]
+  pub admin_password: Option<String>,
+
   /// Stripe billing. Without the key, the webhook secret and both prices
   /// of a plan, organizations stay on the plan an operator gave them and
   /// nothing is metered against an allowance.
@@ -444,6 +465,14 @@ fn runner_version(text: &str) -> Result<String, String> {
   }
 }
 
+fn parse_toggle(text: &str) -> Result<bool, String> {
+  match text.trim().to_ascii_lowercase().as_str() {
+    "on" | "true" | "1" | "yes" => Ok(true),
+    "off" | "false" | "0" | "no" => Ok(false),
+    other => Err(format!("{other:?} is not a valid toggle: expected on or off")),
+  }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum Signup {
   Open,
@@ -464,6 +493,26 @@ pub enum Role {
 }
 
 impl ServerConfig {
+  /// Whether commercial plan limits are enforced on this server.
+  ///
+  /// Always `false` when built without the `cloud` feature. Otherwise honors
+  /// an explicit `FERRICHECK_PLANS_ENABLED` override, and when unset defaults
+  /// to `true` only when `STRIPE_SECRET_KEY` is configured (so live `SaaS`
+  /// works with zero config changes and every self-hosted install runs
+  /// unrestricted by default).
+  #[must_use]
+  pub fn plans_active(&self) -> bool {
+    if !cfg!(feature = "cloud") {
+      return false;
+    }
+    self.plans_enabled.unwrap_or_else(|| {
+      self
+        .stripe_secret_key
+        .as_deref()
+        .is_some_and(|key| !key.trim().is_empty())
+    })
+  }
+
   /// Days every run's full row is kept, never past the retention.
   #[must_use]
   pub fn detail_days(&self) -> u32 {
@@ -540,5 +589,45 @@ mod public_location_tests {
     ] {
       assert!(public_location(&bad).is_err(), "{bad} was taken");
     }
+  }
+
+  #[test]
+  fn plans_active_auto_detects_self_hosted_vs_cloud() {
+    use clap::Parser;
+
+    #[derive(Parser)]
+    struct Wrapper {
+      #[command(flatten)]
+      server: super::ServerConfig,
+    }
+
+    let parse = |extra: &[&str]| {
+      let mut args = vec![
+        "ferricheck-server",
+        "--database-url",
+        "postgres://unused/unused",
+        "--secret-key",
+        "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+      ];
+      args.extend_from_slice(extra);
+      Wrapper::try_parse_from(args).unwrap().server
+    };
+
+    // Self-hosted default: no Stripe key and no override -> plans disabled.
+    let self_hosted = parse(&[]);
+    assert_eq!(self_hosted.plans_enabled, None);
+    assert!(!self_hosted.plans_active());
+
+    // Live SaaS auto-detect: Stripe key set -> plans active when `cloud` feature compiled.
+    let saas = parse(&["--stripe-secret-key", "sk_live_example"]);
+    assert_eq!(saas.plans_active(), cfg!(feature = "cloud"));
+
+    // Explicit override off wins even when Stripe key is set.
+    let forced_off = parse(&["--stripe-secret-key", "sk_live_example", "--plans-enabled", "off"]);
+    assert!(!forced_off.plans_active());
+
+    // Explicit override on activates plans when compiled with `cloud`, stays off otherwise.
+    let forced_on = parse(&["--plans-enabled", "on"]);
+    assert_eq!(forced_on.plans_active(), cfg!(feature = "cloud"));
   }
 }

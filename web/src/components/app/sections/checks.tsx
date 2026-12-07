@@ -1,6 +1,6 @@
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import { ListChecks, Plus } from "lucide-react";
+import { ListChecks, Plus, Radar } from "lucide-react";
 import { checksPageQuery, environmentsQuery } from "#/api/queries";
 import { CheckBulkBar } from "#/components/app/check-bulk";
 import { checkColumns } from "#/components/app/check-columns";
@@ -13,6 +13,7 @@ import { NewInProject, ProjectFilter, projectColumn, useProjectNames } from "#/c
 import { KindIcon, kindLabel } from "#/components/app/status";
 import type { CheckKind } from "#/components/app/status";
 import { SearchField, SegmentedControl } from "#/components/app/toolbar";
+import { useUrlProbe } from "#/components/app/url-probe";
 import { useRights } from "#/hooks/use-rights";
 import { CHECK_KINDS } from "#/lib/check-kinds";
 import { Button } from "#/components/ui/button";
@@ -41,6 +42,7 @@ export function ChecksSection({
   const [query, setQuery] = useState(filters.q ?? "");
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const can = useRights(org);
+  const openUrlProbe = useUrlProbe();
   const names = useProjectNames(org);
   const environments = useQuery({ ...environmentsQuery(org, project ?? ""), enabled: Boolean(project) }).data;
   const environmentName = useMemo(() => new Map((environments ?? []).map((e) => [e.id, e.name])), [environments]);
@@ -68,6 +70,17 @@ export function ChecksSection({
       href={(slug) => `/${org}/${slug}/checks/new`}
     />
   );
+  const canProbe = project !== null && (can.project(project, "checks.run") || can.project(project, "checks.edit"));
+  const headerActions = (
+    <>
+      {canProbe && (
+        <Button variant="outline" onClick={() => openUrlProbe({ org, project })}>
+          <Radar /> Probe URL
+        </Button>
+      )}
+      {newCheck}
+    </>
+  );
   const columns = checkColumns({
     org,
     environmentName,
@@ -90,7 +103,7 @@ export function ChecksSection({
             ? "Everything ferricheck runs for you, worst first."
             : "Every project's checks you can see, worst first. Each opens in its project."
         }
-        actions={newCheck}
+        actions={headerActions}
       />
 
       {(total > 0 || facet.length > 0) && (
@@ -114,13 +127,16 @@ export function ChecksSection({
         >
           <SegmentedControl
             label="Status"
-            value={filters.status === "pending" ? "all" : filters.status}
+            value={filters.status === "pending" && (counts?.pending ?? 0) === 0 ? "all" : filters.status}
             onChange={(status) => set({ status })}
             items={[
               { value: "all", label: "All", count: total },
               { value: "failing", label: "Failing", count: counts?.failing ?? 0, tone: "bad" },
               { value: "degraded", label: "Degraded", count: counts?.degraded ?? 0, tone: "warn" },
               { value: "passing", label: "Passing", count: counts?.passing ?? 0, tone: "ok" },
+              ...((counts?.pending ?? 0) > 0 || filters.status === "pending"
+                ? [{ value: "pending" as const, label: "Pending", count: counts?.pending ?? 0, tone: "info" as const }]
+                : []),
               { value: "paused", label: "Paused", count: counts?.paused ?? 0, tone: "neutral" },
             ]}
           />

@@ -53,16 +53,18 @@ export function CodeBlock({
 }) {
   const content = useMemo(() => highlight(code, language), [code, language]);
   return (
-    <div className={cn("group relative min-w-0 rounded-md border bg-sunken", className)}>
+    <div className={cn("group flex min-w-0 items-start rounded-md border bg-sunken", className)}>
       <pre
         className={cn(
-          "max-h-96 overflow-auto py-2.5 pr-11 pl-3 font-mono type-meta leading-5",
+          "max-h-96 min-w-0 flex-1 overflow-auto py-2.5 pr-2 pl-3 font-mono type-meta leading-5",
           wrap ? "break-all whitespace-pre-wrap" : "whitespace-pre",
         )}
       >
         {content}
       </pre>
-      <CopyButton value={code} label={label} className="absolute top-1 right-1" />
+      <div className="shrink-0 p-1 pl-0">
+        <CopyButton value={code} label={label} />
+      </div>
     </div>
   );
 }

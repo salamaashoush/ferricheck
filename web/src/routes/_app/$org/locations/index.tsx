@@ -10,7 +10,13 @@ import type { Column } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { FilterBar } from "#/components/app/filter-bar";
 import { InlineAlert } from "#/components/app/inline-alert";
-import { LocationStatus, NewLocationDialog, grantSummary, plural } from "#/components/app/locations";
+import {
+  LocationCapabilitiesCell,
+  LocationStatus,
+  NewLocationDialog,
+  grantSummary,
+  plural,
+} from "#/components/app/locations";
 import { Page, PageHeader, Section } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { SearchField, SegmentedControl } from "#/components/app/toolbar";
@@ -78,6 +84,12 @@ function columns(org: string, shared: boolean): Column<Location>[] {
       header: "Region",
       hideBelow: "lg",
       cell: (l) => <span className="text-muted-foreground">{l.region}</span>,
+    },
+    {
+      id: "capabilities",
+      header: "Browsers",
+      hideBelow: "md",
+      cell: (l) => <LocationCapabilitiesCell location={l} />,
     },
     ...(shared
       ? [

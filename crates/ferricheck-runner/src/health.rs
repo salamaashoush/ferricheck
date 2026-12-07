@@ -153,9 +153,10 @@ impl Health {
     let environment = self.environment.read().clone();
     let _ = writeln!(
       out,
-      "# HELP ferricheck_runner_info The runner's build and its ferridriver's.\n# TYPE ferricheck_runner_info gauge\nferricheck_runner_info{{version=\"{}\",ferridriver=\"{}\"}} 1",
+      "# HELP ferricheck_runner_info The runner's build, ferridriver, and wlandr versions.\n# TYPE ferricheck_runner_info gauge\nferricheck_runner_info{{version=\"{}\",ferridriver=\"{}\",wlandr=\"{}\"}} 1",
       label(crate::VERSION),
       label(environment.ferridriver.as_deref().unwrap_or("")),
+      label(environment.wlandr.as_deref().unwrap_or("")),
     );
     if !environment.browsers.is_empty() {
       let _ = writeln!(
@@ -229,6 +230,7 @@ mod tests {
   fn metrics_carry_the_gauges_and_the_build() {
     let environment = Arc::new(RwLock::new(Environment {
       ferridriver: Some("0.5.0 (abc, stable)".into()),
+      wlandr: Some("0.1.0-261125-0023837".into()),
       browsers: vec![ferricheck_core::protocol::BrowserBuild {
         name: ferricheck_core::BrowserName::Chromium,
         version: "155.0.8059.85".into(),
@@ -253,6 +255,7 @@ mod tests {
     assert!(text.contains("ferricheck_runner_running_jobs 3\n"));
     assert!(text.contains("ferricheck_runner_slots 16\n"));
     assert!(text.contains("ferridriver=\"0.5.0 (abc, stable)\""));
+    assert!(text.contains("wlandr=\"0.1.0-261125-0023837\""));
     assert!(text.contains("ferricheck_runner_browser_info{browser=\"chromium\",version=\"155.0.8059.85\"} 1"));
     assert_eq!(label("a\"b\\c"), "a\\\"b\\\\c");
   }

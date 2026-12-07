@@ -136,19 +136,12 @@ fn plural(n: usize, word: &str) -> String {
 /// `failed    Checkout (office) 812 ms: expected 200, got 503 (run 0192...)`
 fn line(run: &Value) -> String {
   let status = run["status"].as_str().unwrap_or("unknown");
-  let duration = run["durationMs"]
-    .as_i64()
-    .map(|ms| format!(" {ms} ms"))
-    .unwrap_or_default();
-  let error = run["error"]
-    .as_str()
-    .map(|error| format!(": {error}"))
-    .unwrap_or_default();
+  let duration = run["durationMs"].as_i64().map_or_default(|ms| format!(" {ms} ms"));
+  let error = run["error"].as_str().map_or_default(|error| format!(": {error}"));
   let id = run["runId"]
     .as_str()
     .filter(|_| !matches!(status, "passed" | "degraded"))
-    .map(|id| format!(" (run {id})"))
-    .unwrap_or_default();
+    .map_or_default(|id| format!(" (run {id})"));
   format!(
     "{status:<9} {} ({}){duration}{error}{id}",
     run["checkName"].as_str().unwrap_or("?"),

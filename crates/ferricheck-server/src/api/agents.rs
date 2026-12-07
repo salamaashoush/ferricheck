@@ -932,11 +932,7 @@ async fn list(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Jso
   let agents = shown(&state, grants, &orgs, access.actor.user_id())
     .into_iter()
     .map(|mut agent| {
-      agent.scopes = agent
-        .organizations
-        .first()
-        .map(|org| org.scopes.clone())
-        .unwrap_or_default();
+      agent.scopes = agent.organizations.first().map_or_default(|org| org.scopes.clone());
       agent
     })
     .collect();

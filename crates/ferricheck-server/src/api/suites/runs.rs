@@ -8,11 +8,12 @@
 //! joins the suite its source names, made by its first run. Its tests are
 //! grouped into units, one `suite` job each (see `engine::suites`).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt::Write as _;
 
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
-use axum::response::Response;
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse as _, Response};
 use chrono::{DateTime, Utc};
 use ferricheck_core::protocol::{Artifact, ArtifactKind, MAX_LABELS, valid_label};
 use ferricheck_core::suite::{ListedTest, Listing, sha256_hex, valid_digest};
@@ -24,7 +25,10 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
-use super::tests::{AttemptRow, ListedRow, SuiteAttempt, SuiteTest, TestsQuery, fold_tests};
+use super::tests::{
+  AttemptRow, ListedRow, MAX_BULK_TEST_IDS, SuiteAttempt, SuiteTest, TestTriage, TestsQuery, TriageCategory,
+  TriageSummary, dedup_test_ids, fold_tests,
+};
 use super::{RunBrief, SuiteRef, can_in, run_path};
 use crate::access::ProjectAction;
 use crate::api::audit;
@@ -54,6 +58,9 @@ pub fn router() -> OpenApiRouter<AppState> {
     .routes(routes!(cancel_suite_run))
     .routes(routes!(suite_run_results))
     .routes(routes!(suite_run_tests))
+    .routes(routes!(upsert_test_triage))
+    .routes(routes!(bulk_triage_tests))
+    .routes(routes!(export_suite_run))
     .routes(routes!(suite_result))
     .routes(routes!(result_artifact))
     .routes(routes!(unit_events))
@@ -528,7 +535,7 @@ async fn settings(
   let labels = labels_of(
     "labels",
     if request.labels.is_empty() {
-      previous.as_ref().map(|p| p.labels.clone()).unwrap_or_default()
+      previous.as_ref().map_or_default(|p| p.labels.clone())
     } else {
       request.labels
     },
@@ -539,7 +546,7 @@ async fn settings(
     (None, None) => BrowserName::Chromium,
   };
   let env = env_names_of(if request.env.is_empty() {
-    previous.as_ref().map(|p| p.env_names.clone()).unwrap_or_default()
+    previous.as_ref().map_or_default(|p| p.env_names.clone())
   } else {
     request.env
   })?;
@@ -1213,6 +1220,10 @@ pub struct SuiteRunFilter {
   pub trigger: Option<String>,
   /// `running`, `passed`, `failed`, `not_judged` or `cancelled`.
   pub status: Option<String>,
+  /// `chromium`, `firefox`, `webkit` or `lightpanda`.
+  pub browser: Option<String>,
+  /// Exact CI build id.
+  pub build_id: Option<String>,
 }
 
 /// List suite runs.
@@ -1266,24 +1277,31 @@ async fn suite_runs(
   filter: &SuiteRunFilter,
 ) -> ApiResult<Page<SuiteRunSummary>> {
   let limit = cursor.limit();
-  let ids = sqlx::query_scalar!(
+  let browser = filter.browser.as_deref().map(str::trim).filter(|s| !s.is_empty());
+  let build_id = filter.build_id.as_deref().map(str::trim).filter(|s| !s.is_empty());
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  let ids = sqlx::query_scalar::<_, Uuid>(
     "SELECT r.id FROM suite_runs r JOIN projects p ON p.id = r.project_id
      WHERE ($6::uuid IS NULL OR p.org_id = $6) AND p.deleted_at IS NULL
        AND ($1::uuid[] IS NULL OR r.project_id = ANY($1)) AND r.id < $2
        AND ($3::text IS NULL OR r.branch LIKE $3) AND ($4::text IS NULL OR r.status = $4)
        AND ($7::uuid IS NULL OR r.suite_id = $7) AND ($8::text IS NULL OR r.commit_sha LIKE $8)
        AND ($9::text IS NULL OR r.trigger = $9)
+       AND ($10::text IS NULL OR r.browser = $10)
+       AND ($11::text IS NULL OR r.build_id = $11)
      ORDER BY r.id DESC LIMIT $5",
-    within.projects(),
-    cursor.before(),
-    prefix(filter.branch.as_deref()),
-    filter.status.as_deref().filter(|s| !s.is_empty()),
-    limit + 1,
-    within.org(),
-    filter.suite,
-    prefix(filter.commit.as_deref()),
-    filter.trigger.as_deref().filter(|s| !s.is_empty()),
   )
+  .bind(within.projects())
+  .bind(cursor.before())
+  .bind(prefix(filter.branch.as_deref()))
+  .bind(filter.status.as_deref().filter(|s| !s.is_empty()))
+  .bind(limit + 1)
+  .bind(within.org())
+  .bind(filter.suite)
+  .bind(prefix(filter.commit.as_deref()))
+  .bind(filter.trigger.as_deref().filter(|s| !s.is_empty()))
+  .bind(browser)
+  .bind(build_id)
   .fetch_all(&state.db)
   .await?;
   let summaries = summaries(state, access, within, &ids).await?;
@@ -1812,20 +1830,50 @@ async fn suite_run_results(
   Ok(Json(results))
 }
 
-/// List a suite run's tests.
-///
-/// Every test of a run with its attempts, folded into how it ended.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/tests", tag = "suites",
-  params(crate::api::types::Cursor, ("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), TestsQuery), responses((status = 200, body = Page<SuiteTest>)))]
-async fn suite_run_tests(
-  State(state): State<AppState>,
-  access: ProjectAccess,
-  Path(path): Path<(String, String, Uuid)>,
-  Query(query): Query<TestsQuery>,
-  crate::extract::Query(cursor): crate::extract::Query<crate::api::types::Cursor>,
-) -> ApiResult<Json<Page<SuiteTest>>> {
-  let (_, _, id) = path;
-  visible_run(&state, &access, id).await?;
+#[derive(sqlx::FromRow)]
+struct SuiteAttemptQueryRow {
+  id: Uuid,
+  test_id: Uuid,
+  ordinal: i32,
+  location_id: Option<Uuid>,
+  delivery: i16,
+  attempt: i16,
+  #[sqlx(rename = "final")]
+  is_final: bool,
+  status: String,
+  duration_ms: i32,
+  started_at: Option<DateTime<Utc>>,
+  worker_index: Option<i32>,
+  error: Option<String>,
+  artifacts: Value,
+  runner_name: Option<String>,
+}
+
+#[derive(sqlx::FromRow)]
+struct TriageRow {
+  test_id: Uuid,
+  category: Option<String>,
+  issue_url: Option<String>,
+  note: Option<String>,
+  updated_by_name: Option<String>,
+  updated_at: DateTime<Utc>,
+}
+
+impl TriageRow {
+  fn into_triage(self) -> TestTriage {
+    TestTriage {
+      category: self.category.as_deref().and_then(TriageCategory::from_db),
+      issue_url: self.issue_url,
+      note: self.note,
+      updated_by: self.updated_by_name,
+      updated_at: self.updated_at,
+    }
+  }
+}
+
+/// Loads every test of a suite run with its attempts, folded outcome, mute
+/// status, triage, and (optionally) comparison against the run's baseline.
+async fn load_run_tests(state: &AppState, id: Uuid, with_baseline: bool) -> ApiResult<Vec<SuiteTest>> {
   let tests = sqlx::query_as!(
     ListedRow,
     r#"SELECT t.id, t.stable_id, t.title_path, t.file, t.line, t.tags, t.config_project
@@ -1836,19 +1884,20 @@ async fn suite_run_tests(
   )
   .fetch_all(&state.db)
   .await?;
-  let attempts = sqlx::query!(
-    r#"SELECT r.id, r.test_id, u.ordinal, r.location_id, r.delivery, r.attempt, r.final, r.status, r.duration_ms,
-              r.error, r.artifacts, r.runner_name
-       FROM test_results r JOIN suite_units u ON u.id = r.suite_unit_id
-       WHERE r.suite_run_id = $1 ORDER BY r.delivery, r.attempt, r.seq"#,
-    id,
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  let attempts = sqlx::query_as::<_, SuiteAttemptQueryRow>(
+    "SELECT r.id, r.test_id, u.ordinal, r.location_id, r.delivery, r.attempt, r.final, r.status, r.duration_ms,
+            r.started_at, r.worker_index, r.error, r.artifacts, r.runner_name
+     FROM test_results r JOIN suite_units u ON u.id = r.suite_unit_id
+     WHERE r.suite_run_id = $1 ORDER BY r.delivery, r.attempt, r.seq",
   )
+  .bind(id)
   .fetch_all(&state.db)
   .await?
   .into_iter()
   .map(|row| AttemptRow {
     test_id: row.test_id,
-    r#final: row.r#final,
+    r#final: row.is_final,
     attempt: SuiteAttempt {
       result_id: row.id,
       unit: Some(row.ordinal),
@@ -1858,16 +1907,14 @@ async fn suite_run_tests(
       attempt: row.attempt,
       status: row.status,
       duration_ms: row.duration_ms,
+      started_at: row.started_at,
+      worker_index: row.worker_index,
       error: row.error,
       artifacts: artifacts_of(row.artifacts),
       runner: row.runner_name,
     },
   })
   .collect();
-  let wanted: Option<BTreeSet<&str>> = query
-    .outcome
-    .as_deref()
-    .map(|list| list.split(',').map(str::trim).filter(|s| !s.is_empty()).collect());
   let run = sqlx::query!(
     r#"SELECT r.muted,
               (SELECT o.id FROM suite_runs o JOIN suites s ON s.id = o.suite_id
@@ -1879,7 +1926,7 @@ async fn suite_run_tests(
   )
   .fetch_one(&state.db)
   .await?;
-  let baseline: Option<HashMap<Uuid, bool>> = match run.baseline {
+  let baseline: Option<HashMap<Uuid, bool>> = match run.baseline.filter(|_| with_baseline) {
     Some(baseline) => Some(
       sqlx::query!(
         r#"SELECT test_id, bool_or(final AND status IN ('failed', 'timed_out', 'interrupted'))
@@ -1895,6 +1942,18 @@ async fn suite_run_tests(
     ),
     None => None,
   };
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  let mut triages: HashMap<Uuid, TestTriage> = sqlx::query_as::<_, TriageRow>(
+    "SELECT test_id, category, issue_url, note, updated_by_name, updated_at
+     FROM suite_test_triage
+     WHERE suite_run_id = $1",
+  )
+  .bind(id)
+  .fetch_all(&state.db)
+  .await?
+  .into_iter()
+  .map(|row| (row.test_id, row.into_triage()))
+  .collect();
   let mut tests = fold_tests(tests, attempts, None);
   for test in &mut tests {
     test.muted = run.muted.contains(&test.test_id);
@@ -1909,13 +1968,412 @@ async fn suite_run_tests(
       }
       .to_owned()
     });
+    test.triage = triages.remove(&test.test_id);
   }
+  Ok(tests)
+}
+
+/// Paginated list of a suite run's tests with a triage summary across all
+/// failed, flaky, and muted tests of the run.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SuiteRunTestsPage {
+  pub items: Vec<SuiteTest>,
+  pub next_cursor: Option<Uuid>,
+  pub triage_summary: TriageSummary,
+}
+
+/// List a suite run's tests.
+///
+/// Every test of a run with its attempts, folded into how it ended.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/tests", tag = "suites",
+  params(crate::api::types::Cursor, ("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), TestsQuery),
+  responses((status = 200, body = SuiteRunTestsPage)))]
+async fn suite_run_tests(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
+  Query(query): Query<TestsQuery>,
+  crate::extract::Query(cursor): crate::extract::Query<crate::api::types::Cursor>,
+) -> ApiResult<Json<SuiteRunTestsPage>> {
+  let (_, _, id) = path;
+  visible_run(&state, &access, id).await?;
+  let wanted: Option<BTreeSet<&str>> = query
+    .outcome
+    .as_deref()
+    .map(|list| list.split(',').map(str::trim).filter(|s| !s.is_empty()).collect());
+  let mut tests = load_run_tests(&state, id, true).await?;
+  let triage_summary = TriageSummary::from_tests(&tests);
   tests.retain(|test| {
     wanted
       .as_ref()
       .is_none_or(|wanted| wanted.contains(test.outcome.as_str()))
   });
-  Ok(Json(Page::after(tests, &cursor, |item| item.test_id)))
+  let page = Page::after(tests, &cursor, |item| item.test_id);
+  Ok(Json(SuiteRunTestsPage {
+    items: page.items,
+    next_cursor: page.next_cursor,
+    triage_summary,
+  }))
+}
+
+/// Validates a triage issue URL: must be `http://` or `https://` with a host
+/// and at most 2000 characters. Empty/whitespace input clears the field.
+fn validate_issue_url(value: Option<String>) -> ApiResult<Option<String>> {
+  let Some(trimmed) = value.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()) else {
+    return Ok(None);
+  };
+  if trimmed.chars().count() > 2000 {
+    return Err(ApiError::invalid(
+      "issueUrl",
+      "issueUrl must be at most 2000 characters",
+    ));
+  }
+  if trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+    return Err(ApiError::invalid(
+      "issueUrl",
+      "issueUrl must not contain whitespace or control characters",
+    ));
+  }
+  let after_scheme = trimmed
+    .split_once("://")
+    .map(|(_, rest)| rest)
+    .ok_or_else(|| ApiError::invalid("issueUrl", "issueUrl must be an http or https URL with a host"))?;
+  if after_scheme.is_empty() || after_scheme.starts_with('/') || after_scheme.starts_with('\\') {
+    return Err(ApiError::invalid(
+      "issueUrl",
+      "issueUrl must be an http or https URL with a host",
+    ));
+  }
+  let parsed = url::Url::parse(&trimmed)
+    .map_err(|_| ApiError::invalid("issueUrl", "issueUrl must be a valid http or https URL"))?;
+  if !matches!(parsed.scheme(), "http" | "https") || !parsed.has_host() {
+    return Err(ApiError::invalid(
+      "issueUrl",
+      "issueUrl must be an http or https URL with a host",
+    ));
+  }
+  // Ensure lowercase http(s):// prefix so Postgres's `^https?://` check always matches.
+  let normalized = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+    trimmed
+  } else {
+    parsed.to_string()
+  };
+  if normalized.chars().count() > 2000 {
+    return Err(ApiError::invalid(
+      "issueUrl",
+      "issueUrl must be at most 2000 characters",
+    ));
+  }
+  Ok(Some(normalized))
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UpsertTriageInput {
+  pub category: Option<TriageCategory>,
+  pub issue_url: Option<String>,
+  pub note: Option<String>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TriageResponse {
+  pub triage: Option<TestTriage>,
+}
+
+async fn suite_run_for_triage(state: &AppState, access: &ProjectAccess, run_id: Uuid) -> ApiResult<Uuid> {
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  sqlx::query_scalar::<_, Uuid>("SELECT suite_id FROM suite_runs WHERE id = $1 AND project_id = $2")
+    .bind(run_id)
+    .bind(access.project_id)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or(ApiError::NotFound("suite run"))
+}
+
+async fn apply_single_triage(
+  tx: &mut sqlx::PgConnection,
+  access: &ProjectAccess,
+  run_id: Uuid,
+  test_id: Uuid,
+  category: Option<TriageCategory>,
+  issue_url: Option<&str>,
+  note: Option<&str>,
+) -> ApiResult<Option<TestTriage>> {
+  if category.is_none() && issue_url.is_none() && note.is_none() {
+    // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+    sqlx::query("DELETE FROM suite_test_triage WHERE suite_run_id = $1 AND test_id = $2")
+      .bind(run_id)
+      .bind(test_id)
+      .execute(&mut *tx)
+      .await?;
+    audit::record(
+      &mut *tx,
+      access,
+      "suite_test.triage_cleared",
+      run_id,
+      json!({ "suiteRunId": run_id, "testId": test_id }),
+    )
+    .await?;
+    return Ok(None);
+  }
+  let category_str = category.map(TriageCategory::as_str);
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  let row = sqlx::query_as::<_, TriageRow>(
+    "INSERT INTO suite_test_triage
+       (suite_run_id, test_id, org_id, category, issue_url, note, updated_by, api_key_id, updated_by_name, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
+             coalesce((SELECT coalesce(name, email) FROM users WHERE id = $7),
+                      (SELECT name FROM api_keys WHERE id = $8)),
+             now())
+     ON CONFLICT (suite_run_id, test_id) DO UPDATE
+       SET category = EXCLUDED.category,
+           issue_url = EXCLUDED.issue_url,
+           note = EXCLUDED.note,
+           updated_by = EXCLUDED.updated_by,
+           api_key_id = EXCLUDED.api_key_id,
+           updated_by_name = EXCLUDED.updated_by_name,
+           updated_at = now()
+     RETURNING test_id, category, issue_url, note, updated_by_name, updated_at",
+  )
+  .bind(run_id)
+  .bind(test_id)
+  .bind(access.org_id)
+  .bind(category_str)
+  .bind(issue_url)
+  .bind(note)
+  .bind(access.actor.user_id())
+  .bind(access.actor.key_id())
+  .fetch_one(&mut *tx)
+  .await?;
+  audit::record(
+    &mut *tx,
+    access,
+    "suite_test.triaged",
+    run_id,
+    json!({
+      "suiteRunId": run_id,
+      "testId": test_id,
+      "category": category_str,
+      "hasIssueUrl": issue_url.is_some(),
+      "hasNote": note.is_some(),
+    }),
+  )
+  .await?;
+  Ok(Some(row.into_triage()))
+}
+
+/// Set or clear failure triage for a test in a suite run.
+///
+/// Records a classification category, linked issue URL, or investigation note
+/// on a single test within a suite run. Passing all three fields as empty/null
+/// clears the triage record.
+#[utoipa::path(put, path = "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/tests/{test_id}/triage", tag = "suites",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), ("test_id" = Uuid, Path)),
+  request_body = UpsertTriageInput,
+  responses((status = 200, body = TriageResponse)))]
+async fn upsert_test_triage(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid, Uuid)>,
+  Json(input): Json<UpsertTriageInput>,
+) -> ApiResult<Json<TriageResponse>> {
+  let (_, _, run_id, test_id) = path;
+  access.allow(ProjectAction::SuitesRun)?;
+  let issue_url = validate_issue_url(input.issue_url)?;
+  let note = optional_text("note", input.note, 1000)?;
+  let suite_id = suite_run_for_triage(&state, &access, run_id).await?;
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  let in_run = sqlx::query_scalar::<_, bool>(
+    "SELECT EXISTS (
+       SELECT 1 FROM suite_units u
+       JOIN tests t ON t.id = $2
+       WHERE u.suite_run_id = $1 AND $2 = ANY(u.tests) AND t.project_id = $3
+     )",
+  )
+  .bind(run_id)
+  .bind(test_id)
+  .bind(access.project_id)
+  .fetch_one(&state.db)
+  .await?;
+  if !in_run {
+    return Err(ApiError::NotFound("test"));
+  }
+  let mut tx = state.db.begin().await?;
+  let triage = apply_single_triage(
+    &mut tx,
+    &access,
+    run_id,
+    test_id,
+    input.category,
+    issue_url.as_deref(),
+    note.as_deref(),
+  )
+  .await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    Some(access.project_id),
+    EventKind::SuiteUpdated,
+    json!({ "suiteId": suite_id, "suiteRunId": run_id, "testId": test_id }),
+  )
+  .await?;
+  tx.commit().await?;
+  Ok(Json(TriageResponse { triage }))
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkTriageInput {
+  /// Suite run tests to classify, 1 to 200 unique ids.
+  pub test_ids: Vec<Uuid>,
+  /// Category to apply, or `null` to clear category without wiping notes or issue URLs.
+  pub category: Option<TriageCategory>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkTriageResult {
+  pub updated: usize,
+}
+
+async fn apply_bulk_triage(
+  tx: &mut sqlx::PgConnection,
+  access: &ProjectAccess,
+  run_id: Uuid,
+  test_ids: &[Uuid],
+  category: Option<TriageCategory>,
+) -> ApiResult<u64> {
+  if let Some(category) = category {
+    let category_str = category.as_str();
+    // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+    let updated = sqlx::query(
+      "INSERT INTO suite_test_triage
+         (suite_run_id, test_id, org_id, category, updated_by, api_key_id, updated_by_name, updated_at)
+       SELECT $1, test_id, $3, $4, $5, $6,
+              coalesce((SELECT coalesce(name, email) FROM users WHERE id = $5),
+                       (SELECT name FROM api_keys WHERE id = $6)),
+              now()
+       FROM unnest($2::uuid[]) AS test_id
+       ON CONFLICT (suite_run_id, test_id) DO UPDATE
+         SET category = EXCLUDED.category,
+             updated_by = EXCLUDED.updated_by,
+             api_key_id = EXCLUDED.api_key_id,
+             updated_by_name = EXCLUDED.updated_by_name,
+             updated_at = now()",
+    )
+    .bind(run_id)
+    .bind(test_ids)
+    .bind(access.org_id)
+    .bind(category_str)
+    .bind(access.actor.user_id())
+    .bind(access.actor.key_id())
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    return Ok(updated);
+  }
+  // Delete rows that have no issue_url or note first so the remaining UPDATE
+  // never violates the non-empty CHECK constraint.
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  let deleted = sqlx::query(
+    "DELETE FROM suite_test_triage
+     WHERE suite_run_id = $1 AND test_id = ANY($2)
+       AND issue_url IS NULL AND note IS NULL",
+  )
+  .bind(run_id)
+  .bind(test_ids)
+  .execute(&mut *tx)
+  .await?
+  .rows_affected();
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  let cleared = sqlx::query(
+    "UPDATE suite_test_triage
+     SET category = NULL,
+         updated_by = $3,
+         api_key_id = $4,
+         updated_by_name = coalesce((SELECT coalesce(name, email) FROM users WHERE id = $3),
+                                    (SELECT name FROM api_keys WHERE id = $4)),
+         updated_at = now()
+     WHERE suite_run_id = $1 AND test_id = ANY($2)
+       AND (issue_url IS NOT NULL OR note IS NOT NULL)",
+  )
+  .bind(run_id)
+  .bind(test_ids)
+  .bind(access.actor.user_id())
+  .bind(access.actor.key_id())
+  .execute(&mut *tx)
+  .await?
+  .rows_affected();
+  Ok(deleted + cleared)
+}
+
+/// Bulk-classify tests in a suite run.
+///
+/// Updates the triage category for up to 200 tests in a suite run without
+/// overwriting existing issue URLs or notes. When `category` is `null`, rows
+/// are deleted only if their issue URL and note are also empty.
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/tests/triage-bulk", tag = "suites",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)),
+  request_body = BulkTriageInput,
+  responses((status = 200, body = BulkTriageResult)))]
+async fn bulk_triage_tests(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
+  Json(input): Json<BulkTriageInput>,
+) -> ApiResult<Json<BulkTriageResult>> {
+  let (_, _, run_id) = path;
+  access.allow(ProjectAction::SuitesRun)?;
+  let test_ids = dedup_test_ids(input.test_ids, MAX_BULK_TEST_IDS)?;
+  let suite_id = suite_run_for_triage(&state, &access, run_id).await?;
+  let mut tx = state.db.begin().await?;
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  let owned = sqlx::query_scalar::<_, i64>(
+    "SELECT count(DISTINCT t.id)
+     FROM suite_units u
+     JOIN tests t ON t.id = ANY(u.tests)
+     WHERE u.suite_run_id = $1 AND t.id = ANY($2) AND t.project_id = $3",
+  )
+  .bind(run_id)
+  .bind(&test_ids)
+  .bind(access.project_id)
+  .fetch_one(&mut *tx)
+  .await?;
+  if usize::try_from(owned).unwrap_or(0) != test_ids.len() {
+    return Err(ApiError::invalid("testIds", "every test must belong to this suite run"));
+  }
+  let updated = apply_bulk_triage(&mut tx, &access, run_id, &test_ids, input.category).await?;
+  let updated = usize::try_from(updated).unwrap_or(0);
+  let action = if input.category.is_some() {
+    "suite_test.triaged_bulk"
+  } else {
+    "suite_test.triage_cleared_bulk"
+  };
+  audit::record(
+    &mut *tx,
+    &access,
+    action,
+    run_id,
+    json!({
+      "suiteRunId": run_id,
+      "count": updated,
+      "testIds": test_ids,
+      "category": input.category.map(TriageCategory::as_str),
+    }),
+  )
+  .await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    Some(access.project_id),
+    EventKind::SuiteUpdated,
+    json!({ "suiteId": suite_id, "suiteRunId": run_id }),
+  )
+  .await?;
+  tx.commit().await?;
+  Ok(Json(BulkTriageResult { updated }))
 }
 
 /// Refuses a run that is not the caller's project's.
@@ -2023,7 +2481,7 @@ async fn result_artifact(
     .into_iter()
     .flatten()
     .filter(|artifact| artifact["name"] == name.as_str())
-    .find_map(|artifact| serde_json::from_value(artifact.clone()).ok())
+    .find_map(|artifact| <Artifact as serde::Deserialize>::deserialize(artifact).ok())
     .ok_or(ApiError::NotFound("artifact"))?;
   crate::api::runs::serve_artifact(&state, artifact, &headers).await
 }
@@ -2065,4 +2523,568 @@ async fn unit_events(
     }
   };
   Ok(crate::api::types::json_lines(&format!("unit-{unit}.jsonl"), lines))
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ExportFormat {
+  #[default]
+  Junit,
+  Json,
+  Markdown,
+}
+
+#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+#[serde(rename_all = "camelCase")]
+#[into_params(parameter_in = Query)]
+pub struct SuiteRunExportQuery {
+  /// Report format: `junit` (default), `json`, or `markdown`.
+  #[serde(default)]
+  #[param(inline)]
+  pub format: ExportFormat,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ExportTestJson<'a> {
+  test_id: Uuid,
+  stable_id: &'a str,
+  file: &'a str,
+  line: Option<i32>,
+  title_path: &'a [String],
+  config_project: &'a str,
+  outcome: &'a str,
+  duration_ms: Option<i32>,
+  attempts: usize,
+  muted: bool,
+  error: Option<&'a str>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SuiteRunExportJson<'a> {
+  id: Uuid,
+  suite: &'a SuiteRef,
+  status: &'a str,
+  browser: &'a str,
+  branch: Option<&'a str>,
+  commit: Option<&'a str>,
+  build_id: Option<&'a str>,
+  created_at: DateTime<Utc>,
+  started_at: Option<DateTime<Utc>>,
+  finished_at: Option<DateTime<Utc>>,
+  duration_ms: Option<i64>,
+  counts: &'a SuiteCounts,
+  tests: Vec<ExportTestJson<'a>>,
+}
+
+/// Escapes XML special characters and strips invalid XML 1.0 control bytes.
+fn xml_escape(input: &str) -> String {
+  let mut out = String::with_capacity(input.len());
+  for ch in input.chars() {
+    match ch {
+      '&' => out.push_str("&amp;"),
+      '<' => out.push_str("&lt;"),
+      '>' => out.push_str("&gt;"),
+      '"' => out.push_str("&quot;"),
+      '\'' => out.push_str("&apos;"),
+      // Valid XML 1.0 character ranges exclude ASCII control chars other than HT, LF, CR.
+      '\t' | '\n' | '\r' => out.push(ch),
+      c if (c as u32) < 0x20 || c == '\u{FFFE}' || c == '\u{FFFF}' => {},
+      other => out.push(other),
+    }
+  }
+  out
+}
+
+fn run_duration_ms(summary: &SuiteRunSummary) -> Option<i64> {
+  let start = summary.started_at.unwrap_or(summary.created_at);
+  summary.finished_at.map(|end| (end - start).num_milliseconds().max(0))
+}
+
+fn format_seconds(duration_ms: i64) -> String {
+  let clamped = duration_ms.max(0);
+  let secs = clamped / 1000;
+  let millis = clamped % 1000;
+  format!("{secs}.{millis:03}")
+}
+
+fn test_display_name(test: &SuiteTest) -> String {
+  if test.title_path.is_empty() {
+    test.stable_id.clone()
+  } else {
+    test.title_path.join(" › ")
+  }
+}
+
+fn format_junit(summary: &SuiteRunSummary, tests: &[SuiteTest]) -> String {
+  let mut by_file: BTreeMap<&str, Vec<&SuiteTest>> = BTreeMap::new();
+  for test in tests {
+    by_file.entry(test.file.as_str()).or_default().push(test);
+  }
+  let total_tests = tests.len();
+  let total_failures = tests.iter().filter(|test| test.outcome == "failed").count();
+  let total_skipped = tests
+    .iter()
+    .filter(|test| matches!(test.outcome.as_str(), "skipped" | "muted"))
+    .count();
+  let total_ms = run_duration_ms(summary).unwrap_or_else(|| {
+    tests
+      .iter()
+      .map(|test| i64::from(test.duration_ms.unwrap_or(0).max(0)))
+      .sum()
+  });
+
+  let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+  let _ = writeln!(
+    out,
+    "<testsuites name=\"{}\" tests=\"{total_tests}\" failures=\"{total_failures}\" skipped=\"{total_skipped}\" time=\"{}\">",
+    xml_escape(&summary.suite.name),
+    format_seconds(total_ms),
+  );
+  for (file, group) in by_file {
+    let suite_failures = group.iter().filter(|test| test.outcome == "failed").count();
+    let suite_skipped = group
+      .iter()
+      .filter(|test| matches!(test.outcome.as_str(), "skipped" | "muted"))
+      .count();
+    let suite_ms: i64 = group
+      .iter()
+      .map(|test| i64::from(test.duration_ms.unwrap_or(0).max(0)))
+      .sum();
+    let _ = writeln!(
+      out,
+      "  <testsuite name=\"{}\" tests=\"{}\" failures=\"{suite_failures}\" skipped=\"{suite_skipped}\" time=\"{}\">",
+      xml_escape(file),
+      group.len(),
+      format_seconds(suite_ms),
+    );
+    for test in group {
+      let name = test_display_name(test);
+      let time = format_seconds(i64::from(test.duration_ms.unwrap_or(0).max(0)));
+      match test.outcome.as_str() {
+        "failed" => {
+          let error = test.error.as_deref().unwrap_or("Test failed");
+          let headline = error.lines().next().unwrap_or(error);
+          let _ = writeln!(
+            out,
+            "    <testcase classname=\"{}\" name=\"{}\" time=\"{time}\">",
+            xml_escape(file),
+            xml_escape(&name),
+          );
+          let _ = writeln!(
+            out,
+            "      <failure message=\"{}\">{}</failure>",
+            xml_escape(headline),
+            xml_escape(error),
+          );
+          out.push_str("    </testcase>\n");
+        },
+        "skipped" => {
+          let _ = writeln!(
+            out,
+            "    <testcase classname=\"{}\" name=\"{}\" time=\"{time}\">",
+            xml_escape(file),
+            xml_escape(&name),
+          );
+          out.push_str("      <skipped/>\n");
+          out.push_str("    </testcase>\n");
+        },
+        "muted" => {
+          let _ = writeln!(
+            out,
+            "    <testcase classname=\"{}\" name=\"{}\" time=\"{time}\">",
+            xml_escape(file),
+            xml_escape(&name),
+          );
+          out.push_str("      <skipped message=\"Muted\"/>\n");
+          out.push_str("    </testcase>\n");
+        },
+        _ => {
+          let _ = writeln!(
+            out,
+            "    <testcase classname=\"{}\" name=\"{}\" time=\"{time}\"/>",
+            xml_escape(file),
+            xml_escape(&name),
+          );
+        },
+      }
+    }
+    out.push_str("  </testsuite>\n");
+  }
+  out.push_str("</testsuites>\n");
+  out
+}
+
+fn format_json_report(summary: &SuiteRunSummary, tests: &[SuiteTest]) -> Result<String, serde_json::Error> {
+  let payload = SuiteRunExportJson {
+    id: summary.id,
+    suite: &summary.suite,
+    status: &summary.status,
+    browser: &summary.browser,
+    branch: summary.ci.branch.as_deref(),
+    commit: summary.ci.commit.as_deref(),
+    build_id: summary.ci.build_id.as_deref(),
+    created_at: summary.created_at,
+    started_at: summary.started_at,
+    finished_at: summary.finished_at,
+    duration_ms: run_duration_ms(summary),
+    counts: &summary.counts,
+    tests: tests
+      .iter()
+      .map(|test| ExportTestJson {
+        test_id: test.test_id,
+        stable_id: &test.stable_id,
+        file: &test.file,
+        line: test.line,
+        title_path: &test.title_path,
+        config_project: &test.config_project,
+        outcome: &test.outcome,
+        duration_ms: test.duration_ms,
+        attempts: test.attempts.len(),
+        muted: test.muted,
+        error: test.error.as_deref(),
+      })
+      .collect(),
+  };
+  serde_json::to_string_pretty(&payload)
+}
+
+fn markdown_cell(text: &str) -> String {
+  text.replace('|', "\\|").replace(['\r', '\n'], " ").trim().to_owned()
+}
+
+fn format_duration_human(duration_ms: Option<i64>) -> String {
+  match duration_ms {
+    Some(ms) if ms >= 1000 => format!("{}s", format_seconds(ms)),
+    Some(ms) => format!("{}ms", ms.max(0)),
+    None => "-".to_owned(),
+  }
+}
+
+fn format_markdown(summary: &SuiteRunSummary, tests: &[SuiteTest]) -> String {
+  let mut out = String::new();
+  let _ = writeln!(out, "## {} — {}\n", summary.suite.name, summary.status);
+  let mut meta = vec![
+    format!("**Run:** `{}`", summary.id),
+    format!("**Browser:** {}", summary.browser),
+  ];
+  if let Some(branch) = summary.ci.branch.as_deref() {
+    meta.push(format!("**Branch:** `{branch}`"));
+  }
+  if let Some(commit) = summary.ci.commit.as_deref() {
+    let short: String = commit.chars().take(7).collect();
+    meta.push(format!("**Commit:** `{short}`"));
+  }
+  if let Some(duration) = run_duration_ms(summary) {
+    meta.push(format!("**Duration:** {}", format_duration_human(Some(duration))));
+  }
+  let _ = writeln!(out, "{}\n", meta.join(" | "));
+  let counts = &summary.counts;
+  let mut count_parts = vec![
+    format!("**Total:** {}", counts.total),
+    format!("**Passed:** {}", counts.passed),
+    format!("**Failed:** {}", counts.failed),
+    format!("**Flaky:** {}", counts.flaky),
+    format!("**Skipped:** {}", counts.skipped),
+  ];
+  if counts.muted > 0 {
+    count_parts.push(format!("**Muted:** {}", counts.muted));
+  }
+  let _ = writeln!(out, "{}\n", count_parts.join(" | "));
+  out.push_str("| Status | Test | File | Duration | Error |\n");
+  out.push_str("| --- | --- | --- | ---: | --- |\n");
+  for test in tests {
+    let duration = format_duration_human(test.duration_ms.map(i64::from));
+    let error = test
+      .error
+      .as_deref()
+      .and_then(|err| err.lines().next())
+      .map_or_default(markdown_cell);
+    let file = match test.line {
+      Some(line) => format!("{}:{line}", test.file),
+      None => test.file.clone(),
+    };
+    let _ = writeln!(
+      out,
+      "| {} | {} | `{}` | {} | {} |",
+      markdown_cell(&test.outcome),
+      markdown_cell(&test_display_name(test)),
+      markdown_cell(&file),
+      duration,
+      error,
+    );
+  }
+  out
+}
+
+/// Export a suite run report.
+///
+/// Downloads a suite run's test outcomes as `JUnit` XML, JSON, or
+/// GitHub-flavored Markdown.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/export", tag = "suites",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), SuiteRunExportQuery),
+  responses((status = 200, description = "Suite run report in the requested format", content_type = "application/xml")))]
+async fn export_suite_run(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
+  Query(query): Query<SuiteRunExportQuery>,
+) -> ApiResult<Response> {
+  let (_, _, id) = path;
+  let summary = summaries(&state, &access, &Within::project(&access), &[id])
+    .await?
+    .pop()
+    .ok_or(ApiError::NotFound("suite run"))?;
+  let tests = load_run_tests(&state, id, false).await?;
+  let (content_type, disposition, body) = match query.format {
+    ExportFormat::Junit => (
+      HeaderValue::from_static("application/xml; charset=utf-8"),
+      format!("attachment; filename=\"suite-run-{id}.xml\""),
+      format_junit(&summary, &tests),
+    ),
+    ExportFormat::Json => (
+      HeaderValue::from_static("application/json"),
+      format!("attachment; filename=\"suite-run-{id}.json\""),
+      format_json_report(&summary, &tests).map_err(anyhow::Error::from)?,
+    ),
+    ExportFormat::Markdown => (
+      HeaderValue::from_static("text/markdown; charset=utf-8"),
+      format!("inline; filename=\"suite-run-{id}.md\""),
+      format_markdown(&summary, &tests),
+    ),
+  };
+  let disposition = HeaderValue::from_str(&disposition).map_err(anyhow::Error::from)?;
+  Ok(
+    (
+      [
+        (header::CONTENT_TYPE, content_type),
+        (header::CONTENT_DISPOSITION, disposition),
+      ],
+      body,
+    )
+      .into_response(),
+  )
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn sample_summary() -> SuiteRunSummary {
+    let created = DateTime::parse_from_rfc3339("2026-12-01T10:00:00Z")
+      .unwrap()
+      .with_timezone(&Utc);
+    let finished = DateTime::parse_from_rfc3339("2026-12-01T10:00:05.250Z")
+      .unwrap()
+      .with_timezone(&Utc);
+    SuiteRunSummary {
+      id: Uuid::nil(),
+      project_id: Uuid::nil(),
+      project_slug: "web".to_owned(),
+      suite: SuiteRef {
+        id: Uuid::nil(),
+        name: "acme/web & <e2e>".to_owned(),
+        source: "acme/web:e2e".to_owned(),
+      },
+      environment: None,
+      location: RunLocation {
+        id: Uuid::nil(),
+        slug: "us-east".to_owned(),
+        name: "US East".to_owned(),
+      },
+      mode: SuiteMode::Test,
+      source: "acme/web:e2e".to_owned(),
+      ci: SuiteCi {
+        branch: Some("main".to_owned()),
+        commit: Some("abcdef1234567890".to_owned()),
+        build_id: Some("build-42".to_owned()),
+        ..SuiteCi::default()
+      },
+      status: "failed".to_owned(),
+      failing: false,
+      reason: None,
+      stopped_by: None,
+      counts: SuiteCounts {
+        total: 4,
+        passed: 1,
+        failed: 1,
+        flaky: 1,
+        skipped: 1,
+        muted: 0,
+        pending: 0,
+      },
+      rerun_of: None,
+      only_failed: false,
+      prioritized: None,
+      browser: "chromium".to_owned(),
+      labels: Vec::new(),
+      created_at: created,
+      started_at: Some(created),
+      finished_at: Some(finished),
+      created_by: None,
+      url: "https://example.com".to_owned(),
+      role: None,
+      can: Vec::new(),
+    }
+  }
+
+  fn sample_tests() -> Vec<SuiteTest> {
+    vec![
+      SuiteTest {
+        test_id: Uuid::nil(),
+        stable_id: "t-pass".to_owned(),
+        title_path: vec!["auth".to_owned(), "logs in".to_owned()],
+        file: "auth.spec.ts".to_owned(),
+        line: Some(12),
+        tags: Vec::new(),
+        config_project: "chromium".to_owned(),
+        outcome: "passed".to_owned(),
+        duration_ms: Some(1234),
+        error: None,
+        attempts: Vec::new(),
+        muted: false,
+        on_baseline: None,
+        triage: None,
+      },
+      SuiteTest {
+        test_id: Uuid::nil(),
+        stable_id: "t-fail".to_owned(),
+        title_path: vec!["checkout".to_owned(), "pays with <card> & \"3DS\"".to_owned()],
+        file: "checkout.spec.ts".to_owned(),
+        line: Some(40),
+        tags: Vec::new(),
+        config_project: "chromium".to_owned(),
+        outcome: "failed".to_owned(),
+        duration_ms: Some(2500),
+        error: Some("Expected 'ok' & <200> | got \"500\"\n\x1b[31mstack line\x1b[0m".to_owned()),
+        attempts: Vec::new(),
+        muted: false,
+        on_baseline: None,
+        triage: None,
+      },
+      SuiteTest {
+        test_id: Uuid::nil(),
+        stable_id: "t-skip".to_owned(),
+        title_path: vec!["checkout".to_owned(), "skips promo".to_owned()],
+        file: "checkout.spec.ts".to_owned(),
+        line: None,
+        tags: Vec::new(),
+        config_project: "chromium".to_owned(),
+        outcome: "skipped".to_owned(),
+        duration_ms: Some(0),
+        error: None,
+        attempts: Vec::new(),
+        muted: false,
+        on_baseline: None,
+        triage: None,
+      },
+      SuiteTest {
+        test_id: Uuid::nil(),
+        stable_id: "t-flaky".to_owned(),
+        title_path: vec!["auth".to_owned(), "refreshes token".to_owned()],
+        file: "auth.spec.ts".to_owned(),
+        line: Some(28),
+        tags: Vec::new(),
+        config_project: "chromium".to_owned(),
+        outcome: "flaky".to_owned(),
+        duration_ms: Some(850),
+        error: Some("first try failed".to_owned()),
+        attempts: Vec::new(),
+        muted: false,
+        on_baseline: None,
+        triage: None,
+      },
+    ]
+  }
+
+  #[test]
+  fn xml_escape_escapes_all_special_chars_and_strips_control_chars() {
+    assert_eq!(
+      xml_escape("<tag attr=\"a\" single='b'>x & y\x1b\x00\n\tok</tag>"),
+      "&lt;tag attr=&quot;a&quot; single=&apos;b&apos;&gt;x &amp; y\n\tok&lt;/tag&gt;"
+    );
+  }
+
+  #[test]
+  fn junit_export_groups_by_file_and_escapes_xml() {
+    let xml = format_junit(&sample_summary(), &sample_tests());
+    assert!(xml.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"));
+    assert!(xml.contains("name=\"acme/web &amp; &lt;e2e&gt;\""));
+    assert!(xml.contains("tests=\"4\" failures=\"1\" skipped=\"1\" time=\"5.250\""));
+    assert!(xml.contains("<testsuite name=\"auth.spec.ts\" tests=\"2\" failures=\"0\" skipped=\"0\" time=\"2.084\">"));
+    assert!(
+      xml.contains("<testsuite name=\"checkout.spec.ts\" tests=\"2\" failures=\"1\" skipped=\"1\" time=\"2.500\">")
+    );
+    assert!(xml.contains("name=\"checkout › pays with &lt;card&gt; &amp; &quot;3DS&quot;\""));
+    assert!(xml.contains("<failure message=\"Expected &apos;ok&apos; &amp; &lt;200&gt; | got &quot;500&quot;\">"));
+    assert!(!xml.contains('\x1b'), "ANSI ESC byte must be stripped from XML");
+    assert!(xml.contains("<skipped/>"));
+    assert!(xml.ends_with("</testsuites>\n"));
+  }
+
+  #[test]
+  fn json_export_produces_valid_structured_report() {
+    let raw = format_json_report(&sample_summary(), &sample_tests()).unwrap();
+    let parsed: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(parsed["status"], "failed");
+    assert_eq!(parsed["browser"], "chromium");
+    assert_eq!(parsed["durationMs"], 5250);
+    assert_eq!(parsed["counts"]["total"], 4);
+    assert_eq!(parsed["tests"].as_array().unwrap().len(), 4);
+    assert_eq!(parsed["tests"][1]["outcome"], "failed");
+  }
+
+  #[test]
+  fn markdown_export_renders_gfm_summary_table_with_escaped_pipes() {
+    let md = format_markdown(&sample_summary(), &sample_tests());
+    assert!(md.contains("## acme/web & <e2e> — failed"));
+    assert!(md.contains("**Browser:** chromium"));
+    assert!(md.contains("**Branch:** `main`"));
+    assert!(md.contains("**Commit:** `abcdef1`"));
+    assert!(md.contains("**Duration:** 5.250s"));
+    assert!(md.contains("| Status | Test | File | Duration | Error |"));
+    assert!(md.contains("| failed | checkout › pays with <card> & \"3DS\" | `checkout.spec.ts:40` | 2.500s | Expected 'ok' & <200> \\| got \"500\" |"));
+  }
+
+  #[test]
+  fn issue_url_validation_accepts_http_and_https_and_rejects_unsafe_schemes() {
+    assert_eq!(validate_issue_url(None).unwrap(), None);
+    assert_eq!(validate_issue_url(Some("   ".to_owned())).unwrap(), None);
+    assert_eq!(
+      validate_issue_url(Some("  https://github.com/acme/web/issues/42  ".to_owned())).unwrap(),
+      Some("https://github.com/acme/web/issues/42".to_owned())
+    );
+    assert_eq!(
+      validate_issue_url(Some("http://jira.local:8080/browse/WEB-1".to_owned())).unwrap(),
+      Some("http://jira.local:8080/browse/WEB-1".to_owned())
+    );
+    assert_eq!(
+      validate_issue_url(Some("HTTPS://linear.app/acme/issue/ENG-1".to_owned())).unwrap(),
+      Some("https://linear.app/acme/issue/ENG-1".to_owned())
+    );
+
+    for bad in [
+      "javascript:alert(1)",
+      "file:///etc/passwd",
+      "data:text/html,<script>alert(1)</script>",
+      "ftp://example.com/issue",
+      "https://",
+      "https:///no-host",
+      "not-a-url",
+      "https://github.com/org/repo/issues/1\nfoo",
+      "https://github.com/org/repo/issues/1\tfoo",
+      "https://github.com/org/repo/issues/1\r\nfoo",
+      "https://github.com/org/repo/issues/1 foo",
+      "https://github.com/org/repo/issues/1\x00",
+    ] {
+      assert!(
+        validate_issue_url(Some(bad.to_owned())).is_err(),
+        "expected {bad:?} to fail"
+      );
+    }
+
+    let too_long = format!("https://example.com/{}", "a".repeat(2000));
+    assert!(validate_issue_url(Some(too_long)).is_err());
+  }
 }

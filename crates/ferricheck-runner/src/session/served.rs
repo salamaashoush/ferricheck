@@ -14,10 +14,12 @@
 //! for a live view session, a recording included. The live view and the
 //! replay go through that process with scripts (`engine`).
 
-use std::path::PathBuf;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::time::Duration;
 
-use ferricheck_core::session::SessionTask;
+use ferricheck_core::session::{SessionDisplay, SessionTask};
 use ferricheck_core::{BrowserName, SessionKind};
 use tokio::io::{AsyncBufReadExt as _, AsyncRead, BufReader};
 use tokio::process::Child;
@@ -28,28 +30,40 @@ use super::bridge::Endpoint;
 use super::ferridriver::{Bind, session_token};
 use super::{CHILDREN, registry};
 use crate::exec::Context;
-use crate::exec::browser::{command, job_dir};
+use crate::exec::browser::{Ferridriver, command, job_dir};
 use crate::secrets::Secrets;
 
 /// Time for the browser, or the MCP server, to start and say where it is.
 const STARTUP: Duration = Duration::from_secs(90);
+/// Time for `wlandr` to open its Wayland socket and HTTP/WS endpoint.
+const WLANDR_STARTUP: Duration = Duration::from_secs(15);
 /// Time a process has to end after it is asked to, before it is killed.
 const STOP_GRACE: Duration = Duration::from_secs(10);
 /// Lines of a process's output kept to say why it did not start.
 const KEPT_LINES: usize = 20;
+/// Short Wayland runtime directory inside a sandbox container (well under
+/// the 108-byte `AF_UNIX` `sun_path` limit).
+const SANDBOX_WLAND_DIR: &str = "/tmp/wland";
+const WAYLAND_DISPLAY_NAME: &str = "wayland-0";
 
 pub(crate) struct Served {
   registry: PathBuf,
   browser: Option<Child>,
   mcp: Option<Child>,
+  /// The headless Wayland compositor (`wlandr`), stopped LAST so headed
+  /// browsers close cleanly before `wl_display` disappears.
+  wlandr: Option<Child>,
+  /// Per-session `XDG_RUNTIME_DIR` on bare Linux hosts, removed after
+  /// `wlandr` stops.
+  wland_runtime_dir: Option<PathBuf>,
   /// The session host: a recording's recorder, on the same browser, or
   /// the host that launched a Firefox or `WebKit` live view session's.
   pub(crate) host: Option<super::ferridriver::Session>,
   /// The runner's ends of the pipes on each process's input: a process
   /// ends when its pipe closes, with the runner if it goes first.
   ties: Vec<std::io::PipeWriter>,
-  /// The process groups of the browser and the MCP server, when they run
-  /// outside a sandbox, so ending one ends what it launched.
+  /// The process groups of the browser, MCP server, and `wlandr`, when they
+  /// run outside a sandbox, so ending one ends what it launched.
   groups: Vec<crate::groups::Group>,
   /// The browser's `DevTools` WebSocket, token included, as the runner
   /// reaches it.
@@ -57,11 +71,11 @@ pub(crate) struct Served {
   /// The same endpoint as the session's own processes reach it: inside its
   /// sandbox when it has one.
   pub(crate) inside_url: String,
+  /// `wlandr`'s WebSocket endpoint (`ws://127.0.0.1:<port>/ws`), as the
+  /// runner reaches it (forwarded through the sandbox when sandboxed).
+  pub(crate) wland_url: Option<String>,
   /// What clients of the session connect to; none for a live view alone.
   endpoint: Option<Endpoint>,
-  /// The MCP server a `WebKit` live view session is watched through, which
-  /// no client reaches.
-  view: Option<Endpoint>,
 }
 
 /// A process's output, line by line from both its streams, read for as
@@ -124,6 +138,79 @@ fn mcp_endpoint(line: &str) -> Option<String> {
   url.ends_with("/mcp").then_some(url)
 }
 
+/// The loopback HTTP port `wlandr` prints once listening.
+fn wlandr_port(line: &str) -> Option<u16> {
+  let rest = line.split("listening on http://127.0.0.1:").nth(1)?;
+  let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+  digits.parse().ok().filter(|&port| port != 0)
+}
+
+/// Waits until `wlandr` announces both its Wayland socket and its loopback
+/// HTTP/WS port, within [`WLANDR_STARTUP`].
+async fn wait_for_wlandr(lines: &mut mpsc::Receiver<String>) -> anyhow::Result<u16> {
+  let mut seen = Vec::new();
+  let mut saw_socket = false;
+  let mut port = None;
+  let deadline = tokio::time::Instant::now() + WLANDR_STARTUP;
+  loop {
+    match tokio::time::timeout_at(deadline, lines.recv()).await {
+      Ok(Some(line)) => {
+        if line.contains("wayland socket:") {
+          saw_socket = true;
+        }
+        if let Some(found) = wlandr_port(&line) {
+          port = Some(found);
+        }
+        if saw_socket && let Some(port) = port {
+          return Ok(port);
+        }
+        if seen.len() < KEPT_LINES && !line.trim().is_empty() {
+          seen.push(line);
+        }
+      },
+      Ok(None) => anyhow::bail!("wlandr exited before it started:\n{}", seen.join("\n")),
+      Err(_) => anyhow::bail!("wlandr did not start in time:\n{}", seen.join("\n")),
+    }
+  }
+}
+
+/// Resolves whether a session should launch a headed browser on `wlandr`
+/// (`true`) or run headless over screencast (`false`).
+pub(crate) fn resolve_wayland(
+  display: SessionDisplay,
+  browser: BrowserName,
+  wlandr_available: bool,
+) -> anyhow::Result<bool> {
+  if browser == BrowserName::Lightpanda {
+    return Ok(false);
+  }
+  match display {
+    SessionDisplay::Screencast => Ok(false),
+    SessionDisplay::Auto => Ok(wlandr_available),
+    SessionDisplay::Wayland => {
+      if wlandr_available {
+        Ok(true)
+      } else {
+        anyhow::bail!("this runner cannot host Wayland sessions (wlandr with profile:session is not installed)")
+      }
+    },
+  }
+}
+
+/// Applies Wayland compositor environment variables to a browser-launching
+/// `ferridriver` command and strips any inherited X11 `DISPLAY`.
+pub(super) fn apply_wayland_env(cmd: &mut Ferridriver, runtime_dir: &Path) {
+  cmd
+    .env("XDG_RUNTIME_DIR", runtime_dir)
+    .env("WAYLAND_DISPLAY", WAYLAND_DISPLAY_NAME)
+    .env("XDG_SESSION_TYPE", "wayland")
+    .env("GDK_BACKEND", "wayland")
+    .env("GSK_RENDERER", "cairo")
+    .env("MOZ_ENABLE_WAYLAND", "1")
+    .env("WEBKIT_DISABLE_DMABUF_RENDERER", "1")
+    .env_remove("DISPLAY");
+}
+
 /// The Chromium switches an operator may give every session's browser. A
 /// switch outside the list could undo what the runner sets up for a
 /// session (its `DevTools` endpoint and token, its egress proxy, the
@@ -155,8 +242,9 @@ pub(crate) fn operator_switches(given: &[String]) -> anyhow::Result<Vec<String>>
 }
 
 /// The Chromium switches the session's browser starts with: the device's
-/// window and user agent, then the operator's.
-fn browser_switches(task: &SessionTask, operator: &[String]) -> Vec<String> {
+/// window and user agent, Wayland switches when headed on `wlandr`, then the
+/// operator's.
+fn browser_switches(task: &SessionTask, operator: &[String], wayland: bool) -> Vec<String> {
   let mut switches = Vec::new();
   if let Some(viewport) = task.viewport {
     switches.push(format!("--arg=--window-size={},{}", viewport.width, viewport.height));
@@ -173,6 +261,14 @@ fn browser_switches(task: &SessionTask, operator: &[String]) -> Vec<String> {
   {
     switches.push(format!("--arg=--force-device-scale-factor={}", screen.scale_factor));
   }
+  if wayland {
+    switches.extend([
+      "--arg=--ozone-platform=wayland".to_owned(),
+      "--arg=--no-sandbox".to_owned(),
+      "--arg=--disable-gpu".to_owned(),
+      "--arg=--disable-dev-shm-usage".to_owned(),
+    ]);
+  }
   switches.extend(operator.iter().map(|switch| format!("--arg={switch}")));
   switches
 }
@@ -180,22 +276,31 @@ fn browser_switches(task: &SessionTask, operator: &[String]) -> Vec<String> {
 impl Served {
   /// Starts the session's processes; one that fails to start closes what
   /// it already started.
-  pub(crate) async fn start(ctx: &Context, job: Uuid, task: &SessionTask) -> anyhow::Result<Self> {
+  pub(crate) async fn start(
+    ctx: &Context,
+    job: Uuid,
+    task: &SessionTask,
+    extra_headers: &[(String, String)],
+    wlandr_available: bool,
+  ) -> anyhow::Result<Self> {
+    let use_wayland = resolve_wayland(task.display, task.browser, wlandr_available)?;
     let dir = job_dir(ctx, job);
     tokio::fs::create_dir_all(&dir).await?;
     let mut served = Self {
       registry: registry(ctx, job).await?,
       browser: None,
       mcp: None,
+      wlandr: None,
+      wland_runtime_dir: None,
       host: None,
       ties: Vec::new(),
       groups: Vec::new(),
       cdp_url: String::new(),
       inside_url: String::new(),
+      wland_url: None,
       endpoint: None,
-      view: None,
     };
-    match served.launch(ctx, job, &dir, task).await {
+    match served.launch(ctx, job, &dir, task, extra_headers, use_wayland).await {
       Ok(()) => Ok(served),
       Err(error) => {
         served.close().await;
@@ -204,35 +309,110 @@ impl Served {
     }
   }
 
+  /// Launches `wlandr` for a headed Wayland session and returns the
+  /// `XDG_RUNTIME_DIR` that browser processes should connect through.
+  async fn launch_wlandr(&mut self, ctx: &Context, job: Uuid, dir: &Path) -> anyhow::Result<PathBuf> {
+    let (runtime_dir, mut command) = if let Some(container) = &ctx.sandbox {
+      let runtime_dir = PathBuf::from(SANDBOX_WLAND_DIR);
+      let env = vec![(OsString::from("XDG_RUNTIME_DIR"), OsString::from(SANDBOX_WLAND_DIR))];
+      let shell_cmd = format!(
+        "mkdir -p -m 700 {SANDBOX_WLAND_DIR} && exec wlandr --profile session --host 127.0.0.1 --port 0 --display {WAYLAND_DISPLAY_NAME} --xwayland off --web-root /nonexistent"
+      );
+      let args = vec![
+        OsString::from("-u"),
+        OsString::from("DISPLAY"),
+        OsString::from("sh"),
+        OsString::from("-c"),
+        OsString::from(shell_cmd),
+      ];
+      let command = container
+        .exec(dir, &env, "env", &args)
+        .map_err(|error| anyhow::anyhow!("could not prepare wlandr in sandbox: {error}"))?;
+      (runtime_dir, command)
+    } else {
+      let short_id = job.simple().to_string();
+      let runtime_dir = std::env::temp_dir().join(format!("fc-wl-{}", &short_id[..12]));
+      tokio::fs::create_dir_all(&runtime_dir).await?;
+      #[cfg(unix)]
+      {
+        use std::os::unix::fs::PermissionsExt as _;
+        tokio::fs::set_permissions(&runtime_dir, std::fs::Permissions::from_mode(0o700)).await?;
+      }
+      self.wland_runtime_dir = Some(runtime_dir.clone());
+      let mut command = tokio::process::Command::new(&ctx.wlandr);
+      #[cfg(unix)]
+      command.process_group(0);
+      command
+        .current_dir(dir)
+        .args([
+          "--profile",
+          "session",
+          "--host",
+          "127.0.0.1",
+          "--port",
+          "0",
+          "--display",
+          WAYLAND_DISPLAY_NAME,
+          "--xwayland",
+          "off",
+          "--web-root",
+          "/nonexistent",
+        ])
+        .env("XDG_RUNTIME_DIR", &runtime_dir)
+        .env_remove("DISPLAY")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+      (runtime_dir, command)
+    };
+    let mut child = command
+      .spawn()
+      .map_err(|error| anyhow::anyhow!("could not start wlandr: {error}"))?;
+    let mut output = lines(&mut child);
+    self.wlandr = Some(child);
+    self.remember(ctx).await;
+    let port = wait_for_wlandr(&mut output).await?;
+    let wland_inside_url = format!("ws://127.0.0.1:{port}/ws");
+    self.wland_url = Some(reached(ctx, &wland_inside_url).await?);
+    Ok(runtime_dir)
+  }
+
   async fn launch(
     &mut self,
     ctx: &Context,
     job: Uuid,
-    dir: &std::path::Path,
+    dir: &Path,
     task: &SessionTask,
+    extra_headers: &[(String, String)],
+    use_wayland: bool,
   ) -> anyhow::Result<()> {
+    let wayland_dir = if use_wayland {
+      Some(self.launch_wlandr(ctx, job, dir).await?)
+    } else {
+      None
+    };
     if task.browser != BrowserName::Chromium {
       return match task.kind {
         SessionKind::Mcp => {
-          self.endpoint = Some(self.launch_engine(ctx, dir, task).await?);
-          Ok(())
-        },
-        // ferridriver 0.7.0's session host hands a WebKit launch's proxy to
-        // the browser as a Chromium switch, which WebKit refuses (or, on
-        // macOS, ignores), so a WebKit live view leaving through a proxy is
-        // watched through the MCP server, which gives each context the
-        // proxy. A recording needs the session host's recorder.
-        SessionKind::Ferridriver if task.browser == BrowserName::Webkit && ctx.egress.is_some() => {
-          if task.recorder {
-            anyhow::bail!(
-              "a WebKit recording through a proxy, a tunnel or the runner's egress policy needs a ferridriver newer than 0.7.0"
-            );
-          }
-          self.view = Some(self.launch_engine(ctx, dir, task).await?);
+          self.endpoint = Some(
+            self
+              .launch_engine(ctx, dir, task, extra_headers, wayland_dir.as_deref())
+              .await?,
+          );
           Ok(())
         },
         SessionKind::Ferridriver => {
-          let host = super::ferridriver::Session::open(ctx, job, task, &self.registry, Bind::Launch).await?;
+          let host = super::ferridriver::Session::open(
+            ctx,
+            job,
+            task,
+            extra_headers,
+            &self.registry,
+            Bind::Launch,
+            wayland_dir.as_deref(),
+          )
+          .await?;
           self.host = Some(host);
           Ok(())
         },
@@ -252,7 +432,11 @@ impl Served {
       "--port",
       "0",
     ]);
-    serve.args(browser_switches(task, &ctx.session_switches));
+    if let Some(runtime_dir) = wayland_dir.as_deref() {
+      serve.arg("--headed");
+      apply_wayland_env(&mut serve, runtime_dir);
+    }
+    serve.args(browser_switches(task, &ctx.session_switches, wayland_dir.is_some()));
     self.ties.extend(serve.tie()?);
     // Every context leaves through the job's proxy, loopback included, and
     // `browser serve` answers its challenges for every client. The variable
@@ -276,40 +460,56 @@ impl Served {
         });
       },
       SessionKind::Mcp => {
-        let token = session_token();
-        let mut mcp = command(ctx, dir, &Secrets::default());
-        mcp.env("FERRIDRIVER_MCP_TOKEN", &token).args([
-          "mcp",
-          "--no-inherit",
-          "--transport",
-          "http",
-          "--host",
-          "127.0.0.1",
-          "--port",
-          "0",
-          "--headless",
-          "--connect",
-          &self.inside_url,
-        ]);
-        self.ties.extend(mcp.tie()?);
-        let mut child = mcp
-          .command()
-          .and_then(|mut command| command.spawn())
-          .map_err(|error| anyhow::anyhow!("could not start ferridriver's MCP server: {error}"))?;
-        let mut output = lines(&mut child);
-        self.mcp = Some(child);
-        self.remember(ctx).await;
-        let url = wait_for(&mut output, "the MCP server", mcp_endpoint).await?;
-        let url = reached(ctx, &url).await?;
-        self.endpoint = Some(Endpoint::Mcp { url, token });
+        self.endpoint = Some(self.launch_chromium_mcp(ctx, dir, wayland_dir.is_some()).await?);
       },
       SessionKind::Ferridriver => {},
     }
     if task.recorder {
-      self.host =
-        Some(super::ferridriver::Session::open(ctx, job, task, &self.registry, Bind::Connect(&self.inside_url)).await?);
+      self.host = Some(
+        super::ferridriver::Session::open(
+          ctx,
+          job,
+          task,
+          extra_headers,
+          &self.registry,
+          Bind::Connect(&self.inside_url),
+          wayland_dir.as_deref(),
+        )
+        .await?,
+      );
     }
     Ok(())
+  }
+
+  /// Connects `ferridriver mcp` over HTTP to the served Chromium instance.
+  async fn launch_chromium_mcp(&mut self, ctx: &Context, dir: &Path, headed: bool) -> anyhow::Result<Endpoint> {
+    let token = session_token();
+    let mut mcp = command(ctx, dir, &Secrets::default());
+    mcp.env("FERRIDRIVER_MCP_TOKEN", &token).args([
+      "mcp",
+      "--no-inherit",
+      "--transport",
+      "http",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "0",
+    ]);
+    if !headed {
+      mcp.arg("--headless");
+    }
+    mcp.args(["--connect", &self.inside_url]);
+    self.ties.extend(mcp.tie()?);
+    let mut child = mcp
+      .command()
+      .and_then(|mut command| command.spawn())
+      .map_err(|error| anyhow::anyhow!("could not start ferridriver's MCP server: {error}"))?;
+    let mut output = lines(&mut child);
+    self.mcp = Some(child);
+    self.remember(ctx).await;
+    let url = wait_for(&mut output, "the MCP server", mcp_endpoint).await?;
+    let url = reached(ctx, &url).await?;
+    Ok(Endpoint::Mcp { url, token })
   }
 
   /// Firefox or `WebKit`, launched by ferridriver's MCP server, which every
@@ -320,11 +520,18 @@ impl Served {
   async fn launch_engine(
     &mut self,
     ctx: &Context,
-    dir: &std::path::Path,
+    dir: &Path,
     task: &SessionTask,
+    extra_headers: &[(String, String)],
+    wayland_dir: Option<&Path>,
   ) -> anyhow::Result<Endpoint> {
     let token = session_token();
-    tokio::fs::write(dir.join("mcp.json"), super::ferridriver::host_config(task).to_string()).await?;
+    let headed = wayland_dir.is_some();
+    tokio::fs::write(
+      dir.join("mcp.json"),
+      super::ferridriver::host_config(task, extra_headers, headed).to_string(),
+    )
+    .await?;
     let mut mcp = command(ctx, dir, &Secrets::default());
     mcp.env("FERRIDRIVER_MCP_TOKEN", &token).args([
       "mcp",
@@ -337,10 +544,13 @@ impl Served {
       "127.0.0.1",
       "--port",
       "0",
-      "--headless",
+      if headed { "--headed" } else { "--headless" },
       "--browser",
       task.browser.as_str(),
     ]);
+    if let Some(runtime_dir) = wayland_dir {
+      apply_wayland_env(&mut mcp, runtime_dir);
+    }
     if let Some(egress) = &ctx.egress {
       mcp.env("FERRIDRIVER_MCP__BROWSER__PROXY", egress.context_proxy().to_string());
     }
@@ -358,19 +568,21 @@ impl Served {
   }
 
   /// Notes the processes started, for a runner that starts after this one
-  /// was killed to end them.
+  /// was killed to end them. Ordered so browsers are signalled before `wlandr`.
   async fn remember(&mut self, ctx: &Context) {
-    let pids: Vec<u32> = [&self.browser, &self.mcp]
+    let pids: Vec<u32> = [&self.mcp, &self.browser, &self.wlandr]
       .into_iter()
       .flatten()
       .filter_map(Child::id)
       .collect();
     // In a sandbox the processes are the container's, which ends with the
     // runner already.
-    if ctx.sandbox.is_none()
-      && let Some(pid) = pids.last()
-    {
-      self.groups.push(crate::groups::Group::track(*pid));
+    if ctx.sandbox.is_none() {
+      for &pid in &pids {
+        if !self.groups.iter().any(|group| group.leader() == pid) {
+          self.groups.push(crate::groups::Group::track(pid));
+        }
+      }
     }
     let list: Vec<String> = pids.iter().map(u32::to_string).collect();
     let _ = tokio::fs::write(self.registry.join(CHILDREN), list.join(" ")).await;
@@ -382,18 +594,22 @@ impl Served {
   }
 
   /// What the live view of a Firefox or `WebKit` session watches through
-  /// besides a session host: the clients' MCP server, or one of its own.
+  /// besides a session host: the clients' MCP server.
   pub(crate) fn view(&self) -> Option<Endpoint> {
-    self.view.clone().or_else(|| self.endpoint.clone())
+    self.endpoint.clone()
   }
 
-  /// Ends the session host, the MCP server and the browser, each asked
-  /// first and killed if it does not go.
+  /// Ends the session host, the MCP server, the browser, and `wlandr` LAST
+  /// (preventing Chromium `LOG(FATAL)` core dumps on `wl_display` close),
+  /// then cleans up any temporary Wayland runtime dir and registry.
   pub(crate) async fn close(mut self) {
     if let Some(host) = self.host.take() {
       host.close().await;
     }
-    for child in [self.mcp.take(), self.browser.take()].into_iter().flatten() {
+    for child in [self.mcp.take(), self.browser.take(), self.wlandr.take()]
+      .into_iter()
+      .flatten()
+    {
       let group = child
         .id()
         .and_then(|pid| self.groups.iter().position(|group| group.leader() == pid))
@@ -401,6 +617,9 @@ impl Served {
       stop(child, group).await;
     }
     self.ties.clear();
+    if let Some(runtime_dir) = self.wland_runtime_dir.take() {
+      let _ = tokio::fs::remove_dir_all(&runtime_dir).await;
+    }
     let _ = tokio::fs::remove_dir_all(&self.registry).await;
   }
 }
@@ -475,7 +694,7 @@ mod tests {
       }),
       ..task
     };
-    let switches = browser_switches(&task, &["--site-per-process".into()]);
+    let switches = browser_switches(&task, &["--site-per-process".into()], false);
     assert_eq!(
       switches,
       [
@@ -485,6 +704,69 @@ mod tests {
         "--arg=--site-per-process"
       ]
     );
+    let wayland_switches = browser_switches(&task, &["--site-per-process".into()], true);
+    assert_eq!(
+      wayland_switches,
+      [
+        "--arg=--window-size=390,844",
+        "--arg=--user-agent=Mozilla/5.0 (iPhone)",
+        "--arg=--force-device-scale-factor=3",
+        "--arg=--ozone-platform=wayland",
+        "--arg=--no-sandbox",
+        "--arg=--disable-gpu",
+        "--arg=--disable-dev-shm-usage",
+        "--arg=--site-per-process"
+      ]
+    );
+  }
+
+  #[test]
+  fn resolves_wayland_by_display_browser_and_availability() {
+    assert!(!resolve_wayland(SessionDisplay::Auto, BrowserName::Lightpanda, true).unwrap());
+    assert!(!resolve_wayland(SessionDisplay::Wayland, BrowserName::Lightpanda, true).unwrap());
+    assert!(!resolve_wayland(SessionDisplay::Wayland, BrowserName::Lightpanda, false).unwrap());
+    assert!(!resolve_wayland(SessionDisplay::Screencast, BrowserName::Chromium, true).unwrap());
+    assert!(resolve_wayland(SessionDisplay::Auto, BrowserName::Chromium, true).unwrap());
+    assert!(!resolve_wayland(SessionDisplay::Auto, BrowserName::Chromium, false).unwrap());
+    assert!(resolve_wayland(SessionDisplay::Wayland, BrowserName::Firefox, true).unwrap());
+    let err = resolve_wayland(SessionDisplay::Wayland, BrowserName::Chromium, false)
+      .unwrap_err()
+      .to_string();
+    assert_eq!(
+      err,
+      "this runner cannot host Wayland sessions (wlandr with profile:session is not installed)"
+    );
+  }
+
+  #[tokio::test]
+  async fn waits_for_wlandr_socket_and_port_in_either_order() {
+    assert_eq!(wlandr_port("listening on http://127.0.0.1:41234"), Some(41234));
+    assert_eq!(wlandr_port("[info] listening on http://127.0.0.1:8080/ws"), Some(8080));
+    assert_eq!(wlandr_port("listening on http://127.0.0.1:0"), None);
+    assert_eq!(wlandr_port("wayland socket: /tmp/wland/wayland-0"), None);
+
+    let (tx, mut rx) = mpsc::channel(8);
+    tx.send("wayland socket: /tmp/wland/wayland-0".to_owned())
+      .await
+      .unwrap();
+    tx.send("listening on http://127.0.0.1:45678".to_owned()).await.unwrap();
+    assert_eq!(wait_for_wlandr(&mut rx).await.unwrap(), 45678);
+
+    // Reverse order works too.
+    let (tx, mut rx) = mpsc::channel(8);
+    tx.send("listening on http://127.0.0.1:54321".to_owned()).await.unwrap();
+    tx.send("wayland socket: /tmp/wland/wayland-0".to_owned())
+      .await
+      .unwrap();
+    assert_eq!(wait_for_wlandr(&mut rx).await.unwrap(), 54321);
+
+    // Exits before both lines appear -> error.
+    let (tx, mut rx) = mpsc::channel(8);
+    tx.send("wayland socket: /tmp/wland/wayland-0".to_owned())
+      .await
+      .unwrap();
+    drop(tx);
+    assert!(wait_for_wlandr(&mut rx).await.is_err());
   }
 
   #[test]

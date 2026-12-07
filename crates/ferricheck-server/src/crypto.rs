@@ -18,7 +18,6 @@
 //! copied into a variable's column, or into another organization's row,
 //! does not open.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -30,6 +29,7 @@ use argon2::{Argon2, PasswordHash};
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use rand::RngExt;
+use rustc_hash::FxHashMap;
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use tokio::sync::RwLock;
@@ -67,6 +67,7 @@ pub enum Purpose {
   BrowserProfile,
   SamlSpKey,
   AnthropicKey,
+  AiProvider,
   AuditDestination,
   PasskeySignIn,
 }
@@ -96,6 +97,7 @@ impl Purpose {
       Self::BrowserProfile => "browser_profile",
       Self::SamlSpKey => "saml_sp_key",
       Self::AnthropicKey => "anthropic_key",
+      Self::AiProvider => "ai_provider",
       Self::AuditDestination => "audit_destination",
       Self::PasskeySignIn => "passkey_sign_in",
     }
@@ -379,8 +381,8 @@ impl DataKey {
 pub struct OrgKeys {
   db: PgPool,
   crypto: Crypto,
-  keys: Arc<RwLock<HashMap<Uuid, Arc<DataKey>>>>,
-  current: Arc<RwLock<HashMap<Uuid, (Uuid, Instant)>>>,
+  keys: Arc<RwLock<FxHashMap<Uuid, Arc<DataKey>>>>,
+  current: Arc<RwLock<FxHashMap<Uuid, (Uuid, Instant)>>>,
 }
 
 impl OrgKeys {

@@ -61,11 +61,14 @@ export function Settings({ org, page }: { org: string; page: Schemas["StatusPage
   });
   const dirty = useStore(form.store, (state) => state.isDirty);
   const submitting = useStore(form.store, (state) => state.isSubmitting);
+  const values = useStore(form.store, (state) => state.values);
   return (
     <>
       <SettingsCard
         title="Page"
         description="What your users see at the top, and where it lives."
+        collapsible
+        summary={[values.title.trim() || "Untitled", values.published ? "Published" : "Draft"]}
         hint={!edit ? "Only owners and admins change a status page." : dirty ? "Unsaved changes" : undefined}
         readOnly={!edit}
         save={{
@@ -167,10 +170,13 @@ function AppearanceCard({ org, page, edit }: { org: string; page: Schemas["Statu
   );
   const dirty = useStore(form.store, (state) => state.isDirty);
   const submitting = useStore(form.store, (state) => state.isSubmitting);
+  const values = useStore(form.store, (state) => state.values);
   return (
     <SettingsCard
       title="Appearance"
       description="What makes the page recognisably yours, and the clock its days and times follow."
+      collapsible
+      summary={[page.logoUrl ? "Custom logo" : "Default logo", values.accent.trim() || false, values.timezone]}
       hint={dirty ? "Unsaved changes" : undefined}
       readOnly={!edit}
       error={upload.error}
@@ -327,11 +333,17 @@ function DomainCard({ org, page, edit }: { org: string; page: Schemas["StatusPag
   );
   const dirty = useStore(form.store, (state) => state.isDirty);
   const submitting = useStore(form.store, (state) => state.isSubmitting);
+  const customDomain = useStore(form.store, (state) => state.values.customDomain);
   const domain = page.customDomain;
   return (
     <SettingsCard
       title="Custom domain"
       description="Serve the page at a hostname of yours, such as status.example.com, instead of under /status here."
+      collapsible
+      summary={[
+        customDomain.trim() || "Not configured",
+        Boolean(customDomain.trim()) && !dirty && (page.domainVerifiedAt ? "Verified" : "Unverified"),
+      ]}
       hint={dirty ? "Unsaved changes" : undefined}
       readOnly={!edit}
       error={verify.error}
@@ -425,10 +437,18 @@ function SubscriptionsCard({ org, page, edit }: { org: string; page: Schemas["St
   });
   const dirty = useStore(form.store, (state) => state.isDirty);
   const submitting = useStore(form.store, (state) => state.isSubmitting);
+  const values = useStore(form.store, (state) => state.values);
+  const enabledChannels = [
+    values.emailSubscriptions && "Email",
+    values.webhookSubscriptions && "Webhooks",
+    values.feeds && "Feeds",
+  ].filter((channel): channel is string => Boolean(channel));
   return (
     <SettingsCard
       title="Subscriptions"
       description="How readers hear about reports without reloading the page."
+      collapsible
+      summary={enabledChannels.length > 0 ? enabledChannels : ["None enabled"]}
       hint={dirty ? "Unsaved changes" : undefined}
       readOnly={!edit}
       save={{ dirty, pending: submitting, onSave: () => form.handleSubmit() }}

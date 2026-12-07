@@ -7,8 +7,7 @@
 //! private network. A value is kept in this replica's memory for the
 //! store's cache time and never written anywhere.
 
-use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow, bail};
@@ -17,6 +16,7 @@ use hmac::{Hmac, KeyInit as _, Mac as _};
 use http::{Method, StatusCode};
 use http_body_util::{BodyExt as _, Full};
 use hyper_util::rt::TokioIo;
+use rustc_hash::FxHashMap;
 use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, ServerName};
 use serde::{Deserialize, Serialize};
@@ -285,7 +285,7 @@ fn validate_gcp(
 /// Values fetched lately, by store and reference.
 #[derive(Default)]
 pub struct StoreCache {
-  values: RwLock<HashMap<(Uuid, String), (String, Instant)>>,
+  values: RwLock<FxHashMap<(Uuid, String), (String, Instant)>>,
 }
 
 impl StoreCache {
@@ -521,16 +521,30 @@ impl Store {
   /// The roots a tunnelled store's certificate may chain to: the public
   /// ones and the store's own authority.
   fn roots(&self) -> anyhow::Result<Arc<rustls::ClientConfig>> {
-    let mut roots = rustls::RootCertStore {
+    static BASE_ROOTS: LazyLock<rustls::RootCertStore> = LazyLock::new(|| rustls::RootCertStore {
       roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+    });
+    static DEFAULT_TLS_PROVIDER: LazyLock<Arc<rustls::crypto::CryptoProvider>> =
+      LazyLock::new(|| Arc::new(rustls::crypto::ring::default_provider()));
+    static DEFAULT_STORE_TLS: LazyLock<Result<Arc<rustls::ClientConfig>, String>> = LazyLock::new(|| {
+      rustls::ClientConfig::builder_with_provider(Arc::clone(&DEFAULT_TLS_PROVIDER))
+        .with_safe_default_protocol_versions()
+        .map(|builder| Arc::new(builder.with_root_certificates(BASE_ROOTS.clone()).with_no_client_auth()))
+        .map_err(|error| error.to_string())
+    });
+
+    let Some(pem) = &self.ca_certificate else {
+      return DEFAULT_STORE_TLS
+        .as_ref()
+        .map(Arc::clone)
+        .map_err(|error| anyhow!("{error}"));
     };
-    if let Some(pem) = &self.ca_certificate {
-      for certificate in CertificateDer::pem_slice_iter(pem.as_bytes()) {
-        roots.add(certificate.context("the store's CA certificate")?)?;
-      }
+    let mut roots = BASE_ROOTS.clone();
+    for certificate in CertificateDer::pem_slice_iter(pem.as_bytes()) {
+      roots.add(certificate.context("the store's CA certificate")?)?;
     }
     Ok(Arc::new(
-      rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+      rustls::ClientConfig::builder_with_provider(Arc::clone(&DEFAULT_TLS_PROVIDER))
         .with_safe_default_protocol_versions()?
         .with_root_certificates(roots)
         .with_no_client_auth(),

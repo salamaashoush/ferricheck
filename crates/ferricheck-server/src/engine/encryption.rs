@@ -148,6 +148,14 @@ const SEALED: &[Sealed] = &[
     column: "secret",
     purpose: Purpose::AuditDestination,
   },
+  Sealed {
+    table: "org_ai_config",
+    key: &[("org_id", "uuid")],
+    from: "org_ai_config t",
+    org: "t.org_id",
+    column: "credentials_encrypted",
+    purpose: Purpose::AiProvider,
+  },
 ];
 
 /// Rows per batch, each batch its own transaction.

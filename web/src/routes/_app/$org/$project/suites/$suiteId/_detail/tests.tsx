@@ -1,10 +1,10 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { queryOptions, useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { BellOff, Bell, ListChecks, MoreHorizontal } from "lucide-react";
 import { useState } from "react";
 import { z } from "zod";
-import { api, unwrap } from "#/api/client";
-import { keys, suiteQuery, suiteTestStatsQuery } from "#/api/queries";
+import { api, load, unwrap } from "#/api/client";
+import { keys, suiteQuery } from "#/api/queries";
 import type { SuiteTestStat, SuiteTestsView } from "#/api/queries";
 import { DataTable, TableNote, Truncate, aboveRowLink, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
@@ -12,6 +12,7 @@ import { PanelSkeleton, PanelToolbar, tabTitle } from "#/components/app/detail-t
 import { EmptyState } from "#/components/app/empty-state";
 import { MuteDialog } from "#/components/app/mute-dialog";
 import { StatusBadge, TEXT } from "#/components/app/status";
+import { RecentOutcomesDots } from "#/components/app/suites";
 import { Timestamp } from "#/components/app/time";
 import { SegmentedControl } from "#/components/app/toolbar";
 import { Button } from "#/components/ui/button";
@@ -26,9 +27,33 @@ import { count, ms } from "#/lib/format";
 import { testTitle } from "#/lib/suites";
 
 const VIEWS = ["flaky", "failing", "slowest", "all"] as const;
+const WINDOWS = ["7", "14", "30", "90"] as const;
+type DaysWindow = (typeof WINDOWS)[number];
+
+function suiteTestsWindowQuery(
+  org: string,
+  project: string,
+  id: string,
+  view: SuiteTestsView,
+  days: number,
+  branch: string | undefined,
+) {
+  return queryOptions({
+    queryKey: [...keys.suites(org), "suite", id, "tests", view, days, branch ?? null],
+    queryFn: () =>
+      load(
+        api.GET("/api/v1/orgs/{org}/projects/{project}/suites/{id}/tests", {
+          params: { path: { org, project, id }, query: { view, branch, days } },
+        }),
+      ),
+  });
+}
 
 export const Route = createFileRoute("/_app/$org/$project/suites/$suiteId/_detail/tests")({
-  validateSearch: z.object({ view: z.enum(VIEWS).optional() }),
+  validateSearch: z.object({
+    view: z.enum(VIEWS).optional(),
+    days: z.enum(WINDOWS).optional(),
+  }),
   head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Tests") }] }),
   pendingComponent: () => <PanelSkeleton />,
   component: TestsTab,
@@ -52,8 +77,9 @@ function TestsTab() {
   const search = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const view: SuiteTestsView = search.view ?? "flaky";
+  const days: DaysWindow = search.days ?? "30";
   const { data: suite } = useSuspenseQuery(suiteQuery(org, project, suiteId));
-  const tests = useQuery(suiteTestStatsQuery(org, project, suiteId, view, undefined));
+  const tests = useQuery(suiteTestsWindowQuery(org, project, suiteId, view, Number(days), undefined));
   const canMute = suite.can.includes("suites.run");
   const [muting, setMuting] = useState<SuiteTestStat | null>(null);
   const on = suite.defaultBranch ? `on ${suite.defaultBranch}` : "on every branch";
@@ -120,6 +146,13 @@ function TestsTab() {
     },
     { id: "runs", header: "Runs", align: "end", hideBelow: "sm", cell: (test) => count(test.runs) },
     {
+      id: "recent",
+      header: "Recent",
+      width: "w-36",
+      hideBelow: "md",
+      cell: (test) => <RecentOutcomesDots outcomes={test.recentOutcomes} />,
+    },
+    {
       id: "failRate",
       header: "Failed",
       align: "end",
@@ -178,19 +211,43 @@ function TestsTab() {
 
   return (
     <>
-      <PanelToolbar description={`How each test has gone ${on} over 30 days.`}>
-        <SegmentedControl
-          label="Tests"
-          size="sm"
-          value={view}
-          onChange={(next) => void navigate({ search: { view: next === "flaky" ? undefined : next }, replace: true })}
-          items={[
-            { value: "flaky", label: "Flaky", tone: "warn" },
-            { value: "failing", label: "Failing", tone: "bad" },
-            { value: "slowest", label: "Slowest" },
-            { value: "all", label: "All" },
-          ]}
-        />
+      <PanelToolbar description={`How each test has gone ${on} over ${days} days.`}>
+        <div className="flex flex-wrap items-center gap-2">
+          <SegmentedControl
+            label="Tests"
+            size="sm"
+            value={view}
+            onChange={(next) =>
+              void navigate({
+                search: (prev) => ({ ...prev, view: next === "flaky" ? undefined : next }),
+                replace: true,
+              })
+            }
+            items={[
+              { value: "flaky", label: "Flaky", tone: "warn" },
+              { value: "failing", label: "Failing", tone: "bad" },
+              { value: "slowest", label: "Slowest" },
+              { value: "all", label: "All" },
+            ]}
+          />
+          <SegmentedControl
+            label="Timeframe"
+            size="sm"
+            value={days}
+            onChange={(next) =>
+              void navigate({
+                search: (prev) => ({ ...prev, days: next === "30" ? undefined : next }),
+                replace: true,
+              })
+            }
+            items={[
+              { value: "7", label: "7d" },
+              { value: "14", label: "14d" },
+              { value: "30", label: "30d" },
+              { value: "90", label: "90d" },
+            ]}
+          />
+        </div>
       </PanelToolbar>
       <DataTable
         label="Tests"
@@ -206,7 +263,7 @@ function TestsTab() {
             variant="inline"
             icon={ListChecks}
             title={EMPTY[view]}
-            description={`${EMPTY[view]} ${on} in 30 days.`}
+            description={`${EMPTY[view]} ${on} in ${days} days.`}
           />
         }
         footer={

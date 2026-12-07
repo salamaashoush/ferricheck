@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use crate::engine::record::{CONTROL_PLANE_LOCATION, RunInput, record_in, record_not_run};
 use crate::events::EventKind;
-use crate::events::{publish_all, wake_location};
+use crate::events::{publish_soon, wake_location};
 use crate::state::AppState;
 use crate::sweep::{Pass, drain};
 
@@ -31,10 +31,21 @@ pub async fn run_scheduler(state: AppState) {
   let mut tick = tokio::time::interval(Duration::from_millis(500));
   tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
   loop {
-    tick.tick().await;
-    // A full batch means more are due right now.
-    if let Err(error) = drain(BATCH, || async { schedule_due(&state).await.map(Pass::moved) }).await {
-      tracing::error!(%error, "scheduling failed");
+    tokio::select! {
+      biased;
+      () = state.shutdown.cancelled() => return,
+      _ = tick.tick() => {},
+    }
+    // A full batch means more are due right now; stop draining between batches on shutdown.
+    loop {
+      match schedule_due(&state).await {
+        Ok(moved) if moved >= BATCH && !state.shutdown.is_cancelled() => {},
+        Ok(_) => break,
+        Err(error) => {
+          tracing::error!(%error, "scheduling failed");
+          break;
+        },
+      }
     }
   }
 }
@@ -73,7 +84,7 @@ pub async fn schedule_due(state: &AppState) -> sqlx::Result<i64> {
                ELSE 1 END AS seconds) step
          WHERE s.check_id = due.check_id AND s.location_id = due.location_id
          RETURNING s.check_id, s.location_id, c.org_id, c.project_id, c.interval_seconds, due.next_run_at AS due_at,
-                   c.kind IN ('browser', 'performance', 'accessibility') AS browser,
+                   c.kind IN ('browser', 'performance', 'accessibility', 'audit', 'heap', 'webmcp') AS browser,
                    c.enabled AND p.archived_at IS NULL AND p.deleted_at IS NULL AS live
        )
        INSERT INTO jobs (org_id, project_id, check_id, location_id, kind, trigger, deadline)
@@ -105,9 +116,7 @@ pub async fn schedule_due(state: &AppState) -> sqlx::Result<i64> {
   let mut locations: Vec<Uuid> = rows.iter().map(|row| row.location_id).collect();
   locations.sort_unstable();
   locations.dedup();
-  for location in locations {
-    wake_location(&mut *tx, location).await?;
-  }
+  crate::events::wake_locations(&mut *tx, &locations).await?;
   tx.commit().await?;
   let count = i64::try_from(rows.len()).unwrap_or(i64::MAX);
   if count > 0 {
@@ -118,8 +127,13 @@ pub async fn schedule_due(state: &AppState) -> sqlx::Result<i64> {
 
 pub async fn run_heartbeats(state: AppState) {
   let mut tick = tokio::time::interval(Duration::from_secs(2));
+  tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
   loop {
-    tick.tick().await;
+    tokio::select! {
+      biased;
+      () = state.shutdown.cancelled() => return,
+      _ = tick.tick() => {},
+    }
     if let Err(error) = missed_heartbeats(&state).await {
       tracing::error!(%error, "heartbeat sweep failed");
     }
@@ -199,7 +213,7 @@ async fn miss_heartbeat(state: &AppState, check: Uuid) -> anyhow::Result<bool> {
         error: Some(error),
         cause: None,
         detail: RunDetail {
-          heartbeat: serde_json::from_value::<HeartbeatConfig>(row.config.clone())
+          heartbeat: <HeartbeatConfig as serde::Deserialize>::deserialize(&row.config)
             .ok()
             .map(|config| HeartbeatMiss {
               last_ping_at: row.last_ping_at,
@@ -295,7 +309,7 @@ async fn call_off_trials(state: &AppState) -> anyhow::Result<Pass> {
     .map(|job| (job.id, job.org_id, job.project_id))
     .chain(unclaimed.into_iter().map(|job| (job.id, job.org_id, job.project_id)))
     .chain(unstarted.into_iter().map(|job| (job.id, job.org_id, job.project_id)));
-  publish_all(
+  publish_soon(
     &mut *tx,
     ended.map(|(id, org, project)| {
       (
@@ -339,10 +353,22 @@ const SESSION_GRACE: i32 = 5 * 60;
 
 pub async fn run_offers(state: AppState) {
   let mut tick = tokio::time::interval(Duration::from_secs(2));
+  tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
   loop {
-    tick.tick().await;
-    if let Err(error) = drain(BATCH, || async { expire_offers(&state).await.map(Pass::moved) }).await {
-      tracing::error!(%error, "offer sweep failed");
+    tokio::select! {
+      biased;
+      () = state.shutdown.cancelled() => return,
+      _ = tick.tick() => {},
+    }
+    loop {
+      match expire_offers(&state).await {
+        Ok(moved) if i64::try_from(moved).unwrap_or(i64::MAX) >= BATCH && !state.shutdown.is_cancelled() => {},
+        Ok(_) => break,
+        Err(error) => {
+          tracing::error!(%error, "offer sweep failed");
+          break;
+        },
+      }
     }
   }
 }
@@ -379,8 +405,13 @@ pub async fn expire_offers(state: &AppState) -> sqlx::Result<usize> {
 
 pub async fn run_reaper(state: AppState) {
   let mut tick = tokio::time::interval(Duration::from_secs(10));
+  tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
   loop {
-    tick.tick().await;
+    tokio::select! {
+      biased;
+      () = state.shutdown.cancelled() => return,
+      _ = tick.tick() => {},
+    }
     if let Err(error) = reap(&state).await {
       tracing::error!(%error, "lease reaper failed");
     }
@@ -556,13 +587,18 @@ const NOT_STARTED_IN_TIME: &str =
 fn unmet(browser: Option<&str>, browsers: &[String], labels: &[String], isolation: &str) -> String {
   let mut needs = Vec::new();
   let mut wanted: Vec<&str> = browser.into_iter().chain(browsers.iter().map(String::as_str)).collect();
-  wanted.sort_unstable_by_key(|name| ["chromium", "firefox", "webkit"].iter().position(|known| known == name));
+  wanted.sort_unstable_by_key(|name| {
+    ["chromium", "firefox", "webkit", "lightpanda"]
+      .iter()
+      .position(|known| known == name)
+  });
   wanted.dedup();
   let names: Vec<&str> = wanted
     .into_iter()
     .map(|browser| match browser {
       "firefox" => "Firefox",
       "webkit" => "WebKit",
+      "lightpanda" => "Lightpanda",
       _ => "Chromium",
     })
     .collect();
@@ -688,7 +724,7 @@ async fn settle_unrunnable(state: &AppState) -> anyhow::Result<Pass> {
   )
   .execute(&mut *tx)
   .await?;
-  publish_all(
+  publish_soon(
     &mut *tx,
     stuck.iter().filter(|job| job.kind != "run").map(|job| {
       (

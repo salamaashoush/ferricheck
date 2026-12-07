@@ -1,17 +1,26 @@
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight, ChevronDown, ChevronRight } from "lucide-react";
+import { useState } from "react";
 import type { ReactNode } from "react";
+import { Area, AreaChart, CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts";
 import { cn } from "cn";
 import type { Schemas } from "#/api/client";
+import { suiteResultDetailQuery } from "#/api/queries";
 import type { Suite, SuiteAttempt, SuiteRunSummary } from "#/api/queries";
 import { CodeBlock } from "#/components/app/code-block";
 import { DataTable, LoadMore, Truncate, aboveRowLink, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
+import { Disclosure } from "#/components/app/disclosure";
 import { Panel } from "#/components/app/page";
 import { VideoPlayer } from "#/components/app/run/video-player";
-import { DOT, StatusBadge, TEXT } from "#/components/app/status";
+import { DOT, StatusBadge, StatusDot, TEXT, statusLabel } from "#/components/app/status";
 import { Elapsed, Timestamp } from "#/components/app/time";
-import { count, ms, percent } from "#/lib/format";
+import { Badge } from "#/components/ui/badge";
+import { ChartContainer, ChartTooltip, ChartTooltipContent } from "#/components/ui/chart";
+import type { ChartConfig } from "#/components/ui/chart";
+import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
+import { calendarDay, count, ms, percent } from "#/lib/format";
 import { suiteRunName } from "#/lib/suites";
 
 export function SuiteProgress({ counts }: { counts: Schemas["SuiteCounts"] }) {
@@ -68,15 +77,286 @@ function unitOf(attempt: SuiteAttempt): ReactNode {
     .join(", ");
 }
 
+type BddKeyword = "Given" | "When" | "Then" | "And" | "But";
+
+const BDD_KEYWORDS: readonly BddKeyword[] = ["Given", "When", "Then", "And", "But"];
+
+const BDD_BADGE_STYLE: Record<BddKeyword, string> = {
+  Given: "border-info/40 bg-info/10 text-info-foreground",
+  When: "border-primary/40 bg-primary/10 text-foreground",
+  Then: "border-ok/40 bg-ok/10 text-ok-foreground",
+  And: "border-border bg-muted/60 text-muted-foreground",
+  But: "border-warn/40 bg-warn/10 text-warn-foreground",
+};
+
+type ParsedStep = {
+  title: string;
+  keyword?: BddKeyword;
+  status: string;
+  durationMs?: number;
+  category?: string;
+  error?: string;
+  dataTable?: string[][];
+  docString?: { content: string; mediaType?: string };
+  children: ParsedStep[];
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function asString(value: unknown): string | undefined {
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+function asNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function extractBddKeyword(rawKeyword: string | undefined, rawTitle: string): { keyword?: BddKeyword; title: string } {
+  const normalizedKw = rawKeyword?.trim();
+  if (normalizedKw) {
+    const match = BDD_KEYWORDS.find((k) => k.toLowerCase() === normalizedKw.toLowerCase());
+    if (match) return { keyword: match, title: rawTitle };
+  }
+  const trimmed = rawTitle.trimStart();
+  for (const kw of BDD_KEYWORDS) {
+    if (trimmed.startsWith(`${kw} `)) {
+      return { keyword: kw, title: trimmed.slice(kw.length + 1) };
+    }
+  }
+  return { title: rawTitle };
+}
+
+function parseDataTable(raw: unknown): string[][] | undefined {
+  const source = isRecord(raw) && Array.isArray(raw.rows) ? raw.rows : raw;
+  if (!Array.isArray(source) || source.length === 0) return undefined;
+  const rows: string[][] = [];
+  for (const row of source) {
+    if (Array.isArray(row)) {
+      rows.push(row.map((cell) => (isRecord(cell) ? String(cell.value ?? "") : String(cell ?? ""))));
+    } else if (isRecord(row) && Array.isArray(row.cells)) {
+      rows.push(row.cells.map((cell) => (isRecord(cell) ? String(cell.value ?? "") : String(cell ?? ""))));
+    }
+  }
+  return rows.length > 0 ? rows : undefined;
+}
+
+function parseDocString(raw: unknown): { content: string; mediaType?: string } | undefined {
+  if (typeof raw === "string" && raw.length > 0) return { content: raw };
+  if (isRecord(raw)) {
+    const content = asString(raw.content) ?? asString(raw.text) ?? asString(raw.value);
+    if (content) {
+      return {
+        content,
+        mediaType: asString(raw.mediaType) ?? asString(raw.media_type) ?? asString(raw.contentType),
+      };
+    }
+  }
+  return undefined;
+}
+
+function parseSteps(raw: unknown): ParsedStep[] {
+  if (!Array.isArray(raw)) return [];
+  const parsed: ParsedStep[] = [];
+  for (const item of raw) {
+    if (!isRecord(item)) continue;
+    const rawTitle = asString(item.title) ?? asString(item.text) ?? asString(item.name) ?? asString(item.step) ?? "";
+    const { keyword, title } = extractBddKeyword(asString(item.keyword), rawTitle);
+    const errorValue = item.error;
+    const error =
+      asString(errorValue) ??
+      (isRecord(errorValue) ? (asString(errorValue.message) ?? asString(errorValue.value)) : undefined);
+    const status = asString(item.status) ?? asString(item.outcome) ?? (error ? "failed" : "passed");
+    const durationMs = asNumber(item.durationMs) ?? asNumber(item.duration_ms) ?? asNumber(item.duration);
+    const category = asString(item.category);
+    const arg = isRecord(item.argument) ? item.argument : undefined;
+    const dataTable =
+      parseDataTable(item.dataTable) ??
+      parseDataTable(item.data_table) ??
+      parseDataTable(item.table) ??
+      parseDataTable(item.rows) ??
+      (arg ? parseDataTable(arg.dataTable ?? arg.rows ?? arg) : undefined);
+    const docString =
+      parseDocString(item.docString) ??
+      parseDocString(item.doc_string) ??
+      parseDocString(item.docstring) ??
+      (arg ? parseDocString(arg.docString ?? arg) : undefined);
+    const children = parseSteps(item.steps ?? item.children);
+    parsed.push({ title, keyword, status, durationMs, category, error, dataTable, docString, children });
+  }
+  return parsed;
+}
+
+function stepHasFailure(step: ParsedStep): boolean {
+  const s = step.status.toLowerCase();
+  if (s === "failed" || s === "error" || s === "timed_out" || Boolean(step.error)) return true;
+  return step.children.some(stepHasFailure);
+}
+
+function StepNode({ step, depth }: { step: ParsedStep; depth: number }) {
+  const hasChildren = step.children.length > 0;
+  const statusLower = step.status.toLowerCase();
+  const isFailed =
+    statusLower === "failed" || statusLower === "error" || statusLower === "timed_out" || Boolean(step.error);
+  const isSkipped = statusLower === "skipped" || statusLower === "pending";
+  const [open, setOpen] = useState(() => depth === 0 || stepHasFailure(step));
+
+  return (
+    <li className="flex flex-col">
+      <div
+        className={cn(
+          "flex items-start gap-2 rounded-md px-2 py-1.5 text-sm",
+          isFailed && "border border-bad/30 bg-bad/10",
+          isSkipped && "opacity-60",
+        )}
+      >
+        {hasChildren ? (
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-label={open ? "Collapse step" : "Expand step"}
+            onClick={() => setOpen((v) => !v)}
+            className="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          >
+            {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+          </button>
+        ) : (
+          <span className="mt-1.5 flex size-4 shrink-0 items-center justify-center">
+            <StatusDot status={isFailed ? "failed" : isSkipped ? "skipped" : step.status} className="size-1.5" />
+          </span>
+        )}
+        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+          <div className="flex items-baseline justify-between gap-2">
+            <div className="flex min-w-0 flex-wrap items-baseline gap-1.5">
+              {step.keyword && (
+                <Badge
+                  variant="outline"
+                  className={cn(
+                    "h-5 shrink-0 px-1.5 font-mono text-[11px] font-semibold",
+                    BDD_BADGE_STYLE[step.keyword],
+                  )}
+                >
+                  {step.keyword}
+                </Badge>
+              )}
+              <span
+                className={cn("min-w-0 break-words", isFailed ? "font-medium text-bad-foreground" : "text-foreground")}
+              >
+                {step.title || step.category || "Step"}
+              </span>
+              {step.category && !step.keyword && (
+                <span className="font-mono text-[11px] text-faint">{step.category}</span>
+              )}
+            </div>
+            {step.durationMs != null && (
+              <span className="shrink-0 font-mono type-meta text-faint tabular-nums">{ms(step.durationMs)}</span>
+            )}
+          </div>
+          {step.dataTable && (
+            <div className="overflow-x-auto rounded border bg-sunken">
+              <table className="w-full border-collapse font-mono text-xs">
+                <tbody>
+                  {step.dataTable.map((row, rowIndex) => (
+                    <tr
+                      key={rowIndex}
+                      className={cn("border-b last:border-b-0", rowIndex === 0 && "bg-muted/50 font-medium")}
+                    >
+                      {row.map((cell, cellIndex) => (
+                        <td key={cellIndex} className="border-r px-2 py-1 last:border-r-0">
+                          {cell}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {step.docString && (
+            <div className="overflow-x-auto rounded border bg-sunken">
+              {step.docString.mediaType && (
+                <div className="border-b px-2 py-0.5 font-mono text-[11px] text-faint">{step.docString.mediaType}</div>
+              )}
+              <pre className="p-2 font-mono text-xs whitespace-pre-wrap">{step.docString.content}</pre>
+            </div>
+          )}
+          {step.error && (
+            <pre className="overflow-x-auto rounded border border-bad/30 bg-background/80 px-2 py-1.5 font-mono text-xs whitespace-pre-wrap text-bad-foreground">
+              {step.error}
+            </pre>
+          )}
+        </div>
+      </div>
+      {hasChildren && open && (
+        <ol className="mt-1 ml-3 flex flex-col gap-1 border-l pl-2.5">
+          {step.children.map((child, i) => (
+            <StepNode key={`${child.title}-${i}`} step={child} depth={depth + 1} />
+          ))}
+        </ol>
+      )}
+    </li>
+  );
+}
+
+function AttemptDetail({
+  org,
+  project,
+  runId,
+  resultId,
+}: {
+  org: string;
+  project: string;
+  runId: string;
+  resultId: string;
+}) {
+  const detail = useQuery(suiteResultDetailQuery(org, project, runId, resultId));
+
+  if (detail.isPending) {
+    return <p className="type-meta text-faint">Loading steps…</p>;
+  }
+  if (!detail.data) return null;
+
+  const steps = parseSteps(detail.data.steps);
+  const errorStack = detail.data.errorStack;
+
+  if (steps.length === 0 && !errorStack) return null;
+
+  return (
+    <div className="flex flex-col gap-3">
+      {steps.length > 0 && (
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center justify-between">
+            <span className="type-label text-muted-foreground">Steps ({count(steps.length)})</span>
+          </div>
+          <ol className="flex flex-col gap-1 rounded-md border bg-card p-1.5">
+            {steps.map((step, i) => (
+              <StepNode key={`${step.title}-${i}`} step={step} depth={0} />
+            ))}
+          </ol>
+        </div>
+      )}
+      {errorStack && (
+        <Disclosure label="Error stack trace">
+          <CodeBlock code={errorStack} wrap label="Copy stack trace" />
+        </Disclosure>
+      )}
+    </div>
+  );
+}
+
 export function Attempts({
   attempts,
   artifactUrl,
   describe = unitOf,
+  detailScope,
 }: {
   attempts: SuiteAttempt[];
   artifactUrl: (attempt: SuiteAttempt, name: string) => string;
   /** What each attempt's line says about where it ran. */
   describe?: (attempt: SuiteAttempt) => ReactNode;
+  /** When set, loads each attempt's step tree and error stack trace from the suite run detail endpoint. */
+  detailScope?: { org: string; project: string; runId: string };
 }) {
   if (attempts.length === 0) {
     return <p className="text-muted-foreground">No attempt has finished yet.</p>;
@@ -90,9 +370,22 @@ export function Attempts({
               <span className="font-medium">{index === 0 ? "First attempt" : `Retry ${index}`}</span>
               <StatusBadge status={attempt.status} />
               <span className="text-muted-foreground tabular-nums">{ms(attempt.durationMs)}</span>
+              {attempt.workerIndex != null && (
+                <Badge variant="outline" className="h-5 px-1.5 font-mono text-[11px] font-normal text-muted-foreground">
+                  worker {attempt.workerIndex}
+                </Badge>
+              )}
               <span className="ml-auto type-meta text-faint">{describe(attempt)}</span>
             </div>
             {attempt.error && <CodeBlock code={attempt.error} wrap label="Copy error" />}
+            {detailScope && (
+              <AttemptDetail
+                org={detailScope.org}
+                project={detailScope.project}
+                runId={detailScope.runId}
+                resultId={attempt.resultId}
+              />
+            )}
             {attempt.artifacts
               .filter((artifact) => artifact.kind === "video")
               .map((artifact) => (
@@ -137,6 +430,214 @@ export function Attempts({
         </li>
       ))}
     </ol>
+  );
+}
+
+/** Normalizes a test failure message into a cluster signature by stripping volatile IDs, hashes, timestamps and numbers. */
+export function normalizeErrorSignature(error: string): string {
+  const firstLine =
+    error
+      .split("\n")
+      .map((line) => line.trim())
+      .find((line) => line.length > 0) ?? error.trim();
+  return firstLine
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "<uuid>")
+    .replace(/\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?/g, "<timestamp>")
+    .replace(/0x[0-9a-f]+/gi, "<hex>")
+    .replace(/\b[0-9a-f]{12,}\b/gi, "<hex>")
+    .replace(/\b\d+(?:\.\d+)?(?:ms|s|px|%)?\b/g, "<n>")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const OUTCOME_DOT: Record<string, string> = {
+  passed: "bg-uptime-ok",
+  flaky: DOT.warn,
+  failed: DOT.bad,
+  error: DOT.bad,
+  timed_out: DOT.bad,
+  skipped: DOT.neutral,
+  muted: DOT.neutral,
+};
+
+/** 12-dot inline history sparkline for a test's recent settled outcomes (oldest first). */
+export function RecentOutcomesDots({ outcomes }: { outcomes?: readonly string[] | null }) {
+  const list = (outcomes ?? []).slice(-12);
+  if (list.length === 0) return <span className="text-faint">—</span>;
+  const passed = list.filter((s) => s === "passed").length;
+  const failed = list.filter((s) => s === "failed" || s === "error" || s === "timed_out").length;
+  const flaky = list.filter((s) => s === "flaky").length;
+  const summary = [
+    `Last ${list.length} ${list.length === 1 ? "run" : "runs"}`,
+    passed > 0 && `${passed} passed`,
+    flaky > 0 && `${flaky} flaky`,
+    failed > 0 && `${failed} failed`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span role="img" aria-label={summary} className="inline-flex items-center gap-1">
+          {list.map((status, index) => (
+            <span key={index} aria-hidden className={cn("size-2 rounded-full", OUTCOME_DOT[status] ?? DOT.neutral)} />
+          ))}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent side="top">
+        <div className="font-medium">{summary}</div>
+        <div className="mt-0.5 type-meta text-muted-foreground">
+          Oldest → newest: {list.map((s) => statusLabel(s)).join(", ")}
+        </div>
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+const passRateConfig = {
+  passRatePct: { label: "Pass rate", color: "var(--uptime-ok)" },
+} satisfies ChartConfig;
+
+const durationTrendConfig = {
+  p50DurationMs: { label: "p50", color: "var(--chart-1)" },
+  p95DurationMs: { label: "p95", color: "var(--chart-2)" },
+} satisfies ChartConfig;
+
+/** 2-column Pass Rate + Duration (p50/p95) trend chart strip for a suite's detail header. */
+export function SuiteTrendsStrip({ points }: { points: readonly Schemas["SuiteTrendPoint"][] }) {
+  if (points.length === 0) return null;
+  const data = points.map((point) => ({
+    date: point.date,
+    passRatePct: Math.round(point.passRate * 1000) / 10,
+    runs: point.runs,
+    passed: point.passed,
+    failed: point.failed,
+    flakyTests: point.flakyTests,
+    p50DurationMs: point.p50DurationMs ?? null,
+    p95DurationMs: point.p95DurationMs ?? null,
+  }));
+  const maxDuration = Math.max(1000, ...data.map((d) => Math.max(d.p50DurationMs ?? 0, d.p95DurationMs ?? 0)));
+  const formatDurTick = (value: number) =>
+    maxDuration >= 1000 ? `${value === 0 ? 0 : (value / 1000).toFixed(value % 1000 === 0 ? 0 : 1)} s` : `${value} ms`;
+
+  return (
+    <div className="grid gap-3 lg:grid-cols-2">
+      <Panel className="flex flex-col gap-2 p-4">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="type-label text-muted-foreground">Pass rate</h3>
+          <span className="type-meta text-faint">Daily, last 30 days</span>
+        </div>
+        <ChartContainer config={passRateConfig} className="aspect-auto h-36 w-full">
+          <AreaChart data={data} margin={{ top: 6, left: 0, right: 6, bottom: 0 }}>
+            <CartesianGrid vertical={false} stroke="var(--chart-grid)" />
+            <XAxis
+              dataKey="date"
+              tickLine={false}
+              axisLine={false}
+              minTickGap={36}
+              tickFormatter={(value: string) => calendarDay(value)}
+            />
+            <YAxis
+              tickLine={false}
+              axisLine={false}
+              width={40}
+              domain={[0, 100]}
+              ticks={[0, 50, 100]}
+              tickFormatter={(value: number) => `${value}%`}
+            />
+            <ChartTooltip
+              cursor={{ stroke: "var(--border-strong)" }}
+              content={
+                <ChartTooltipContent
+                  labelFormatter={(value) => calendarDay(String(value), { year: true })}
+                  formatter={(value) => (
+                    <span className="flex w-full justify-between gap-4">
+                      <span className="text-muted-foreground">Pass rate</span>
+                      <span className="font-mono tabular-nums">{percent(Number(value))}</span>
+                    </span>
+                  )}
+                />
+              }
+            />
+            <Area
+              dataKey="passRatePct"
+              type="monotone"
+              stroke="var(--color-passRatePct)"
+              fill="var(--color-passRatePct)"
+              fillOpacity={0.12}
+              strokeWidth={1.75}
+              dot={false}
+              isAnimationActive={false}
+            />
+          </AreaChart>
+        </ChartContainer>
+      </Panel>
+      <Panel className="flex flex-col gap-2 p-4">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="type-label text-muted-foreground">Duration (p50 / p95)</h3>
+          <span className="flex items-center gap-3 type-meta text-faint">
+            <span className="inline-flex items-center gap-1.5">
+              <span aria-hidden className="size-2 rounded-[2px]" style={{ background: "var(--chart-1)" }} />
+              p50
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span
+                aria-hidden
+                className="w-3 border-t-[1.5px] border-dashed"
+                style={{ borderColor: "var(--chart-2)" }}
+              />
+              p95
+            </span>
+          </span>
+        </div>
+        <ChartContainer config={durationTrendConfig} className="aspect-auto h-36 w-full">
+          <LineChart data={data} margin={{ top: 6, left: 0, right: 6, bottom: 0 }}>
+            <CartesianGrid vertical={false} stroke="var(--chart-grid)" />
+            <XAxis
+              dataKey="date"
+              tickLine={false}
+              axisLine={false}
+              minTickGap={36}
+              tickFormatter={(value: string) => calendarDay(value)}
+            />
+            <YAxis tickLine={false} axisLine={false} width={48} domain={[0, "auto"]} tickFormatter={formatDurTick} />
+            <ChartTooltip
+              cursor={{ stroke: "var(--border-strong)" }}
+              content={
+                <ChartTooltipContent
+                  labelFormatter={(value) => calendarDay(String(value), { year: true })}
+                  formatter={(value, name) => (
+                    <span className="flex w-full justify-between gap-4">
+                      <span className="text-muted-foreground">{name === "p95DurationMs" ? "p95" : "p50"}</span>
+                      <span className="font-mono tabular-nums">{ms(Number(value))}</span>
+                    </span>
+                  )}
+                />
+              }
+            />
+            <Line
+              dataKey="p95DurationMs"
+              type="monotone"
+              stroke="var(--color-p95DurationMs)"
+              strokeWidth={1.5}
+              strokeDasharray="4 3"
+              dot={false}
+              connectNulls
+              isAnimationActive={false}
+            />
+            <Line
+              dataKey="p50DurationMs"
+              type="monotone"
+              stroke="var(--color-p50DurationMs)"
+              strokeWidth={1.75}
+              dot={false}
+              connectNulls
+              isAnimationActive={false}
+            />
+          </LineChart>
+        </ChartContainer>
+      </Panel>
+    </div>
   );
 }
 

@@ -109,6 +109,7 @@ fn capabilities() -> Capabilities {
     browsers: Vec::new(),
     browsers_probed: true,
     ferridriver: None,
+    wlandr: None,
     os: std::env::consts::OS.to_owned(),
     arch: std::env::consts::ARCH.to_owned(),
     slots: ResourceSlots {
@@ -117,6 +118,9 @@ fn capabilities() -> Capabilities {
     },
     labels: Vec::new(),
     isolation: Isolation::default(),
+    worker_pool: false,
+    standby_sandboxes: 0,
+    mobile_devices: Vec::new(),
   }
 }
 

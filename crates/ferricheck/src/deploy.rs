@@ -152,6 +152,16 @@ pub struct Declared {
 
 /// Reads the declaration and inlines script files.
 pub fn read(file: &Path) -> anyhow::Result<Declaration> {
+  read_inner(file, true)
+}
+
+/// Reads the declaration for an offline local dry-run (`ferricheck test
+/// --local`), where `project` may be omitted.
+pub fn read_local(file: &Path) -> anyhow::Result<Declaration> {
+  read_inner(file, false)
+}
+
+fn read_inner(file: &Path, require_project: bool) -> anyhow::Result<Declaration> {
   let text = std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
   let table: toml::Table = toml::from_str(&text).with_context(|| format!("parsing {}", file.display()))?;
   let mut declaration = json_of(&toml::Value::Table(table));
@@ -159,8 +169,7 @@ pub fn read(file: &Path) -> anyhow::Result<Declaration> {
   let checks = declaration
     .get_mut("check")
     .and_then(Value::as_array_mut)
-    .map(std::mem::take)
-    .unwrap_or_default();
+    .map_or_default(std::mem::take);
   let mut resolved = Vec::with_capacity(checks.len());
   for mut check in checks {
     let mut script_file = None;
@@ -170,6 +179,9 @@ pub fn read(file: &Path) -> anyhow::Result<Declaration> {
       let path = path.as_str().context("scriptFile must be a path")?;
       let script = std::fs::read_to_string(base.join(path)).with_context(|| format!("reading the script {path}"))?;
       config.insert("script".to_owned(), Value::String(script));
+      if path.to_ascii_lowercase().ends_with(".feature") && !config.contains_key("style") {
+        config.insert("style".to_owned(), Value::String("bdd".to_owned()));
+      }
       script_file = Some(path.to_owned());
     }
     resolved.push(Declared { check, script_file });
@@ -177,6 +189,7 @@ pub fn read(file: &Path) -> anyhow::Result<Declaration> {
   let project = match declaration.get("project") {
     Some(Value::String(project)) if !project.trim().is_empty() => project.trim().to_owned(),
     Some(_) => anyhow::bail!("{}: project is a project's slug", file.display()),
+    None if !require_project => "local".to_owned(),
     None => {
       return Err(
         Failure::new(
@@ -647,6 +660,54 @@ config = { scriptFile = "checks/signup.test.ts" }
     assert_eq!(body["project"], "web");
     assert_eq!(body["checks"][0]["config"]["script"], "test('x', async () => {});\n");
     assert!(body["checks"][0]["config"].get("scriptFile").is_none());
+    std::fs::remove_dir_all(dir).ok();
+  }
+
+  #[test]
+  fn feature_script_file_infers_bdd_style() {
+    let dir = std::env::temp_dir().join(format!("ferricheck-deploy-bdd-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir_all(dir.join("checks")).unwrap();
+    std::fs::write(
+      dir.join("checks/login.feature"),
+      "Feature: Login\n  Scenario: Signs in\n    Given I navigate to \"https://example.com\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+      dir.join("checks/EXPLICIT.FEATURE"),
+      "Feature: Explicit\n  Scenario: Keeps explicit style\n    Given I navigate to \"https://example.com\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+      dir.join("ferricheck.toml"),
+      r#"project = "web"
+[[check]]
+key = "login"
+name = "Login"
+kind = "browser"
+intervalSeconds = 600
+locations = ["local"]
+config = { scriptFile = "checks/login.feature" }
+
+[[check]]
+key = "explicit"
+name = "Explicit"
+kind = "browser"
+intervalSeconds = 600
+locations = ["local"]
+config = { scriptFile = "checks/EXPLICIT.FEATURE", style = "script" }
+"#,
+    )
+    .unwrap();
+    let body = load(&dir.join("ferricheck.toml")).unwrap();
+    assert_eq!(body["checks"][0]["config"]["style"], "bdd");
+    assert!(
+      body["checks"][0]["config"]["script"]
+        .as_str()
+        .unwrap()
+        .starts_with("Feature: Login")
+    );
+    assert!(body["checks"][0]["config"].get("scriptFile").is_none());
+    assert_eq!(body["checks"][1]["config"]["style"], "script");
     std::fs::remove_dir_all(dir).ok();
   }
 
