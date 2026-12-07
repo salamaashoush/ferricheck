@@ -37,7 +37,7 @@ export function KindPicker({ org, project }: { org: string; project: string }) {
 
   return (
     <div className="flex flex-col gap-10">
-      <div className="grid gap-x-6 gap-y-8 lg:grid-cols-3">
+      <div className="grid gap-x-6 gap-y-8 lg:grid-cols-2 xl:grid-cols-4">
         {KIND_GROUPS.map((group) => (
           <section key={group.label} aria-labelledby={`kinds-${group.label}`} className="flex flex-col gap-3">
             <h2 id={`kinds-${group.label}`} className="type-label text-muted-foreground">

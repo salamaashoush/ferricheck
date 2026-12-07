@@ -25,6 +25,11 @@ export type Part =
   | "vitals"
   | "insights"
   | "audit"
+  | "lighthouse"
+  | "heap"
+  | "mcp"
+  | "llm"
+  | "webmcp"
   | "quality"
   | "tests"
   | "metrics";
@@ -45,6 +50,11 @@ export const PART_LABEL: Record<Part, string> = {
   vitals: "Vitals",
   insights: "Insights",
   audit: "Audit",
+  lighthouse: "Audit",
+  heap: "Heap",
+  mcp: "MCP",
+  llm: "LLM",
+  webmcp: "WebMCP",
   quality: "Page quality",
   tests: "Tests",
   metrics: "Metrics",
@@ -91,6 +101,16 @@ export function runParts(run: Run, context: RunContext): Part[] {
         ...has("quality", d.accessibility?.pageQuality),
         ...has("screenshot", shown(run, "screenshot")),
       ];
+    case "audit":
+      return [...has("lighthouse", d.audit), ...has("screenshot", shown(run, "screenshot"))];
+    case "heap":
+      return [...has("heap", d.heap), ...has("screenshot", shown(run, "screenshot"))];
+    case "mcp":
+      return [...has("mcp", d.mcp), ...asserted];
+    case "llm":
+      return d.llm ? ["llm"] : asserted;
+    case "webmcp":
+      return [...has("webmcp", d.webmcp), ...has("screenshot", shown(run, "screenshot"))];
     default:
       return has("tests", (d.tests?.length ?? 0) > 0);
   }

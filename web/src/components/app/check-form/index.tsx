@@ -19,17 +19,30 @@ import { CodeDiff } from "#/components/app/code/code-diff";
 import { gherkinExtension } from "#/components/app/code/gherkin";
 import { typescriptIntelligence } from "#/components/app/code/ts/typescript";
 import { BrowserFields, CaptureFields } from "#/components/app/check-form/browser-fields";
+import type { CaptureKind } from "#/components/app/check-form/browser-fields";
 import { VisualFields } from "#/components/app/check-form/visual-fields";
 import { HttpFields } from "#/components/app/check-form/http-fields";
 import { MultistepFields } from "#/components/app/check-form/multistep-fields";
 import { DnsFields, SslFields, TcpFields } from "#/components/app/check-form/network-fields";
 import { PerformanceFields } from "#/components/app/check-form/performance-fields";
 import { AccessibilityFields } from "#/components/app/check-form/accessibility-fields";
+import { AuditFields } from "#/components/app/check-form/audit-fields";
+import { HeapFields } from "#/components/app/check-form/heap-fields";
+import { McpFields } from "#/components/app/check-form/mcp-fields";
+import { LlmFields } from "#/components/app/check-form/llm-fields";
+import { WebmcpFields } from "#/components/app/check-form/webmcp-fields";
 import { Errors, HeaderRows, INTERVALS } from "#/components/app/check-form/shared";
 import { TestPanel } from "#/components/app/check-form/test-panel";
 import type { TestStatus } from "#/components/app/check-form/test-panel";
 import { SectionIndex } from "#/components/app/section-index";
-import { canTunnel, formField, inputFrom, labelsOf } from "#/components/app/check-form/values";
+import {
+  canTunnel,
+  formField,
+  inputFrom,
+  labelsOf,
+  validateJsonObject,
+  validateJsonSchema,
+} from "#/components/app/check-form/values";
 import type { BrowserName, CaptureMode, CheckValues, ScriptStyle } from "#/components/app/check-form/values";
 import {
   FormSection,
@@ -152,11 +165,38 @@ const TARGET_FIELDS: Record<CheckKind, readonly string[]> = {
   ssl: ["ssl"],
   multistep: ["multistep"],
   heartbeat: ["heartbeat"],
-  audit: ["audit"],
-  heap: ["heap"],
+  audit: [
+    "audit.url",
+    "audit.preset",
+    "audit.categories",
+    "audit.includeCoverage",
+    "audit.includeSelectorStats",
+    "audit.budgets",
+    "audit.device",
+    "audit.viewportWidth",
+    "audit.viewportHeight",
+    "audit.extraHeaders",
+  ],
+  heap: [
+    "heap.url",
+    "heap.setupScript",
+    "heap.actionScript",
+    "heap.iterations",
+    "heap.budgets",
+    "heap.device",
+    "heap.viewportWidth",
+    "heap.viewportHeight",
+  ],
   mcp: ["mcp"],
   llm: ["llm"],
-  webmcp: ["webmcp"],
+  webmcp: [
+    "webmcp.url",
+    "webmcp.allFrames",
+    "webmcp.expectedTools",
+    "webmcp.forbidUnlistedTools",
+    "webmcp.toolCalls",
+    "webmcp.setupScript",
+  ],
 };
 
 const SCHEDULE_FIELDS = [
@@ -245,7 +285,59 @@ function targetSummary(values: CheckValues): CollapsibleSummary {
         `Every ${formatSeconds(values.heartbeat.periodSeconds)}`,
         `${formatSeconds(values.heartbeat.graceSeconds)} grace`,
       ];
+    case "audit": {
+      const preset = values.audit.preset === "desktop" ? "Desktop" : "Mobile";
+      const cats =
+        values.audit.categories.length > 0 ? `${values.audit.categories.length} categories` : "All 5 categories";
+      return [cleanUrl(values.audit.url), preset, cats];
+    }
+    case "heap": {
+      const iters = values.heap.iterations;
+      return [cleanUrl(values.heap.url), `${iters} ${iters === 1 ? "iteration" : "iterations"}`];
+    }
+    case "mcp": {
+      const calls = values.mcp.toolCalls.length;
+      return [
+        cleanUrl(values.mcp.url),
+        values.mcp.oauthDiscovery ? "OAuth discovery" : false,
+        calls > 0 ? `${calls} ${calls === 1 ? "tool call" : "tool calls"}` : false,
+      ];
+    }
+    case "llm": {
+      const format =
+        values.llm.providerFormat === "anthropic_messages"
+          ? "Anthropic"
+          : values.llm.providerFormat === "custom_json"
+            ? "Custom JSON"
+            : "OpenAI";
+      return [
+        format,
+        values.llm.providerFormat !== "custom_json" ? values.llm.model.trim() || "No model" : cleanUrl(values.llm.url),
+        values.llm.stream ? "Streaming" : "Non-streaming",
+      ];
+    }
+    case "webmcp": {
+      const expected = values.webmcp.expectedTools.length;
+      const calls = values.webmcp.toolCalls.length;
+      return [
+        cleanUrl(values.webmcp.url),
+        values.webmcp.allFrames ? "All frames" : "Top frame",
+        expected > 0 ? `${expected} expected ${expected === 1 ? "tool" : "tools"}` : false,
+        calls > 0 ? `${calls} ${calls === 1 ? "call" : "calls"}` : false,
+      ];
+    }
   }
+}
+
+function hasCapture(kind: CheckKind): kind is CaptureKind {
+  return (
+    kind === "browser" ||
+    kind === "performance" ||
+    kind === "accessibility" ||
+    kind === "audit" ||
+    kind === "heap" ||
+    kind === "webmcp"
+  );
 }
 
 export function CheckForm({
@@ -285,9 +377,7 @@ export function CheckForm({
   const environments = useQuery(environmentsQuery(org, project)).data;
   const limits = useQuery(usageQuery(org)).data?.limits;
   const minInterval = (kind: CheckKind) =>
-    kind === "browser" || kind === "performance" || kind === "accessibility"
-      ? (limits?.minBrowserIntervalSeconds ?? 0)
-      : (limits?.minIntervalSeconds ?? 0);
+    hasCapture(kind) ? (limits?.minBrowserIntervalSeconds ?? 0) : (limits?.minIntervalSeconds ?? 0);
   const [error, setError] = useState<string>();
   const [conflict, setConflict] = useState<string>();
   const [reviewing, setReviewing] = useState(false);
@@ -320,6 +410,28 @@ export function CheckForm({
       if (!value.name.trim()) local.push(["name", "Give the check a name."]);
       if (value.kind !== "heartbeat" && value.locations.length === 0)
         local.push(["locations", "Pick at least one location."]);
+      if (value.kind === "llm") {
+        const schemaErr = validateJsonSchema(value.llm.jsonSchemaText);
+        if (schemaErr) local.push(["llm.jsonSchemaText", schemaErr]);
+      }
+      if (value.kind === "mcp") {
+        const badCall = value.mcp.toolCalls.findIndex((call) => validateJsonObject(call.argumentsJson));
+        if (badCall >= 0) {
+          local.push([
+            "mcp.toolCalls",
+            `Tool call ${badCall + 1} arguments: ${validateJsonObject(value.mcp.toolCalls[badCall].argumentsJson)}`,
+          ]);
+        }
+      }
+      if (value.kind === "webmcp") {
+        const badCall = value.webmcp.toolCalls.findIndex((call) => validateJsonObject(call.argumentsJson));
+        if (badCall >= 0) {
+          local.push([
+            "webmcp.toolCalls",
+            `Tool call ${badCall + 1} arguments: ${validateJsonObject(value.webmcp.toolCalls[badCall].argumentsJson)}`,
+          ]);
+        }
+      }
       if (local.length > 0) {
         for (const [name, message] of local) showServerError(form, name, message);
         return;
@@ -414,12 +526,7 @@ export function CheckForm({
     values.variables.length > 0
       ? [`${values.variables.length} ${values.variables.length === 1 ? "variable" : "variables"}`]
       : ["None set"];
-  const capturePolicy =
-    kind === "browser"
-      ? values.browser.capture
-      : kind === "performance"
-        ? values.performance.capture
-        : values.accessibility.capture;
+  const capturePolicy = hasCapture(kind) ? values[kind].capture : values.accessibility.capture;
   const captureLabel = (mode: CaptureMode | undefined) => (mode ? (CAPTURE_LABELS[mode] ?? mode) : undefined);
   const evidenceSummary: CollapsibleSummary =
     kind === "browser"
@@ -464,9 +571,7 @@ export function CheckForm({
     { id: "target", label: TARGET[kind].title },
     ...(recordedSecrets ? [{ id: "recorded-secrets", label: "Recorded secrets" }] : []),
     ...(kind !== "heartbeat" ? [{ id: "variables", label: "Variables" }] : []),
-    ...(kind === "browser" || kind === "performance" || kind === "accessibility"
-      ? [{ id: "evidence", label: "Evidence" }]
-      : []),
+    ...(hasCapture(kind) ? [{ id: "evidence", label: "Evidence" }] : []),
     ...(kind === "browser" ? [{ id: "visual", label: "Visual comparisons" }] : []),
     ...(kind !== "heartbeat" ? [{ id: "schedule", label: "Schedule" }] : []),
     { id: "alerting", label: "Alerting" },
@@ -608,6 +713,11 @@ export function CheckForm({
           )}
           {kind === "performance" && <PerformanceFields form={form} />}
           {kind === "accessibility" && <AccessibilityFields form={form} />}
+          {kind === "audit" && <AuditFields form={form} />}
+          {kind === "heap" && <HeapFields form={form} variables={names} secretNames={secretNames} />}
+          {kind === "mcp" && <McpFields form={form} variables={names} secretNames={secretNames} />}
+          {kind === "llm" && <LlmFields form={form} variables={names} secretNames={secretNames} />}
+          {kind === "webmcp" && <WebmcpFields form={form} variables={names} secretNames={secretNames} />}
           {kind === "dns" && <DnsFields form={form} />}
           {kind === "ssl" && <SslFields form={form} secretNames={secretNames} />}
           {kind === "multistep" && <MultistepFields form={form} variables={names} secretNames={secretNames} />}
@@ -674,7 +784,7 @@ export function CheckForm({
             </form.Field>
           </FormSection>
         )}
-        {(kind === "browser" || kind === "performance" || kind === "accessibility") && (
+        {hasCapture(kind) && (
           <FormSection
             id="evidence"
             title="Evidence"

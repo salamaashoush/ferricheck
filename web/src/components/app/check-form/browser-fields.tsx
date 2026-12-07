@@ -358,21 +358,24 @@ function ModeSelect({
   );
 }
 
-/** When a run keeps its trace and video, for browser, performance and accessibility checks. */
+export type CaptureKind = "browser" | "performance" | "accessibility" | "audit" | "heap" | "webmcp";
+
+const TRACE_DESCRIPTION: Record<CaptureKind, string> = {
+  browser: "Steps and their timings are read from every run either way.",
+  performance: "The DevTools performance trace.",
+  accessibility: "The page's Playwright trace, with the DOM the audit read.",
+  audit: "The Chromium trace captured alongside the Lighthouse and security audit.",
+  heap: "The Chromium trace captured alongside the heap snapshot run.",
+  webmcp: "The Chromium trace captured during WebMCP discovery and tool calls.",
+};
+
+/** When a run keeps its trace and video, for browser-backed checks. */
 export const CaptureFields = withForm({
   defaultValues: defaults([]),
-  props: { kind: "browser" as "browser" | "performance" | "accessibility" },
+  props: { kind: "browser" as CaptureKind },
   render: function CaptureFields({ form, kind }) {
     return (
-      <form.Field
-        name={
-          kind === "browser"
-            ? "browser.capture"
-            : kind === "performance"
-              ? "performance.capture"
-              : "accessibility.capture"
-        }
-      >
+      <form.Field name={`${kind}.capture`}>
         {(field) => {
           const policy = field.state.value;
           const invalid = field.state.meta.errors.length > 0;
@@ -387,13 +390,7 @@ export const CaptureFields = withForm({
                     invalid={invalid}
                     onChange={(trace) => field.handleChange({ ...policy, trace })}
                   />
-                  <FieldDescription>
-                    {kind === "browser"
-                      ? "Steps and their timings are read from every run either way."
-                      : kind === "performance"
-                        ? "The DevTools performance trace."
-                        : "The page's Playwright trace, with the DOM the audit read."}
-                  </FieldDescription>
+                  <FieldDescription>{TRACE_DESCRIPTION[kind]}</FieldDescription>
                 </Field>
                 {kind === "browser" && (
                   <Field>

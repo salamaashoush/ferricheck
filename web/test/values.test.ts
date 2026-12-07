@@ -1,16 +1,20 @@
 import { describe, expect, test } from "bun:test";
+import type { Schemas } from "#/api/client";
 import {
   canTunnel,
   configOf,
   defaults,
   emptyTls,
   formField,
+  fromCheck,
   inputFrom,
   labelsOf,
   newStep,
   tlsOf,
   tlsValues,
   tunnelOf,
+  validateJsonObject,
+  validateJsonSchema,
   variablesOf,
 } from "#/components/app/check-form/values";
 import type { CheckValues } from "#/components/app/check-form/values";
@@ -165,6 +169,169 @@ describe("each kind's config", () => {
     expect(configOf({ ...values, kind: "heartbeat" })).toEqual({ kind: "heartbeat", config: values.heartbeat });
     expect(configOf({ ...values, kind: "performance" })).toEqual({ kind: "performance", config: values.performance });
   });
+
+  test("audit, heap, mcp, llm and webmcp round-trip cleanly between API Check and form state", () => {
+    const baseCheck = {
+      id: "0190a0c0-0000-7000-8000-000000000010",
+      projectId: "0190a0c0-0000-7000-8000-000000000002",
+      projectSlug: "demo",
+      name: "Wave check",
+      enabled: true,
+      intervalSeconds: 600,
+      timeoutMs: 60_000,
+      retries: 0,
+      failureThreshold: 1,
+      recoveryThreshold: 1,
+      severity: "major" as const,
+      tags: ["wave"],
+      runnerLabels: [],
+      locations: [LOCATION],
+      variables: {},
+      reads: [],
+      status: "passing",
+      states: [],
+      version: 1,
+      createdAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-01T00:00:00Z",
+    };
+
+    const auditConfig: Schemas["AuditConfig"] = {
+      url: "https://example.com/",
+      preset: "desktop",
+      categories: ["performance", "security"],
+      includeCoverage: true,
+      includeSelectorStats: false,
+      budgets: {
+        performance: 90,
+        accessibility: 95,
+        bestPractices: null,
+        seo: 85,
+        security: 80,
+        lcpMs: 2500,
+        fcpMs: 1800,
+        cls: 0.1,
+        tbtMs: 200,
+        maxCriticalA11y: 0,
+        maxSeriousA11y: 2,
+        requireSecurityHeaders: ["csp-xss", "has-hsts"],
+      },
+      device: "Desktop Chrome",
+      viewport: { width: 1440, height: 900 },
+      extraHeaders: [{ name: "X-Test", value: "1" }],
+      capture: { trace: "always", video: "never", screenshot: "never", har: "never" },
+    };
+    expect(configOf(fromCheck({ ...baseCheck, kind: "audit", config: auditConfig }))).toEqual({
+      kind: "audit",
+      config: auditConfig,
+    });
+
+    const heapConfig: Schemas["HeapConfig"] = {
+      url: "https://app.example.com/",
+      setupScript: "await page.waitForLoadState('networkidle');",
+      actionScript: "await page.click('#refresh');",
+      iterations: 8,
+      budgets: {
+        maxRetainedGrowthBytes: 5_000_000,
+        maxDetachedDomNodes: 0,
+        maxDuplicateStringBytes: 1_000_000,
+        forbiddenGrowingClasses: ["Detached HTMLElement"],
+      },
+      device: null,
+      viewport: { width: 1280, height: 720 },
+      capture: { trace: "on_failure", video: "never", screenshot: "never", har: "never" },
+    };
+    expect(configOf(fromCheck({ ...baseCheck, kind: "heap", config: heapConfig }))).toEqual({
+      kind: "heap",
+      config: heapConfig,
+    });
+
+    const mcpConfig: Schemas["McpCheckConfig"] = {
+      url: "https://mcp.example.com/mcp",
+      headers: [{ name: "Authorization", value: "Bearer {{MCP_TOKEN}}" }],
+      oauthDiscovery: true,
+      expectedTools: ["search", "fetch"],
+      expectedSchemaSha256: "a".repeat(64),
+      toolCalls: [
+        {
+          name: "search",
+          arguments: { query: "status" },
+          expectError: false,
+          assertions: [{ source: "body", comparison: "contains", target: "ok" }],
+        },
+      ],
+      maxLatencyMs: 3000,
+      tls: undefined,
+    };
+    expect(configOf(fromCheck({ ...baseCheck, kind: "mcp", config: mcpConfig }))).toEqual({
+      kind: "mcp",
+      config: mcpConfig,
+    });
+
+    const llmConfig: Schemas["LlmCheckConfig"] = {
+      url: "https://api.openai.com/v1/chat/completions",
+      providerFormat: "openai_chat",
+      model: "gpt-4o-mini",
+      prompt: 'Return JSON {"ok":true}',
+      system: "Be concise.",
+      headers: [{ name: "Authorization", value: "Bearer {{OPENAI_API_KEY}}" }],
+      stream: true,
+      maxTokens: 64,
+      temperature: 0.2,
+      maxTtftMs: 1500,
+      minTokensPerSec: 25,
+      streamStallMs: 10_000,
+      maxTotalMs: 8000,
+      jsonSchema: { type: "object", required: ["ok"] },
+      mustContain: ["ok"],
+      mustNotContain: ["error"],
+      tls: undefined,
+    };
+    expect(configOf(fromCheck({ ...baseCheck, kind: "llm", config: llmConfig }))).toEqual({
+      kind: "llm",
+      config: llmConfig,
+    });
+
+    const webmcpConfig: Schemas["WebmcpCheckConfig"] = {
+      url: "https://site.example.com/",
+      allFrames: false,
+      expectedTools: [
+        {
+          name: "lookup",
+          requiredReadOnly: true,
+          requiredConsequential: false,
+          expectedInputSchemaSha256: "b".repeat(64),
+        },
+      ],
+      forbidUnlistedTools: true,
+      toolCalls: [
+        {
+          name: "lookup",
+          arguments: { id: "123" },
+          expectError: false,
+          assertions: [{ source: "json_body", property: "$.found", comparison: "equals", target: "true" }],
+        },
+      ],
+      setupScript: null,
+      capture: { trace: "on_failure", video: "never", screenshot: "never", har: "never" },
+    };
+    expect(configOf(fromCheck({ ...baseCheck, kind: "webmcp", config: webmcpConfig }))).toEqual({
+      kind: "webmcp",
+      config: webmcpConfig,
+    });
+  });
+
+  test("JSON validators accept blanks and valid payloads and reject invalid JSON", () => {
+    expect(validateJsonObject("")).toBeUndefined();
+    expect(validateJsonObject('{"a": 1}')).toBeUndefined();
+    expect(validateJsonObject("[1, 2]")).toBeDefined();
+    expect(validateJsonObject("{bad")).toBeDefined();
+
+    expect(validateJsonSchema("")).toBeUndefined();
+    expect(validateJsonSchema('{"type": "object"}')).toBeUndefined();
+    expect(validateJsonSchema("true")).toBeUndefined();
+    expect(validateJsonSchema("123")).toBeDefined();
+    expect(validateJsonSchema("{bad")).toBeDefined();
+  });
 });
 
 describe("TLS options", () => {
@@ -223,6 +390,15 @@ describe("the form field an API error belongs to", () => {
     expect(formField("browser", "config.visual.other")).toBe("browser.visual.policy");
     expect(formField("accessibility", "config.pageQuality")).toBe("accessibility.minSeo");
     expect(formField("performance", "config.capture")).toBe("performance.capture");
+    expect(formField("audit", "config.capture")).toBe("audit.capture");
+    expect(formField("audit", "config.budgets.lcpMs")).toBe("audit.budgets.lcpMs");
+    expect(formField("audit", "config.viewport")).toBe("audit.viewportWidth");
+    expect(formField("heap", "config.capture")).toBe("heap.capture");
+    expect(formField("heap", "config.budgets.maxDetachedDomNodes")).toBe("heap.budgets.maxDetachedDomNodes");
+    expect(formField("mcp", "config.toolCalls.0.name")).toBe("mcp.toolCalls");
+    expect(formField("llm", "config.jsonSchema")).toBe("llm.jsonSchemaText");
+    expect(formField("webmcp", "config.capture")).toBe("webmcp.capture");
+    expect(formField("webmcp", "config.expectedTools.0.name")).toBe("webmcp.expectedTools");
     expect(formField("http", "config.capture")).toBeUndefined();
     expect(formField("http", "config")).toBeUndefined();
   });

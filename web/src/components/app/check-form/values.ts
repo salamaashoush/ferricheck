@@ -70,6 +70,190 @@ export type ContextValues = {
 };
 
 export type BrowserName = Schemas["BrowserName"];
+export type AuditCategory = Schemas["AuditCategory"];
+export type LlmProviderFormat = Schemas["LlmProviderFormat"];
+export type TriState = "any" | "true" | "false";
+
+/** A unified Lighthouse + security-header audit check as the form edits it. */
+export type AuditValues = {
+  url: string;
+  preset: Schemas["Device"];
+  categories: AuditCategory[];
+  includeCoverage: boolean;
+  includeSelectorStats: boolean;
+  budgets: {
+    performance: number | undefined;
+    accessibility: number | undefined;
+    bestPractices: number | undefined;
+    seo: number | undefined;
+    security: number | undefined;
+    lcpMs: number | undefined;
+    fcpMs: number | undefined;
+    cls: number | undefined;
+    tbtMs: number | undefined;
+    maxCriticalA11y: number | undefined;
+    maxSeriousA11y: number | undefined;
+    requireSecurityHeaders: string[];
+  };
+  device: string;
+  viewportWidth: number | undefined;
+  viewportHeight: number | undefined;
+  extraHeaders: Header[];
+  capture: CapturePolicy;
+};
+
+/** A V8 heap leak check as the form edits it. */
+export type HeapValues = {
+  url: string;
+  setupScript: string;
+  actionScript: string;
+  iterations: number;
+  budgets: {
+    maxRetainedGrowthBytes: number | undefined;
+    maxDetachedDomNodes: number | undefined;
+    maxDuplicateStringBytes: number | undefined;
+    forbiddenGrowingClasses: string[];
+  };
+  device: string;
+  viewportWidth: number | undefined;
+  viewportHeight: number | undefined;
+  capture: CapturePolicy;
+};
+
+/** One MCP or WebMCP tool invocation as the form edits it. */
+export type ToolCallValues = {
+  name: string;
+  argumentsJson: string;
+  expectError: boolean;
+  assertions: Assertion[];
+};
+
+/** A Streamable-HTTP MCP server check as the form edits it. */
+export type McpValues = {
+  url: string;
+  headers: Header[];
+  oauthDiscovery: boolean;
+  expectedTools: string[];
+  expectedSchemaSha256: string;
+  toolCalls: ToolCallValues[];
+  maxLatencyMs: number | undefined;
+  tls: TlsValues;
+};
+
+/** A streaming LLM endpoint check as the form edits it. */
+export type LlmValues = {
+  url: string;
+  providerFormat: LlmProviderFormat;
+  model: string;
+  prompt: string;
+  system: string;
+  headers: Header[];
+  stream: boolean;
+  maxTokens: number | undefined;
+  temperature: number | undefined;
+  maxTtftMs: number | undefined;
+  minTokensPerSec: number | undefined;
+  streamStallMs: number;
+  maxTotalMs: number | undefined;
+  jsonSchemaText: string;
+  mustContain: string[];
+  mustNotContain: string[];
+  tls: TlsValues;
+};
+
+/** One expected WebMCP tool contract entry as the form edits it. */
+export type ExpectedWebmcpToolValues = {
+  name: string;
+  requiredReadOnly: TriState;
+  requiredConsequential: TriState;
+  expectedInputSchemaSha256: string;
+};
+
+/** A WebMCP site contract check as the form edits it. */
+export type WebmcpValues = {
+  url: string;
+  allFrames: boolean;
+  expectedTools: ExpectedWebmcpToolValues[];
+  forbidUnlistedTools: boolean;
+  toolCalls: ToolCallValues[];
+  setupScript: string;
+  capture: CapturePolicy;
+};
+
+export function newToolCall(): ToolCallValues {
+  return { name: "", argumentsJson: "{}", expectError: false, assertions: [] };
+}
+
+export function newExpectedWebmcpTool(): ExpectedWebmcpToolValues {
+  return { name: "", requiredReadOnly: "any", requiredConsequential: "any", expectedInputSchemaSha256: "" };
+}
+
+function triStateFrom(value: boolean | null | undefined): TriState {
+  if (value === true) return "true";
+  if (value === false) return "false";
+  return "any";
+}
+
+function triStateTo(value: TriState): boolean | null {
+  if (value === "true") return true;
+  if (value === "false") return false;
+  return null;
+}
+
+function stringifyJson(value: unknown, fallback: string): string {
+  if (value === undefined || value === null) return fallback;
+  try {
+    return JSON.stringify(value, null, 2);
+  } catch {
+    return fallback;
+  }
+}
+
+/** Validates an optional JSON object field (blank defaults to `{}`). Returns an error message or undefined. */
+export function validateJsonObject(text: string): string | undefined {
+  if (!text.trim()) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return 'Must be a JSON object (e.g. {"key": "value"}).';
+    }
+    return undefined;
+  } catch {
+    return "Must be valid JSON.";
+  }
+}
+
+/** Validates an optional JSON Schema field (blank disables validation). Returns an error message or undefined. */
+export function validateJsonSchema(text: string): string | undefined {
+  if (!text.trim()) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (typeof parsed !== "boolean" && (parsed === null || typeof parsed !== "object" || Array.isArray(parsed))) {
+      return "Must be a JSON Schema object or boolean.";
+    }
+    return undefined;
+  } catch {
+    return "Must be valid JSON.";
+  }
+}
+
+function parseToolArguments(text: string): unknown {
+  if (!text.trim()) return {};
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
+function parseJsonSchema(text: string): unknown {
+  if (!text.trim()) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
 
 /** An accessibility check as the form edits it: blank limits and minimums mean none. */
 export type AccessibilityValues = {
@@ -187,11 +371,11 @@ export type CheckValues = {
   ssl: { host: string; port: number; serverName: string; assertions: Assertion[]; tls: TlsValues };
   multistep: { steps: StepValues[]; tls: TlsValues };
   accessibility: AccessibilityValues;
-  audit: Schemas["AuditConfig"];
-  heap: Schemas["HeapConfig"];
-  mcp: Schemas["McpCheckConfig"];
-  llm: Schemas["LlmCheckConfig"];
-  webmcp: Schemas["WebmcpCheckConfig"];
+  audit: AuditValues;
+  heap: HeapValues;
+  mcp: McpValues;
+  llm: LlmValues;
+  webmcp: WebmcpValues;
 };
 
 export type StepValues = {
@@ -593,6 +777,11 @@ function applyUrl(base: CheckValues, rawUrl: string): CheckValues {
     http: { ...base.http, url: href },
     performance: { ...base.performance, url: href },
     accessibility: { ...base.accessibility, url: href },
+    audit: { ...base.audit, url: href },
+    heap: { ...base.heap, url: href },
+    mcp: { ...base.mcp, url: href },
+    llm: { ...base.llm, url: href },
+    webmcp: { ...base.webmcp, url: href },
     ssl: { ...base.ssl, host, port: parsed.protocol === "https:" ? port : 443 },
     dns: { ...base.dns, name: host },
     tcp: { ...base.tcp, host, port },
@@ -718,30 +907,78 @@ function baseDefaults(locations: string[]): CheckValues {
       categories: [],
       includeCoverage: false,
       includeSelectorStats: false,
-      budgets: {},
+      budgets: {
+        performance: undefined,
+        accessibility: undefined,
+        bestPractices: undefined,
+        seo: undefined,
+        security: undefined,
+        lcpMs: undefined,
+        fcpMs: undefined,
+        cls: undefined,
+        tbtMs: undefined,
+        maxCriticalA11y: undefined,
+        maxSeriousA11y: undefined,
+        requireSecurityHeaders: [],
+      },
+      device: "",
+      viewportWidth: undefined,
+      viewportHeight: undefined,
+      extraHeaders: [],
       capture: TRACE_ONLY,
     },
     heap: {
       url: "https://",
+      setupScript: "",
       actionScript: "await page.reload();",
       iterations: 5,
-      budgets: {},
+      budgets: {
+        maxRetainedGrowthBytes: undefined,
+        maxDetachedDomNodes: undefined,
+        maxDuplicateStringBytes: undefined,
+        forbiddenGrowingClasses: [],
+      },
+      device: "",
+      viewportWidth: undefined,
+      viewportHeight: undefined,
       capture: TRACE_ONLY,
     },
     mcp: {
       url: "https://",
+      headers: [],
+      oauthDiscovery: false,
+      expectedTools: [],
+      expectedSchemaSha256: "",
+      toolCalls: [],
+      maxLatencyMs: undefined,
+      tls: emptyTls(),
     },
     llm: {
       url: "https://",
       providerFormat: "openai_chat",
       model: "gpt-4o-mini",
       prompt: "Reply with ok.",
+      system: "",
+      headers: [],
       stream: true,
-      streamStallMs: 15000,
+      maxTokens: undefined,
+      temperature: undefined,
+      maxTtftMs: undefined,
+      minTokensPerSec: undefined,
+      streamStallMs: 15_000,
+      maxTotalMs: undefined,
+      jsonSchemaText: "",
+      mustContain: [],
+      mustNotContain: [],
+      tls: emptyTls(),
     },
     webmcp: {
       url: "https://",
       allFrames: true,
+      expectedTools: [],
+      forbidUnlistedTools: false,
+      toolCalls: [],
+      setupScript: "",
       capture: TRACE_ONLY,
     },
   };
@@ -919,11 +1156,113 @@ export function fromCheck(check: Schemas["Check"]): CheckValues {
       periodSeconds: check.config.periodSeconds,
       graceSeconds: check.config.graceSeconds ?? 0,
     };
-  if (check.kind === "audit") values.audit = check.config;
-  if (check.kind === "heap") values.heap = check.config;
-  if (check.kind === "mcp") values.mcp = check.config;
-  if (check.kind === "llm") values.llm = check.config;
-  if (check.kind === "webmcp") values.webmcp = check.config;
+  if (check.kind === "audit") {
+    const b = check.config.budgets;
+    values.audit = {
+      url: check.config.url,
+      preset: check.config.preset ?? "mobile",
+      categories: check.config.categories ?? [],
+      includeCoverage: check.config.includeCoverage ?? false,
+      includeSelectorStats: check.config.includeSelectorStats ?? false,
+      budgets: {
+        performance: b?.performance ?? undefined,
+        accessibility: b?.accessibility ?? undefined,
+        bestPractices: b?.bestPractices ?? undefined,
+        seo: b?.seo ?? undefined,
+        security: b?.security ?? undefined,
+        lcpMs: b?.lcpMs ?? undefined,
+        fcpMs: b?.fcpMs ?? undefined,
+        cls: b?.cls ?? undefined,
+        tbtMs: b?.tbtMs ?? undefined,
+        maxCriticalA11y: b?.maxCriticalA11y ?? undefined,
+        maxSeriousA11y: b?.maxSeriousA11y ?? undefined,
+        requireSecurityHeaders: b?.requireSecurityHeaders ?? [],
+      },
+      device: check.config.device ?? "",
+      viewportWidth: check.config.viewport?.width,
+      viewportHeight: check.config.viewport?.height,
+      extraHeaders: check.config.extraHeaders ?? [],
+      capture: check.config.capture ?? base.audit.capture,
+    };
+  }
+  if (check.kind === "heap") {
+    const b = check.config.budgets;
+    values.heap = {
+      url: check.config.url,
+      setupScript: check.config.setupScript ?? "",
+      actionScript: check.config.actionScript,
+      iterations: check.config.iterations ?? 5,
+      budgets: {
+        maxRetainedGrowthBytes: b?.maxRetainedGrowthBytes ?? undefined,
+        maxDetachedDomNodes: b?.maxDetachedDomNodes ?? undefined,
+        maxDuplicateStringBytes: b?.maxDuplicateStringBytes ?? undefined,
+        forbiddenGrowingClasses: b?.forbiddenGrowingClasses ?? [],
+      },
+      device: check.config.device ?? "",
+      viewportWidth: check.config.viewport?.width,
+      viewportHeight: check.config.viewport?.height,
+      capture: check.config.capture ?? base.heap.capture,
+    };
+  }
+  if (check.kind === "mcp") {
+    values.mcp = {
+      url: check.config.url,
+      headers: check.config.headers ?? [],
+      oauthDiscovery: check.config.oauthDiscovery ?? false,
+      expectedTools: check.config.expectedTools ?? [],
+      expectedSchemaSha256: check.config.expectedSchemaSha256 ?? "",
+      toolCalls: (check.config.toolCalls ?? []).map((call) => ({
+        name: call.name,
+        argumentsJson: stringifyJson(call.arguments, "{}"),
+        expectError: call.expectError ?? false,
+        assertions: call.assertions ?? [],
+      })),
+      maxLatencyMs: check.config.maxLatencyMs ?? undefined,
+      tls: tlsValues(check.config.tls),
+    };
+  }
+  if (check.kind === "llm") {
+    values.llm = {
+      url: check.config.url,
+      providerFormat: check.config.providerFormat ?? "openai_chat",
+      model: check.config.model ?? "",
+      prompt: check.config.prompt,
+      system: check.config.system ?? "",
+      headers: check.config.headers ?? [],
+      stream: check.config.stream ?? true,
+      maxTokens: check.config.maxTokens ?? undefined,
+      temperature: check.config.temperature ?? undefined,
+      maxTtftMs: check.config.maxTtftMs ?? undefined,
+      minTokensPerSec: check.config.minTokensPerSec ?? undefined,
+      streamStallMs: check.config.streamStallMs ?? 15_000,
+      maxTotalMs: check.config.maxTotalMs ?? undefined,
+      jsonSchemaText: check.config.jsonSchema != null ? stringifyJson(check.config.jsonSchema, "") : "",
+      mustContain: check.config.mustContain ?? [],
+      mustNotContain: check.config.mustNotContain ?? [],
+      tls: tlsValues(check.config.tls),
+    };
+  }
+  if (check.kind === "webmcp") {
+    values.webmcp = {
+      url: check.config.url,
+      allFrames: check.config.allFrames ?? true,
+      expectedTools: (check.config.expectedTools ?? []).map((tool) => ({
+        name: tool.name,
+        requiredReadOnly: triStateFrom(tool.requiredReadOnly),
+        requiredConsequential: triStateFrom(tool.requiredConsequential),
+        expectedInputSchemaSha256: tool.expectedInputSchemaSha256 ?? "",
+      })),
+      forbidUnlistedTools: check.config.forbidUnlistedTools ?? false,
+      toolCalls: (check.config.toolCalls ?? []).map((call) => ({
+        name: call.name,
+        argumentsJson: stringifyJson(call.arguments, "{}"),
+        expectError: call.expectError ?? false,
+        assertions: call.assertions ?? [],
+      })),
+      setupScript: check.config.setupScript ?? "",
+      capture: check.config.capture ?? base.webmcp.capture,
+    };
+  }
   return values;
 }
 
@@ -1081,16 +1420,132 @@ export function configOf(values: CheckValues): Schemas["CheckConfig"] {
         },
       };
     }
-    case "audit":
-      return { kind: "audit", config: values.audit };
-    case "heap":
-      return { kind: "heap", config: values.heap };
-    case "mcp":
-      return { kind: "mcp", config: values.mcp };
-    case "llm":
-      return { kind: "llm", config: values.llm };
-    case "webmcp":
-      return { kind: "webmcp", config: values.webmcp };
+    case "audit": {
+      const a = values.audit;
+      const b = a.budgets;
+      const headers = a.extraHeaders.filter((h) => h.name.trim());
+      return {
+        kind: "audit",
+        config: {
+          url: a.url,
+          preset: a.preset,
+          categories: a.categories,
+          includeCoverage: a.includeCoverage,
+          includeSelectorStats: a.includeSelectorStats,
+          budgets: {
+            performance: b.performance ?? null,
+            accessibility: b.accessibility ?? null,
+            bestPractices: b.bestPractices ?? null,
+            seo: b.seo ?? null,
+            security: b.security ?? null,
+            lcpMs: b.lcpMs ?? null,
+            fcpMs: b.fcpMs ?? null,
+            cls: b.cls ?? null,
+            tbtMs: b.tbtMs ?? null,
+            maxCriticalA11y: b.maxCriticalA11y ?? null,
+            maxSeriousA11y: b.maxSeriousA11y ?? null,
+            requireSecurityHeaders: b.requireSecurityHeaders.map((s) => s.trim()).filter(Boolean),
+          },
+          device: a.device.trim() || null,
+          viewport: a.viewportWidth && a.viewportHeight ? { width: a.viewportWidth, height: a.viewportHeight } : null,
+          extraHeaders: headers,
+          capture: a.capture,
+        },
+      };
+    }
+    case "heap": {
+      const h = values.heap;
+      const b = h.budgets;
+      return {
+        kind: "heap",
+        config: {
+          url: h.url,
+          setupScript: h.setupScript.trim() ? h.setupScript : null,
+          actionScript: h.actionScript,
+          iterations: h.iterations,
+          budgets: {
+            maxRetainedGrowthBytes: b.maxRetainedGrowthBytes ?? null,
+            maxDetachedDomNodes: b.maxDetachedDomNodes ?? null,
+            maxDuplicateStringBytes: b.maxDuplicateStringBytes ?? null,
+            forbiddenGrowingClasses: b.forbiddenGrowingClasses.map((s) => s.trim()).filter(Boolean),
+          },
+          device: h.device.trim() || null,
+          viewport: h.viewportWidth && h.viewportHeight ? { width: h.viewportWidth, height: h.viewportHeight } : null,
+          capture: h.capture,
+        },
+      };
+    }
+    case "mcp": {
+      const m = values.mcp;
+      return {
+        kind: "mcp",
+        config: {
+          url: m.url,
+          headers: m.headers.filter((h) => h.name.trim()),
+          oauthDiscovery: m.oauthDiscovery,
+          expectedTools: m.expectedTools.map((s) => s.trim()).filter(Boolean),
+          expectedSchemaSha256: m.expectedSchemaSha256.trim() || null,
+          toolCalls: m.toolCalls.map((call) => ({
+            name: call.name.trim(),
+            arguments: parseToolArguments(call.argumentsJson),
+            expectError: call.expectError,
+            assertions: call.assertions,
+          })),
+          maxLatencyMs: m.maxLatencyMs ?? null,
+          tls: tlsOf(m.tls),
+        },
+      };
+    }
+    case "llm": {
+      const l = values.llm;
+      return {
+        kind: "llm",
+        config: {
+          url: l.url,
+          providerFormat: l.providerFormat,
+          model: l.model.trim(),
+          prompt: l.prompt,
+          system: l.system.trim() ? l.system : null,
+          headers: l.headers.filter((h) => h.name.trim()),
+          stream: l.stream,
+          maxTokens: l.maxTokens ?? null,
+          temperature: l.temperature ?? null,
+          maxTtftMs: l.maxTtftMs ?? null,
+          minTokensPerSec: l.minTokensPerSec ?? null,
+          streamStallMs: l.streamStallMs,
+          maxTotalMs: l.maxTotalMs ?? null,
+          jsonSchema: parseJsonSchema(l.jsonSchemaText),
+          mustContain: l.mustContain.filter(Boolean),
+          mustNotContain: l.mustNotContain.filter(Boolean),
+          tls: tlsOf(l.tls),
+        },
+      };
+    }
+    case "webmcp": {
+      const w = values.webmcp;
+      return {
+        kind: "webmcp",
+        config: {
+          url: w.url,
+          allFrames: w.allFrames,
+          expectedTools: w.expectedTools.map((tool) => ({
+            name: tool.name.trim(),
+            requiredReadOnly: triStateTo(tool.requiredReadOnly),
+            requiredConsequential: triStateTo(tool.requiredConsequential),
+            expectedInputSchemaSha256: tool.expectedInputSchemaSha256.trim() || null,
+          })),
+          forbidUnlistedTools: w.forbidUnlistedTools,
+          toolCalls: w.toolCalls.map((call) => ({
+            name: call.name.trim(),
+            arguments: parseToolArguments(call.argumentsJson),
+            expectError: call.expectError,
+            assertions: call.assertions,
+          })),
+          setupScript: w.setupScript.trim() ? w.setupScript : null,
+          capture: w.capture,
+        },
+      };
+    }
     case "multistep":
       return {
         kind: "multistep",
@@ -1219,8 +1674,20 @@ export function formField(kind: CheckKind, field: string): string | undefined {
   const [head, key, rest, leaf] = field.split(".");
   if (head !== "config") return field;
   if (key === "capture")
-    return kind === "browser" || kind === "performance" || kind === "accessibility" ? `${kind}.capture` : undefined;
+    return kind === "browser" ||
+      kind === "performance" ||
+      kind === "accessibility" ||
+      kind === "audit" ||
+      kind === "heap" ||
+      kind === "webmcp"
+      ? `${kind}.capture`
+      : undefined;
   if (kind === "accessibility" && key && ACCESSIBILITY_FIELDS[key]) return `accessibility.${ACCESSIBILITY_FIELDS[key]}`;
+  if ((kind === "audit" || kind === "heap") && key === "viewport") return `${kind}.viewportWidth`;
+  if ((kind === "audit" || kind === "heap") && key === "budgets" && rest) return `${kind}.budgets.${rest}`;
+  if (kind === "mcp" && key === "toolCalls") return "mcp.toolCalls";
+  if (kind === "webmcp" && (key === "expectedTools" || key === "toolCalls")) return `webmcp.${key}`;
+  if (kind === "llm" && key === "jsonSchema") return "llm.jsonSchemaText";
   if (kind === "browser" && (key === "browser" || key === "browsers")) return "browser.browsers";
   if (kind === "browser" && key === "context") {
     const name = (leaf && CONTEXT_FIELDS[`${rest}.${leaf}`]) || (rest && CONTEXT_FIELDS[rest]);

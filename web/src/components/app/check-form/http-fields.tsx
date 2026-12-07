@@ -87,6 +87,31 @@ export const HTTP_SOURCES: SourceOption[] = [
   { value: "cert_expiry_days", label: "Certificate expires in (days)", comparisons: ["greater_than", "less_than"] },
 ];
 
+export const TOOL_CALL_SOURCES: SourceOption[] = [
+  {
+    value: "body",
+    label: "Output text",
+    comparisons: ["contains", "not_contains", "matches", "equals", "is_empty", "not_empty"],
+  },
+  {
+    value: "json_body",
+    label: "JSON output",
+    property: "$.path",
+    comparisons: [
+      "equals",
+      "not_equals",
+      "less_than",
+      "greater_than",
+      "contains",
+      "not_contains",
+      "matches",
+      "is_empty",
+      "not_empty",
+    ],
+  },
+  { value: "response_time", label: "Call duration (ms)", comparisons: ["less_than", "greater_than"] },
+];
+
 const COMPARISON_LABEL: Record<Comparison, string> = {
   equals: "equals",
   not_equals: "does not equal",

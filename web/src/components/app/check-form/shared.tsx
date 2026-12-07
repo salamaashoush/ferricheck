@@ -1,10 +1,98 @@
 import { Plus, Trash2 } from "lucide-react";
+import { useState } from "react";
 import type { AnyFieldMeta } from "@tanstack/react-form";
 import { Button } from "#/components/ui/button";
 import { FieldError } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
+import { Textarea } from "#/components/ui/textarea";
 import type { Header } from "#/components/app/check-form/values";
 import { useRowKeys } from "#/hooks/use-row-keys";
+
+export function numberOrUndefined(text: string): number | undefined {
+  if (text.trim() === "") return undefined;
+  const value = Number(text);
+  return Number.isFinite(value) ? value : undefined;
+}
+
+/** Comma- or newline-separated token list (headers, class names, tool names). */
+export function TokenListInput({
+  id,
+  values,
+  onChange,
+  placeholder,
+  ariaLabel,
+  invalid,
+}: {
+  id?: string;
+  values: string[];
+  onChange: (values: string[]) => void;
+  placeholder?: string;
+  ariaLabel?: string;
+  invalid?: boolean;
+}) {
+  const [text, setText] = useState(() => values.join(", "));
+  const parse = (raw: string) =>
+    raw
+      .split(/[\n,]+/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+  return (
+    <Input
+      id={id}
+      aria-label={ariaLabel}
+      aria-invalid={invalid}
+      placeholder={placeholder}
+      className="font-mono text-xs"
+      value={text}
+      onChange={(e) => {
+        const next = e.target.value;
+        setText(next);
+        onChange(parse(next));
+      }}
+      onBlur={() => {
+        const parsed = parse(text);
+        onChange(parsed);
+        setText(parsed.join(", "));
+      }}
+    />
+  );
+}
+
+/** One entry per line, preserving commas and spaces inside each entry. */
+export function LineListInput({
+  id,
+  values,
+  onChange,
+  placeholder,
+  ariaLabel,
+  invalid,
+}: {
+  id?: string;
+  values: string[];
+  onChange: (values: string[]) => void;
+  placeholder?: string;
+  ariaLabel?: string;
+  invalid?: boolean;
+}) {
+  const [text, setText] = useState(() => values.join("\n"));
+  const parse = (raw: string) => raw.split("\n").filter((line) => line.length > 0);
+  return (
+    <Textarea
+      id={id}
+      aria-label={ariaLabel}
+      aria-invalid={invalid}
+      placeholder={placeholder}
+      rows={3}
+      className="font-mono text-xs"
+      value={text}
+      onChange={(e) => {
+        const next = e.target.value;
+        setText(next);
+        onChange(parse(next));
+      }}
+    />
+  );
+}
 
 /** A field's errors, whether or not it was touched: the server reports on fields nobody edited. */
 export function Errors({ meta }: { meta: AnyFieldMeta }) {
