@@ -5294,7 +5294,7 @@ export interface paths {
         };
         /**
          * Export a suite run report
-         * @description Downloads a suite run's test outcomes as `JUnit` XML, JSON, or GitHub-flavored Markdown.
+         * @description Downloads a suite run's test outcomes as `JUnit` XML, JSON, GitHub-flavored Markdown, or a self-contained HTML report.
          */
         get: operations["suites_export_suite_run"];
         put?: never;
@@ -51574,8 +51574,8 @@ export interface operations {
     suites_export_suite_run: {
         parameters: {
             query?: {
-                /** @description Report format: `junit` (default), `json`, or `markdown`. */
-                format?: "junit" | "json" | "markdown";
+                /** @description Report format: `junit` (default), `json`, `markdown`, or `html`. */
+                format?: "junit" | "json" | "markdown" | "html";
             };
             header?: never;
             path: {

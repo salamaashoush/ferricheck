@@ -8,6 +8,8 @@
 mod agent;
 mod alerting;
 mod audit_destinations;
+mod bot_auth;
+mod change_events;
 mod checks;
 mod ci;
 mod credentials;
@@ -29,9 +31,11 @@ mod roles;
 mod run;
 mod runners;
 mod runs;
+mod selfhost;
 mod session;
 mod share;
 mod skills;
+mod slos;
 mod status_pages;
 mod trial;
 mod trigger;
@@ -180,6 +184,37 @@ enum Command {
   ferricheck checks pause 0192a3b4-0000-7000-8000-000000000000
   ferricheck checks trigger 0192a3b4-0000-7000-8000-000000000000")]
   Checks(checks::ChecksArgs),
+  /// List, inspect, create, delete, and evaluate a project's Service Level
+  /// Objectives (SLOs).
+  #[command(after_help = "Examples:
+  ferricheck slos list --project storefront
+  ferricheck slos create 'Checkout Availability' --target 99.9 --project storefront
+  ferricheck slos evaluate 'Checkout Availability' --project storefront")]
+  Slos(slos::SlosArgs),
+  /// List, record, and delete deployment, configuration, feature-flag, and
+  /// incident change events for a project.
+  #[command(
+    name = "change-events",
+    after_help = "Examples:
+  ferricheck change-events list --project storefront
+  ferricheck change-events record --kind deploy --title 'Release v2.4.0' --version v2.4.0 --environment production"
+  )]
+  ChangeEvents(change_events::ChangeEventsArgs),
+  /// Manage a project's RFC 9421 Web Bot Auth Ed25519 signing keys.
+  #[command(
+    name = "bot-auth",
+    after_help = "Examples:
+  ferricheck bot-auth list --project storefront
+  ferricheck bot-auth rotate --project storefront
+  ferricheck bot-auth revoke 0192a3b4-0000-7000-8000-000000000000 --project storefront"
+  )]
+  BotAuth(bot_auth::BotAuthArgs),
+  /// Zero-config self-hosting setup helpers: generate `.env` with cryptographic
+  /// secrets and check Docker Compose readiness.
+  #[command(after_help = "Examples:
+  ferricheck selfhost init
+  ferricheck selfhost init --dir ./ferricheck-stack --url https://monitor.example.com")]
+  Selfhost(selfhost::SelfhostArgs),
   /// List and inspect check runs, their root-cause context diffs and
   /// captured network logs.
   #[command(after_help = "Examples:
@@ -341,6 +376,10 @@ async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
     Command::Agent(args) => agent::run(args, out).await,
     Command::Visual(args) => visual::run(args, out).await,
     Command::Checks(args) => checks::run(args, out).await,
+    Command::Slos(args) => slos::run(args, out).await,
+    Command::ChangeEvents(args) => change_events::run(args, out).await,
+    Command::BotAuth(args) => bot_auth::run(args, out).await,
+    Command::Selfhost(args) => selfhost::run(args, out),
     Command::Runs(args) => runs::run(args, out).await,
     Command::Projects(args) => projects::run(args, out).await,
     Command::Routes(args) => alerting::routes(args, out).await,

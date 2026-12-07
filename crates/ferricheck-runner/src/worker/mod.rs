@@ -9,10 +9,10 @@ pub mod client;
 pub mod pool;
 
 pub use client::{
-  BrowserPoolStats, ClientError, HelloResponse, JobAuditArgs, JobHeapCheckArgs, JobRunScriptArgs, JobRunTestArgs,
-  MAX_FRAME_BYTES, NavigationPolicy, PoolRecycleArgs, PoolStats, RecycleReason, WORKER_PROTOCOL_VERSION, WorkerClient,
-  WorkerCommand, WorkerError, WorkerErrorCode, WorkerEvent, WorkerEventPayload, WorkerFrame, WorkerResponse,
-  WorkerSpawnConfig, WorkerVerb,
+  BrowserSlotState, BrowserSlotStats, ClientError, JobAuditArgs, JobHeapCheckArgs, JobRunScriptArgs, JobRunTestArgs,
+  MAX_FRAME_BYTES, NavigationPolicy, PingResponse, RecycleArgs, WORKER_PROTOCOL_VERSION, WireContextOptions,
+  WireProxyConfig, WireViewport, WorkerClient, WorkerCommand, WorkerError, WorkerErrorCode, WorkerEvent,
+  WorkerEventPayload, WorkerFrame, WorkerResponse, WorkerSpawnConfig, WorkerStatsResponse, WorkerVerb,
 };
 pub use pool::{
   ProcessWorkerFactory, ProcessWorkerPool, SlotSnapshot, WorkerFactory, WorkerPoolConfig, probe_worker_support,

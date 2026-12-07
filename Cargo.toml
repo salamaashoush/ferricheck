@@ -44,12 +44,12 @@ axum-extra = { version = "0.12", features = ["cookie", "query", "typed-header"] 
 base64 = "0.23"
 bytes = "1"
 clap = { version = "4", features = ["derive", "env"] }
-# Pinned to ferridriver's main branch so ferricheck consumes the latest
-# transport, trace, perf, Lighthouse scoring, BDD/types, and viewer work.
-ferridriver-perf = { git = "https://github.com/salamaashoush/ferridriver", branch = "main" }
-ferridriver-trace = { git = "https://github.com/salamaashoush/ferridriver", branch = "main" }
-ferridriver-types = { git = "https://github.com/salamaashoush/ferridriver", branch = "main" }
-ferridriver-viewer = { git = "https://github.com/salamaashoush/ferridriver", branch = "main", default-features = false }
+# Pinned to the ferridriver release matching Dockerfile, Dockerfile.sandbox,
+# and web/src/lib/ferridriver.ts.
+ferridriver-perf = "=0.9.0"
+ferridriver-trace = "=0.9.0"
+ferridriver-types = "=0.9.0"
+ferridriver-viewer = { version = "=0.9.0", default-features = false }
 flate2 = "1"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 futures = "0.3"

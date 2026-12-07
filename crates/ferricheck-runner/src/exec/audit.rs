@@ -5,7 +5,6 @@
 //! [`AuditConfig::budgets`].
 
 use std::collections::BTreeMap;
-use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -21,14 +20,15 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::exec::browser::{
-  acquire_warm_worker, allowed_target, command, first_lines, job_dir, run_child, worker_error_outcome,
-  worker_error_should_fallback, worker_stop_token,
+  FERRIDRIVER_CONFIG, SecretsDirGuard, acquire_warm_worker, allowed_target, command, first_lines, job_dir,
+  prepare_bot_auth_config, redact_bot_auth, run_child, secrets_dir, worker_error_outcome, worker_error_should_fallback,
+  worker_stop_token,
 };
 use crate::exec::files::JobFiles;
 use crate::exec::http::elapsed_ms;
 use crate::exec::{Context, LocalFile, Outcome};
 use crate::secrets::Secrets;
-use crate::worker::JobAuditArgs;
+use crate::worker::{JobAuditArgs, WireContextOptions, WireProxyConfig, WireViewport};
 
 /// Full `UnifiedAuditReport` JSON output cap.
 const MAX_OUTPUT: usize = 64 * 1024 * 1024;
@@ -190,67 +190,44 @@ pub async fn run(
   _capture: CaptureDirective,
 ) -> Outcome {
   let started = Instant::now();
+  let secrets = redact_bot_auth(secrets, ctx.bot_auth.as_ref());
+  let secrets = &secrets;
   let url = secrets.render(&config.url);
   if let Err(error) = allowed_target(&url, ctx).await {
     return Outcome::failed(0, secrets.redact(&error), RunDetail::default());
   }
 
   let dir = job_dir(ctx, job);
+  let secrets_path = secrets_dir(ctx, job);
+  let _secrets_guard = SecretsDirGuard::new(secrets_path.clone());
   let files = match JobFiles::new(&ctx.work_dir, job, &dir).await {
     Ok(files) => files,
     Err(error) => return Outcome::platform_error(0, format!("Could not prepare the run: {error}")),
   };
 
   let (raw_json, stderr_context, duration) =
-    if let Some(worker_result) = try_worker_audit(config, &url, secrets, timeout, ctx, &dir, started).await {
+    if let Some(worker_result) = try_worker_audit(config, &url, secrets, timeout, ctx, started).await {
       match worker_result {
         Ok(json_text) => (json_text, String::new(), elapsed_ms(started)),
         Err(outcome) => return *outcome,
       }
     } else {
-      let mut child = command(ctx, &dir, secrets);
-      let args = build_audit_args(config, &url, RAW_REPORT_FILE);
-      child.args(&args);
-
-      let finished = match run_child(child, timeout + STARTUP_GRACE, MAX_OUTPUT).await {
-        Ok(finished) => finished,
-        Err((cause, error)) => return Outcome::error_from(cause, elapsed_ms(started), secrets.redact(&error)),
-      };
-      let duration = elapsed_ms(started);
-
-      let raw_path = dir.join(RAW_REPORT_FILE);
-      let raw_json = match files.take(&raw_path, None, RAW_REPORT_FILE).await {
-        Ok(copied) => {
-          let content = tokio::fs::read_to_string(&copied).await.unwrap_or_default();
-          let _ = tokio::fs::remove_file(&copied).await;
-          content
-        },
-        Err(_) => String::new(),
-      };
-      let raw_json = if raw_json.trim().is_empty() {
-        if finished.stdout.trim().is_empty() {
-          if finished.stderr.contains(AXE_MISSING) {
-            return Outcome::platform_error(
-              duration,
-              secrets.redact(&format!(
-                "this runner cannot audit accessibility until ferridriver install axe runs on it:\n{}",
-                first_lines(&finished.stderr, 10)
-              )),
-            );
-          }
-          return Outcome::platform_error(
-            duration,
-            secrets.redact(&format!(
-              "ferridriver audit failed:\n{}",
-              first_lines(&finished.stderr, 20)
-            )),
-          );
-        }
-        finished.stdout
-      } else {
-        raw_json
-      };
-      (raw_json, finished.stderr, duration)
+      match run_cold_audit(
+        config,
+        &url,
+        secrets,
+        timeout,
+        ctx,
+        &dir,
+        &secrets_path,
+        &files,
+        started,
+      )
+      .await
+      {
+        Ok(parts) => parts,
+        Err(outcome) => return *outcome,
+      }
     };
 
   let raw: RawUnifiedAuditReport = match serde_json::from_str(&raw_json) {
@@ -297,15 +274,90 @@ pub async fn run(
   outcome
 }
 
+#[allow(clippy::too_many_arguments)]
+async fn run_cold_audit(
+  config: &AuditConfig,
+  url: &str,
+  secrets: &Secrets,
+  timeout: Duration,
+  ctx: &Context,
+  dir: &std::path::Path,
+  secrets_path: &std::path::Path,
+  files: &JobFiles,
+  started: Instant,
+) -> Result<(String, String, u32), Box<Outcome>> {
+  let has_bot_auth_cfg = if let Some(bot_auth) = &ctx.bot_auth {
+    match prepare_bot_auth_config(dir, secrets_path, bot_auth).await {
+      Ok(path) => path.is_some(),
+      Err(error) => {
+        return Err(Box::new(Outcome::platform_error(
+          elapsed_ms(started),
+          secrets.redact(&format!("Could not prepare Web Bot Auth config: {error}")),
+        )));
+      },
+    }
+  } else {
+    false
+  };
+  let mut child = command(ctx, dir, secrets);
+  let args = build_audit_args(config, url, RAW_REPORT_FILE);
+  child.args(&args);
+  if has_bot_auth_cfg {
+    child.args(["-c", FERRIDRIVER_CONFIG]);
+  }
+
+  let finished = run_child(child, timeout + STARTUP_GRACE, MAX_OUTPUT)
+    .await
+    .map_err(|(cause, error)| Box::new(Outcome::error_from(cause, elapsed_ms(started), secrets.redact(&error))))?;
+  let duration = elapsed_ms(started);
+
+  let raw_path = dir.join(RAW_REPORT_FILE);
+  let raw_json = match files.take(&raw_path, None, RAW_REPORT_FILE).await {
+    Ok(copied) => {
+      let content = tokio::fs::read_to_string(&copied).await.unwrap_or_default();
+      let _ = tokio::fs::remove_file(&copied).await;
+      content
+    },
+    Err(_) => String::new(),
+  };
+  let raw_json = if raw_json.trim().is_empty() {
+    if finished.stdout.trim().is_empty() {
+      if finished.stderr.contains(AXE_MISSING) {
+        return Err(Box::new(Outcome::platform_error(
+          duration,
+          secrets.redact(&format!(
+            "this runner cannot audit accessibility until ferridriver install axe runs on it:\n{}",
+            first_lines(&finished.stderr, 10)
+          )),
+        )));
+      }
+      return Err(Box::new(Outcome::platform_error(
+        duration,
+        secrets.redact(&format!(
+          "ferridriver audit failed:\n{}",
+          first_lines(&finished.stderr, 20)
+        )),
+      )));
+    }
+    finished.stdout
+  } else {
+    raw_json
+  };
+  Ok((raw_json, finished.stderr, duration))
+}
+
 async fn try_worker_audit(
   config: &AuditConfig,
   url: &str,
   secrets: &Secrets,
   timeout: Duration,
   ctx: &Context,
-  dir: &Path,
   started: Instant,
 ) -> Option<Result<String, Box<Outcome>>> {
+  // ferridriver v0.9.0 validates `[webBotAuth]` in cold CLI config files but
+  // does not yet execute browser-level request signing in either CLI or worker
+  // mode, so do not bypass the warm worker pool solely because `ctx.bot_auth`
+  // is present. Cold fallback still writes `[webBotAuth]` for forward compat.
   let worker = acquire_warm_worker(ctx).await?;
   let mut categories = Vec::new();
   for category in &config.categories {
@@ -319,23 +371,30 @@ async fn try_worker_audit(
     .iter()
     .map(|h| (h.name.clone(), secrets.render(&h.value)))
     .collect();
+  let context_options = WireContextOptions {
+    viewport: config.viewport.map(|v| WireViewport {
+      width: i64::from(v.width),
+      height: i64::from(v.height),
+    }),
+    extra_http_headers: (!extra_headers.is_empty()).then_some(extra_headers),
+    ..WireContextOptions::default()
+  };
   let args = JobAuditArgs {
     url: url.to_owned(),
-    device: config
-      .device
-      .clone()
-      .or_else(|| Some(config.preset.as_str().to_owned())),
-    viewport: config
-      .viewport
-      .map(|v| serde_json::json!({ "width": v.width, "height": v.height })),
+    preset: config.preset.as_str().to_owned(),
     categories,
-    budget: None,
-    proxy: ctx.egress.as_ref().map(crate::egress::Settings::context_proxy),
-    extra_headers,
-    storage_state: None,
-    navigation_policy: None,
-    output_dir: Some(dir.to_path_buf()),
-    timeout_ms: u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
+    include_coverage: config.include_coverage,
+    include_selector_stats: config.include_selector_stats,
+    emulate_viewport: true,
+    browser: Some("chromium".to_owned()),
+    headless: Some(true),
+    proxy: ctx
+      .egress
+      .as_ref()
+      .and_then(|egress| WireProxyConfig::from_json(&egress.context_proxy())),
+    context_options: (!context_options.is_empty()).then_some(context_options),
+    timeout_ms: Some(u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX)),
+    ..JobAuditArgs::default()
   };
   match worker
     .audit(
@@ -842,22 +901,27 @@ mod tests {
                 break;
               }
               let resp = match (cmd.verb, mode) {
-                (WorkerVerb::Audit, MockAuditMode::OkReport) => WorkerResponse {
-                  id: cmd.id,
-                  ok: true,
-                  result: Some(serde_json::json!({
-                    "url": "http://127.0.0.1/",
-                    "scores": { "performance": 96, "accessibility": 98, "bestPractices": 100, "seo": 95, "security": 100 },
-                    "metrics": { "lcpMs": 900.0, "fcpMs": 450.0, "tbtMs": 10.0, "cls": 0.01, "a11yViolations": 0 },
-                    "pageQuality": {
-                      "audits": [
-                        { "id": "csp-xss", "category": "best-practices", "title": "CSP", "passed": true },
-                        { "id": "has-hsts", "category": "best-practices", "title": "HSTS", "passed": true }
-                      ],
-                      "scores": { "seo": 95, "bestPractices": 100, "security": 100 }
-                    }
-                  })),
-                  error: None,
+                (WorkerVerb::Audit, MockAuditMode::OkReport) => {
+                  assert_eq!(cmd.args["preset"], "desktop");
+                  assert_eq!(cmd.args["includeCoverage"], true);
+                  assert_eq!(cmd.args["includeSelectorStats"], true);
+                  WorkerResponse {
+                    id: cmd.id,
+                    ok: true,
+                    result: Some(serde_json::json!({
+                      "url": "http://127.0.0.1/",
+                      "scores": { "performance": 96, "accessibility": 98, "bestPractices": 100, "seo": 95, "security": 100 },
+                      "metrics": { "lcpMs": 900.0, "fcpMs": 450.0, "tbtMs": 10.0, "cls": 0.01, "a11yViolations": 0 },
+                      "pageQuality": {
+                        "audits": [
+                          { "id": "csp-xss", "category": "best-practices", "title": "CSP", "passed": true },
+                          { "id": "has-hsts", "category": "best-practices", "title": "HSTS", "passed": true }
+                        ],
+                        "scores": { "seo": 95, "bestPractices": 100, "security": 100 }
+                      }
+                    })),
+                    error: None,
+                  }
                 },
                 (WorkerVerb::Audit, MockAuditMode::Draining) => WorkerResponse {
                   id: cmd.id,

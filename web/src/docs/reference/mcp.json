@@ -1882,6 +1882,189 @@
     "scope": "alerting:write"
   },
   {
+    "description": "Record a project change event (deployment, config change, feature-flag toggle, or incident marker) for timeline correlation.",
+    "destructive": false,
+    "idempotent": false,
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "commit_sha": {
+          "description": "Git commit SHA associated with the change.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "environment": {
+          "description": "Target environment name (e.g. `production`, `staging`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "description": "Category: `deploy` (default), `config`, `feature_flag`, `incident`, or `other`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "metadata": {
+          "additionalProperties": true,
+          "description": "Optional structured JSON object metadata (at most 16 KiB).",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "occurred_at": {
+          "description": "When the change occurred in RFC 3339 format (defaults to now).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project": {
+          "description": "The project, by slug, from `list_projects`.",
+          "type": "string"
+        },
+        "source": {
+          "description": "Origin system recording the event (defaults to `mcp`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "summary": {
+          "description": "Optional short summary stored under `metadata.summary`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "description": "Short headline describing the change (1 to 200 characters).",
+          "type": "string"
+        },
+        "url": {
+          "description": "Link to the release, PR, workflow run, or ticket (`http` or `https`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "description": "Release tag or version string (e.g. `v2.4.0`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "title"
+      ],
+      "type": "object"
+    },
+    "name": "create_change_event",
+    "outputSchema": {
+      "$defs": {
+        "ChangeEventKind": {
+          "description": "Category of a project change event.",
+          "enum": [
+            "deploy",
+            "config",
+            "feature_flag",
+            "incident",
+            "other"
+          ],
+          "type": "string"
+        }
+      },
+      "description": "A recorded deployment, configuration, feature-flag, or incident change event.",
+      "properties": {
+        "commitSha": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createdAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "environment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/ChangeEventKind"
+        },
+        "metadata": {
+          "additionalProperties": {},
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "occurredAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "projectId": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "projectId",
+        "kind",
+        "title",
+        "source",
+        "metadata",
+        "occurredAt",
+        "createdAt"
+      ],
+      "type": "object"
+    },
+    "readOnly": false,
+    "route": "POST /api/v1/orgs/{org}/projects/{project}/change-events",
+    "scope": "checks:write"
+  },
+  {
     "description": "Create a check. Try the definition with test_check first; the first run starts at once.",
     "destructive": false,
     "idempotent": false,
@@ -8560,6 +8743,243 @@
     "scope": "checks:write"
   },
   {
+    "description": "Create a Service Level Objective (SLO) over checks in a project with Google SRE multi-window burn-rate defaults.",
+    "destructive": false,
+    "idempotent": false,
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "check_ids": {
+          "default": [],
+          "description": "Check ids in this project covered by the SLO; omit or leave empty for none.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "description": {
+          "description": "Optional description of the objective.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "enabled": {
+          "description": "Whether the SLO is actively evaluated (default true).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "latency_threshold_ms": {
+          "description": "Required positive threshold in milliseconds when `sli_kind` is `latency_budget`.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "min_runs_for_alert": {
+          "description": "Minimum judged runs in a rule's long window before alerting (default 20).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Display name for the SLO (1 to 128 characters).",
+          "type": "string"
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project": {
+          "description": "The project, by slug, from `list_projects`.",
+          "type": "string"
+        },
+        "sli_kind": {
+          "description": "SLI mode: `availability` (default) or `latency_budget`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target_pct": {
+          "description": "Target attainment percentage strictly between 0 and 100 (e.g. `99.9`).",
+          "format": "double",
+          "type": "number"
+        },
+        "window_days": {
+          "description": "Rolling compliance window in days (1 to 90; default 28).",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "name",
+        "target_pct"
+      ],
+      "type": "object"
+    },
+    "name": "create_slo",
+    "outputSchema": {
+      "$defs": {
+        "BurnRateRule": {
+          "description": "One multi-window burn-rate alerting rule.\n\nA rule fires only when BOTH `long_window_minutes` and `short_window_minutes`\nexhibit a burn rate `>= burn_rate` (and the long window has at least\n`min_runs_for_alert` judged runs). Requiring the short window prevents alert\nflapping after a service has already recovered.",
+          "properties": {
+            "burnRate": {
+              "description": "Error-budget consumption multiplier threshold (e.g. `14.4` burns 2% of a\n30-day budget in 1 hour).",
+              "format": "double",
+              "type": "number"
+            },
+            "longWindowMinutes": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "name": {
+              "type": "string"
+            },
+            "severity": {
+              "$ref": "#/$defs/Severity"
+            },
+            "shortWindowMinutes": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "name",
+            "severity",
+            "burnRate",
+            "longWindowMinutes",
+            "shortWindowMinutes"
+          ],
+          "type": "object"
+        },
+        "Severity": {
+          "description": "How bad an incident is: a check's setting, carried by the incidents it\nopens and changeable on each.",
+          "enum": [
+            "critical",
+            "major",
+            "minor"
+          ],
+          "type": "string"
+        },
+        "SloSliKind": {
+          "description": "How judged check runs are classified as good or bad for an SLO.",
+          "enum": [
+            "availability",
+            "latency_budget"
+          ],
+          "type": "string"
+        }
+      },
+      "description": "A persisted Service Level Objective belonging to a project.",
+      "properties": {
+        "burnRateRules": {
+          "items": {
+            "$ref": "#/$defs/BurnRateRule"
+          },
+          "type": "array"
+        },
+        "checkIds": {
+          "items": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "createdAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "id": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "latencyThresholdMs": {
+          "description": "Required when `sliKind` is `latency_budget`; `null` for `availability`.",
+          "format": "int32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "minRunsForAlert": {
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "projectId": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "sliKind": {
+          "$ref": "#/$defs/SloSliKind"
+        },
+        "targetPct": {
+          "description": "Target attainment percentage strictly between `0` and `100` (e.g. `99.9`).",
+          "format": "double",
+          "type": "number"
+        },
+        "updatedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "windowDays": {
+          "description": "Rolling compliance window in days (`1` to `90`).",
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "projectId",
+        "name",
+        "description",
+        "checkIds",
+        "sliKind",
+        "targetPct",
+        "windowDays",
+        "burnRateRules",
+        "minRunsForAlert",
+        "enabled",
+        "createdAt",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "readOnly": false,
+    "route": "POST /api/v1/orgs/{org}/projects/{project}/slos",
+    "scope": "checks:write"
+  },
+  {
     "description": "Remove one of a project's alert routes; its channel or policy stops hearing about what it covered.",
     "destructive": true,
     "idempotent": true,
@@ -8603,6 +9023,51 @@
     "readOnly": false,
     "route": "DELETE /api/v1/orgs/{org}/projects/{project}/alert-routes/{id}",
     "scope": "alerting:write"
+  },
+  {
+    "description": "Delete a project change event.",
+    "destructive": true,
+    "idempotent": true,
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project": {
+          "description": "The project, by slug, from `list_projects`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project",
+        "id"
+      ],
+      "type": "object"
+    },
+    "name": "delete_change_event",
+    "outputSchema": {
+      "properties": {
+        "deleted": {
+          "description": "The id of what was removed.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "deleted"
+      ],
+      "type": "object"
+    },
+    "readOnly": false,
+    "route": "DELETE /api/v1/orgs/{org}/projects/{project}/change-events/{event}",
+    "scope": "checks:write"
   },
   {
     "description": "Delete one of a project's environments with its variables. Refused while a check runs in it or a CI trust policy releases it. Say what it removes before deleting.",
@@ -8693,6 +9158,51 @@
     "readOnly": false,
     "route": "DELETE /api/v1/orgs/{org}/projects/{project}/maintenance/{id}",
     "scope": "alerting:write"
+  },
+  {
+    "description": "Delete a project Service Level Objective (SLO).",
+    "destructive": true,
+    "idempotent": true,
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project": {
+          "description": "The project, by slug, from `list_projects`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project",
+        "id"
+      ],
+      "type": "object"
+    },
+    "name": "delete_slo",
+    "outputSchema": {
+      "properties": {
+        "deleted": {
+          "description": "The id of what was removed.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "deleted"
+      ],
+      "type": "object"
+    },
+    "readOnly": false,
+    "route": "DELETE /api/v1/orgs/{org}/projects/{project}/slos/{slo}",
+    "scope": "checks:write"
   },
   {
     "description": "Delete a variable, plain or secret, and answer with what was deleted. Refused while a check or location reads it and nothing broader defines its name; when a broader value exists, refused unless fallback is true, and the refusal names the checks and what they would read. Say what it changes before deleting.",
@@ -26170,6 +26680,459 @@
     "scope": "checks:read"
   },
   {
+    "description": "Inspect one project SLO together with its live multi-window burn-rate evaluation, remaining error budget, exhaustion ETA, and alert states.",
+    "destructive": false,
+    "idempotent": false,
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project": {
+          "description": "The project, by slug, from `list_projects`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project",
+        "id"
+      ],
+      "type": "object"
+    },
+    "name": "get_slo",
+    "outputSchema": {
+      "$defs": {
+        "BurnRateRule": {
+          "description": "One multi-window burn-rate alerting rule.\n\nA rule fires only when BOTH `long_window_minutes` and `short_window_minutes`\nexhibit a burn rate `>= burn_rate` (and the long window has at least\n`min_runs_for_alert` judged runs). Requiring the short window prevents alert\nflapping after a service has already recovered.",
+          "properties": {
+            "burnRate": {
+              "description": "Error-budget consumption multiplier threshold (e.g. `14.4` burns 2% of a\n30-day budget in 1 hour).",
+              "format": "double",
+              "type": "number"
+            },
+            "longWindowMinutes": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "name": {
+              "type": "string"
+            },
+            "severity": {
+              "$ref": "#/$defs/Severity"
+            },
+            "shortWindowMinutes": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "name",
+            "severity",
+            "burnRate",
+            "longWindowMinutes",
+            "shortWindowMinutes"
+          ],
+          "type": "object"
+        },
+        "BurnRateVerdict": {
+          "description": "Outcome of evaluating a single [`BurnRateRule`].",
+          "properties": {
+            "burnRateThreshold": {
+              "format": "double",
+              "type": "number"
+            },
+            "firing": {
+              "type": "boolean"
+            },
+            "longBurnRate": {
+              "format": "double",
+              "type": "number"
+            },
+            "longCounts": {
+              "$ref": "#/$defs/WindowCounts"
+            },
+            "longWindowMinutes": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "ruleName": {
+              "type": "string"
+            },
+            "severity": {
+              "$ref": "#/$defs/Severity"
+            },
+            "shortBurnRate": {
+              "format": "double",
+              "type": "number"
+            },
+            "shortCounts": {
+              "$ref": "#/$defs/WindowCounts"
+            },
+            "shortWindowMinutes": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "sufficientSamples": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "ruleName",
+            "firing",
+            "longBurnRate",
+            "shortBurnRate",
+            "severity",
+            "burnRateThreshold",
+            "longWindowMinutes",
+            "shortWindowMinutes",
+            "longCounts",
+            "shortCounts",
+            "sufficientSamples"
+          ],
+          "type": "object"
+        },
+        "Severity": {
+          "description": "How bad an incident is: a check's setting, carried by the incidents it\nopens and changeable on each.",
+          "enum": [
+            "critical",
+            "major",
+            "minor"
+          ],
+          "type": "string"
+        },
+        "Slo": {
+          "description": "A persisted Service Level Objective belonging to a project.",
+          "properties": {
+            "burnRateRules": {
+              "items": {
+                "$ref": "#/$defs/BurnRateRule"
+              },
+              "type": "array"
+            },
+            "checkIds": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "createdAt": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "id": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "latencyThresholdMs": {
+              "description": "Required when `sliKind` is `latency_budget`; `null` for `availability`.",
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "minRunsForAlert": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "name": {
+              "type": "string"
+            },
+            "projectId": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "sliKind": {
+              "$ref": "#/$defs/SloSliKind"
+            },
+            "targetPct": {
+              "description": "Target attainment percentage strictly between `0` and `100` (e.g. `99.9`).",
+              "format": "double",
+              "type": "number"
+            },
+            "updatedAt": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "windowDays": {
+              "description": "Rolling compliance window in days (`1` to `90`).",
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "id",
+            "projectId",
+            "name",
+            "description",
+            "checkIds",
+            "sliKind",
+            "targetPct",
+            "windowDays",
+            "burnRateRules",
+            "minRunsForAlert",
+            "enabled",
+            "createdAt",
+            "updatedAt"
+          ],
+          "type": "object"
+        },
+        "SloAlertState": {
+          "description": "Persisted burn-rate alert state for one rule of an SLO (`slo_alert_states`).",
+          "properties": {
+            "firedAt": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "firing": {
+              "type": "boolean"
+            },
+            "lastBurnRateLong": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "lastBurnRateShort": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "resolvedAt": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "ruleName": {
+              "type": "string"
+            },
+            "updatedAt": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          "required": [
+            "ruleName",
+            "firing",
+            "updatedAt"
+          ],
+          "type": "object"
+        },
+        "SloAlertTransition": {
+          "description": "State transition between the previous and current SLO burn-rate evaluations.",
+          "oneOf": [
+            {
+              "description": "Newly firing, or escalated to a higher [`Severity`].",
+              "properties": {
+                "severity": {
+                  "$ref": "#/$defs/Severity",
+                  "description": "Newly firing, or escalated to a higher [`Severity`]."
+                },
+                "transition": {
+                  "enum": [
+                    "firing"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "severity",
+                "transition"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "Was previously firing and all rules have now cleared.",
+              "properties": {
+                "transition": {
+                  "enum": [
+                    "resolved"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "transition"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "Steady state (still healthy, or still firing at the same or lower severity).",
+              "properties": {
+                "transition": {
+                  "enum": [
+                    "no_change"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "transition"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "SloEvaluation": {
+          "description": "Complete snapshot produced by evaluating an [`SloDefinition`].",
+          "properties": {
+            "activeSeverity": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/Severity",
+                  "description": "Highest severity among currently firing rules, if any."
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "attainmentPct": {
+              "description": "Actual SLI attainment percentage across the full window (`100.0` when no runs exist).",
+              "format": "double",
+              "type": "number"
+            },
+            "budgetConsumedPct": {
+              "description": "Percentage of the rolling error budget consumed (may exceed `100.0` when overspent).",
+              "format": "double",
+              "type": "number"
+            },
+            "budgetRemainingPct": {
+              "description": "Percentage of the rolling error budget remaining (negative when overspent).",
+              "format": "double",
+              "type": "number"
+            },
+            "errorBudgetFraction": {
+              "description": "Allowed failure fraction: `1.0 - target_pct / 100.0`.",
+              "format": "double",
+              "type": "number"
+            },
+            "exhaustionEtaMinutes": {
+              "description": "Estimated minutes until the remaining budget hits `0` at the active burn rate.\n`Some(0.0)` when already exhausted; `None` when not actively burning.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "transition": {
+              "$ref": "#/$defs/SloAlertTransition",
+              "description": "Alert transition relative to the prior evaluation's active severity."
+            },
+            "verdicts": {
+              "description": "Per-rule burn-rate verdicts in rule definition order.",
+              "items": {
+                "$ref": "#/$defs/BurnRateVerdict"
+              },
+              "type": "array"
+            },
+            "windowCounts": {
+              "$ref": "#/$defs/WindowCounts",
+              "description": "Judged counts across the full rolling compliance window."
+            }
+          },
+          "required": [
+            "errorBudgetFraction",
+            "windowCounts",
+            "attainmentPct",
+            "budgetConsumedPct",
+            "budgetRemainingPct",
+            "verdicts",
+            "transition"
+          ],
+          "type": "object"
+        },
+        "SloSliKind": {
+          "description": "How judged check runs are classified as good or bad for an SLO.",
+          "enum": [
+            "availability",
+            "latency_budget"
+          ],
+          "type": "string"
+        },
+        "WindowCounts": {
+          "description": "Total and bad judged run counts over one time window.",
+          "properties": {
+            "bad": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "total": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "total",
+            "bad"
+          ],
+          "type": "object"
+        }
+      },
+      "description": "Live multi-window multi-burn-rate evaluation of an SLO alongside its\npersisted per-rule alert states.",
+      "properties": {
+        "alertStates": {
+          "items": {
+            "$ref": "#/$defs/SloAlertState"
+          },
+          "type": "array"
+        },
+        "evaluatedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "evaluation": {
+          "$ref": "#/$defs/SloEvaluation"
+        },
+        "slo": {
+          "$ref": "#/$defs/Slo"
+        }
+      },
+      "required": [
+        "slo",
+        "evaluatedAt",
+        "evaluation",
+        "alertStates"
+      ],
+      "type": "object"
+    },
+    "readOnly": true,
+    "route": "GET /api/v1/orgs/{org}/projects/{project}/slos/{slo}/status",
+    "scope": "checks:read"
+  },
+  {
     "description": "A status page with its components (what each shows now and the checks it follows) and the reports open on it, drafts included.",
     "destructive": false,
     "idempotent": false,
@@ -28057,6 +29020,153 @@
     "scope": "alerting:read"
   },
   {
+    "description": "List a project's RFC 9421 Web Bot Auth Ed25519 signing keys and public key directory URL (private key material is never exposed).",
+    "destructive": false,
+    "idempotent": false,
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project": {
+          "description": "The project, by slug, from `list_projects`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "type": "object"
+    },
+    "name": "list_bot_auth_keys",
+    "outputSchema": {
+      "$defs": {
+        "ProjectSigningKey": {
+          "description": "Public metadata for a persisted project Web Bot Auth Ed25519 signing key.\n\nPrivate key material (`private_key_encrypted` or raw Ed25519 seed) is never\nincluded in this DTO.",
+          "properties": {
+            "algorithm": {
+              "description": "RFC 9421 signature algorithm (`\"ed25519\"`).",
+              "type": "string"
+            },
+            "createdAt": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "directoryUrl": {
+              "description": "Full public RFC 9421 key directory URL for this project.",
+              "type": "string"
+            },
+            "expiresAt": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "keyId": {
+              "description": "RFC 7638 SHA-256 JWK thumbprint identifying this signing key.",
+              "type": "string"
+            },
+            "publicKeyJwk": {
+              "$ref": "#/$defs/PublicJwk"
+            },
+            "revokedAt": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "$ref": "#/$defs/SigningKeyState"
+            }
+          },
+          "required": [
+            "id",
+            "keyId",
+            "algorithm",
+            "publicKeyJwk",
+            "state",
+            "createdAt",
+            "directoryUrl"
+          ],
+          "type": "object"
+        },
+        "PublicJwk": {
+          "description": "Public Ed25519 JSON Web Key (RFC 8037) published in the Web Bot Auth\ndirectory, keyed by its RFC 7638 SHA-256 thumbprint.",
+          "properties": {
+            "alg": {
+              "type": "string"
+            },
+            "crv": {
+              "type": "string"
+            },
+            "kid": {
+              "type": "string"
+            },
+            "kty": {
+              "type": "string"
+            },
+            "use": {
+              "type": "string"
+            },
+            "x": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kty",
+            "crv",
+            "x",
+            "kid",
+            "use",
+            "alg"
+          ],
+          "type": "object"
+        },
+        "SigningKeyState": {
+          "description": "Lifecycle state of a project Web Bot Auth signing key.",
+          "enum": [
+            "active",
+            "retiring",
+            "revoked"
+          ],
+          "type": "string"
+        }
+      },
+      "description": "All persisted Web Bot Auth signing keys for a project, together with its\npublic RFC 9421 key directory URL.",
+      "properties": {
+        "directoryUrl": {
+          "description": "Full public RFC 9421 key directory URL for this project.",
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/ProjectSigningKey"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "directoryUrl",
+        "items"
+      ],
+      "type": "object"
+    },
+    "readOnly": true,
+    "route": "GET /api/v1/orgs/{org}/projects/{project}/bot-auth/keys",
+    "scope": "checks:read"
+  },
+  {
     "description": "A project's browser files: storage states a browser check starts signed in with (`config.context.storageState`) and HAR archives it answers requests from (`config.context.har.archive`), by name, with what each holds and the checks using it. Their content never leaves the server; to add one, ask the user to upload it in the web app.",
     "destructive": false,
     "idempotent": false,
@@ -28395,6 +29505,177 @@
     },
     "readOnly": true,
     "route": "GET /api/v1/orgs/{org}/projects/{project}/browser-profiles",
+    "scope": "checks:read"
+  },
+  {
+    "description": "List a project's recorded change events (deployments, config changes, feature-flag toggles, incident markers), newest first, optionally filtered by time range, kind, or environment.",
+    "destructive": false,
+    "idempotent": false,
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "environment": {
+          "description": "Filter by environment name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "description": "Filter by kind: `deploy`, `config`, `feature_flag`, `incident`, or `other`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limit": {
+          "description": "Maximum number of events to return (1 to 200; default 50).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project": {
+          "description": "The project, by slug, from `list_projects`.",
+          "type": "string"
+        },
+        "since": {
+          "description": "Include events occurring at or after this RFC 3339 timestamp.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "until": {
+          "description": "Include events occurring at or before this RFC 3339 timestamp.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "type": "object"
+    },
+    "name": "list_change_events",
+    "outputSchema": {
+      "$defs": {
+        "ChangeEvent": {
+          "description": "A recorded deployment, configuration, feature-flag, or incident change event.",
+          "properties": {
+            "commitSha": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "createdAt": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "environment": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "kind": {
+              "$ref": "#/$defs/ChangeEventKind"
+            },
+            "metadata": {
+              "additionalProperties": {},
+              "propertyNames": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "occurredAt": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "projectId": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "url": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "projectId",
+            "kind",
+            "title",
+            "source",
+            "metadata",
+            "occurredAt",
+            "createdAt"
+          ],
+          "type": "object"
+        },
+        "ChangeEventKind": {
+          "description": "Category of a project change event.",
+          "enum": [
+            "deploy",
+            "config",
+            "feature_flag",
+            "incident",
+            "other"
+          ],
+          "type": "string"
+        }
+      },
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/ChangeEvent"
+          },
+          "type": "array"
+        },
+        "nextCursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "readOnly": true,
+    "route": "GET /api/v1/orgs/{org}/projects/{project}/change-events",
     "scope": "checks:read"
   },
   {
@@ -32443,6 +33724,189 @@
     },
     "readOnly": true,
     "route": "GET /api/v1/orgs/{org}/projects/{project}/share-links",
+    "scope": "checks:read"
+  },
+  {
+    "description": "List a project's Service Level Objectives (SLOs), newest first.",
+    "destructive": false,
+    "idempotent": false,
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project": {
+          "description": "The project, by slug, from `list_projects`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "type": "object"
+    },
+    "name": "list_slos",
+    "outputSchema": {
+      "$defs": {
+        "BurnRateRule": {
+          "description": "One multi-window burn-rate alerting rule.\n\nA rule fires only when BOTH `long_window_minutes` and `short_window_minutes`\nexhibit a burn rate `>= burn_rate` (and the long window has at least\n`min_runs_for_alert` judged runs). Requiring the short window prevents alert\nflapping after a service has already recovered.",
+          "properties": {
+            "burnRate": {
+              "description": "Error-budget consumption multiplier threshold (e.g. `14.4` burns 2% of a\n30-day budget in 1 hour).",
+              "format": "double",
+              "type": "number"
+            },
+            "longWindowMinutes": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "name": {
+              "type": "string"
+            },
+            "severity": {
+              "$ref": "#/$defs/Severity"
+            },
+            "shortWindowMinutes": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "name",
+            "severity",
+            "burnRate",
+            "longWindowMinutes",
+            "shortWindowMinutes"
+          ],
+          "type": "object"
+        },
+        "Severity": {
+          "description": "How bad an incident is: a check's setting, carried by the incidents it\nopens and changeable on each.",
+          "enum": [
+            "critical",
+            "major",
+            "minor"
+          ],
+          "type": "string"
+        },
+        "Slo": {
+          "description": "A persisted Service Level Objective belonging to a project.",
+          "properties": {
+            "burnRateRules": {
+              "items": {
+                "$ref": "#/$defs/BurnRateRule"
+              },
+              "type": "array"
+            },
+            "checkIds": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "createdAt": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "id": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "latencyThresholdMs": {
+              "description": "Required when `sliKind` is `latency_budget`; `null` for `availability`.",
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "minRunsForAlert": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "name": {
+              "type": "string"
+            },
+            "projectId": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "sliKind": {
+              "$ref": "#/$defs/SloSliKind"
+            },
+            "targetPct": {
+              "description": "Target attainment percentage strictly between `0` and `100` (e.g. `99.9`).",
+              "format": "double",
+              "type": "number"
+            },
+            "updatedAt": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "windowDays": {
+              "description": "Rolling compliance window in days (`1` to `90`).",
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "id",
+            "projectId",
+            "name",
+            "description",
+            "checkIds",
+            "sliKind",
+            "targetPct",
+            "windowDays",
+            "burnRateRules",
+            "minRunsForAlert",
+            "enabled",
+            "createdAt",
+            "updatedAt"
+          ],
+          "type": "object"
+        },
+        "SloSliKind": {
+          "description": "How judged check runs are classified as good or bad for an SLO.",
+          "enum": [
+            "availability",
+            "latency_budget"
+          ],
+          "type": "string"
+        }
+      },
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/Slo"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "readOnly": true,
+    "route": "GET /api/v1/orgs/{org}/projects/{project}/slos",
     "scope": "checks:read"
   },
   {
@@ -36930,6 +38394,138 @@
     "scope": "visual:approve"
   },
   {
+    "description": "Immediately revoke a project's Web Bot Auth signing key by JWK thumbprint or UUID, removing it from the public RFC 9421 key directory. Requires admin scope.",
+    "destructive": true,
+    "idempotent": true,
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "key_id": {
+          "description": "RFC 7638 JWK thumbprint or signing key UUID, from `list_bot_auth_keys`.",
+          "type": "string"
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project": {
+          "description": "The project, by slug, from `list_projects`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project",
+        "key_id"
+      ],
+      "type": "object"
+    },
+    "name": "revoke_bot_auth_key",
+    "outputSchema": {
+      "$defs": {
+        "PublicJwk": {
+          "description": "Public Ed25519 JSON Web Key (RFC 8037) published in the Web Bot Auth\ndirectory, keyed by its RFC 7638 SHA-256 thumbprint.",
+          "properties": {
+            "alg": {
+              "type": "string"
+            },
+            "crv": {
+              "type": "string"
+            },
+            "kid": {
+              "type": "string"
+            },
+            "kty": {
+              "type": "string"
+            },
+            "use": {
+              "type": "string"
+            },
+            "x": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kty",
+            "crv",
+            "x",
+            "kid",
+            "use",
+            "alg"
+          ],
+          "type": "object"
+        },
+        "SigningKeyState": {
+          "description": "Lifecycle state of a project Web Bot Auth signing key.",
+          "enum": [
+            "active",
+            "retiring",
+            "revoked"
+          ],
+          "type": "string"
+        }
+      },
+      "description": "Public metadata for a persisted project Web Bot Auth Ed25519 signing key.\n\nPrivate key material (`private_key_encrypted` or raw Ed25519 seed) is never\nincluded in this DTO.",
+      "properties": {
+        "algorithm": {
+          "description": "RFC 9421 signature algorithm (`\"ed25519\"`).",
+          "type": "string"
+        },
+        "createdAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "directoryUrl": {
+          "description": "Full public RFC 9421 key directory URL for this project.",
+          "type": "string"
+        },
+        "expiresAt": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "keyId": {
+          "description": "RFC 7638 SHA-256 JWK thumbprint identifying this signing key.",
+          "type": "string"
+        },
+        "publicKeyJwk": {
+          "$ref": "#/$defs/PublicJwk"
+        },
+        "revokedAt": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/SigningKeyState"
+        }
+      },
+      "required": [
+        "id",
+        "keyId",
+        "algorithm",
+        "publicKeyJwk",
+        "state",
+        "createdAt",
+        "directoryUrl"
+      ],
+      "type": "object"
+    },
+    "readOnly": false,
+    "route": "POST /api/v1/orgs/{org}/projects/{project}/bot-auth/keys/{key_id}/revoke",
+    "scope": "admin"
+  },
+  {
     "description": "Revoke a share link by its id from list_share_links: it stops opening at once.",
     "destructive": true,
     "idempotent": true,
@@ -37064,6 +38660,141 @@
     "readOnly": false,
     "route": "DELETE /api/v1/orgs/{org}/projects/{project}/share-links/{id}",
     "scope": "checks:write"
+  },
+  {
+    "description": "Generate and activate a new RFC 9421 Web Bot Auth Ed25519 signing key for a project, transitioning any currently active key to retiring for the configured overlap grace period. Requires admin scope.",
+    "destructive": false,
+    "idempotent": false,
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "grace_period_hours": {
+          "description": "Hours any currently active signing key stays in `retiring` state before expiring (1 to 720, default 24).",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project": {
+          "description": "The project, by slug, from `list_projects`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "type": "object"
+    },
+    "name": "rotate_bot_auth_key",
+    "outputSchema": {
+      "$defs": {
+        "PublicJwk": {
+          "description": "Public Ed25519 JSON Web Key (RFC 8037) published in the Web Bot Auth\ndirectory, keyed by its RFC 7638 SHA-256 thumbprint.",
+          "properties": {
+            "alg": {
+              "type": "string"
+            },
+            "crv": {
+              "type": "string"
+            },
+            "kid": {
+              "type": "string"
+            },
+            "kty": {
+              "type": "string"
+            },
+            "use": {
+              "type": "string"
+            },
+            "x": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kty",
+            "crv",
+            "x",
+            "kid",
+            "use",
+            "alg"
+          ],
+          "type": "object"
+        },
+        "SigningKeyState": {
+          "description": "Lifecycle state of a project Web Bot Auth signing key.",
+          "enum": [
+            "active",
+            "retiring",
+            "revoked"
+          ],
+          "type": "string"
+        }
+      },
+      "description": "Public metadata for a persisted project Web Bot Auth Ed25519 signing key.\n\nPrivate key material (`private_key_encrypted` or raw Ed25519 seed) is never\nincluded in this DTO.",
+      "properties": {
+        "algorithm": {
+          "description": "RFC 9421 signature algorithm (`\"ed25519\"`).",
+          "type": "string"
+        },
+        "createdAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "directoryUrl": {
+          "description": "Full public RFC 9421 key directory URL for this project.",
+          "type": "string"
+        },
+        "expiresAt": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "keyId": {
+          "description": "RFC 7638 SHA-256 JWK thumbprint identifying this signing key.",
+          "type": "string"
+        },
+        "publicKeyJwk": {
+          "$ref": "#/$defs/PublicJwk"
+        },
+        "revokedAt": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/SigningKeyState"
+        }
+      },
+      "required": [
+        "id",
+        "keyId",
+        "algorithm",
+        "publicKeyJwk",
+        "state",
+        "createdAt",
+        "directoryUrl"
+      ],
+      "type": "object"
+    },
+    "readOnly": false,
+    "route": "POST /api/v1/orgs/{org}/projects/{project}/bot-auth/keys/rotate",
+    "scope": "admin"
   },
   {
     "description": "Run a check now from each of its locations; returns the queued job ids. wait_for_job waits for one.",

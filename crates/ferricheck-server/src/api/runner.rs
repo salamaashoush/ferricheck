@@ -11,6 +11,7 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::routing::{get, post, put};
 use chrono::{DateTime, Utc};
+use ferricheck_core::bot_auth::BotAuthSignerConfig;
 use ferricheck_core::capture::{CaptureDirective, CaptureMode, CaptureState, Keep};
 use ferricheck_core::protocol::{
   Artifact, ArtifactUpload, Capabilities, CheckSpec, ClaimRequest, ClaimResponse, EnvVar, HeartbeatRequest,
@@ -1470,6 +1471,7 @@ async fn build_job(state: &AppState, row: &Claimed, location_tls: &TlsOptions) -
     return Err(crate::api::variables::Unconfigured(received.unread.join("; ")).into());
   }
   let env = received.env;
+  let bot_auth = bot_auth_for_job(state, row.org_id, row.project_id, &task, &env).await?;
   let attempt = u16::try_from(row.attempt).unwrap_or(0);
   let capture = capture_for(kind, &task, row, attempt);
   Ok(Job {
@@ -1485,8 +1487,236 @@ async fn build_job(state: &AppState, row: &Claimed, location_tls: &TlsOptions) -
     tunnel,
     visual,
     files,
-    bot_auth: None,
+    bot_auth,
   })
+}
+
+#[derive(sqlx::FromRow)]
+struct ActiveSigningKeyRow {
+  key_id: String,
+  private_key_encrypted: Vec<u8>,
+  org_slug: String,
+  project_slug: String,
+}
+
+fn expand_env_template(template: &str, env: &[EnvVar]) -> String {
+  let mut out = String::with_capacity(template.len());
+  let mut rest = template;
+  while let Some(start) = rest.find("{{") {
+    out.push_str(&rest[..start]);
+    let after = &rest[start + 2..];
+    let Some(end) = after.find("}}") else {
+      out.push_str(&rest[start..]);
+      return out;
+    };
+    let name = after[..end].trim();
+    if let Some(found) = env.iter().find(|var| var.name == name) {
+      out.push_str(&found.value);
+    } else {
+      out.push_str(&rest[start..start + 2 + end + 2]);
+    }
+    rest = &after[end + 2..];
+  }
+  out.push_str(rest);
+  out
+}
+
+fn push_unique(origins: &mut Vec<String>, candidate: &str) {
+  let trimmed = candidate.trim();
+  if !trimmed.is_empty() && !origins.iter().any(|existing| existing == trimmed) {
+    origins.push(trimmed.to_owned());
+  }
+}
+
+fn extract_http_origin(raw: &str) -> Option<String> {
+  let parsed = url::Url::parse(raw.trim()).ok()?;
+  if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
+    return None;
+  }
+  Some(parsed.origin().ascii_serialization())
+}
+
+fn extract_script_origins(script: &str, origins: &mut Vec<String>) {
+  let mut cursor = script;
+  while let Some(offset) = cursor.find("http://").into_iter().chain(cursor.find("https://")).min() {
+    let rest = &cursor[offset..];
+    let end = rest
+      .find(|c: char| c.is_whitespace() || matches!(c, '\'' | '"' | '`' | ')' | ']' | '}' | '<' | '>' | ',' | ';'))
+      .unwrap_or(rest.len());
+    if let Some(origin) = extract_http_origin(&rest[..end]) {
+      push_unique(origins, &origin);
+    }
+    cursor = &rest[end.max(1)..];
+  }
+}
+
+fn is_https_signature_agent(url: &str) -> bool {
+  url.starts_with("https://")
+}
+
+/// Normalizes a `trace_hosts` entry (which may be a bare hostname, bare
+/// wildcard like `*.example.com`, or an explicit `http(s)://` origin) into an
+/// `http://` or `https://` origin pattern accepted by RFC 9421 / `ferridriver`.
+fn normalize_trace_host_origin(raw: &str) -> Option<String> {
+  let trimmed = raw.trim();
+  if trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
+    return None;
+  }
+  if let Some(rest) = trimmed
+    .strip_prefix("https://")
+    .or_else(|| trimmed.strip_prefix("http://"))
+  {
+    let scheme = if trimmed.starts_with("https://") {
+      "https"
+    } else {
+      "http"
+    };
+    if let Some(suffix) = rest.strip_prefix("*.") {
+      let host_only = suffix.split('/').next().unwrap_or("");
+      if host_only.is_empty() || host_only.contains(['?', '#', '@', '*']) {
+        return None;
+      }
+      let probe = format!("{scheme}://a.{host_only}");
+      let parsed = url::Url::parse(&probe).ok()?;
+      parsed.host_str()?;
+      return Some(format!("{scheme}://*.{host_only}"));
+    }
+    return extract_http_origin(trimmed);
+  }
+  if trimmed.contains(['/', '?', '#', '@']) {
+    return None;
+  }
+  if let Some(suffix) = trimmed.strip_prefix("*.") {
+    if suffix.is_empty() || suffix.contains('*') {
+      return None;
+    }
+    let probe = format!("https://a.{suffix}");
+    let parsed = url::Url::parse(&probe).ok()?;
+    parsed.host_str()?;
+    return Some(format!("https://*.{suffix}"));
+  }
+  extract_http_origin(&format!("https://{trimmed}"))
+}
+
+fn push_expanded_origin(origins: &mut Vec<String>, template: &str, env: &[EnvVar]) {
+  let expanded = expand_env_template(template, env);
+  if let Some(origin) = extract_http_origin(&expanded) {
+    push_unique(origins, &origin);
+  }
+}
+
+/// Derives the allowlisted origins for outbound RFC 9421 Web Bot Auth signing
+/// when the job's check kind consumes and redacts `bot_auth`.
+/// Returns `None` for non-outbound check kinds (`tcp`, `dns`, `ssl`,
+/// `heartbeat`, `mcp`, `llm`), check kinds that do not consume `bot_auth`
+/// (`performance`, `accessibility`), and non-check tasks.
+fn bot_auth_origins(task: &Task, env: &[EnvVar]) -> Option<Vec<String>> {
+  let Task::Check { spec } = task else {
+    return None;
+  };
+  let mut origins = Vec::new();
+  match &spec.config {
+    CheckConfig::Http(cfg) => push_expanded_origin(&mut origins, &cfg.url, env),
+    CheckConfig::Multistep(cfg) => {
+      for step in &cfg.steps {
+        push_expanded_origin(&mut origins, &step.request.url, env);
+      }
+    },
+    CheckConfig::Browser(cfg) => {
+      for host in &cfg.trace_hosts {
+        let expanded = expand_env_template(host, env);
+        if let Some(origin) = normalize_trace_host_origin(&expanded) {
+          push_unique(&mut origins, &origin);
+        }
+      }
+      if let Some(base_url) = &cfg.context.base_url {
+        push_expanded_origin(&mut origins, base_url, env);
+      }
+      let expanded_script = expand_env_template(&cfg.script, env);
+      extract_script_origins(&expanded_script, &mut origins);
+    },
+    CheckConfig::Audit(cfg) => push_expanded_origin(&mut origins, &cfg.url, env),
+    CheckConfig::Heap(cfg) => push_expanded_origin(&mut origins, &cfg.url, env),
+    CheckConfig::Webmcp(cfg) => push_expanded_origin(&mut origins, &cfg.url, env),
+    CheckConfig::Performance(_)
+    | CheckConfig::Accessibility(_)
+    | CheckConfig::Tcp(_)
+    | CheckConfig::Heartbeat(_)
+    | CheckConfig::Dns(_)
+    | CheckConfig::Ssl(_)
+    | CheckConfig::Mcp(_)
+    | CheckConfig::Llm(_) => return None,
+  }
+  Some(origins)
+}
+
+/// Loads and decrypts the project's active, non-expired Web Bot Auth Ed25519
+/// signing key for outbound HTTP/browser jobs. Never logs private key bytes.
+async fn bot_auth_for_job(
+  state: &AppState,
+  org_id: Uuid,
+  project_id: Uuid,
+  task: &Task,
+  env: &[EnvVar],
+) -> anyhow::Result<Option<BotAuthSignerConfig>> {
+  if !is_https_signature_agent(state.config.public_url.as_str()) {
+    tracing::debug!(
+      public_url = %state.config.public_url,
+      "skipping Web Bot Auth for job because public_url is not https://"
+    );
+    return Ok(None);
+  }
+  let Some(origins) = bot_auth_origins(task, env) else {
+    return Ok(None);
+  };
+  if origins.is_empty() {
+    return Ok(None);
+  }
+  // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
+  let row = sqlx::query_as::<_, ActiveSigningKeyRow>(
+    "SELECT k.key_id, k.private_key_encrypted, o.slug AS org_slug, p.slug AS project_slug
+     FROM project_signing_keys k
+     JOIN organizations o ON o.id = k.org_id
+     JOIN projects p ON p.id = k.project_id
+     WHERE k.org_id = $1
+       AND k.project_id = $2
+       AND k.state = 'active'
+       AND k.revoked_at IS NULL
+       AND (k.expires_at IS NULL OR k.expires_at > now())
+     ORDER BY k.created_at DESC
+     LIMIT 1",
+  )
+  .bind(org_id)
+  .bind(project_id)
+  .fetch_optional(&state.db)
+  .await?;
+
+  let Some(row) = row else {
+    return Ok(None);
+  };
+
+  let signature_agent = crate::api::bot_auth::project_directory_url(state, &row.org_slug, &row.project_slug);
+  if !is_https_signature_agent(&signature_agent) {
+    tracing::debug!(
+      signature_agent = %signature_agent,
+      "skipping Web Bot Auth for job because Signature-Agent directory URL is not https://"
+    );
+    return Ok(None);
+  }
+
+  let decrypted = state
+    .keys
+    .open(org_id, crate::crypto::Purpose::IssuerKey, &row.private_key_encrypted)
+    .await
+    .context("opening project Web Bot Auth signing key")?;
+  let seed: [u8; 32] = decrypted
+    .try_into()
+    .map_err(|_| anyhow::anyhow!("decrypted Web Bot Auth Ed25519 signing key seed must be 32 bytes"))?;
+  let (config, derived_jwk) = BotAuthSignerConfig::from_seed(seed, signature_agent, origins);
+  if derived_jwk.kid != row.key_id {
+    anyhow::bail!("active Web Bot Auth signing key seed does not match stored key_id");
+  }
+  Ok(Some(config))
 }
 
 /// What the run keeps: everything for someone authoring the check, else
@@ -2229,12 +2459,194 @@ async fn job_upload_blobs(
 
 #[cfg(test)]
 mod tests {
-  use super::is_job_token;
+  use ferricheck_core::accessibility::AccessibilityConfig;
+  use ferricheck_core::check::{
+    ApiStep, BrowserConfig, BrowserContext, HttpConfig, MultistepConfig, PerformanceConfig, TcpConfig,
+  };
+  use ferricheck_core::protocol::{CheckSpec, EnvVar, Task};
+  use ferricheck_core::{CheckConfig, TlsOptions};
+
+  use super::{bot_auth_origins, is_https_signature_agent, is_job_token, normalize_trace_host_origin};
+
+  fn check_task(config: CheckConfig) -> Task {
+    Task::Check {
+      spec: Box::new(CheckSpec {
+        check_id: None,
+        config,
+        timeout_ms: 10_000,
+        degraded_ms: None,
+      }),
+    }
+  }
 
   #[test]
   fn job_tokens_are_told_apart_by_prefix() {
     assert!(is_job_token("fcj_abc"));
     assert!(!is_job_token("fcr_abc"));
     assert!(!is_job_token("fcjabc"));
+  }
+
+  #[test]
+  fn bot_auth_origins_extracts_for_outbound_http_and_browser_checks_only() {
+    let env = vec![EnvVar {
+      name: "API_HOST".to_owned(),
+      value: "api.customer.example".to_owned(),
+      secret: false,
+    }];
+
+    // HTTP with template expansion
+    let http = check_task(CheckConfig::Http(HttpConfig {
+      method: "GET".to_owned(),
+      url: "https://{{API_HOST}}/v1/health".to_owned(),
+      headers: Vec::new(),
+      body: None,
+      follow_redirects: true,
+      verify_tls: true,
+      assertions: Vec::new(),
+      tls: TlsOptions::default(),
+    }));
+    assert_eq!(
+      bot_auth_origins(&http, &env),
+      Some(vec!["https://api.customer.example".to_owned()])
+    );
+
+    // Multistep deduplicates multiple steps
+    let multistep = check_task(CheckConfig::Multistep(MultistepConfig {
+      steps: vec![
+        ApiStep {
+          name: "login".to_owned(),
+          request: HttpConfig {
+            method: "POST".to_owned(),
+            url: "https://auth.customer.example/login".to_owned(),
+            headers: Vec::new(),
+            body: None,
+            follow_redirects: true,
+            verify_tls: true,
+            assertions: Vec::new(),
+            tls: TlsOptions::default(),
+          },
+          extract: Vec::new(),
+        },
+        ApiStep {
+          name: "profile".to_owned(),
+          request: HttpConfig {
+            method: "GET".to_owned(),
+            url: "https://{{API_HOST}}/me".to_owned(),
+            headers: Vec::new(),
+            body: None,
+            follow_redirects: true,
+            verify_tls: true,
+            assertions: Vec::new(),
+            tls: TlsOptions::default(),
+          },
+          extract: Vec::new(),
+        },
+      ],
+      tls: TlsOptions::default(),
+    }));
+    assert_eq!(
+      bot_auth_origins(&multistep, &env),
+      Some(vec![
+        "https://auth.customer.example".to_owned(),
+        "https://api.customer.example".to_owned(),
+      ])
+    );
+
+    // Browser normalizes bare trace_hosts, expands base_url and templated script URLs
+    let browser = check_task(CheckConfig::Browser(Box::new(BrowserConfig {
+      script:
+        "await page.goto('https://shop.customer.example/cart'); await page.goto('https://{{API_HOST}}/checkout');"
+          .to_owned(),
+      style: ferricheck_core::ScriptStyle::Script,
+      browser: ferricheck_core::BrowserName::Chromium,
+      browsers: Vec::new(),
+      capture: ferricheck_core::capture::CapturePolicy::default(),
+      context: BrowserContext {
+        base_url: Some("https://app.customer.example".to_owned()),
+        ..BrowserContext::default()
+      },
+      tls: TlsOptions::default(),
+      trace_hosts: vec![
+        "*.customer.example".to_owned(),
+        "  edge.customer.example:8443  ".to_owned(),
+        "https://already.customer.example/path".to_owned(),
+        "   ".to_owned(),
+        "bad host with spaces".to_owned(),
+      ],
+      visual: ferricheck_core::visual::VisualOptions::default(),
+      metric_budgets: Vec::new(),
+    })));
+    assert_eq!(
+      bot_auth_origins(&browser, &env),
+      Some(vec![
+        "https://*.customer.example".to_owned(),
+        "https://edge.customer.example:8443".to_owned(),
+        "https://already.customer.example".to_owned(),
+        "https://app.customer.example".to_owned(),
+        "https://shop.customer.example".to_owned(),
+        "https://api.customer.example".to_owned(),
+      ])
+    );
+  }
+
+  #[test]
+  fn bot_auth_origins_excludes_non_consumer_check_kinds() {
+    let env: Vec<EnvVar> = Vec::new();
+    // Performance and Accessibility do not consume/redact bot_auth, so they receive None.
+    let perf = check_task(CheckConfig::Performance(
+      serde_json::from_value::<PerformanceConfig>(serde_json::json!({
+        "url": "https://app.customer.example/"
+      }))
+      .unwrap(),
+    ));
+    assert_eq!(bot_auth_origins(&perf, &env), None);
+
+    let a11y = check_task(CheckConfig::Accessibility(
+      serde_json::from_value::<AccessibilityConfig>(serde_json::json!({
+        "url": "https://app.customer.example/"
+      }))
+      .unwrap(),
+    ));
+    assert_eq!(bot_auth_origins(&a11y, &env), None);
+
+    // TCP (non-HTTP/browser) returns None
+    let tcp = check_task(CheckConfig::Tcp(TcpConfig {
+      host: "db.customer.example".to_owned(),
+      port: 5432,
+      send: None,
+      assertions: Vec::new(),
+    }));
+    assert_eq!(bot_auth_origins(&tcp, &env), None);
+  }
+
+  #[test]
+  fn trace_host_normalization_and_https_signature_agent_guard() {
+    assert_eq!(
+      normalize_trace_host_origin("api.example.com"),
+      Some("https://api.example.com".to_owned())
+    );
+    assert_eq!(
+      normalize_trace_host_origin("*.example.com"),
+      Some("https://*.example.com".to_owned())
+    );
+    assert_eq!(
+      normalize_trace_host_origin("https://*.example.com:8443"),
+      Some("https://*.example.com:8443".to_owned())
+    );
+    assert_eq!(
+      normalize_trace_host_origin("http://internal.local:8080/v1"),
+      Some("http://internal.local:8080".to_owned())
+    );
+    assert_eq!(normalize_trace_host_origin(""), None);
+    assert_eq!(normalize_trace_host_origin("bad/path"), None);
+    assert_eq!(normalize_trace_host_origin("*."), None);
+
+    assert!(is_https_signature_agent(
+      "https://monitor.example.com/orgs/acme/projects/web/.well-known/http-message-signatures-directory"
+    ));
+    assert!(!is_https_signature_agent(
+      "http://localhost:3000/orgs/acme/projects/web/.well-known/http-message-signatures-directory"
+    ));
+    assert!(!is_https_signature_agent("http://monitor.example.com"));
   }
 }

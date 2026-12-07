@@ -258,8 +258,17 @@ pub fn spawn_all(state: &AppState) -> BackgroundTasks {
     Duration::from_secs(15),
     Duration::from_secs(60),
     |s| async move {
-      if let Err(error) = slos::evaluate_all_slos(&s.db, chrono::Utc::now()).await {
-        tracing::error!(%error, "evaluating SLOs failed");
+      match slos::evaluate_all_slos(&s.db, chrono::Utc::now()).await {
+        Ok(alerts) if !alerts.is_empty() => {
+          tracing::info!(
+            transitions = alerts.len(),
+            "evaluated SLOs and enqueued burn-rate alerts"
+          );
+        },
+        Ok(_) => {},
+        Err(error) => {
+          tracing::error!(%error, "evaluating SLOs failed");
+        },
       }
     },
   );

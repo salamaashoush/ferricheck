@@ -282,7 +282,7 @@ function OrgTelemetry({ overview }: { overview: Schemas["Overview"] }) {
               {last24h.failures > 0 && <span className="text-bad-foreground"> · {count(last24h.failures)} failed</span>}
             </span>
           </div>
-          <ChartLegend items={runsLegend} />
+          <ChartLegend items={runsLegend()} />
         </div>
         <RunsChart series={series} className="h-32" />
       </Panel>

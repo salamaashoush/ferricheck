@@ -42,9 +42,10 @@ for a browser check's recent changes). The review lists the screenshots
 that changed, are new or could not be taken beside a diff viewer: side by
 side, the actual over the baseline with an opacity, a slider between them,
 or the diff, each zoomed and panned together. `j` and `k` move between
-screenshots, `1` to `4` switch views, `+`, `-` and `0` zoom, `a` approves
-and `r` rejects the open one, and `x` selects it for a decision on several
-at once.
+screenshots, `[` and `]` cycle view modes, `+`, `-`, `0` (fit) and `1` (1:1
+native pixels) zoom, `g` toggles the 1px pixel grid, `l` toggles the pixel
+loupe, `f` opens the fullscreen lightbox, `a` approves and `r` rejects the open
+one, and `x` selects it for a decision on several at once.
 
 - **Approving** makes the screenshot the baseline for its branch, recording
   who approved it, how and when; the next run on that branch compares

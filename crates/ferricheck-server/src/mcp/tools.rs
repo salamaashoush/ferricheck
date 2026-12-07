@@ -17,16 +17,17 @@ use super::client::{
   percent_encode_path_segment, plain, query, session_settled, window_body, with_query,
 };
 use super::params::{
-  AddFollowUp, ApproveAgentAction, CheckHistory, CommentOnIncident, ConnectSession, ControlSession, CreateCheck,
-  CreateEnvironment, CreateOverride, CreateProject, CreateSession, CreateShareLink, DEFAULT_HUMAN_WAIT_SECONDS,
-  DeleteVariable, Deploy, ExportSession, ExtendSession, FailingTests, GeolocationInput, GetAgentRun, GetRunNetwork,
-  GetRunScreenshot, GetSessionEvidence, Id, InProject, ListChecks, ListDeliveries, ListFollowUps, ListIncidents,
-  ListLocations, ListOrgIncidents, ListRuns, ListSessions, ListSuiteRuns, ListSuiteTests, ListSuites, ListVariables,
-  MAX_HUMAN_WAIT_SECONDS, MAX_TOOL_WAIT_SECONDS, MergeVisualBaselines, MoveChecks, MuteCheck, MuteTest, OpenIncident,
-  PostStatusUpdate, ProfileByName, PublishIncident, RenameEnvironment, RequestHuman, ResolveIncident,
-  ReviewVisualChanges, RouteFields, RunCheck, RunSuiteFiles, SetVariable, StartAgentRun, StartSuiteRun, StatusPageRef,
-  TestCheck, TriggerChecks, UnmuteTest, UpdateCheck, UpdateIncident, UpdateRoute, UpdateWindow, ViewportInput,
-  VisualChanges, WaitFor, WindowFields, WritePostmortem,
+  AddFollowUp, ApproveAgentAction, CheckHistory, CommentOnIncident, ConnectSession, ControlSession, CreateChangeEvent,
+  CreateCheck, CreateEnvironment, CreateOverride, CreateProject, CreateSession, CreateShareLink, CreateSlo,
+  DEFAULT_HUMAN_WAIT_SECONDS, DeleteVariable, Deploy, ExportSession, ExtendSession, FailingTests, GeolocationInput,
+  GetAgentRun, GetRunNetwork, GetRunScreenshot, GetSessionEvidence, Id, InProject, ListChangeEvents, ListChecks,
+  ListDeliveries, ListFollowUps, ListIncidents, ListLocations, ListOrgIncidents, ListRuns, ListSessions, ListSuiteRuns,
+  ListSuiteTests, ListSuites, ListVariables, MAX_HUMAN_WAIT_SECONDS, MAX_TOOL_WAIT_SECONDS, MergeVisualBaselines,
+  MoveChecks, MuteCheck, MuteTest, OpenIncident, PostStatusUpdate, ProfileByName, PublishIncident, RenameEnvironment,
+  RequestHuman, ResolveIncident, ReviewVisualChanges, RevokeBotAuthKey, RotateBotAuthKey, RouteFields, RunCheck,
+  RunSuiteFiles, SetVariable, StartAgentRun, StartSuiteRun, StatusPageRef, TestCheck, TriggerChecks, UnmuteTest,
+  UpdateCheck, UpdateIncident, UpdateRoute, UpdateWindow, ViewportInput, VisualChanges, WaitFor, WindowFields,
+  WritePostmortem,
 };
 use super::schema::{
   check_overview, check_summaries, check_toggle, deleted, muted, output, output_items, output_shape, queued_test,
@@ -3018,6 +3019,311 @@ impl Mcp {
       .await,
     )
   }
+
+  #[tool(
+    description = "List a project's Service Level Objectives (SLOs), newest first.",
+    output_schema = output_items("Slo"),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn list_slos(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<InProject>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        let page = self.call(&parts, Method::GET, &format!("{base}/slos"), None).await?;
+        Ok(items(page))
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Inspect one project SLO together with its live multi-window burn-rate evaluation, remaining error budget, exhaustion ETA, and alert states.",
+    output_schema = output("SloStatus"),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn get_slo(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<Id>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        self
+          .call(&parts, Method::GET, &format!("{base}/slos/{}/status", p.id), None)
+          .await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Create a Service Level Objective (SLO) over checks in a project with Google SRE multi-window burn-rate defaults.",
+    output_schema = output("Slo"),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false)
+  )]
+  async fn create_slo(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<CreateSlo>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        let mut body = serde_json::Map::new();
+        body.insert("name".to_owned(), json!(p.name));
+        if let Some(description) = p.description {
+          body.insert("description".to_owned(), json!(description));
+        }
+        body.insert("checkIds".to_owned(), json!(p.check_ids));
+        if let Some(sli_kind) = p.sli_kind {
+          body.insert("sliKind".to_owned(), json!(sli_kind));
+        }
+        if let Some(latency_threshold_ms) = p.latency_threshold_ms {
+          body.insert("latencyThresholdMs".to_owned(), json!(latency_threshold_ms));
+        }
+        body.insert("targetPct".to_owned(), json!(p.target_pct));
+        if let Some(window_days) = p.window_days {
+          body.insert("windowDays".to_owned(), json!(window_days));
+        }
+        if let Some(min_runs_for_alert) = p.min_runs_for_alert {
+          body.insert("minRunsForAlert".to_owned(), json!(min_runs_for_alert));
+        }
+        if let Some(enabled) = p.enabled {
+          body.insert("enabled".to_owned(), json!(enabled));
+        }
+        self
+          .call(&parts, Method::POST, &format!("{base}/slos"), Some(Value::Object(body)))
+          .await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Delete a project Service Level Objective (SLO).",
+    output_schema = deleted(),
+    annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = false)
+  )]
+  async fn delete_slo(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<Id>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        self
+          .call(&parts, Method::DELETE, &format!("{base}/slos/{}", p.id), None)
+          .await?;
+        Ok(json!({ "deleted": p.id }))
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "List a project's recorded change events (deployments, config changes, feature-flag toggles, incident markers), newest first, optionally filtered by time range, kind, or environment.",
+    output_schema = output_shape(json!({
+      "type": "object",
+      "required": ["items"],
+      "properties": {
+        "items": { "type": "array", "items": { "$ref": "#/components/schemas/ChangeEvent" } },
+        "nextCursor": { "type": ["string", "null"] },
+      },
+    })),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn list_change_events(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<ListChangeEvents>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        let path = with_query(
+          format!("{base}/change-events"),
+          &[
+            ("since", p.since),
+            ("until", p.until),
+            ("kind", p.kind),
+            ("environment", p.environment),
+            ("limit", p.limit.map(|n| n.to_string())),
+          ],
+        );
+        self.call(&parts, Method::GET, &path, None).await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Record a project change event (deployment, config change, feature-flag toggle, or incident marker) for timeline correlation.",
+    output_schema = output("ChangeEvent"),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false)
+  )]
+  async fn create_change_event(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<CreateChangeEvent>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        let mut body = serde_json::Map::new();
+        if let Some(kind) = p.kind {
+          body.insert("kind".to_owned(), json!(kind));
+        }
+        body.insert("title".to_owned(), json!(p.title));
+        if let Some(version) = p.version {
+          body.insert("version".to_owned(), json!(version));
+        }
+        if let Some(environment) = p.environment {
+          body.insert("environment".to_owned(), json!(environment));
+        }
+        if let Some(commit_sha) = p.commit_sha {
+          body.insert("commitSha".to_owned(), json!(commit_sha));
+        }
+        if let Some(url) = p.url {
+          body.insert("url".to_owned(), json!(url));
+        }
+        body.insert(
+          "source".to_owned(),
+          json!(
+            p.source
+              .as_deref()
+              .map(str::trim)
+              .filter(|s| !s.is_empty())
+              .unwrap_or("mcp")
+          ),
+        );
+        let mut metadata = p.metadata.unwrap_or_default();
+        if let Some(summary) = p.summary.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+          metadata.entry("summary".to_owned()).or_insert_with(|| json!(summary));
+        }
+        if !metadata.is_empty() {
+          body.insert("metadata".to_owned(), Value::Object(metadata));
+        }
+        if let Some(occurred_at) = p.occurred_at {
+          body.insert("occurredAt".to_owned(), json!(occurred_at));
+        }
+        self
+          .call(
+            &parts,
+            Method::POST,
+            &format!("{base}/change-events"),
+            Some(Value::Object(body)),
+          )
+          .await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Delete a project change event.",
+    output_schema = deleted(),
+    annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = false)
+  )]
+  async fn delete_change_event(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<Id>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        self
+          .call(&parts, Method::DELETE, &format!("{base}/change-events/{}", p.id), None)
+          .await?;
+        Ok(json!({ "deleted": p.id }))
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "List a project's RFC 9421 Web Bot Auth Ed25519 signing keys and public key directory URL (private key material is never exposed).",
+    output_schema = output("ProjectSigningKeys"),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn list_bot_auth_keys(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<InProject>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        self
+          .call(&parts, Method::GET, &format!("{base}/bot-auth/keys"), None)
+          .await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Generate and activate a new RFC 9421 Web Bot Auth Ed25519 signing key for a project, transitioning any currently active key to retiring for the configured overlap grace period. Requires admin scope.",
+    output_schema = output("ProjectSigningKey"),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false)
+  )]
+  async fn rotate_bot_auth_key(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<RotateBotAuthKey>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        let body = match p.grace_period_hours {
+          Some(hours) => json!({ "gracePeriodHours": hours }),
+          None => json!({}),
+        };
+        self
+          .call(
+            &parts,
+            Method::POST,
+            &format!("{base}/bot-auth/keys/rotate"),
+            Some(body),
+          )
+          .await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Immediately revoke a project's Web Bot Auth signing key by JWK thumbprint or UUID, removing it from the public RFC 9421 key directory. Requires admin scope.",
+    output_schema = output("ProjectSigningKey"),
+    annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = false)
+  )]
+  async fn revoke_bot_auth_key(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<RevokeBotAuthKey>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        let encoded = percent_encode_path_segment(p.key_id.trim());
+        self
+          .call(
+            &parts,
+            Method::POST,
+            &format!("{base}/bot-auth/keys/{encoded}/revoke"),
+            None,
+          )
+          .await
+      }
+      .await,
+    )
+  }
 }
 
 fn viewport_json(viewport: &ViewportInput) -> Value {
@@ -3246,6 +3552,9 @@ pub(super) fn toolset_of(name: &str) -> Option<&'static str> {
     "list_organizations" | "list_projects" | "get_project" | "get_project_setup" | "create_project"
     | "list_locations" | "list_tunnels" | "get_tunnel" => Some("projects"),
     "list_visual_changes" | "review_visual_changes" | "merge_visual_baselines" => Some("visual"),
+    "list_slos" | "get_slo" | "create_slo" | "delete_slo" => Some("slos"),
+    "list_change_events" | "create_change_event" | "delete_change_event" => Some("change_events"),
+    "list_bot_auth_keys" | "rotate_bot_auth_key" | "revoke_bot_auth_key" => Some("bot_auth"),
     _ => None,
   }
 }
@@ -3280,6 +3589,9 @@ pub(super) fn parse_toolsets(raw: &str) -> Option<Vec<&'static str>> {
       "secrets" => selected.push("secrets"),
       "projects" => selected.push("projects"),
       "visual" => selected.push("visual"),
+      "slos" => selected.push("slos"),
+      "change_events" | "change-events" => selected.push("change_events"),
+      "bot_auth" | "bot-auth" => selected.push("bot_auth"),
       _ => {},
     }
   }

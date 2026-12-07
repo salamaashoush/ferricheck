@@ -15,7 +15,10 @@ use ferridriver_trace::model::{TraceModel, TraceSource};
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use uuid::Uuid;
 
-use super::config::{CONTEXT_EXTENSION, RECORDED_HAR, REPLAY, STORAGE_STATE};
+use super::config::{
+  CONTEXT_EXTENSION, FERRIDRIVER_CONFIG, RECORDED_HAR, REPLAY, STORAGE_STATE, TLS_CA_BUNDLE, TLS_CLIENT_CERT,
+  TLS_CLIENT_KEY, WEB_BOT_AUTH_KEY, bot_auth_is_https, bot_auth_key_material, create_secrets_dir, write_secret_file,
+};
 use super::{CONSOLE_IN_ROW, job_dir};
 use crate::exec::evidence::{self, TestTrace};
 use crate::exec::files::JobFiles;
@@ -397,9 +400,11 @@ fn script_console(collected: &[Collected]) -> Vec<ConsoleEntry> {
     .collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn prepare(
   ctx: &Context,
   job: Uuid,
+  secrets_dir: &Path,
   check: &BrowserConfig,
   secrets: &Secrets,
   config: &str,
@@ -422,7 +427,27 @@ pub(super) async fn prepare(
     };
     tokio::fs::write(dir.join(name), &file.content).await?;
   }
-  tokio::fs::write(dir.join("ferridriver.json"), config).await?;
+  let has_tls_ca = check.tls.ca_bundle.is_some();
+  let has_client_cert = check.tls.client_cert.is_some() && check.tls.client_key.is_some();
+  let has_bot_auth = ctx.bot_auth.as_ref().is_some_and(bot_auth_is_https);
+  if has_tls_ca || has_client_cert || has_bot_auth {
+    create_secrets_dir(secrets_dir).await?;
+  }
+  if let Some(ca_bundle) = &check.tls.ca_bundle {
+    let rendered = secrets.render(ca_bundle);
+    write_secret_file(&secrets_dir.join(TLS_CA_BUNDLE), rendered.as_bytes()).await?;
+  }
+  if let (Some(cert), Some(key)) = (&check.tls.client_cert, &check.tls.client_key) {
+    let rendered_cert = secrets.render(cert);
+    let rendered_key = secrets.render(key);
+    write_secret_file(&secrets_dir.join(TLS_CLIENT_CERT), rendered_cert.as_bytes()).await?;
+    write_secret_file(&secrets_dir.join(TLS_CLIENT_KEY), rendered_key.as_bytes()).await?;
+  }
+  if let Some(bot_auth) = ctx.bot_auth.as_ref().filter(|cfg| bot_auth_is_https(cfg)) {
+    let key_material = bot_auth_key_material(bot_auth);
+    write_secret_file(&secrets_dir.join(WEB_BOT_AUTH_KEY), key_material.as_bytes()).await?;
+  }
+  tokio::fs::write(dir.join(FERRIDRIVER_CONFIG), config).await?;
   JobFiles::new(&ctx.work_dir, job, dir).await
 }
 

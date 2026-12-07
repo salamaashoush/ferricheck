@@ -236,6 +236,10 @@ jobs:
           sed -i 's/^DOCKER_GID=$/DOCKER_GID=999/; s/^FERRICHECK_LOCATION_KEY=$/FERRICHECK_LOCATION_KEY=x/' .env
           docker compose -f compose.yaml -f runner.yaml config --quiet
           FERRICHECK_URL=https://ferricheck.example.com docker compose -f runner.yaml config --quiet
+          cp .env.selfhost.example .env.selfhost
+          sed -i 's/^FERRICHECK_SECRET_KEY=$/FERRICHECK_SECRET_KEY=x/; s/^POSTGRES_PASSWORD=$/POSTGRES_PASSWORD=x/' .env.selfhost
+          docker compose -f selfhost.yaml --env-file .env.selfhost config --quiet
+          docker compose -f selfhost.yaml --env-file .env.selfhost --profile tls config --quiet
 
   # The Hetzner control plane as the runbook sets it up, from images of this
   # commit, against stand-ins for everything outside it
@@ -293,7 +297,7 @@ jobs:
           retention-days: 7
 
   # Images of every commit on main whose checks all passed, tagged with its
-  # SHA and `main`; a version tag publishes its own (images.yml).
+  # SHA, `main`, and `latest`; a version tag publishes its own (images.yml).
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [lint, test, deploy, web, smoke, terraform]
@@ -305,6 +309,7 @@ jobs:
       tags: |
         ${{ github.sha }}
         main
+        latest
 
   web:
     runs-on: ubuntu-latest

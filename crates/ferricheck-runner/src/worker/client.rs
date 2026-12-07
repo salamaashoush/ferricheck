@@ -1,10 +1,11 @@
 //! NUL-delimited JSON client for long-lived `ferridriver worker` processes.
 //!
-//! Speaks the Wave 2 worker wire protocol (`\x00`-terminated UTF-8 JSON frames,
-//! capped at 64 MiB) over stdin/stdout pipes tied via `std::io::pipe()` and
-//! `--exit-with-stdin` so worker processes terminate cleanly whenever the runner
-//! exits or crashes. Every streamed event and final response is scrubbed through
-//! the request's [`Secrets`] redactor before leaving this module.
+//! Speaks the `ferridriver v0.9.0` worker wire protocol (`\x00`-terminated UTF-8
+//! JSON frames, capped at 64 MiB) over stdin/stdout pipes tied via
+//! `std::io::pipe()` and `--exit-with-stdin` so worker processes terminate
+//! cleanly whenever the runner exits or crashes. Every streamed event and final
+//! response is scrubbed through the request's [`Secrets`] redactor before
+//! leaving this module.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsString;
@@ -26,7 +27,7 @@ use tokio_util::sync::CancellationToken;
 use crate::groups::Group;
 use crate::secrets::Secrets;
 
-/// Current worker wire protocol version negotiated via `worker.hello`.
+/// Current worker wire protocol version verified via `worker.ping`.
 pub const WORKER_PROTOCOL_VERSION: u32 = 1;
 
 /// Maximum size in bytes of a single NUL-delimited JSON frame (64 MiB).
@@ -61,6 +62,23 @@ const WORKER_ENV: &[&str] = &[
   "no_proxy",
 ];
 
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde's skip_serializing_if passes a reference
+const fn is_false(value: &bool) -> bool {
+  !*value
+}
+
+const fn default_true() -> bool {
+  true
+}
+
+const fn default_heap_iterations() -> usize {
+  1
+}
+
+fn default_audit_preset() -> String {
+  "mobile".to_owned()
+}
+
 /// Command sent from `ferricheck-runner` to `ferridriver worker`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -71,55 +89,45 @@ pub struct WorkerCommand {
   pub args: serde_json::Value,
 }
 
-/// Supported worker wire protocol verbs.
+/// Supported worker wire protocol verbs (`ferridriver v0.9.0` + `job.run_test` fallback).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum WorkerVerb {
-  #[serde(rename = "worker.hello")]
-  Hello,
+  #[serde(rename = "worker.auth")]
+  Auth,
   #[serde(rename = "worker.ping")]
   Ping,
-  #[serde(rename = "job.run_test")]
-  RunTest,
-  #[serde(rename = "job.run_script")]
+  #[serde(rename = "worker.stats")]
+  Stats,
+  #[serde(rename = "worker.run_script")]
   RunScript,
-  #[serde(rename = "job.audit")]
+  #[serde(rename = "worker.audit")]
   Audit,
-  #[serde(rename = "job.heap_leak")]
-  HeapLeak,
-  #[serde(rename = "job.cancel")]
-  Cancel,
-  #[serde(rename = "pool.stats")]
-  PoolStats,
-  #[serde(rename = "pool.recycle")]
-  PoolRecycle,
-  #[serde(rename = "worker.drain")]
-  Drain,
+  #[serde(rename = "worker.heap_check")]
+  HeapCheck,
+  #[serde(rename = "worker.recycle")]
+  Recycle,
   #[serde(rename = "worker.shutdown")]
   Shutdown,
+  /// Optional test-runner verb; `ferridriver v0.9.0` replies `unknown_verb`,
+  /// triggering transparent fallback to cold `ferridriver test` CLI execution.
+  #[serde(rename = "job.run_test")]
+  RunTest,
 }
 
 impl WorkerVerb {
-  /// Whether this verb executes a cancellable job on the worker.
-  #[must_use]
-  pub const fn is_job(self) -> bool {
-    matches!(self, Self::RunTest | Self::RunScript | Self::Audit | Self::HeapLeak)
-  }
-
   /// Wire-level verb identifier for diagnostics.
   #[must_use]
   pub const fn as_str(self) -> &'static str {
     match self {
-      Self::Hello => "worker.hello",
+      Self::Auth => "worker.auth",
       Self::Ping => "worker.ping",
-      Self::RunTest => "job.run_test",
-      Self::RunScript => "job.run_script",
-      Self::Audit => "job.audit",
-      Self::HeapLeak => "job.heap_leak",
-      Self::Cancel => "job.cancel",
-      Self::PoolStats => "pool.stats",
-      Self::PoolRecycle => "pool.recycle",
-      Self::Drain => "worker.drain",
+      Self::Stats => "worker.stats",
+      Self::RunScript => "worker.run_script",
+      Self::Audit => "worker.audit",
+      Self::HeapCheck => "worker.heap_check",
+      Self::Recycle => "worker.recycle",
       Self::Shutdown => "worker.shutdown",
+      Self::RunTest => "job.run_test",
     }
   }
 }
@@ -132,7 +140,7 @@ pub enum WorkerFrame {
   Response(WorkerResponse),
 }
 
-/// Streaming event emitted while a command is in flight or when pool state changes.
+/// Streaming progress/output event correlated with a [`WorkerCommand::id`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkerEvent {
@@ -141,14 +149,14 @@ pub struct WorkerEvent {
   pub payload: WorkerEventPayload,
 }
 
-/// Payload variants carried by [`WorkerEvent`].
+/// Event payloads emitted while a job runs on `ferridriver v0.9.0`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum WorkerEventPayload {
-  /// Mirrors a `ferridriver-test` `ReporterEvent` JSONL line verbatim.
-  Reporter { data: serde_json::Value },
-  /// Live action / step progress for monitor UI.
-  Step {
+  /// Console message emitted by the running script (`ferridriver v0.9.0`).
+  Console { level: String, message: String, ts_ms: u64 },
+  /// Browser action lifecycle event (`begin`, `end`, `log`) from `ferridriver v0.9.0`.
+  Action {
     phase: String,
     title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -156,26 +164,8 @@ pub enum WorkerEventPayload {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     error: Option<String>,
   },
-  /// Browser instance recycled in the background.
-  PoolRecycled {
-    browser: String,
-    instance_id: u64,
-    reason: RecycleReason,
-    rss_mb: u64,
-    runs_completed: u64,
-  },
-}
-
-/// Reason why a warm browser instance was recycled by `ferridriver worker`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RecycleReason {
-  MaxRuns,
-  MaxRss,
-  MaxAge,
-  ContextCloseTimeout,
-  BrowserCrash,
-  ConfigMismatch,
+  /// Mirrors a `ferridriver-test` `ReporterEvent` JSONL line (when a worker supports `job.run_test`).
+  Reporter { data: serde_json::Value },
 }
 
 /// Final response to a [`WorkerCommand`], echoing its `id`.
@@ -198,14 +188,13 @@ pub struct WorkerError {
   pub message: String,
 }
 
-/// Typed worker error codes from the wire specification.
+/// Machine-readable error categories from `ferridriver v0.9.0` (`ferridriver worker`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkerErrorCode {
-  UnsupportedProtocol,
+  Unauthorized,
+  UnknownVerb,
   InvalidArgs,
-  JobNotFound,
-  Cancelled,
   Draining,
   BrowserUnavailable,
   CompileError,
@@ -213,7 +202,140 @@ pub enum WorkerErrorCode {
   Internal,
 }
 
-/// Optional per-job browser navigation policy passed over the worker protocol.
+/// Payload returned by `worker.ping` in `ferridriver v0.9.0`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PingResponse {
+  pub ok: bool,
+  pub version: String,
+  pub pid: u32,
+  pub protocol: u32,
+}
+
+/// Lifecycle state of one warm browser slot in `ferridriver v0.9.0`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BrowserSlotState {
+  #[default]
+  Active,
+  Retiring,
+}
+
+/// Per-browser slot metrics returned inside [`WorkerStatsResponse`] (`ferridriver v0.9.0`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct BrowserSlotStats {
+  pub instance_id: u64,
+  pub browser: String,
+  pub headless: bool,
+  pub active_contexts: usize,
+  pub total_runs: u64,
+  pub age_ms: u64,
+  pub idle_ms: u64,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub rss_mb: Option<u64>,
+  pub tainted: bool,
+  pub state: BrowserSlotState,
+  pub connected: bool,
+}
+
+/// Aggregate worker daemon metrics returned by `worker.stats` (`ferridriver v0.9.0`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WorkerStatsResponse {
+  pub browsers: Vec<BrowserSlotStats>,
+  pub total_runs: u64,
+  pub cache_hits: u64,
+  pub cache_misses: u64,
+  pub cache_evictions: u64,
+  pub cache_entries: usize,
+  pub cache_bytes: usize,
+  pub uptime_ms: u64,
+}
+
+/// Proxy configuration passed over the `ferridriver v0.9.0` worker wire protocol.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WireProxyConfig {
+  pub server: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub bypass: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub username: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub password: Option<String>,
+}
+
+impl WireProxyConfig {
+  /// Builds a [`WireProxyConfig`] from a serialized context-proxy JSON object
+  /// (as produced by `crate::egress::Settings::context_proxy`).
+  #[must_use]
+  pub fn from_json(value: &serde_json::Value) -> Option<Self> {
+    serde_json::from_value(value.clone()).ok()
+  }
+}
+
+/// Viewport dimensions passed inside [`WireContextOptions`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WireViewport {
+  pub width: i64,
+  pub height: i64,
+}
+
+/// Per-job browser context options matching `ferridriver v0.9.0`'s `WireContextOptions`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct WireContextOptions {
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub viewport: Option<WireViewport>,
+  #[serde(default, skip_serializing_if = "is_false")]
+  pub no_viewport: bool,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub user_agent: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub locale: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub timezone_id: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub base_url: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub extra_http_headers: Option<BTreeMap<String, String>>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub ignore_https_errors: Option<bool>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub bypass_csp: Option<bool>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub device_scale_factor: Option<f64>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub is_mobile: Option<bool>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub has_touch: Option<bool>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub java_script_enabled: Option<bool>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub offline: Option<bool>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub permissions: Option<Vec<String>>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub proxy: Option<WireProxyConfig>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub storage_state: Option<serde_json::Value>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub ca_certs: Vec<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub color_scheme: Option<String>,
+}
+
+impl WireContextOptions {
+  /// Whether no context option has been populated.
+  #[must_use]
+  pub fn is_empty(&self) -> bool {
+    *self == Self::default()
+  }
+}
+
+/// Optional per-job browser navigation policy passed on `job.run_test` fallback calls.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct NavigationPolicy {
@@ -229,21 +351,7 @@ pub struct NavigationPolicy {
   pub enforce_subresources: bool,
 }
 
-/// Handshake response returned by `worker.hello`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct HelloResponse {
-  pub protocol: u32,
-  pub ferridriver_version: String,
-  #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub bytecode_abi: Option<String>,
-  #[serde(default)]
-  pub warm_browsers: Vec<String>,
-  #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub pid: Option<u32>,
-}
-
-/// Arguments for `job.run_test`.
+/// Arguments for `job.run_test` (triggers `unknown_verb` fallback on `ferridriver v0.9.0`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JobRunTestArgs {
@@ -262,122 +370,199 @@ pub struct JobRunTestArgs {
   pub timeout_ms: u64,
 }
 
-/// Arguments for `job.run_script`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+/// Arguments for `worker.run_script` (`ferridriver v0.9.0`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JobRunScriptArgs {
-  pub work_dir: PathBuf,
-  #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub script_path: Option<PathBuf>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub code: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub source_digest: Option<String>,
-  #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub args: Option<serde_json::Value>,
+  pub script_path: Option<PathBuf>,
+  #[serde(default, rename = "isTypeScript", skip_serializing_if = "is_false")]
+  pub is_typescript: bool,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub args: Vec<serde_json::Value>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub browser: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub context_options: Option<serde_json::Value>,
-  #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-  pub env: BTreeMap<String, String>,
+  pub headless: Option<bool>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub executable_path: Option<PathBuf>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub extra_args: Vec<String>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub ca_certs: Vec<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub proxy: Option<WireProxyConfig>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub context_options: Option<WireContextOptions>,
   #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
   pub secrets: BTreeMap<String, String>,
+  #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+  pub env: BTreeMap<String, String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub navigation_policy: Option<NavigationPolicy>,
-  pub timeout_ms: u64,
+  pub timeout_ms: Option<u64>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub work_dir: Option<PathBuf>,
+  #[serde(default = "default_true")]
+  pub open_page: bool,
 }
 
-/// Arguments for `job.audit`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+impl Default for JobRunScriptArgs {
+  fn default() -> Self {
+    Self {
+      code: None,
+      script_path: None,
+      is_typescript: false,
+      args: Vec::new(),
+      browser: None,
+      headless: None,
+      executable_path: None,
+      extra_args: Vec::new(),
+      ca_certs: Vec::new(),
+      proxy: None,
+      context_options: None,
+      secrets: BTreeMap::new(),
+      env: BTreeMap::new(),
+      timeout_ms: None,
+      work_dir: None,
+      open_page: true,
+    }
+  }
+}
+
+/// Arguments for `worker.audit` (`ferridriver v0.9.0`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JobAuditArgs {
   pub url: String,
-  #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub device: Option<String>,
-  #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub viewport: Option<serde_json::Value>,
+  #[serde(default = "default_audit_preset")]
+  pub preset: String,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub categories: Vec<String>,
+  #[serde(default, skip_serializing_if = "is_false")]
+  pub include_coverage: bool,
+  #[serde(default, skip_serializing_if = "is_false")]
+  pub include_selector_stats: bool,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub budget: Option<serde_json::Value>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub proxy: Option<serde_json::Value>,
-  #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-  pub extra_headers: BTreeMap<String, String>,
+  pub save_trace_path: Option<PathBuf>,
+  #[serde(default = "default_true")]
+  pub emulate_viewport: bool,
   #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub storage_state: Option<serde_json::Value>,
+  pub browser: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub navigation_policy: Option<NavigationPolicy>,
+  pub headless: Option<bool>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub output_dir: Option<PathBuf>,
-  pub timeout_ms: u64,
+  pub executable_path: Option<PathBuf>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub extra_args: Vec<String>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub ca_certs: Vec<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub proxy: Option<WireProxyConfig>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub context_options: Option<WireContextOptions>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub timeout_ms: Option<u64>,
 }
 
-/// Arguments for `job.heap_leak`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+impl Default for JobAuditArgs {
+  fn default() -> Self {
+    Self {
+      url: String::new(),
+      preset: default_audit_preset(),
+      categories: Vec::new(),
+      include_coverage: false,
+      include_selector_stats: false,
+      budget: None,
+      save_trace_path: None,
+      emulate_viewport: true,
+      browser: None,
+      headless: None,
+      executable_path: None,
+      extra_args: Vec::new(),
+      ca_certs: Vec::new(),
+      proxy: None,
+      context_options: None,
+      timeout_ms: None,
+    }
+  }
+}
+
+/// Arguments for `worker.heap_check` (`ferridriver v0.9.0`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JobHeapCheckArgs {
-  #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub url: Option<String>,
+  pub url: String,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub setup_script: Option<String>,
   pub action_script: String,
   #[serde(default = "default_heap_iterations")]
-  pub iterations: u8,
-  #[serde(default = "default_true")]
-  pub gc_before_snapshot: bool,
+  pub iterations: usize,
   #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub leak_options: Option<serde_json::Value>,
+  pub top_classes: Option<usize>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub proxy: Option<serde_json::Value>,
+  pub min_delta_bytes: Option<i64>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub navigation_policy: Option<NavigationPolicy>,
+  pub max_retaining_paths: Option<usize>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub output_dir: Option<PathBuf>,
-  pub timeout_ms: u64,
-}
-
-const fn default_heap_iterations() -> u8 {
-  3
-}
-
-const fn default_true() -> bool {
-  true
-}
-
-/// Arguments for `pool.recycle`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PoolRecycleArgs {
-  /// Optional browser kind to recycle (all warm browsers when omitted).
+  pub max_path_depth: Option<usize>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub browser: Option<String>,
-  /// Force recycle even if contexts are active.
-  #[serde(default)]
-  pub force: bool,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub headless: Option<bool>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub executable_path: Option<PathBuf>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub extra_args: Vec<String>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub ca_certs: Vec<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub proxy: Option<WireProxyConfig>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub context_options: Option<WireContextOptions>,
+  #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+  pub secrets: BTreeMap<String, String>,
+  #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+  pub env: BTreeMap<String, String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub timeout_ms: Option<u64>,
 }
 
-/// Per-browser pool metrics returned inside [`PoolStats`].
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct BrowserPoolStats {
-  pub browser: String,
-  pub instance_id: u64,
-  pub active_contexts: u32,
-  pub runs_completed: u64,
-  pub rss_mb: u64,
-  pub uptime_secs: u64,
+impl Default for JobHeapCheckArgs {
+  fn default() -> Self {
+    Self {
+      url: String::new(),
+      setup_script: None,
+      action_script: String::new(),
+      iterations: default_heap_iterations(),
+      top_classes: None,
+      min_delta_bytes: None,
+      max_retaining_paths: None,
+      max_path_depth: None,
+      browser: None,
+      headless: None,
+      executable_path: None,
+      extra_args: Vec::new(),
+      ca_certs: Vec::new(),
+      proxy: None,
+      context_options: None,
+      secrets: BTreeMap::new(),
+      env: BTreeMap::new(),
+      timeout_ms: None,
+    }
+  }
 }
 
-/// Aggregate worker daemon metrics returned by `pool.stats`.
+/// Arguments for `worker.recycle` (`ferridriver v0.9.0`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct PoolStats {
-  pub browsers: Vec<BrowserPoolStats>,
-  pub bytecode_cache_hits: u64,
-  pub bytecode_cache_misses: u64,
-  pub bytecode_cache_bytes: u64,
+#[serde(rename_all = "camelCase")]
+pub struct RecycleArgs {
+  /// Only recycle warm browsers that currently have zero active contexts.
+  #[serde(default, alias = "idle_only")]
+  pub idle_only: bool,
 }
 
 /// Errors produced by [`WorkerClient`].
@@ -408,71 +593,68 @@ pub enum ClientError {
 pub struct WorkerSpawnConfig {
   pub program: PathBuf,
   pub work_dir: PathBuf,
-  pub browsers: Vec<String>,
-  pub max_contexts: u32,
-  pub max_rss_mb: u64,
+  /// Optional config file path passed via `--config`.
+  pub config_path: Option<PathBuf>,
+  /// Pass `--no-inherit` so the worker ignores ambient config files.
+  pub no_inherit: bool,
+  /// Maximum warm browser processes kept alive (`--max-browsers`, default `4`).
+  pub max_browsers: usize,
+  /// Recycle a warm browser after this many completed runs (`--max-runs`, default `100`).
   pub max_runs: u64,
-  pub max_age_secs: u64,
-  pub bytecode_cache_dir: Option<PathBuf>,
-  pub bytecode_cache_mb: u64,
+  /// Recycle a warm browser when sampled RSS exceeds this value in MiB (`--max-rss-mb`, default `1536`).
+  pub max_rss_mb: u64,
+  /// Close idle warm browsers unused for longer than this many seconds (`--idle-timeout`, default `300`).
+  pub idle_timeout_secs: u64,
   pub extra_args: Vec<OsString>,
   pub extra_env: Vec<(OsString, OsString)>,
-  /// Whether `spawn` runs the `worker.hello` handshake before returning.
-  pub perform_hello: bool,
-  pub hello_timeout: Duration,
+  /// Whether `spawn` runs an initial `worker.ping` protocol check before returning.
+  pub perform_ping: bool,
+  pub ping_timeout: Duration,
   pub max_frame_bytes: usize,
 }
 
 impl WorkerSpawnConfig {
-  /// Default spawn configuration for `ferridriver` running from `work_dir`.
+  /// Default spawn configuration for `ferridriver v0.9.0` running from `work_dir`.
   #[must_use]
   pub fn new(program: impl Into<PathBuf>, work_dir: impl Into<PathBuf>) -> Self {
-    let work_dir = work_dir.into();
-    let bytecode_cache_dir = Some(work_dir.join("bytecode-cache"));
     Self {
       program: program.into(),
-      work_dir,
-      browsers: vec!["chromium".to_owned()],
-      max_contexts: 8,
-      max_rss_mb: 1536,
+      work_dir: work_dir.into(),
+      config_path: None,
+      no_inherit: true,
+      max_browsers: 4,
       max_runs: 100,
-      max_age_secs: 1800,
-      bytecode_cache_dir,
-      bytecode_cache_mb: 256,
+      max_rss_mb: 1536,
+      idle_timeout_secs: 300,
       extra_args: Vec::new(),
       extra_env: Vec::new(),
-      perform_hello: true,
-      hello_timeout: Duration::from_secs(10),
+      perform_ping: true,
+      ping_timeout: Duration::from_secs(10),
       max_frame_bytes: MAX_FRAME_BYTES,
     }
   }
 
-  /// CLI arguments passed to `ferridriver`.
+  /// CLI arguments passed to `ferridriver` matching `ferridriver v0.9.0`'s `WorkerArgs`.
   #[must_use]
   pub fn build_args(&self) -> Vec<OsString> {
-    let mut args = vec![
-      OsString::from("worker"),
-      OsString::from("--stdio"),
-      OsString::from("--exit-with-stdin"),
-    ];
-    if !self.browsers.is_empty() {
-      args.push(OsString::from("--browsers"));
-      args.push(OsString::from(self.browsers.join(",")));
+    let mut args = vec![OsString::from("worker")];
+    if self.no_inherit {
+      args.push(OsString::from("--no-inherit"));
     }
-    args.push(OsString::from("--max-contexts"));
-    args.push(OsString::from(self.max_contexts.to_string()));
-    args.push(OsString::from("--max-rss-mb"));
-    args.push(OsString::from(self.max_rss_mb.to_string()));
+    if let Some(config_path) = &self.config_path {
+      args.push(OsString::from("--config"));
+      args.push(config_path.as_os_str().to_owned());
+    }
+    args.push(OsString::from("--stdio"));
+    args.push(OsString::from("--exit-with-stdin"));
+    args.push(OsString::from("--max-browsers"));
+    args.push(OsString::from(self.max_browsers.max(1).to_string()));
     args.push(OsString::from("--max-runs"));
     args.push(OsString::from(self.max_runs.to_string()));
-    args.push(OsString::from("--max-age-secs"));
-    args.push(OsString::from(self.max_age_secs.to_string()));
-    if let Some(dir) = &self.bytecode_cache_dir {
-      args.push(OsString::from("--bytecode-cache-dir"));
-      args.push(dir.as_os_str().to_owned());
-    }
-    args.push(OsString::from("--bytecode-cache-mb"));
-    args.push(OsString::from(self.bytecode_cache_mb.to_string()));
+    args.push(OsString::from("--max-rss-mb"));
+    args.push(OsString::from(self.max_rss_mb.to_string()));
+    args.push(OsString::from("--idle-timeout"));
+    args.push(OsString::from(self.idle_timeout_secs.to_string()));
     args.extend(self.extra_args.iter().cloned());
     args
   }
@@ -501,7 +683,7 @@ pub struct WorkerClient {
   pid: Option<u32>,
   max_frame_bytes: usize,
   on_exit: Arc<Notify>,
-  hello: Mutex<Option<HelloResponse>>,
+  ping_info: Mutex<Option<PingResponse>>,
 }
 
 impl WorkerClient {
@@ -509,9 +691,6 @@ impl WorkerClient {
   /// stdin is tied via `std::io::pipe()` so the child drains and exits whenever
   /// the runner exits.
   pub async fn spawn(config: &WorkerSpawnConfig) -> Result<Arc<Self>, ClientError> {
-    if let Some(dir) = &config.bytecode_cache_dir {
-      let _ = tokio::fs::create_dir_all(dir).await;
-    }
     let _ = tokio::fs::create_dir_all(&config.work_dir).await;
 
     let (stdin_reader, stdin_writer) =
@@ -584,7 +763,7 @@ impl WorkerClient {
       pid,
       max_frame_bytes: config.max_frame_bytes,
       on_exit: on_exit.clone(),
-      hello: Mutex::new(None),
+      ping_info: Mutex::new(None),
     });
 
     tokio::spawn(read_loop(
@@ -597,10 +776,10 @@ impl WorkerClient {
       on_exit,
     ));
 
-    if config.perform_hello {
-      match client.hello(config.hello_timeout).await {
+    if config.perform_ping {
+      match client.ping(config.ping_timeout).await {
         Ok(info) => {
-          *client.hello.lock() = Some(info);
+          *client.ping_info.lock() = Some(info);
         },
         Err(err) => {
           client.terminate().await;
@@ -669,7 +848,7 @@ impl WorkerClient {
       pid: None,
       max_frame_bytes,
       on_exit,
-      hello: Mutex::new(None),
+      ping_info: Mutex::new(None),
     })
   }
 
@@ -697,10 +876,10 @@ impl WorkerClient {
     self.on_exit.clone()
   }
 
-  /// Handshake details captured during `worker.hello`, if performed.
+  /// Version/protocol details captured during initial `worker.ping`, if performed.
   #[must_use]
-  pub fn hello_info(&self) -> Option<HelloResponse> {
-    self.hello.lock().clone()
+  pub fn ping_info(&self) -> Option<PingResponse> {
+    self.ping_info.lock().clone()
   }
 
   /// Recent stderr lines captured from the worker process.
@@ -709,20 +888,36 @@ impl WorkerClient {
     self.stderr_tail.lock().iter().cloned().collect()
   }
 
-  /// Performs the `worker.hello` protocol version handshake.
-  pub async fn hello(&self, deadline: Duration) -> Result<HelloResponse, ClientError> {
+  /// Authenticates a `--listen` worker connection using `worker.auth`.
+  pub async fn auth(&self, token: &str, deadline: Duration) -> Result<(), ClientError> {
+    let secrets = Arc::new(Secrets::default().redacting("WORKER_TOKEN", vec![token.to_owned()]));
+    let _ = self
+      .call_ok(
+        WorkerVerb::Auth,
+        serde_json::json!({ "token": token }),
+        secrets,
+        None,
+        deadline,
+        None,
+      )
+      .await?;
+    Ok(())
+  }
+
+  /// Sends a `worker.ping` liveness and protocol-version probe.
+  pub async fn ping(&self, deadline: Duration) -> Result<PingResponse, ClientError> {
     let value = self
       .call_ok(
-        WorkerVerb::Hello,
-        serde_json::json!({ "protocol": WORKER_PROTOCOL_VERSION }),
+        WorkerVerb::Ping,
+        serde_json::Value::Null,
         Arc::new(Secrets::default()),
         None,
         deadline,
         None,
       )
       .await?;
-    let info: HelloResponse = serde_json::from_value(value)
-      .map_err(|err| ClientError::Protocol(format!("invalid worker.hello response: {err}")))?;
+    let info: PingResponse = serde_json::from_value(value)
+      .map_err(|err| ClientError::Protocol(format!("invalid worker.ping response: {err}")))?;
     if info.protocol != 0 && info.protocol != WORKER_PROTOCOL_VERSION {
       return Err(ClientError::Protocol(format!(
         "unsupported worker protocol version {} (expected {WORKER_PROTOCOL_VERSION})",
@@ -732,36 +927,24 @@ impl WorkerClient {
     Ok(info)
   }
 
-  /// Sends a `worker.ping` liveness probe.
-  pub async fn ping(&self, deadline: Duration) -> Result<serde_json::Value, ClientError> {
-    self
-      .call_ok(
-        WorkerVerb::Ping,
-        serde_json::json!({}),
-        Arc::new(Secrets::default()),
-        None,
-        deadline,
-        None,
-      )
-      .await
-  }
-
-  /// Queries `pool.stats` from the worker daemon.
-  pub async fn stats(&self, deadline: Duration) -> Result<PoolStats, ClientError> {
+  /// Queries `worker.stats` from the worker daemon.
+  pub async fn stats(&self, deadline: Duration) -> Result<WorkerStatsResponse, ClientError> {
     let value = self
       .call_ok(
-        WorkerVerb::PoolStats,
-        serde_json::json!({}),
+        WorkerVerb::Stats,
+        serde_json::Value::Null,
         Arc::new(Secrets::default()),
         None,
         deadline,
         None,
       )
       .await?;
-    serde_json::from_value(value).map_err(|err| ClientError::Protocol(format!("invalid pool.stats response: {err}")))
+    serde_json::from_value(value).map_err(|err| ClientError::Protocol(format!("invalid worker.stats response: {err}")))
   }
 
   /// Executes `job.run_test`, redacting all streamed events and the final response.
+  /// `ferridriver v0.9.0` responds with `WorkerErrorCode::UnknownVerb`, which
+  /// triggers transparent fallback to cold `ferridriver test` CLI execution.
   pub async fn run_test(
     &self,
     args: &JobRunTestArgs,
@@ -777,7 +960,7 @@ impl WorkerClient {
       .await
   }
 
-  /// Executes `job.run_script`, redacting all streamed events and the final response.
+  /// Executes `worker.run_script`, redacting all streamed events and the final response.
   pub async fn run_script(
     &self,
     args: &JobRunScriptArgs,
@@ -787,13 +970,13 @@ impl WorkerClient {
     cancel: Option<CancellationToken>,
   ) -> Result<serde_json::Value, ClientError> {
     let encoded = serde_json::to_value(args)
-      .map_err(|err| ClientError::Protocol(format!("serializing job.run_script args: {err}")))?;
+      .map_err(|err| ClientError::Protocol(format!("serializing worker.run_script args: {err}")))?;
     self
       .call_ok(WorkerVerb::RunScript, encoded, secrets, events, deadline, cancel)
       .await
   }
 
-  /// Executes `job.audit`, redacting all streamed events and the final response.
+  /// Executes `worker.audit`, redacting all streamed events and the final response.
   pub async fn audit(
     &self,
     args: &JobAuditArgs,
@@ -802,14 +985,14 @@ impl WorkerClient {
     deadline: Duration,
     cancel: Option<CancellationToken>,
   ) -> Result<serde_json::Value, ClientError> {
-    let encoded =
-      serde_json::to_value(args).map_err(|err| ClientError::Protocol(format!("serializing job.audit args: {err}")))?;
+    let encoded = serde_json::to_value(args)
+      .map_err(|err| ClientError::Protocol(format!("serializing worker.audit args: {err}")))?;
     self
       .call_ok(WorkerVerb::Audit, encoded, secrets, events, deadline, cancel)
       .await
   }
 
-  /// Executes `job.heap_leak`, redacting all streamed events and the final response.
+  /// Executes `worker.heap_check`, redacting all streamed events and the final response.
   pub async fn heap_check(
     &self,
     args: &JobHeapCheckArgs,
@@ -819,34 +1002,19 @@ impl WorkerClient {
     cancel: Option<CancellationToken>,
   ) -> Result<serde_json::Value, ClientError> {
     let encoded = serde_json::to_value(args)
-      .map_err(|err| ClientError::Protocol(format!("serializing job.heap_leak args: {err}")))?;
+      .map_err(|err| ClientError::Protocol(format!("serializing worker.heap_check args: {err}")))?;
     self
-      .call_ok(WorkerVerb::HeapLeak, encoded, secrets, events, deadline, cancel)
+      .call_ok(WorkerVerb::HeapCheck, encoded, secrets, events, deadline, cancel)
       .await
   }
 
-  /// Requests cancellation of an in-flight command by its wire `target_id`.
-  pub async fn cancel_job(&self, target_id: u64, deadline: Duration) -> Result<(), ClientError> {
-    let _ = self
-      .call_ok(
-        WorkerVerb::Cancel,
-        serde_json::json!({ "targetId": target_id }),
-        Arc::new(Secrets::default()),
-        None,
-        deadline,
-        None,
-      )
-      .await?;
-    Ok(())
-  }
-
-  /// Requests browser recycling inside the worker daemon (`pool.recycle`).
-  pub async fn recycle(&self, args: &PoolRecycleArgs, deadline: Duration) -> Result<serde_json::Value, ClientError> {
+  /// Requests browser recycling inside the worker daemon (`worker.recycle`).
+  pub async fn recycle(&self, args: &RecycleArgs, deadline: Duration) -> Result<serde_json::Value, ClientError> {
     let encoded = serde_json::to_value(args)
-      .map_err(|err| ClientError::Protocol(format!("serializing pool.recycle args: {err}")))?;
+      .map_err(|err| ClientError::Protocol(format!("serializing worker.recycle args: {err}")))?;
     self
       .call_ok(
-        WorkerVerb::PoolRecycle,
+        WorkerVerb::Recycle,
         encoded,
         Arc::new(Secrets::default()),
         None,
@@ -854,21 +1022,6 @@ impl WorkerClient {
         None,
       )
       .await
-  }
-
-  /// Stops accepting new jobs on the worker and waits for active jobs to finish.
-  pub async fn drain(&self, deadline: Duration) -> Result<(), ClientError> {
-    let _ = self
-      .call_ok(
-        WorkerVerb::Drain,
-        serde_json::json!({}),
-        Arc::new(Secrets::default()),
-        None,
-        deadline,
-        None,
-      )
-      .await?;
-    Ok(())
   }
 
   /// Gracefully shuts down the worker: sends `worker.shutdown`, closes stdin
@@ -879,7 +1032,7 @@ impl WorkerClient {
       self
         .call_ok(
           WorkerVerb::Shutdown,
-          serde_json::json!({}),
+          serde_json::Value::Null,
           Arc::new(Secrets::default()),
           None,
           deadline,
@@ -976,9 +1129,6 @@ impl WorkerClient {
       },
       () = tokio::time::sleep(deadline) => {
         self.pending.lock().remove(&id);
-        if verb.is_job() {
-          self.send_best_effort_cancel(id);
-        }
         Err(ClientError::Timeout {
           verb: verb.as_str(),
           deadline,
@@ -986,9 +1136,6 @@ impl WorkerClient {
       },
       () = cancelled => {
         self.pending.lock().remove(&id);
-        if verb.is_job() {
-          self.send_best_effort_cancel(id);
-        }
         Err(ClientError::Cancelled { verb: verb.as_str() })
       },
     }
@@ -1016,20 +1163,6 @@ impl WorkerClient {
         code: err.code,
         message: err.message,
       })
-    }
-  }
-
-  fn send_best_effort_cancel(&self, target_id: u64) {
-    let Some(sender) = self.writer_tx.lock().clone() else {
-      return;
-    };
-    let cancel_cmd = WorkerCommand {
-      id: self.next_id.fetch_add(1, Ordering::Relaxed),
-      verb: WorkerVerb::Cancel,
-      args: serde_json::json!({ "targetId": target_id }),
-    };
-    if let Ok(frame) = encode_nul_frame(&cancel_cmd, self.max_frame_bytes) {
-      let _ = sender.try_send(frame);
     }
   }
 
@@ -1149,23 +1282,7 @@ async fn dispatch_event(pending: &Mutex<FxHashMap<u64, PendingRequest>>, mut eve
       .map(|req| (req.events.clone(), req.secrets.clone()))
   };
   let Some((events_tx, secrets)) = target else {
-    if let WorkerEventPayload::PoolRecycled {
-      browser,
-      instance_id,
-      reason,
-      rss_mb,
-      runs_completed,
-    } = &event.payload
-    {
-      tracing::info!(
-        browser,
-        instance_id,
-        ?reason,
-        rss_mb,
-        runs_completed,
-        "ferridriver worker recycled warm browser"
-      );
-    }
+    tracing::debug!(id = event.id, "ignoring worker event for unknown or timed-out id");
     return;
   };
   redact_event(&secrets, &mut event);
@@ -1208,7 +1325,7 @@ fn format_stderr_note(stderr_tail: &Mutex<VecDeque<String>>) -> String {
   format!(": {}", joined.join(" | "))
 }
 
-/// Encodes `command` as a single NUL-terminated JSON frame enforcing `max_bytes`.
+/// Encodes `value` as a single NUL-terminated JSON frame enforcing `max_bytes`.
 pub fn encode_nul_frame<T: Serialize>(value: &T, max_bytes: usize) -> Result<Vec<u8>, ClientError> {
   let mut bytes =
     serde_json::to_vec(value).map_err(|err| ClientError::Protocol(format!("serializing worker command: {err}")))?;
@@ -1308,8 +1425,11 @@ pub fn redact_event(secrets: &Secrets, event: &mut WorkerEvent) {
     return;
   }
   match &mut event.payload {
-    WorkerEventPayload::Reporter { data } => redact_json_value(secrets, data),
-    WorkerEventPayload::Step {
+    WorkerEventPayload::Console { level, message, .. } => {
+      secrets.redact_in_place(level);
+      secrets.redact_in_place(message);
+    },
+    WorkerEventPayload::Action {
       phase, title, error, ..
     } => {
       secrets.redact_in_place(phase);
@@ -1318,9 +1438,7 @@ pub fn redact_event(secrets: &Secrets, event: &mut WorkerEvent) {
         secrets.redact_in_place(err);
       }
     },
-    WorkerEventPayload::PoolRecycled { browser, .. } => {
-      secrets.redact_in_place(browser);
-    },
+    WorkerEventPayload::Reporter { data } => redact_json_value(secrets, data),
   }
 }
 
@@ -1353,58 +1471,155 @@ mod tests {
   }
 
   #[test]
-  fn wire_protocol_types_roundtrip_json() {
+  fn spawn_config_builds_exact_ferridriver_v090_worker_argv() {
+    let mut cfg = WorkerSpawnConfig::new("/usr/local/bin/ferridriver", "/tmp/work");
+    cfg.max_browsers = 6;
+    cfg.max_runs = 50;
+    cfg.max_rss_mb = 2048;
+    cfg.idle_timeout_secs = 600;
+    cfg.config_path = Some(PathBuf::from("/tmp/work/ferridriver.toml"));
+
+    let argv: Vec<String> = cfg
+      .build_args()
+      .into_iter()
+      .map(|arg| arg.to_string_lossy().into_owned())
+      .collect();
+
+    assert_eq!(
+      argv,
+      vec![
+        "worker",
+        "--no-inherit",
+        "--config",
+        "/tmp/work/ferridriver.toml",
+        "--stdio",
+        "--exit-with-stdin",
+        "--max-browsers",
+        "6",
+        "--max-runs",
+        "50",
+        "--max-rss-mb",
+        "2048",
+        "--idle-timeout",
+        "600",
+      ]
+    );
+    // Ensure legacy/unknown flags from older drafts are never emitted.
+    for forbidden in [
+      "--browsers",
+      "--max-contexts",
+      "--max-age-secs",
+      "--bytecode-cache-dir",
+      "--bytecode-cache-mb",
+    ] {
+      assert!(
+        !argv.iter().any(|arg| arg == forbidden),
+        "must not emit unknown flag {forbidden}: {argv:?}"
+      );
+    }
+  }
+
+  #[test]
+  fn wire_protocol_types_match_ferridriver_v090_json() {
     let cmd = WorkerCommand {
       id: 7,
       verb: WorkerVerb::RunScript,
-      args: serde_json::json!({ "timeoutMs": 5000 }),
+      args: serde_json::to_value(&JobRunScriptArgs {
+        code: Some("return 1 + 1;".into()),
+        is_typescript: true,
+        args: vec![serde_json::json!(1), serde_json::json!("a")],
+        browser: Some("chromium".into()),
+        headless: Some(true),
+        timeout_ms: Some(5000),
+        open_page: true,
+        ..JobRunScriptArgs::default()
+      })
+      .unwrap(),
     };
     let encoded = serde_json::to_string(&cmd).unwrap();
-    assert!(encoded.contains("\"verb\":\"job.run_script\""), "{encoded}");
+    assert!(encoded.contains("\"verb\":\"worker.run_script\""), "{encoded}");
+    assert!(encoded.contains("\"isTypeScript\":true"), "{encoded}");
+    assert!(encoded.contains("\"openPage\":true"), "{encoded}");
     let decoded: WorkerCommand = serde_json::from_str(&encoded).unwrap();
     assert_eq!(decoded, cmd);
 
-    let event = WorkerFrame::Event(WorkerEvent {
-      id: 7,
-      payload: WorkerEventPayload::Step {
-        phase: "run".into(),
-        title: "goto /".into(),
-        duration_ms: Some(120),
-        error: None,
-      },
-    });
-    let event_json = serde_json::to_string(&event).unwrap();
-    assert!(event_json.contains("\"type\":\"event\""), "{event_json}");
-    assert!(event_json.contains("\"event\":\"step\""), "{event_json}");
-    let decoded_event: WorkerFrame = serde_json::from_str(&event_json).unwrap();
-    assert_eq!(decoded_event, event);
+    // Console event wire shape from ferridriver v0.9.0.
+    let console_raw = r#"{"type":"event","id":7,"event":"console","level":"log","message":"hello","ts_ms":1234}"#;
+    let decoded_console: WorkerFrame = serde_json::from_str(console_raw).unwrap();
+    assert_eq!(
+      decoded_console,
+      WorkerFrame::Event(WorkerEvent {
+        id: 7,
+        payload: WorkerEventPayload::Console {
+          level: "log".into(),
+          message: "hello".into(),
+          ts_ms: 1234,
+        },
+      })
+    );
 
-    let recycle_event = WorkerFrame::Event(WorkerEvent {
-      id: 0,
-      payload: WorkerEventPayload::PoolRecycled {
-        browser: "chromium".into(),
-        instance_id: 3,
-        reason: RecycleReason::MaxRss,
-        rss_mb: 1600,
-        runs_completed: 42,
-      },
-    });
-    let decoded_recycle: WorkerFrame = serde_json::from_str(&serde_json::to_string(&recycle_event).unwrap()).unwrap();
-    assert_eq!(decoded_recycle, recycle_event);
+    // Action event wire shape from ferridriver v0.9.0.
+    let action_raw = r#"{"type":"event","id":7,"event":"action","phase":"end","title":"page.goto","duration_ms":15}"#;
+    let decoded_action: WorkerFrame = serde_json::from_str(action_raw).unwrap();
+    assert_eq!(
+      decoded_action,
+      WorkerFrame::Event(WorkerEvent {
+        id: 7,
+        payload: WorkerEventPayload::Action {
+          phase: "end".into(),
+          title: "page.goto".into(),
+          duration_ms: Some(15),
+          error: None,
+        },
+      })
+    );
 
-    let resp = WorkerFrame::Response(WorkerResponse {
-      id: 7,
-      ok: false,
-      result: None,
-      error: Some(WorkerError {
-        code: WorkerErrorCode::CompileError,
-        message: "syntax error".into(),
-      }),
+    // UnknownVerb response from ferridriver v0.9.0 when job.run_test is unsupported.
+    let unknown_raw = r#"{"type":"response","id":8,"ok":false,"error":{"code":"unknown_verb","message":"unknown verb \"job.run_test\""}}"#;
+    let decoded_unknown: WorkerFrame = serde_json::from_str(unknown_raw).unwrap();
+    assert_eq!(
+      decoded_unknown,
+      WorkerFrame::Response(WorkerResponse {
+        id: 8,
+        ok: false,
+        result: None,
+        error: Some(WorkerError {
+          code: WorkerErrorCode::UnknownVerb,
+          message: "unknown verb \"job.run_test\"".into(),
+        }),
+      })
+    );
+
+    // StatsPayload wire shape from ferridriver v0.9.0 (snake_case top-level, camelCase BrowserSlotStats).
+    let stats_raw = serde_json::json!({
+      "browsers": [{
+        "instanceId": 1,
+        "browser": "chromium",
+        "headless": true,
+        "activeContexts": 0,
+        "totalRuns": 5,
+        "ageMs": 90000,
+        "idleMs": 1200,
+        "rssMb": 220,
+        "tainted": false,
+        "state": "active",
+        "connected": true,
+      }],
+      "total_runs": 5,
+      "cache_hits": 4,
+      "cache_misses": 1,
+      "cache_evictions": 0,
+      "cache_entries": 2,
+      "cache_bytes": 16384,
+      "uptime_ms": 95000,
     });
-    let resp_json = serde_json::to_string(&resp).unwrap();
-    assert!(resp_json.contains("\"type\":\"response\""), "{resp_json}");
-    let decoded_resp: WorkerFrame = serde_json::from_str(&resp_json).unwrap();
-    assert_eq!(decoded_resp, resp);
+    let stats: WorkerStatsResponse = serde_json::from_value(stats_raw).unwrap();
+    assert_eq!(stats.total_runs, 5);
+    assert_eq!(stats.cache_hits, 4);
+    assert_eq!(stats.cache_entries, 2);
+    assert_eq!(stats.browsers.len(), 1);
+    assert_eq!(stats.browsers[0].state, BrowserSlotState::Active);
+    assert_eq!(stats.browsers[0].rss_mb, Some(220));
   }
 
   #[tokio::test]
@@ -1457,49 +1672,56 @@ mod tests {
 
   fn mock_reply_frames(cmd: &WorkerCommand) -> Vec<WorkerFrame> {
     match cmd.verb {
-      WorkerVerb::Hello => vec![ok_frame(
+      WorkerVerb::Ping => vec![ok_frame(
         cmd.id,
         serde_json::json!({
-          "protocol": WORKER_PROTOCOL_VERSION,
-          "ferridriverVersion": "0.9.0",
-          "warmBrowsers": ["chromium"],
+          "ok": true,
+          "version": "0.9.0",
           "pid": 4242,
+          "protocol": WORKER_PROTOCOL_VERSION,
         }),
       )],
-      WorkerVerb::Ping => vec![ok_frame(cmd.id, serde_json::json!({ "pong": true }))],
-      WorkerVerb::PoolStats => vec![ok_frame(
+      WorkerVerb::Stats => vec![ok_frame(
         cmd.id,
         serde_json::json!({
           "browsers": [{
-            "browser": "chromium",
             "instanceId": 1,
+            "browser": "chromium",
+            "headless": true,
             "activeContexts": 0,
-            "runsCompleted": 5,
+            "totalRuns": 5,
+            "ageMs": 90000,
+            "idleMs": 1000,
             "rssMb": 220,
-            "uptimeSecs": 90,
+            "tainted": false,
+            "state": "active",
+            "connected": true,
           }],
-          "bytecodeCacheHits": 4,
-          "bytecodeCacheMisses": 1,
-          "bytecodeCacheBytes": 16384,
+          "total_runs": 5,
+          "cache_hits": 4,
+          "cache_misses": 1,
+          "cache_evictions": 0,
+          "cache_entries": 2,
+          "cache_bytes": 16384,
+          "uptime_ms": 90000,
         }),
       )],
       WorkerVerb::RunScript => vec![
         WorkerFrame::Event(WorkerEvent {
           id: cmd.id,
-          payload: WorkerEventPayload::Step {
-            phase: "auth".into(),
-            title: "Bearer super-secret-token-42".into(),
-            duration_ms: Some(15),
-            error: Some("failed with super-secret-token-42".into()),
+          payload: WorkerEventPayload::Console {
+            level: "log".into(),
+            message: "token=super-secret-token-42".into(),
+            ts_ms: 1234,
           },
         }),
         WorkerFrame::Event(WorkerEvent {
           id: cmd.id,
-          payload: WorkerEventPayload::Reporter {
-            data: serde_json::json!({
-              "nested": ["ok", "token=super-secret-token-42"],
-              "super-secret-token-42": "value",
-            }),
+          payload: WorkerEventPayload::Action {
+            phase: "end".into(),
+            title: "Bearer super-secret-token-42".into(),
+            duration_ms: Some(15),
+            error: Some("failed with super-secret-token-42".into()),
           },
         }),
         ok_frame(cmd.id, serde_json::json!({ "output": "logged super-secret-token-42" })),
@@ -1513,11 +1735,21 @@ mod tests {
           message: "leaked header super-secret-token-42".into(),
         }),
       })],
-      WorkerVerb::HeapLeak | WorkerVerb::PoolRecycle => {
-        vec![ok_frame(cmd.id, serde_json::json!({ "verb": cmd.verb.as_str() }))]
-      },
-      WorkerVerb::Shutdown => vec![ok_frame(cmd.id, serde_json::json!({ "bye": true }))],
-      _ => Vec::new(),
+      WorkerVerb::HeapCheck => vec![ok_frame(cmd.id, serde_json::json!({ "verb": cmd.verb.as_str() }))],
+      WorkerVerb::Recycle => vec![ok_frame(
+        cmd.id,
+        serde_json::json!({ "recycled": 1, "idleOnly": cmd.args["idleOnly"] }),
+      )],
+      WorkerVerb::Shutdown | WorkerVerb::Auth => vec![ok_frame(cmd.id, serde_json::json!({ "ok": true }))],
+      WorkerVerb::RunTest => vec![WorkerFrame::Response(WorkerResponse {
+        id: cmd.id,
+        ok: false,
+        result: None,
+        error: Some(WorkerError {
+          code: WorkerErrorCode::UnknownVerb,
+          message: "unknown verb \"job.run_test\"".into(),
+        }),
+      })],
     }
   }
 
@@ -1550,28 +1782,26 @@ mod tests {
     let server_task = spawn_mock_worker_server(server_read, server_write);
 
     let client = WorkerClient::from_streams(client_read, client_write, MAX_FRAME_BYTES);
-    let hello = client.hello(Duration::from_secs(2)).await.unwrap();
-    assert_eq!(hello.ferridriver_version, "0.9.0");
-    assert_eq!(hello.warm_browsers, vec!["chromium"]);
-
-    assert_eq!(
-      client.ping(Duration::from_secs(2)).await.unwrap(),
-      serde_json::json!({ "pong": true })
-    );
+    let ping = client.ping(Duration::from_secs(2)).await.unwrap();
+    assert!(ping.ok);
+    assert_eq!(ping.version, "0.9.0");
+    assert_eq!(ping.pid, 4242);
+    assert_eq!(ping.protocol, WORKER_PROTOCOL_VERSION);
 
     let stats = client.stats(Duration::from_secs(2)).await.unwrap();
-    assert_eq!(stats.bytecode_cache_hits, 4);
+    assert_eq!(stats.cache_hits, 4);
+    assert_eq!(stats.total_runs, 5);
     assert_eq!(stats.browsers.len(), 1);
-    assert_eq!(stats.browsers[0].runs_completed, 5);
+    assert_eq!(stats.browsers[0].total_runs, 5);
 
-    // Run script with secret redaction verified across events and final result.
+    // Run script with secret redaction verified across console/action events and final result.
     let (tx, mut rx) = mpsc::channel(8);
     let result = client
       .run_script(
         &JobRunScriptArgs {
-          work_dir: PathBuf::from("/tmp"),
+          work_dir: Some(PathBuf::from("/tmp")),
           code: Some("return 1".into()),
-          timeout_ms: 5000,
+          timeout_ms: Some(5000),
           ..JobRunScriptArgs::default()
         },
         test_secrets(),
@@ -1587,11 +1817,13 @@ mod tests {
 
     let ev1 = rx.recv().await.unwrap();
     let ev1_json = serde_json::to_string(&ev1).unwrap();
+    assert!(ev1_json.contains("\"event\":\"console\""), "{ev1_json}");
     assert!(!ev1_json.contains("super-secret-token-42"), "{ev1_json}");
     assert!(ev1_json.contains("<secret>API_TOKEN</secret>"), "{ev1_json}");
 
     let ev2 = rx.recv().await.unwrap();
     let ev2_json = serde_json::to_string(&ev2).unwrap();
+    assert!(ev2_json.contains("\"event\":\"action\""), "{ev2_json}");
     assert!(!ev2_json.contains("super-secret-token-42"), "{ev2_json}");
     assert!(ev2_json.contains("<secret>API_TOKEN</secret>"), "{ev2_json}");
 
@@ -1600,7 +1832,7 @@ mod tests {
       .audit(
         &JobAuditArgs {
           url: "https://example.com".into(),
-          timeout_ms: 5000,
+          timeout_ms: Some(5000),
           ..JobAuditArgs::default()
         },
         test_secrets(),
@@ -1618,8 +1850,9 @@ mod tests {
     let heap = client
       .heap_check(
         &JobHeapCheckArgs {
+          url: "https://example.com".into(),
           action_script: "await page.reload()".into(),
-          timeout_ms: 5000,
+          timeout_ms: Some(5000),
           ..JobHeapCheckArgs::default()
         },
         Arc::new(Secrets::default()),
@@ -1629,44 +1862,31 @@ mod tests {
       )
       .await
       .unwrap();
-    assert_eq!(heap["verb"], "job.heap_leak");
+    assert_eq!(heap["verb"], "worker.heap_check");
 
     let recycled = client
-      .recycle(&PoolRecycleArgs::default(), Duration::from_secs(2))
+      .recycle(&RecycleArgs { idle_only: true }, Duration::from_secs(2))
       .await
       .unwrap();
-    assert_eq!(recycled["verb"], "pool.recycle");
+    assert_eq!(recycled["recycled"], 1);
+    assert_eq!(recycled["idleOnly"], true);
 
     client.shutdown(Duration::from_secs(2)).await.unwrap();
     server_task.await.unwrap();
   }
 
   #[tokio::test]
-  async fn deadline_timeout_sends_cancel_and_clears_pending() {
+  async fn deadline_timeout_clears_pending_request() {
     let (client_io, server_io) = tokio::io::duplex(16 * 1024);
     let (client_read, client_write) = tokio::io::split(client_io);
-    let (server_read, _server_write) = tokio::io::split(server_io);
-
-    let (cancel_tx, cancel_rx) = oneshot::channel();
-    tokio::spawn(async move {
-      let mut reader = BufReader::new(server_read);
-      let mut cancel_tx = Some(cancel_tx);
-      while let Ok(Some(raw)) = read_nul_frame(&mut reader, MAX_FRAME_BYTES).await {
-        let cmd: WorkerCommand = serde_json::from_slice(&raw).unwrap();
-        if cmd.verb == WorkerVerb::Cancel
-          && let Some(tx) = cancel_tx.take()
-        {
-          let _ = tx.send(cmd.args["targetId"].as_u64());
-        }
-      }
-    });
+    let (_server_read, _server_write) = tokio::io::split(server_io);
 
     let client = WorkerClient::from_streams(client_read, client_write, MAX_FRAME_BYTES);
     let err = client
       .run_script(
         &JobRunScriptArgs {
-          work_dir: PathBuf::from("/tmp"),
-          timeout_ms: 100,
+          work_dir: Some(PathBuf::from("/tmp")),
+          timeout_ms: Some(100),
           ..JobRunScriptArgs::default()
         },
         Arc::new(Secrets::default()),
@@ -1679,16 +1899,11 @@ mod tests {
     assert!(matches!(
       err,
       ClientError::Timeout {
-        verb: "job.run_script",
+        verb: "worker.run_script",
         ..
       }
     ));
     assert_eq!(client.in_flight(), 0);
-    let cancelled_target = tokio::time::timeout(Duration::from_secs(1), cancel_rx)
-      .await
-      .unwrap()
-      .unwrap();
-    assert_eq!(cancelled_target, Some(1));
   }
 
   #[tokio::test]
@@ -1720,15 +1935,17 @@ mod tests {
     let dir = std::env::temp_dir().join(format!("ferricheck-worker-client-{}", uuid::Uuid::now_v7()));
     std::fs::create_dir_all(&dir).unwrap();
     let script = dir.join("fake-ferridriver");
-    // Minimal POSIX + Python/perl-free? Use python3 if available, else skip? No,
-    // macOS/Linux have /bin/sh + python3, or even simpler: pure /bin/sh with dd/awk
-    // or python3. Let's check with pure awk or python3; python3 is standard on macOS
-    // and Linux, or pure sh using `tr`? `tr` buffers! Let's write a tiny python3
-    // script or check! Actually `/usr/bin/env python3` is tiny and unbuffered.
     std::fs::write(
       &script,
       r#"#!/usr/bin/env python3
 import json, os, sys
+
+# Validate ferridriver v0.9.0 CLI flags strictly.
+args = sys.argv[1:]
+assert args[0] == "worker", f"unexpected argv: {args}"
+assert "--stdio" in args and "--exit-with-stdin" in args, f"missing stdio flags: {args}"
+for bad in ("--browsers", "--max-contexts", "--max-age-secs", "--bytecode-cache-dir", "--bytecode-cache-mb"):
+    assert bad not in args, f"unexpected legacy flag {bad} in {args}"
 
 buf = bytearray()
 while True:
@@ -1740,15 +1957,12 @@ while True:
         buf.clear()
         verb = cmd.get("verb")
         cid = cmd.get("id")
-        if verb == "worker.hello":
+        if verb == "worker.ping":
             resp = {"type": "response", "id": cid, "ok": True, "result": {
-                "protocol": 1, "ferridriverVersion": "0.9.0-test",
-                "warmBrowsers": ["chromium"], "pid": os.getpid()
+                "ok": True, "version": "0.9.0-test", "pid": os.getpid(), "protocol": 1
             }}
-        elif verb == "worker.ping":
-            resp = {"type": "response", "id": cid, "ok": True, "result": {"ok": True}}
         elif verb == "worker.shutdown":
-            resp = {"type": "response", "id": cid, "ok": True, "result": {"shutdown": True}}
+            resp = {"type": "response", "id": cid, "ok": True, "result": {"ok": True}}
             sys.stdout.buffer.write(json.dumps(resp).encode("utf-8") + b"\x00")
             sys.stdout.buffer.flush()
             break
@@ -1763,15 +1977,15 @@ while True:
     .unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-    let mut cfg = WorkerSpawnConfig::new(&script, &dir);
-    cfg.bytecode_cache_dir = None;
+    let cfg = WorkerSpawnConfig::new(&script, &dir);
     let client = WorkerClient::spawn(&cfg).await.unwrap();
     assert!(client.is_alive());
     assert!(client.pid().is_some());
-    assert_eq!(client.hello_info().unwrap().ferridriver_version, "0.9.0-test");
+    assert_eq!(client.ping_info().unwrap().version, "0.9.0-test");
 
     let pong = client.ping(Duration::from_secs(2)).await.unwrap();
-    assert_eq!(pong, serde_json::json!({ "ok": true }));
+    assert!(pong.ok);
+    assert_eq!(pong.protocol, WORKER_PROTOCOL_VERSION);
 
     client.shutdown(Duration::from_secs(2)).await.unwrap();
     assert!(!client.is_alive());

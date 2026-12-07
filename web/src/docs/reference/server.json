@@ -970,6 +970,54 @@
           "values": []
         },
         {
+          "default": "16",
+          "env": "FERRICHECK_RUNNER_CONCURRENCY",
+          "help": "Jobs the embedded runner executes at once.",
+          "long": "runner-concurrency",
+          "name": "--runner-concurrency",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "RUNNER_CONCURRENCY",
+          "values": []
+        },
+        {
+          "default": "2",
+          "env": "FERRICHECK_RUNNER_BROWSERS",
+          "help": "Browser jobs the embedded runner executes at once.",
+          "long": "runner-browsers",
+          "name": "--runner-browsers",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "RUNNER_BROWSERS",
+          "values": []
+        },
+        {
+          "default": "true",
+          "env": "FERRICHECK_ALLOW_PRIVATE_TARGETS",
+          "help": "Allow the embedded runner to reach private, loopback, and link-local addresses (defaults to `true` for self-hosted installs).",
+          "long": "allow-private-targets",
+          "name": "--allow-private-targets",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "ALLOW_PRIVATE_TARGETS",
+          "values": [
+            {
+              "help": null,
+              "name": "true"
+            },
+            {
+              "help": null,
+              "name": "false"
+            }
+          ]
+        },
+        {
           "default": null,
           "env": "FERRICHECK_SANDBOX",
           "help": "Run every browser job in a fresh container of `--sandbox-image`, made through this runtime: `docker`, `podman`, or `kubernetes` for a pod per job made through `kubectl`. The runner then advertises `sandbox` isolation, which public pools require for work that runs customer code. Without it, jobs run as processes of the runner.",

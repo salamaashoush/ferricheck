@@ -64,9 +64,13 @@ const FILTER_LABEL: Record<ReviewFilter, string> = {
 const SHORTCUTS: [string[], string][] = [
   [["j"], "Next screenshot"],
   [["k"], "Previous screenshot"],
-  [["1", "2", "3", "4"], "Side by side, overlay, slider, diff"],
+  [["[", "]"], "Previous, next view mode"],
   [["+", "-"], "Zoom in, zoom out"],
   [["0"], "Fit to width"],
+  [["1"], "1:1 native pixels"],
+  [["g"], "Toggle 1px pixel grid"],
+  [["l"], "Toggle pixel loupe"],
+  [["f"], "Fullscreen lightbox"],
   [["x"], "Select the open screenshot"],
   [["a"], "Approve the open screenshot"],
   [["r"], "Reject the open screenshot"],
@@ -301,18 +305,10 @@ export function VisualReview({
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (typing(event)) return;
+      if (event.defaultPrevented || typing(event)) return;
       const actions: Record<string, () => void> = {
         j: () => move(1),
         k: () => move(-1),
-        "1": () => onSearch({ mode: "side" }),
-        "2": () => onSearch({ mode: "overlay" }),
-        "3": () => onSearch({ mode: "slider" }),
-        "4": () => onSearch({ mode: "diff" }),
-        "+": controls.zoomIn,
-        "=": controls.zoomIn,
-        "-": controls.zoomOut,
-        "0": controls.toFit,
         x: () =>
           current &&
           decidable(current) &&
@@ -566,6 +562,7 @@ export function VisualReview({
                     onMode={(next) => onSearch({ mode: next })}
                     controls={controls}
                     defaultBranch={defaultBranch}
+                    imageSize={imageSize}
                   />
                 </Panel>
               </div>
