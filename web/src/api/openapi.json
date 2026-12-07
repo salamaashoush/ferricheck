@@ -42487,7 +42487,7 @@
           "suites"
         ],
         "summary": "Export a suite run report",
-        "description": "Downloads a suite run's test outcomes as `JUnit` XML, JSON, or GitHub-flavored Markdown.",
+        "description": "Downloads a suite run's test outcomes as `JUnit` XML, JSON, GitHub-flavored Markdown, or a self-contained HTML report.",
         "operationId": "suites_export_suite_run",
         "parameters": [
           {
@@ -42518,14 +42518,15 @@
           {
             "name": "format",
             "in": "query",
-            "description": "Report format: `junit` (default), `json`, or `markdown`.",
+            "description": "Report format: `junit` (default), `json`, `markdown`, or `html`.",
             "required": false,
             "schema": {
               "type": "string",
               "enum": [
                 "junit",
                 "json",
-                "markdown"
+                "markdown",
+                "html"
               ]
             }
           }

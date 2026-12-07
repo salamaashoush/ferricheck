@@ -372,7 +372,7 @@ function Overview() {
             <h2 id="runs-title" className="type-heading">
               Runs, last 24 hours
             </h2>
-            {last24h.runs > 0 && <ChartLegend items={runsLegend} />}
+            {last24h.runs > 0 && <ChartLegend items={runsLegend()} />}
           </div>
           {last24h.runs > 0 ? (
             <Panel className="px-2 pt-3 pb-1">

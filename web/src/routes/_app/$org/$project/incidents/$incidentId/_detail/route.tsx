@@ -7,6 +7,7 @@ import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { incidentQuery, keys, locationNamesQuery, projectAccessQuery, statusPagesQuery } from "#/api/queries";
 import { DetailTabs } from "#/components/app/detail-tabs";
+import { IncidentChangeEventsStrip } from "#/components/app/charts/change-events-markers";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { IncidentAgent } from "#/components/app/incident-agent";
 import { IncidentPaging } from "#/components/app/incident-paging";
@@ -460,6 +461,7 @@ function IncidentDetail() {
               {incident.cause}
             </InlineAlert>
           )}
+          <IncidentChangeEventsStrip org={org} project={project} openedAt={incident.openedAt} />
           <DetailTabs
             label="Incident"
             tabs={[

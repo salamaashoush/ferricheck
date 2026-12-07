@@ -14,6 +14,8 @@ import {
 } from "recharts";
 import type { Schemas } from "#/api/client";
 import { cn } from "cn";
+import { ChangeEventMarkerStrip } from "#/components/app/charts/change-events-markers";
+import { CHANGE_EVENT_KIND_STYLE, bucketChangeEvents } from "#/components/app/charts/change-events-overlay";
 import { SegmentedControl } from "#/components/app/toolbar";
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from "#/components/ui/chart";
 import type { ChartConfig } from "#/components/ui/chart";
@@ -124,6 +126,33 @@ function numberAxis(max: number, unit?: string | null) {
 
 const tooltipTime = (value: unknown) => when(String(value));
 
+function tooltipTimeWithChanges(byBucket: Map<string, Schemas["ChangeEvent"][]>) {
+  return (value: unknown) => {
+    const key = String(value);
+    const matched = byBucket.get(key);
+    if (!matched || matched.length === 0) return when(key);
+    return (
+      <div className="flex flex-col gap-1">
+        <span>{when(key)}</span>
+        <div className="flex flex-col gap-1 border-t pt-1 font-normal">
+          {matched.slice(0, 3).map((event) => {
+            const style = CHANGE_EVENT_KIND_STYLE[event.kind] ?? CHANGE_EVENT_KIND_STYLE.other;
+            return (
+              <div key={event.id} className="flex items-center gap-1.5 text-[11px] leading-tight">
+                <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", style.dotClass)} />
+                <span className="text-muted-foreground">{style.label}:</span>
+                <span className="max-w-44 truncate font-medium text-foreground">{event.title}</span>
+                {event.version && <span className="font-mono text-faint">{event.version}</span>}
+              </div>
+            );
+          })}
+          {matched.length > 3 && <span className="text-[11px] text-faint">+{matched.length - 3} more changes</span>}
+        </div>
+      </div>
+    );
+  };
+}
+
 /** Legend for a chart, placed in its Section's actions. */
 export function ChartLegend({ items }: { items: { label: string; color: string; dashed?: boolean }[] }) {
   return (
@@ -148,20 +177,27 @@ const runsConfig = {
   failures: { label: "Failed", color: "var(--bad)" },
 } satisfies ChartConfig;
 
-export const runsLegend = [
-  { label: "Passed", color: "var(--uptime-ok)" },
-  { label: "Degraded", color: "var(--warn)" },
-  { label: "Failed", color: "var(--bad)" },
-];
+export function runsLegend(changeCount = 0) {
+  return [
+    { label: "Passed", color: "var(--uptime-ok)" },
+    { label: "Degraded", color: "var(--warn)" },
+    { label: "Failed", color: "var(--bad)" },
+    ...(changeCount > 0 ? [{ label: `Changes (${count(changeCount)})`, color: "var(--info)", dashed: true }] : []),
+  ];
+}
 
 /** Runs per bucket, stacked by outcome. */
 export function RunsChart({
   series,
   daily = false,
+  changeEvents,
+  showChangeStrip = false,
   className,
 }: {
   series: Point[];
   daily?: boolean;
+  changeEvents?: Schemas["ChangeEvent"][];
+  showChangeStrip?: boolean;
   className?: string;
 }) {
   const data = series.map((point) => ({
@@ -171,28 +207,47 @@ export function RunsChart({
     failures: point.failures,
   }));
   const max = Math.max(0, ...series.map((point) => point.runs));
+  const bucketed = useMemo(() => bucketChangeEvents(series, changeEvents ?? []), [series, changeEvents]);
   return (
-    <ChartContainer config={runsConfig} className={cn("aspect-auto h-44 w-full", focusable, className)}>
-      <BarChart data={data} margin={{ top: 4, left: 0, right: 0, bottom: 0 }} barCategoryGap="20%">
-        {grid}
-        <XAxis dataKey="at" tickLine={false} axisLine={false} tickFormatter={axis(daily)} minTickGap={48} />
-        <YAxis tickLine={false} axisLine={false} width={40} {...countAxis(max)} />
-        <ChartTooltip
-          cursor={{ fill: "var(--muted)" }}
-          content={<ChartTooltipContent labelFormatter={tooltipTime} />}
-        />
-        <Bar dataKey="passed" stackId="runs" fill="var(--color-passed)" maxBarSize={12} isAnimationActive={false} />
-        <Bar dataKey="degraded" stackId="runs" fill="var(--color-degraded)" maxBarSize={12} isAnimationActive={false} />
-        <Bar
-          dataKey="failures"
-          stackId="runs"
-          fill="var(--color-failures)"
-          radius={[2, 2, 0, 0]}
-          maxBarSize={12}
-          isAnimationActive={false}
-        />
-      </BarChart>
-    </ChartContainer>
+    <div className="flex flex-col">
+      <ChartContainer config={runsConfig} className={cn("aspect-auto h-44 w-full", focusable, className)}>
+        <BarChart data={data} margin={{ top: 4, left: 0, right: 0, bottom: 0 }} barCategoryGap="20%">
+          {grid}
+          <XAxis dataKey="at" tickLine={false} axisLine={false} tickFormatter={axis(daily)} minTickGap={48} />
+          <YAxis tickLine={false} axisLine={false} width={40} {...countAxis(max)} />
+          {bucketed.markers.map((marker) => (
+            <ReferenceLine
+              key={marker.at}
+              x={marker.at}
+              stroke={(CHANGE_EVENT_KIND_STYLE[marker.primaryKind] ?? CHANGE_EVENT_KIND_STYLE.other).stroke}
+              strokeDasharray="3 3"
+              strokeOpacity={0.75}
+            />
+          ))}
+          <ChartTooltip
+            cursor={{ fill: "var(--muted)" }}
+            content={<ChartTooltipContent labelFormatter={tooltipTimeWithChanges(bucketed.byBucket)} />}
+          />
+          <Bar dataKey="passed" stackId="runs" fill="var(--color-passed)" maxBarSize={12} isAnimationActive={false} />
+          <Bar
+            dataKey="degraded"
+            stackId="runs"
+            fill="var(--color-degraded)"
+            maxBarSize={12}
+            isAnimationActive={false}
+          />
+          <Bar
+            dataKey="failures"
+            stackId="runs"
+            fill="var(--color-failures)"
+            radius={[2, 2, 0, 0]}
+            maxBarSize={12}
+            isAnimationActive={false}
+          />
+        </BarChart>
+      </ChartContainer>
+      {showChangeStrip && <ChangeEventMarkerStrip events={bucketed.inWindow} />}
+    </div>
   );
 }
 
@@ -201,11 +256,12 @@ const latencyConfig = {
   p95Ms: { label: "p95", color: "var(--chart-1)" },
 } satisfies ChartConfig;
 
-export function latencyLegend(budget?: number | null) {
+export function latencyLegend(budget?: number | null, changeCount = 0) {
   return [
     { label: "p50", color: "var(--chart-1)" },
     { label: "p95", color: "var(--chart-1)", dashed: true },
     ...(budget ? [{ label: `Degraded above ${ms(budget)}`, color: "var(--warn)", dashed: true }] : []),
+    ...(changeCount > 0 ? [{ label: `Changes (${count(changeCount)})`, color: "var(--info)", dashed: true }] : []),
   ];
 }
 
@@ -214,59 +270,76 @@ export function LatencyChart({
   series,
   daily = false,
   budget,
+  changeEvents,
+  showChangeStrip = true,
   className,
 }: {
   series: Point[];
   daily?: boolean;
   /** Degraded threshold, drawn as a reference line. */
   budget?: number | null;
+  changeEvents?: Schemas["ChangeEvent"][];
+  showChangeStrip?: boolean;
   className?: string;
 }) {
   const max = Math.max(budget ?? 0, ...series.map((point) => point.p95Ms ?? 0));
+  const bucketed = useMemo(() => bucketChangeEvents(series, changeEvents ?? []), [series, changeEvents]);
   return (
-    <ChartContainer config={latencyConfig} className={cn("aspect-auto h-52 w-full", focusable, className)}>
-      <LineChart data={series} margin={{ top: 4, left: 0, right: 4, bottom: 0 }}>
-        {grid}
-        <XAxis dataKey="at" tickLine={false} axisLine={false} tickFormatter={axis(daily)} minTickGap={48} />
-        <YAxis tickLine={false} axisLine={false} width={52} {...durationAxis(max)} />
-        {budget ? <ReferenceLine y={budget} stroke="var(--warn)" strokeDasharray="4 3" /> : null}
-        <ChartTooltip
-          cursor={{ stroke: "var(--border-strong)" }}
-          content={
-            <ChartTooltipContent
-              labelFormatter={tooltipTime}
-              formatter={(value, name) => (
-                <span className="flex w-full justify-between gap-4">
-                  <span className="text-muted-foreground">
-                    {latencyConfig[name as keyof typeof latencyConfig]?.label}
-                  </span>
-                  <span className="font-mono tabular-nums">{ms(Number(value))}</span>
-                </span>
-              )}
+    <div className="flex flex-col">
+      <ChartContainer config={latencyConfig} className={cn("aspect-auto h-52 w-full", focusable, className)}>
+        <LineChart data={series} margin={{ top: 4, left: 0, right: 4, bottom: 0 }}>
+          {grid}
+          <XAxis dataKey="at" tickLine={false} axisLine={false} tickFormatter={axis(daily)} minTickGap={48} />
+          <YAxis tickLine={false} axisLine={false} width={52} {...durationAxis(max)} />
+          {budget ? <ReferenceLine y={budget} stroke="var(--warn)" strokeDasharray="4 3" /> : null}
+          {bucketed.markers.map((marker) => (
+            <ReferenceLine
+              key={marker.at}
+              x={marker.at}
+              stroke={(CHANGE_EVENT_KIND_STYLE[marker.primaryKind] ?? CHANGE_EVENT_KIND_STYLE.other).stroke}
+              strokeDasharray="3 3"
+              strokeOpacity={0.75}
             />
-          }
-        />
-        <Line
-          dataKey="p95Ms"
-          type="monotone"
-          stroke="var(--color-p95Ms)"
-          strokeWidth={1.5}
-          strokeDasharray="4 3"
-          dot={false}
-          connectNulls
-          isAnimationActive={false}
-        />
-        <Line
-          dataKey="p50Ms"
-          type="monotone"
-          stroke="var(--color-p50Ms)"
-          strokeWidth={1.5}
-          dot={false}
-          connectNulls
-          isAnimationActive={false}
-        />
-      </LineChart>
-    </ChartContainer>
+          ))}
+          <ChartTooltip
+            cursor={{ stroke: "var(--border-strong)" }}
+            content={
+              <ChartTooltipContent
+                labelFormatter={tooltipTimeWithChanges(bucketed.byBucket)}
+                formatter={(value, name) => (
+                  <span className="flex w-full justify-between gap-4">
+                    <span className="text-muted-foreground">
+                      {latencyConfig[name as keyof typeof latencyConfig]?.label}
+                    </span>
+                    <span className="font-mono tabular-nums">{ms(Number(value))}</span>
+                  </span>
+                )}
+              />
+            }
+          />
+          <Line
+            dataKey="p95Ms"
+            type="monotone"
+            stroke="var(--color-p95Ms)"
+            strokeWidth={1.5}
+            strokeDasharray="4 3"
+            dot={false}
+            connectNulls
+            isAnimationActive={false}
+          />
+          <Line
+            dataKey="p50Ms"
+            type="monotone"
+            stroke="var(--color-p50Ms)"
+            strokeWidth={1.5}
+            dot={false}
+            connectNulls
+            isAnimationActive={false}
+          />
+        </LineChart>
+      </ChartContainer>
+      {showChangeStrip && <ChangeEventMarkerStrip events={bucketed.inWindow} />}
+    </div>
   );
 }
 

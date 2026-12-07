@@ -1,5 +1,6 @@
 import { Link, Outlet, createFileRoute, stripSearchParams, useNavigate } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { useMemo } from "react";
 import { ArrowRight, MapPin, Pause, Pencil, Play, Zap } from "lucide-react";
 import { z } from "zod";
 import {
@@ -32,6 +33,8 @@ import {
   latencyLegend,
   runsLegend,
 } from "#/components/app/charts";
+import { ChangeEventMarkerStrip, useWindowChangeEvents } from "#/components/app/charts/change-events-markers";
+import { bucketChangeEvents, changeEventWindowBounds } from "#/components/app/charts/change-events-overlay";
 import { checkTarget, schedule } from "#/components/app/check-columns";
 import { DetailTabs } from "#/components/app/detail-tabs";
 import { InlineAlert } from "#/components/app/inline-alert";
@@ -146,6 +149,20 @@ function CheckDetail() {
   const showLocationFilter = check.kind !== "heartbeat" && locationOptions.length > 1;
   const filteredVitals =
     vitals.data && location ? vitals.data.filter((point) => point.locationId === location) : vitals.data;
+  const series = stats.data?.series;
+  const hasSeries = Boolean(series && series.length > 0);
+  const changeBounds = useMemo(() => (series && series.length > 0 ? changeEventWindowBounds(series) : null), [series]);
+  const changeEvents = useWindowChangeEvents({
+    org,
+    project,
+    sinceIso: changeBounds?.sinceIso,
+    untilIso: changeBounds?.untilIso,
+    enabled: hasSeries && Boolean(changeBounds),
+  });
+  const changesInWindow = useMemo(
+    () => (series && changeEvents.data ? bucketChangeEvents(series, changeEvents.data).inWindow : []),
+    [series, changeEvents.data],
+  );
 
   return (
     <Page>
@@ -337,10 +354,21 @@ function CheckDetail() {
 
       <div className="mt-6 grid grid-cols-1 gap-x-6 gap-y-6 lg:grid-cols-2">
         <div>
-          <Section id="latency" title="Response time" actions={<ChartLegend items={latencyLegend(check.degradedMs)} />}>
+          <Section
+            id="latency"
+            title="Response time"
+            actions={<ChartLegend items={latencyLegend(check.degradedMs, changesInWindow.length)} />}
+          >
             <Panel className="px-2 pt-3 pb-1">
               {stats.data ? (
-                <LatencyChart series={stats.data.series} daily={daily} budget={check.degradedMs} className="h-44" />
+                <LatencyChart
+                  series={stats.data.series}
+                  daily={daily}
+                  budget={check.degradedMs}
+                  changeEvents={changeEvents.data}
+                  showChangeStrip={false}
+                  className="h-44"
+                />
               ) : (
                 <Skeleton className="h-44" />
               )}
@@ -348,10 +376,16 @@ function CheckDetail() {
           </Section>
         </div>
         <div>
-          <Section id="outcomes" title="Runs" actions={<ChartLegend items={runsLegend} />}>
+          <Section id="outcomes" title="Runs" actions={<ChartLegend items={runsLegend(changesInWindow.length)} />}>
             <Panel className="px-2 pt-3 pb-1">
               {stats.data ? (
-                <RunsChart series={stats.data.series} daily={daily} className="h-44" />
+                <RunsChart
+                  series={stats.data.series}
+                  daily={daily}
+                  changeEvents={changeEvents.data}
+                  showChangeStrip={false}
+                  className="h-44"
+                />
               ) : (
                 <Skeleton className="h-44" />
               )}
@@ -359,6 +393,12 @@ function CheckDetail() {
           </Section>
         </div>
       </div>
+
+      {changesInWindow.length > 0 && (
+        <Panel className="mt-3 px-2 py-1.5">
+          <ChangeEventMarkerStrip events={changesInWindow} className="mt-0 border-t-0 py-0.5" />
+        </Panel>
+      )}
 
       {check.kind === "performance" && (
         <Section id="vitals" title="Performance & Lighthouse trends">

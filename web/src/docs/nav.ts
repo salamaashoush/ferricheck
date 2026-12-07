@@ -25,6 +25,11 @@ export const DOCS = [
     pages: [
       { slug: "checks", title: "Checks" },
       { slug: "browser-checks", title: "Browser checks" },
+      { slug: "audit-checks", title: "Audit checks" },
+      { slug: "heap-checks", title: "Heap checks" },
+      { slug: "mcp-checks", title: "MCP checks" },
+      { slug: "llm-checks", title: "LLM checks" },
+      { slug: "webmcp-checks", title: "WebMCP checks" },
       { slug: "recording-and-ai", title: "Recording and AI" },
       { slug: "agent", title: "The agent" },
       { slug: "variables", title: "Variables and environments" },
@@ -41,6 +46,8 @@ export const DOCS = [
     pages: [
       { slug: "alerts", title: "Alerts" },
       { slug: "incidents", title: "Incidents" },
+      { slug: "slos", title: "SLOs and error budgets" },
+      { slug: "change-events", title: "Change events" },
       { slug: "maintenance", title: "Maintenance windows" },
       { slug: "reports", title: "Reports" },
       { slug: "status-pages", title: "Status pages" },
@@ -75,6 +82,7 @@ export const DOCS = [
       { slug: "single-sign-on", title: "Single sign-on" },
       { slug: "scim", title: "SCIM provisioning" },
       { slug: "network-allowlist", title: "Network allowlist" },
+      { slug: "web-bot-auth", title: "Web Bot Auth" },
       { slug: "audit-log", title: "Audit log" },
       { slug: "audit-destinations", title: "Audit destinations" },
       { slug: "data-controls", title: "Data controls" },

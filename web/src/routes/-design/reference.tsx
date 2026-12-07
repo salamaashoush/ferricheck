@@ -563,7 +563,7 @@ function DesignReferencePage() {
             <div>
               <div className="mb-2 flex items-center justify-between">
                 <span className="type-label text-muted-foreground">Runs</span>
-                <ChartLegend items={runsLegend} />
+                <ChartLegend items={runsLegend()} />
               </div>
               <Panel className="px-2 pt-3 pb-1">
                 <RunsChart series={series} />
