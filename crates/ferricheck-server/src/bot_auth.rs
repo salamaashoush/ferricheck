@@ -6,6 +6,8 @@ use std::fmt;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use axum::http::{HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse as _, Response};
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, TimeDelta, Utc};
 use ferricheck_core::bot_auth::{
   BotAuthError, BotAuthSignerConfig, DEFAULT_SIGNATURE_LABEL, DIRECTORY_CONTENT_TYPE, DIRECTORY_SIGNATURE_TAG,
@@ -26,6 +28,12 @@ pub const DEFAULT_ROTATION_GRACE_DAYS: i64 = 7;
 pub const DIRECTORY_SIGNATURE_TTL_SECS: i64 = 300;
 /// HTTP header carrying the RFC 9530 SHA-256 content digest.
 pub const HEADER_CONTENT_DIGEST: &str = "content-digest";
+
+/// Relative HTTP path for a project's public RFC 9421 key directory.
+#[must_use]
+pub fn project_directory_path(org_slug: &str, project_slug: &str) -> String {
+  format!("/orgs/{org_slug}/projects/{project_slug}{DIRECTORY_PATH}")
+}
 
 /// Errors returned by [`KeyRing`] operations and directory rendering.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -98,6 +106,11 @@ impl ManagedSigningKey {
     if self.state == SigningKeyState::Revoked {
       return Err(KeyRingError::KeyRevoked(self.kid.clone()));
     }
+    if self.private_key_seed_b64.is_empty() {
+      return Err(KeyRingError::BotAuth(BotAuthError::InvalidPrivateKey(
+        "signing key seed is not loaded".to_owned(),
+      )));
+    }
     Ok(BotAuthSignerConfig {
       origins,
       signature_agent: signature_agent.into(),
@@ -136,6 +149,48 @@ pub struct KeyRing {
 }
 
 impl KeyRing {
+  /// Builds a key ring from persisted directory rows: one `Active` key (with
+  /// its decrypted 32-byte Ed25519 seed) plus any non-expired `Retiring` public
+  /// JWKs. Retiring private seeds are never required to render a self-signed
+  /// directory.
+  pub fn for_directory(
+    active_seed: [u8; 32],
+    active_jwk: PublicJwk,
+    active_created_at: DateTime<Utc>,
+    retiring: Vec<(PublicJwk, DateTime<Utc>, Option<DateTime<Utc>>)>,
+  ) -> Result<Self, KeyRingError> {
+    let (_, derived_jwk) = BotAuthSignerConfig::from_seed(active_seed, "https://placeholder.invalid", Vec::new());
+    if derived_jwk.kid != active_jwk.kid || derived_jwk.x != active_jwk.x {
+      return Err(KeyRingError::BotAuth(BotAuthError::InvalidPrivateKey(
+        "active private key seed does not match stored public JWK".to_owned(),
+      )));
+    }
+    let mut keys = Vec::with_capacity(1 + retiring.len());
+    keys.push(ManagedSigningKey {
+      kid: active_jwk.kid.clone(),
+      public_jwk: active_jwk,
+      private_key_seed_b64: URL_SAFE_NO_PAD.encode(active_seed),
+      state: SigningKeyState::Active,
+      created_at: active_created_at,
+      rotated_at: None,
+      expires_at: None,
+      revoked_at: None,
+    });
+    for (jwk, created_at, expires_at) in retiring {
+      keys.push(ManagedSigningKey {
+        kid: jwk.kid.clone(),
+        public_jwk: jwk,
+        private_key_seed_b64: String::new(),
+        state: SigningKeyState::Retiring,
+        created_at,
+        rotated_at: None,
+        expires_at,
+        revoked_at: None,
+      });
+    }
+    Ok(Self { keys })
+  }
+
   /// Creates an empty key ring with no keys.
   #[must_use]
   pub const fn new() -> Self {

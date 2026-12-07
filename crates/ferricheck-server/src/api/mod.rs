@@ -14,6 +14,7 @@ pub mod authorize;
 pub mod batches;
 pub mod billing;
 pub mod blobs;
+pub mod bot_auth;
 pub mod browser_files;
 pub mod browser_profiles;
 pub mod change_events;
