@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO slo_alert_states (\n           slo_id, rule_name, firing, fired_at, resolved_at, last_burn_rate_long, last_burn_rate_short, updated_at\n         )\n         VALUES ($1, $2, $3, $4, NULL, $5, $6, $7)\n         ON CONFLICT (slo_id, rule_name) DO UPDATE SET\n           firing = EXCLUDED.firing,\n           fired_at = CASE\n             WHEN EXCLUDED.firing AND NOT slo_alert_states.firing THEN EXCLUDED.updated_at\n             ELSE slo_alert_states.fired_at\n           END,\n           resolved_at = CASE\n             WHEN NOT EXCLUDED.firing AND slo_alert_states.firing THEN EXCLUDED.updated_at\n             WHEN EXCLUDED.firing THEN NULL\n             ELSE slo_alert_states.resolved_at\n           END,\n           last_burn_rate_long = EXCLUDED.last_burn_rate_long,\n           last_burn_rate_short = EXCLUDED.last_burn_rate_short,\n           updated_at = EXCLUDED.updated_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Bool",
+        "Timestamptz",
+        "Float8",
+        "Float8",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4f3b3e4ef14a05aa3152362680cbfc3bfa3249f190a31c928c8267ec300a2cbe"
+}

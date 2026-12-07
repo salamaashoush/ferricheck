@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.id, r.org_id, r.check_id, r.attempt, r.trigger, o.slug AS org_slug, c.name AS check_name, c.kind,\n              p.name AS project, p.slug AS project_slug, l.slug AS location_slug, l.name AS location_name,\n              rn.name AS \"runner?\"\n       FROM runs r JOIN checks c ON c.id = r.check_id JOIN organizations o ON o.id = r.org_id\n       JOIN projects p ON p.id = c.project_id JOIN locations l ON l.id = r.location_id\n       LEFT JOIN runners rn ON rn.id = r.runner_id\n       WHERE r.id = ANY($1)\n         AND EXISTS (SELECT 1 FROM org_observability ob WHERE ob.org_id = r.org_id AND ob.otlp_endpoint IS NOT NULL)",
+  "query": "SELECT r.id, r.org_id, r.check_id, r.attempt, r.trigger, o.slug AS org_slug, c.name AS check_name, c.kind,\n              p.name AS project, p.slug AS project_slug, l.slug AS location_slug, l.name AS location_name,\n              rn.name AS \"runner?\", ob.otlp_export_metrics\n       FROM runs r JOIN checks c ON c.id = r.check_id JOIN organizations o ON o.id = r.org_id\n       JOIN projects p ON p.id = c.project_id JOIN locations l ON l.id = r.location_id\n       JOIN org_observability ob ON ob.org_id = r.org_id AND ob.otlp_endpoint IS NOT NULL\n       LEFT JOIN runners rn ON rn.id = r.runner_id\n       WHERE r.id = ANY($1)",
   "describe": {
     "columns": [
       {
@@ -145,6 +145,17 @@
             "name": "name"
           }
         }
+      },
+      {
+        "ordinal": 13,
+        "name": "otlp_export_metrics",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "org_observability",
+            "name": "otlp_export_metrics"
+          }
+        }
       }
     ],
     "parameters": {
@@ -165,8 +176,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "df98b8a99aeccdd250af77db9c35e5a32d31b0a35a270bf1c39536eb081b5fcd"
+  "hash": "933510873e3ef448a735166958c650cd3fc0d492579cb65964d66d5c400b79ea"
 }

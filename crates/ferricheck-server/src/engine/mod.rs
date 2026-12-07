@@ -251,6 +251,18 @@ pub fn spawn_all(state: &AppState) -> BackgroundTasks {
     spawn_billing_reporter(&mut tasks, state);
   }
   spawn_platform_checks(&mut tasks, state);
+  spawn_periodic(
+    &mut tasks,
+    "slos",
+    state,
+    Duration::from_secs(15),
+    Duration::from_secs(60),
+    |s| async move {
+      if let Err(error) = slos::evaluate_all_slos(&s.db, chrono::Utc::now()).await {
+        tracing::error!(%error, "evaluating SLOs failed");
+      }
+    },
+  );
   tasks.spawn("notifier", crate::notify::run_notifier(state.clone()));
   crate::agent::spawn(state);
   tasks

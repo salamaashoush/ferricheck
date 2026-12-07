@@ -358,7 +358,10 @@ fn in_project(segments: &[&str], read: bool) -> Option<Need> {
     ["tunnels", "ephemeral", ..] if !read => Need::Scope(ChecksRead),
     ["tunnels", ..] => pick(ChecksRead, TunnelsWrite),
     // Export also marks the project's checks as managed by deploy.
-    ["checks" | "agent-runs" | "share-links", ..] | ["deploy" | "export"] => pick(ChecksRead, ChecksWrite),
+    ["checks" | "agent-runs" | "share-links" | "slos" | "change-events", ..] | ["deploy" | "export"] => {
+      pick(ChecksRead, ChecksWrite)
+    },
+    ["bot-auth", ..] => pick(ChecksRead, Admin),
     // Opening the project (`visit`) writes only to the caller's own Recent list.
     ["visit" | "runs" | "usage"] | ["setup", ..] | ["runs" | "batches" | "jobs", "{id}", ..] => Need::Scope(ChecksRead),
     ["locations"] if read => Need::Scope(ChecksRead),

@@ -23585,6 +23585,408 @@
         ]
       }
     },
+    "/api/v1/orgs/{org}/projects/{project}/bot-auth/keys": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "List Web Bot Auth signing keys",
+        "description": "Returns every persisted Ed25519 signing key for the project along with its public RFC 9421 key directory URL. Private key material is never exposed.",
+        "operationId": "projects_list_bot_auth_keys",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Organization slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "description": "Project slug or ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Project Web Bot Auth signing keys",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectSigningKeys"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "checks:read"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/bot-auth/keys/rotate": {
+      "post": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Rotate Web Bot Auth signing key",
+        "description": "Generates a fresh Ed25519 keypair, envelope-encrypts the 32-byte private seed under the organization's data key, transitions any currently active key to `retiring` for the configured overlap grace period (default 24 hours, clamped to `1..=720`), and activates the new key in a single transaction.",
+        "operationId": "projects_rotate_bot_auth_key",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Organization slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "description": "Project slug or ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Optional rotation overlap grace period in hours",
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/RotateSigningKeyRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Newly activated signing key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectSigningKey"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "admin"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/bot-auth/keys/{key_id}/revoke": {
+      "post": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Revoke a Web Bot Auth signing key",
+        "description": "Immediately transitions the signing key to `revoked` with `revoked_at = now()`, excluding it from the project's public RFC 9421 key directory.",
+        "operationId": "projects_revoke_bot_auth_key",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Organization slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "description": "Project slug or ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "key_id",
+            "in": "path",
+            "description": "RFC 7638 JWK thumbprint or signing key UUID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Revoked signing key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectSigningKey"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Signing key not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "admin"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/orgs/{org}/projects/{project}/browser-files": {
       "get": {
         "tags": [
@@ -24751,6 +25153,430 @@
           {
             "api_key": [
               "sessions:run"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/change-events": {
+      "get": {
+        "tags": [
+          "change-events"
+        ],
+        "summary": "List project change events",
+        "description": "Returns change events recorded for the project, newest first, optionally filtered by time range, kind, and environment.",
+        "operationId": "change_events_list_change_events",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "description": "Include events occurring at or after this UTC timestamp.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Include events occurring at or before this UTC timestamp.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "Filter to a single change-event kind.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ChangeEventKind"
+            }
+          },
+          {
+            "name": "environment",
+            "in": "query",
+            "description": "Filter to a single environment name.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum number of events to return (`1` to `200`, default `50`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_ChangeEvent"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "checks:read"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "change-events"
+        ],
+        "summary": "Record a project change event",
+        "description": "Records a deployment, configuration change, feature-flag toggle, or incident marker for correlation with monitoring timelines.",
+        "operationId": "change_events_create_change_event",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateChangeEventInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeEvent"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "checks:write"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/change-events/{event}": {
+      "delete": {
+        "tags": [
+          "change-events"
+        ],
+        "summary": "Delete a project change event",
+        "operationId": "change_events_delete_change_event",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "event",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "checks:write"
             ]
           },
           {
@@ -39866,6 +40692,759 @@
           {
             "api_key": [
               "checks:write"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/slos": {
+      "get": {
+        "tags": [
+          "slos"
+        ],
+        "summary": "List project SLOs",
+        "description": "Returns every Service Level Objective configured for the project, newest first.",
+        "operationId": "slos_list_slos",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_Slo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "checks:read"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "slos"
+        ],
+        "summary": "Create a project SLO",
+        "description": "Creates a Service Level Objective over a set of checks in the project. When `burnRateRules` is omitted or empty, Google SRE multi-window defaults are used.",
+        "operationId": "slos_create_slo",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSloInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Slo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "checks:write"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/slos/{slo}": {
+      "get": {
+        "tags": [
+          "slos"
+        ],
+        "summary": "Get a project SLO",
+        "operationId": "slos_get_slo",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "slo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Slo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "checks:read"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "slos"
+        ],
+        "summary": "Delete a project SLO",
+        "operationId": "slos_delete_slo",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "slo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "checks:write"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "slos"
+        ],
+        "summary": "Update a project SLO",
+        "operationId": "slos_update_slo",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "slo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSloInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Slo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "checks:write"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/slos/{slo}/status": {
+      "get": {
+        "tags": [
+          "slos"
+        ],
+        "summary": "Evaluate live status of a project SLO",
+        "description": "Computes rolling attainment, remaining error budget, exhaustion ETA, and multi-window burn-rate verdicts across hourly rollups and recent runs, alongside the persisted burn-rate alert states.",
+        "operationId": "slos_get_slo_status",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "slo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SloStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "checks:read"
             ]
           },
           {
@@ -65740,6 +67319,99 @@
           }
         }
       },
+      "BurnRateRule": {
+        "type": "object",
+        "description": "One multi-window burn-rate alerting rule.\n\nA rule fires only when BOTH `long_window_minutes` and `short_window_minutes`\nexhibit a burn rate `>= burn_rate` (and the long window has at least\n`min_runs_for_alert` judged runs). Requiring the short window prevents alert\nflapping after a service has already recovered.",
+        "required": [
+          "name",
+          "severity",
+          "burnRate",
+          "longWindowMinutes",
+          "shortWindowMinutes"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/Severity"
+          },
+          "burnRate": {
+            "type": "number",
+            "format": "double",
+            "description": "Error-budget consumption multiplier threshold (e.g. `14.4` burns 2% of a\n30-day budget in 1 hour)."
+          },
+          "longWindowMinutes": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "shortWindowMinutes": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "BurnRateVerdict": {
+        "type": "object",
+        "description": "Outcome of evaluating a single [`BurnRateRule`].",
+        "required": [
+          "ruleName",
+          "firing",
+          "longBurnRate",
+          "shortBurnRate",
+          "severity",
+          "burnRateThreshold",
+          "longWindowMinutes",
+          "shortWindowMinutes",
+          "longCounts",
+          "shortCounts",
+          "sufficientSamples"
+        ],
+        "properties": {
+          "ruleName": {
+            "type": "string"
+          },
+          "firing": {
+            "type": "boolean"
+          },
+          "longBurnRate": {
+            "type": "number",
+            "format": "double"
+          },
+          "shortBurnRate": {
+            "type": "number",
+            "format": "double"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/Severity"
+          },
+          "burnRateThreshold": {
+            "type": "number",
+            "format": "double"
+          },
+          "longWindowMinutes": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "shortWindowMinutes": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "longCounts": {
+            "$ref": "#/components/schemas/WindowCounts"
+          },
+          "shortCounts": {
+            "$ref": "#/components/schemas/WindowCounts"
+          },
+          "sufficientSamples": {
+            "type": "boolean"
+          }
+        }
+      },
       "CalendarFeed": {
         "type": "object",
         "required": [
@@ -65823,6 +67495,23 @@
           },
           "isolation": {
             "$ref": "#/components/schemas/Isolation"
+          },
+          "workerPool": {
+            "type": "boolean",
+            "description": "Whether this runner has an active warm `ferridriver worker` process pool."
+          },
+          "standbySandboxes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Number of pre-booted single-use standby sandboxes currently ready.",
+            "minimum": 0
+          },
+          "mobileDevices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeviceCapability"
+            },
+            "description": "Managed mobile emulators/simulators available on this runner."
           }
         }
       },
@@ -65854,6 +67543,89 @@
             "description": "Every request and response of the run as a HAR archive, which a\nproject can keep to replay. Browser checks only."
           }
         }
+      },
+      "ChangeEvent": {
+        "type": "object",
+        "description": "A recorded deployment, configuration, feature-flag, or incident change event.",
+        "required": [
+          "id",
+          "projectId",
+          "kind",
+          "title",
+          "source",
+          "metadata",
+          "occurredAt",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ChangeEventKind"
+          },
+          "title": {
+            "type": "string"
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "commitSha": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "type": "string"
+          },
+          "metadata": {
+            "type": "object",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ChangeEventKind": {
+        "type": "string",
+        "description": "Category of a project change event.",
+        "enum": [
+          "deploy",
+          "config",
+          "feature_flag",
+          "incident",
+          "other"
+        ]
       },
       "ChangePassword": {
         "type": "object",
@@ -68694,6 +70466,70 @@
           }
         ]
       },
+      "CreateChangeEventInput": {
+        "type": "object",
+        "description": "Input payload for recording a project change event.",
+        "required": [
+          "title"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ChangeEventKind"
+          },
+          "title": {
+            "type": "string"
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "commitSha": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Origin system recording the event (defaults to `\"api\"`)."
+          },
+          "metadata": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "occurredAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the change occurred; defaults to now."
+          }
+        }
+      },
       "CreateOrg": {
         "type": "object",
         "required": [
@@ -68719,6 +70555,64 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "CreateSloInput": {
+        "type": "object",
+        "description": "Input payload for creating a project SLO.",
+        "required": [
+          "name",
+          "targetPct"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "checkIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "sliKind": {
+            "$ref": "#/components/schemas/SloSliKind"
+          },
+          "latencyThresholdMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "targetPct": {
+            "type": "number",
+            "format": "double"
+          },
+          "windowDays": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "burnRateRules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BurnRateRule"
+            },
+            "description": "Defaults to the Google SRE multi-window multi-burn-rate rules when omitted or empty."
+          },
+          "minRunsForAlert": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "enabled": {
+            "type": "boolean"
           }
         }
       },
@@ -69875,6 +71769,47 @@
           "desktop",
           "mobile"
         ]
+      },
+      "DeviceCapability": {
+        "type": "object",
+        "description": "Mobile device capability advertised by a runner.",
+        "required": [
+          "platform",
+          "model",
+          "osVersion",
+          "maxSlots",
+          "availableSlots",
+          "emulator"
+        ],
+        "properties": {
+          "platform": {
+            "$ref": "#/components/schemas/MobilePlatform"
+          },
+          "model": {
+            "type": "string",
+            "description": "Device / AVD / simulator model name (e.g. `\"pixel_7\"`, `\"iPhone 16\"`)."
+          },
+          "osVersion": {
+            "type": "string",
+            "description": "OS version or Android API level (e.g. `\"35\"`, `\"18.2\"`)."
+          },
+          "maxSlots": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Maximum concurrent device slots this runner supports for this capability.",
+            "minimum": 0
+          },
+          "availableSlots": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Currently free device slots available to claim new work.",
+            "minimum": 0
+          },
+          "emulator": {
+            "type": "boolean",
+            "description": "`true` for managed emulators/simulators, `false` for physical devices."
+          }
+        }
       },
       "DeviceDescriptor": {
         "type": "object",
@@ -75951,6 +77886,14 @@
           }
         }
       },
+      "MobilePlatform": {
+        "type": "string",
+        "description": "Mobile operating system supported by managed `ferridriver` runners.",
+        "enum": [
+          "android",
+          "ios"
+        ]
+      },
       "MouseButton": {
         "type": "string",
         "enum": [
@@ -77044,6 +78987,20 @@
             "propertyNames": {
               "type": "string"
             }
+          },
+          "otlpExportMetrics": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Export OTLP metrics (`/v1/metrics`) beside run spans; omit to keep the stored value."
+          },
+          "otlpExportStepSpans": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Include step-level child spans in trace exports; omit to keep the stored value."
           }
         }
       },
@@ -77051,7 +79008,9 @@
         "type": "object",
         "required": [
           "endpoint",
-          "headerNames"
+          "headerNames",
+          "otlpExportMetrics",
+          "otlpExportStepSpans"
         ],
         "properties": {
           "endpoint": {
@@ -77075,6 +79034,14 @@
                 "type": "null"
               }
             ]
+          },
+          "otlpExportMetrics": {
+            "type": "boolean",
+            "description": "Export OTLP metrics (`/v1/metrics`) beside run spans."
+          },
+          "otlpExportStepSpans": {
+            "type": "boolean",
+            "description": "Include step-level child spans in trace exports."
           }
         }
       },
@@ -78542,6 +80509,96 @@
                   ],
                   "format": "date-time",
                   "description": "When a session last started from it."
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_ChangeEvent": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A recorded deployment, configuration, feature-flag, or incident change event.",
+              "required": [
+                "id",
+                "projectId",
+                "kind",
+                "title",
+                "source",
+                "metadata",
+                "occurredAt",
+                "createdAt"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "projectId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "kind": {
+                  "$ref": "#/components/schemas/ChangeEventKind"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "environment": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "commitSha": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "url": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "source": {
+                  "type": "string"
+                },
+                "metadata": {
+                  "type": "object",
+                  "additionalProperties": {},
+                  "propertyNames": {
+                    "type": "string"
+                  }
+                },
+                "occurredAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
                 }
               }
             }
@@ -80907,7 +82964,7 @@
                 "browserRuns": {
                   "type": "integer",
                   "format": "int64",
-                  "description": "Runs of checks that drive a browser: browser, performance and\naccessibility."
+                  "description": "Runs of checks that drive a browser: browser, performance,\naccessibility, audit, heap and webmcp."
                 },
                 "runSeconds": {
                   "type": "integer",
@@ -82056,6 +84113,111 @@
                     "string",
                     "null"
                   ],
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_Slo": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A persisted Service Level Objective belonging to a project.",
+              "required": [
+                "id",
+                "projectId",
+                "name",
+                "description",
+                "checkIds",
+                "sliKind",
+                "targetPct",
+                "windowDays",
+                "burnRateRules",
+                "minRunsForAlert",
+                "enabled",
+                "createdAt",
+                "updatedAt"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "projectId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "checkIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                },
+                "sliKind": {
+                  "$ref": "#/components/schemas/SloSliKind"
+                },
+                "latencyThresholdMs": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int32",
+                  "description": "Required when `sliKind` is `latency_budget`; `null` for `availability`.",
+                  "minimum": 0
+                },
+                "targetPct": {
+                  "type": "number",
+                  "format": "double",
+                  "description": "Target attainment percentage strictly between `0` and `100` (e.g. `99.9`)."
+                },
+                "windowDays": {
+                  "type": "integer",
+                  "format": "int32",
+                  "description": "Rolling compliance window in days (`1` to `90`).",
+                  "minimum": 0
+                },
+                "burnRateRules": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BurnRateRule"
+                  }
+                },
+                "minRunsForAlert": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "enabled": {
+                  "type": "boolean"
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "updatedAt": {
+                  "type": "string",
                   "format": "date-time"
                 }
               }
@@ -85015,6 +87177,81 @@
           "viewer"
         ]
       },
+      "ProjectSigningKey": {
+        "type": "object",
+        "description": "Public metadata for a persisted project Web Bot Auth Ed25519 signing key.\n\nPrivate key material (`private_key_encrypted` or raw Ed25519 seed) is never\nincluded in this DTO.",
+        "required": [
+          "id",
+          "keyId",
+          "algorithm",
+          "publicKeyJwk",
+          "state",
+          "createdAt",
+          "directoryUrl"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "keyId": {
+            "type": "string",
+            "description": "RFC 7638 SHA-256 JWK thumbprint identifying this signing key."
+          },
+          "algorithm": {
+            "type": "string",
+            "description": "RFC 9421 signature algorithm (`\"ed25519\"`)."
+          },
+          "publicKeyJwk": {
+            "$ref": "#/components/schemas/PublicJwk"
+          },
+          "state": {
+            "$ref": "#/components/schemas/SigningKeyState"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expiresAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "revokedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "directoryUrl": {
+            "type": "string",
+            "description": "Full public RFC 9421 key directory URL for this project."
+          }
+        }
+      },
+      "ProjectSigningKeys": {
+        "type": "object",
+        "description": "All persisted Web Bot Auth signing keys for a project, together with its\npublic RFC 9421 key directory URL.",
+        "required": [
+          "directoryUrl",
+          "items"
+        ],
+        "properties": {
+          "directoryUrl": {
+            "type": "string",
+            "description": "Full public RFC 9421 key directory URL for this project."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectSigningKey"
+            }
+          }
+        }
+      },
       "ProjectStatus": {
         "type": "string",
         "description": "What the project's checks and suites say, worst first: an enabled check\nfailing or a suite's latest run on the default branch failed; a check\ndegraded or an incident open; nothing to monitor yet; every check\npaused; otherwise passing.",
@@ -85096,7 +87333,7 @@
           "browserRuns": {
             "type": "integer",
             "format": "int64",
-            "description": "Runs of checks that drive a browser: browser, performance and\naccessibility."
+            "description": "Runs of checks that drive a browser: browser, performance,\naccessibility, audit, heap and webmcp."
           },
           "runSeconds": {
             "type": "integer",
@@ -85357,6 +87594,38 @@
           },
           "impact": {
             "$ref": "#/components/schemas/ComponentImpact"
+          }
+        }
+      },
+      "PublicJwk": {
+        "type": "object",
+        "description": "Public Ed25519 JSON Web Key (RFC 8037) published in the Web Bot Auth\ndirectory, keyed by its RFC 7638 SHA-256 thumbprint.",
+        "required": [
+          "kty",
+          "crv",
+          "x",
+          "kid",
+          "use",
+          "alg"
+        ],
+        "properties": {
+          "kty": {
+            "type": "string"
+          },
+          "crv": {
+            "type": "string"
+          },
+          "x": {
+            "type": "string"
+          },
+          "kid": {
+            "type": "string"
+          },
+          "use": {
+            "type": "string"
+          },
+          "alg": {
+            "type": "string"
           }
         }
       },
@@ -87836,6 +90105,20 @@
           }
         },
         "additionalProperties": false
+      },
+      "RotateSigningKeyRequest": {
+        "type": "object",
+        "description": "Optional input for rotating a project's Web Bot Auth signing key.",
+        "properties": {
+          "gracePeriodHours": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Hours any currently active key stays in `retiring` state before expiring\n(default 24, clamped to `1..=720`)."
+          }
+        }
       },
       "RotatedSecret": {
         "type": "object",
@@ -91149,6 +93432,15 @@
           }
         }
       },
+      "SigningKeyState": {
+        "type": "string",
+        "description": "Lifecycle state of a project Web Bot Auth signing key.",
+        "enum": [
+          "active",
+          "retiring",
+          "revoked"
+        ]
+      },
       "SignupRequest": {
         "type": "object",
         "required": [
@@ -91256,6 +93548,302 @@
               "$ref": "#/components/schemas/LocationSlaRow"
             },
             "description": "Uptime and p95 latency per location over the range."
+          }
+        }
+      },
+      "Slo": {
+        "type": "object",
+        "description": "A persisted Service Level Objective belonging to a project.",
+        "required": [
+          "id",
+          "projectId",
+          "name",
+          "description",
+          "checkIds",
+          "sliKind",
+          "targetPct",
+          "windowDays",
+          "burnRateRules",
+          "minRunsForAlert",
+          "enabled",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "checkIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "sliKind": {
+            "$ref": "#/components/schemas/SloSliKind"
+          },
+          "latencyThresholdMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Required when `sliKind` is `latency_budget`; `null` for `availability`.",
+            "minimum": 0
+          },
+          "targetPct": {
+            "type": "number",
+            "format": "double",
+            "description": "Target attainment percentage strictly between `0` and `100` (e.g. `99.9`)."
+          },
+          "windowDays": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Rolling compliance window in days (`1` to `90`).",
+            "minimum": 0
+          },
+          "burnRateRules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BurnRateRule"
+            }
+          },
+          "minRunsForAlert": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "SloAlertState": {
+        "type": "object",
+        "description": "Persisted burn-rate alert state for one rule of an SLO (`slo_alert_states`).",
+        "required": [
+          "ruleName",
+          "firing",
+          "updatedAt"
+        ],
+        "properties": {
+          "ruleName": {
+            "type": "string"
+          },
+          "firing": {
+            "type": "boolean"
+          },
+          "firedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "resolvedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "lastBurnRateLong": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "lastBurnRateShort": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "SloAlertTransition": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Newly firing, or escalated to a higher [`Severity`].",
+            "required": [
+              "severity",
+              "transition"
+            ],
+            "properties": {
+              "severity": {
+                "$ref": "#/components/schemas/Severity",
+                "description": "Newly firing, or escalated to a higher [`Severity`]."
+              },
+              "transition": {
+                "type": "string",
+                "enum": [
+                  "firing"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Was previously firing and all rules have now cleared.",
+            "required": [
+              "transition"
+            ],
+            "properties": {
+              "transition": {
+                "type": "string",
+                "enum": [
+                  "resolved"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Steady state (still healthy, or still firing at the same or lower severity).",
+            "required": [
+              "transition"
+            ],
+            "properties": {
+              "transition": {
+                "type": "string",
+                "enum": [
+                  "no_change"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "State transition between the previous and current SLO burn-rate evaluations."
+      },
+      "SloEvaluation": {
+        "type": "object",
+        "description": "Complete snapshot produced by evaluating an [`SloDefinition`].",
+        "required": [
+          "errorBudgetFraction",
+          "windowCounts",
+          "attainmentPct",
+          "budgetConsumedPct",
+          "budgetRemainingPct",
+          "verdicts",
+          "transition"
+        ],
+        "properties": {
+          "errorBudgetFraction": {
+            "type": "number",
+            "format": "double",
+            "description": "Allowed failure fraction: `1.0 - target_pct / 100.0`."
+          },
+          "windowCounts": {
+            "$ref": "#/components/schemas/WindowCounts",
+            "description": "Judged counts across the full rolling compliance window."
+          },
+          "attainmentPct": {
+            "type": "number",
+            "format": "double",
+            "description": "Actual SLI attainment percentage across the full window (`100.0` when no runs exist)."
+          },
+          "budgetConsumedPct": {
+            "type": "number",
+            "format": "double",
+            "description": "Percentage of the rolling error budget consumed (may exceed `100.0` when overspent)."
+          },
+          "budgetRemainingPct": {
+            "type": "number",
+            "format": "double",
+            "description": "Percentage of the rolling error budget remaining (negative when overspent)."
+          },
+          "exhaustionEtaMinutes": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Estimated minutes until the remaining budget hits `0` at the active burn rate.\n`Some(0.0)` when already exhausted; `None` when not actively burning."
+          },
+          "verdicts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BurnRateVerdict"
+            },
+            "description": "Per-rule burn-rate verdicts in rule definition order."
+          },
+          "activeSeverity": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Severity",
+                "description": "Highest severity among currently firing rules, if any."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "transition": {
+            "$ref": "#/components/schemas/SloAlertTransition",
+            "description": "Alert transition relative to the prior evaluation's active severity."
+          }
+        }
+      },
+      "SloSliKind": {
+        "type": "string",
+        "description": "How judged check runs are classified as good or bad for an SLO.",
+        "enum": [
+          "availability",
+          "latency_budget"
+        ]
+      },
+      "SloStatus": {
+        "type": "object",
+        "description": "Live multi-window multi-burn-rate evaluation of an SLO alongside its\npersisted per-rule alert states.",
+        "required": [
+          "slo",
+          "evaluatedAt",
+          "evaluation",
+          "alertStates"
+        ],
+        "properties": {
+          "slo": {
+            "$ref": "#/components/schemas/Slo"
+          },
+          "evaluatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "evaluation": {
+            "$ref": "#/components/schemas/SloEvaluation"
+          },
+          "alertStates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SloAlertState"
+            }
           }
         }
       },
@@ -96211,6 +98799,90 @@
           }
         }
       },
+      "UpdateSloInput": {
+        "type": "object",
+        "description": "Partial update payload for an existing project SLO.",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "checkIds": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "sliKind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SloSliKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "latencyThresholdMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "targetPct": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "windowDays": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "burnRateRules": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/BurnRateRule"
+            }
+          },
+          "minRunsForAlert": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        }
+      },
       "UploadedBlobs": {
         "type": "object",
         "required": [
@@ -98146,6 +100818,26 @@
           }
         }
       },
+      "WindowCounts": {
+        "type": "object",
+        "description": "Total and bad judged run counts over one time window.",
+        "required": [
+          "total",
+          "bad"
+        ],
+        "properties": {
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "bad": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
       "WindowInput": {
         "type": "object",
         "required": [
@@ -98276,6 +100968,15 @@
     },
     {
       "name": "scim"
+    },
+    {
+      "name": "slos"
+    },
+    {
+      "name": "change-events"
+    },
+    {
+      "name": "bot-auth"
     }
   ]
 }

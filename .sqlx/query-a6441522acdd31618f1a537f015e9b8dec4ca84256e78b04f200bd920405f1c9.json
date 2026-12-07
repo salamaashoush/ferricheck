@@ -1,0 +1,197 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, org_id, project_id, name, description, check_ids, sli_kind, latency_threshold_ms,\n            target_pct, window_days, burn_rate_rules, min_runs_for_alert, enabled, created_at, updated_at\n     FROM slos\n     WHERE project_id = $1 AND org_id = $2\n     ORDER BY created_at DESC, id DESC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "slos",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "org_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "slos",
+            "name": "org_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "project_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "slos",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "slos",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "description",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "slos",
+            "name": "description"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "check_ids",
+        "type_info": "UuidArray",
+        "origin": {
+          "Table": {
+            "table": "slos",
+            "name": "check_ids"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "sli_kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "slos",
+            "name": "sli_kind"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "latency_threshold_ms",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "slos",
+            "name": "latency_threshold_ms"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "target_pct",
+        "type_info": "Float8",
+        "origin": {
+          "Table": {
+            "table": "slos",
+            "name": "target_pct"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "window_days",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "slos",
+            "name": "window_days"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "burn_rate_rules",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "slos",
+            "name": "burn_rate_rules"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "min_runs_for_alert",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "slos",
+            "name": "min_runs_for_alert"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "enabled",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "slos",
+            "name": "enabled"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "slos",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "slos",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "a6441522acdd31618f1a537f015e9b8dec4ca84256e78b04f200bd920405f1c9"
+}

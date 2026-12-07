@@ -3084,6 +3084,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/projects/{project}/bot-auth/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Web Bot Auth signing keys
+         * @description Returns every persisted Ed25519 signing key for the project along with its public RFC 9421 key directory URL. Private key material is never exposed.
+         */
+        get: operations["projects_list_bot_auth_keys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/bot-auth/keys/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rotate Web Bot Auth signing key
+         * @description Generates a fresh Ed25519 keypair, envelope-encrypts the 32-byte private seed under the organization's data key, transitions any currently active key to `retiring` for the configured overlap grace period (default 24 hours, clamped to `1..=720`), and activates the new key in a single transaction.
+         */
+        post: operations["projects_rotate_bot_auth_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/bot-auth/keys/{key_id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke a Web Bot Auth signing key
+         * @description Immediately transitions the signing key to `revoked` with `revoked_at = now()`, excluding it from the project's public RFC 9421 key directory.
+         */
+        post: operations["projects_revoke_bot_auth_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/projects/{project}/browser-files": {
         parameters: {
             query?: never;
@@ -3186,6 +3246,47 @@ export interface paths {
          */
         post: operations["sessions_clear_profile"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/change-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List project change events
+         * @description Returns change events recorded for the project, newest first, optionally filtered by time range, kind, and environment.
+         */
+        get: operations["change_events_list_change_events"];
+        put?: never;
+        /**
+         * Record a project change event
+         * @description Records a deployment, configuration change, feature-flag toggle, or incident marker for correlation with monitoring timelines.
+         */
+        post: operations["change_events_create_change_event"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/change-events/{event}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a project change event */
+        delete: operations["change_events_delete_change_event"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4992,6 +5093,69 @@ export interface paths {
          * @description The link stops opening at once, and pages already open stop reading.
          */
         delete: operations["projects_revoke_link"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/slos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List project SLOs
+         * @description Returns every Service Level Objective configured for the project, newest first.
+         */
+        get: operations["slos_list_slos"];
+        put?: never;
+        /**
+         * Create a project SLO
+         * @description Creates a Service Level Objective over a set of checks in the project. When `burnRateRules` is omitted or empty, Google SRE multi-window defaults are used.
+         */
+        post: operations["slos_create_slo"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/slos/{slo}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get a project SLO */
+        get: operations["slos_get_slo"];
+        put?: never;
+        post?: never;
+        /** Delete a project SLO */
+        delete: operations["slos_delete_slo"];
+        options?: never;
+        head?: never;
+        /** Update a project SLO */
+        patch: operations["slos_update_slo"];
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/slos/{slo}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Evaluate live status of a project SLO
+         * @description Computes rolling attainment, remaining error budget, exhaustion ETA, and multi-window burn-rate verdicts across hourly rollups and recent runs, alongside the persisted burn-rate alert states.
+         */
+        get: operations["slos_get_slo_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -9106,6 +9270,47 @@ export interface components {
             /** Format: double */
             budgetRemainingPct: number;
         };
+        /**
+         * @description One multi-window burn-rate alerting rule.
+         *
+         *     A rule fires only when BOTH `long_window_minutes` and `short_window_minutes`
+         *     exhibit a burn rate `>= burn_rate` (and the long window has at least
+         *     `min_runs_for_alert` judged runs). Requiring the short window prevents alert
+         *     flapping after a service has already recovered.
+         */
+        BurnRateRule: {
+            name: string;
+            severity: components["schemas"]["Severity"];
+            /**
+             * Format: double
+             * @description Error-budget consumption multiplier threshold (e.g. `14.4` burns 2% of a
+             *     30-day budget in 1 hour).
+             */
+            burnRate: number;
+            /** Format: int32 */
+            longWindowMinutes: number;
+            /** Format: int32 */
+            shortWindowMinutes: number;
+        };
+        /** @description Outcome of evaluating a single [`BurnRateRule`]. */
+        BurnRateVerdict: {
+            ruleName: string;
+            firing: boolean;
+            /** Format: double */
+            longBurnRate: number;
+            /** Format: double */
+            shortBurnRate: number;
+            severity: components["schemas"]["Severity"];
+            /** Format: double */
+            burnRateThreshold: number;
+            /** Format: int32 */
+            longWindowMinutes: number;
+            /** Format: int32 */
+            shortWindowMinutes: number;
+            longCounts: components["schemas"]["WindowCounts"];
+            shortCounts: components["schemas"]["WindowCounts"];
+            sufficientSamples: boolean;
+        };
         CalendarFeed: {
             /**
              * @description A calendar app subscribes to it; shown this once, and a new one
@@ -9147,6 +9352,15 @@ export interface components {
             /** @description What the runner's operator says about it (`gpu`, `region:eu`). */
             labels?: string[];
             isolation?: components["schemas"]["Isolation"];
+            /** @description Whether this runner has an active warm `ferridriver worker` process pool. */
+            workerPool?: boolean;
+            /**
+             * Format: int32
+             * @description Number of pre-booted single-use standby sandboxes currently ready.
+             */
+            standbySandboxes?: number;
+            /** @description Managed mobile emulators/simulators available on this runner. */
+            mobileDevices?: components["schemas"]["DeviceCapability"][];
         };
         /**
          * @description When to keep an artifact, as a check's owner chooses it.
@@ -9164,6 +9378,32 @@ export interface components {
              */
             har?: components["schemas"]["CaptureMode"];
         };
+        /** @description A recorded deployment, configuration, feature-flag, or incident change event. */
+        ChangeEvent: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            projectId: string;
+            kind: components["schemas"]["ChangeEventKind"];
+            title: string;
+            version?: string | null;
+            environment?: string | null;
+            commitSha?: string | null;
+            url?: string | null;
+            source: string;
+            metadata: {
+                [key: string]: unknown;
+            };
+            /** Format: date-time */
+            occurredAt: string;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        /**
+         * @description Category of a project change event.
+         * @enum {string}
+         */
+        ChangeEventKind: "deploy" | "config" | "feature_flag" | "incident" | "other";
         ChangePassword: {
             currentPassword: string;
             newPassword: string;
@@ -10026,10 +10266,47 @@ export interface components {
             /** @description Whom the first page reaches now. */
             reaches: string[];
         };
+        /** @description Input payload for recording a project change event. */
+        CreateChangeEventInput: {
+            kind?: components["schemas"]["ChangeEventKind"];
+            title: string;
+            version?: string | null;
+            environment?: string | null;
+            commitSha?: string | null;
+            url?: string | null;
+            /** @description Origin system recording the event (defaults to `"api"`). */
+            source?: string | null;
+            metadata?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Format: date-time
+             * @description When the change occurred; defaults to now.
+             */
+            occurredAt?: string | null;
+        };
         CreateOrg: {
             name: string;
             slug?: string | null;
             project?: components["schemas"]["FirstProject"] | null;
+        };
+        /** @description Input payload for creating a project SLO. */
+        CreateSloInput: {
+            name: string;
+            description?: string;
+            checkIds?: string[];
+            sliKind?: components["schemas"]["SloSliKind"];
+            /** Format: int32 */
+            latencyThresholdMs?: number | null;
+            /** Format: double */
+            targetPct: number;
+            /** Format: int32 */
+            windowDays?: number;
+            /** @description Defaults to the Google SRE multi-window multi-burn-rate rules when omitted or empty. */
+            burnRateRules?: components["schemas"]["BurnRateRule"][];
+            /** Format: int32 */
+            minRunsForAlert?: number;
+            enabled?: boolean;
         };
         Created: {
             /** Format: uuid */
@@ -10471,6 +10748,26 @@ export interface components {
          * @enum {string}
          */
         Device: "desktop" | "mobile";
+        /** @description Mobile device capability advertised by a runner. */
+        DeviceCapability: {
+            platform: components["schemas"]["MobilePlatform"];
+            /** @description Device / AVD / simulator model name (e.g. `"pixel_7"`, `"iPhone 16"`). */
+            model: string;
+            /** @description OS version or Android API level (e.g. `"35"`, `"18.2"`). */
+            osVersion: string;
+            /**
+             * Format: int32
+             * @description Maximum concurrent device slots this runner supports for this capability.
+             */
+            maxSlots: number;
+            /**
+             * Format: int32
+             * @description Currently free device slots available to claim new work.
+             */
+            availableSlots: number;
+            /** @description `true` for managed emulators/simulators, `false` for physical devices. */
+            emulator: boolean;
+        };
         DeviceDescriptor: {
             name: string;
             viewport: components["schemas"]["Size"];
@@ -12881,6 +13178,11 @@ export interface components {
             /** @description The digests asked about that the project has no blob for. */
             missing: string[];
         };
+        /**
+         * @description Mobile operating system supported by managed `ferridriver` runners.
+         * @enum {string}
+         */
+        MobilePlatform: "android" | "ios";
         /** @enum {string} */
         MouseButton: "left" | "right" | "middle";
         /** @enum {string} */
@@ -13239,6 +13541,10 @@ export interface components {
             headers?: {
                 [key: string]: string;
             } | null;
+            /** @description Export OTLP metrics (`/v1/metrics`) beside run spans; omit to keep the stored value. */
+            otlpExportMetrics?: boolean | null;
+            /** @description Include step-level child spans in trace exports; omit to keep the stored value. */
+            otlpExportStepSpans?: boolean | null;
         };
         OtlpSettings: {
             /**
@@ -13249,6 +13555,10 @@ export interface components {
             /** @description The headers sent with each export; their values are write-only. */
             headerNames: string[];
             lastExport?: components["schemas"]["Export"] | null;
+            /** @description Export OTLP metrics (`/v1/metrics`) beside run spans. */
+            otlpExportMetrics: boolean;
+            /** @description Include step-level child spans in trace exports. */
+            otlpExportStepSpans: boolean;
         };
         OutcomeTotal: {
             outcome: string;
@@ -13751,6 +14061,30 @@ export interface components {
                  * @description When a session last started from it.
                  */
                 lastUsedAt?: string | null;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_ChangeEvent: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                /** Format: uuid */
+                projectId: string;
+                kind: components["schemas"]["ChangeEventKind"];
+                title: string;
+                version?: string | null;
+                environment?: string | null;
+                commitSha?: string | null;
+                url?: string | null;
+                source: string;
+                metadata: {
+                    [key: string]: unknown;
+                };
+                /** Format: date-time */
+                occurredAt: string;
+                /** Format: date-time */
+                createdAt: string;
             }[];
             /** Format: uuid */
             nextCursor?: string | null;
@@ -14616,8 +14950,8 @@ export interface components {
                 runs: number;
                 /**
                  * Format: int64
-                 * @description Runs of checks that drive a browser: browser, performance and
-                 *     accessibility.
+                 * @description Runs of checks that drive a browser: browser, performance,
+                 *     accessibility, audit, heap and webmcp.
                  */
                 browserRuns: number;
                 /**
@@ -15035,6 +15369,43 @@ export interface components {
                 opens: number;
                 /** Format: date-time */
                 lastOpenedAt?: string | null;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_Slo: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                /** Format: uuid */
+                projectId: string;
+                name: string;
+                description: string;
+                checkIds: string[];
+                sliKind: components["schemas"]["SloSliKind"];
+                /**
+                 * Format: int32
+                 * @description Required when `sliKind` is `latency_budget`; `null` for `availability`.
+                 */
+                latencyThresholdMs?: number | null;
+                /**
+                 * Format: double
+                 * @description Target attainment percentage strictly between `0` and `100` (e.g. `99.9`).
+                 */
+                targetPct: number;
+                /**
+                 * Format: int32
+                 * @description Rolling compliance window in days (`1` to `90`).
+                 */
+                windowDays: number;
+                burnRateRules: components["schemas"]["BurnRateRule"][];
+                /** Format: int32 */
+                minRunsForAlert: number;
+                enabled: boolean;
+                /** Format: date-time */
+                createdAt: string;
+                /** Format: date-time */
+                updatedAt: string;
             }[];
             /** Format: uuid */
             nextCursor?: string | null;
@@ -16205,6 +16576,39 @@ export interface components {
          */
         ProjectRole: "admin" | "member" | "viewer";
         /**
+         * @description Public metadata for a persisted project Web Bot Auth Ed25519 signing key.
+         *
+         *     Private key material (`private_key_encrypted` or raw Ed25519 seed) is never
+         *     included in this DTO.
+         */
+        ProjectSigningKey: {
+            /** Format: uuid */
+            id: string;
+            /** @description RFC 7638 SHA-256 JWK thumbprint identifying this signing key. */
+            keyId: string;
+            /** @description RFC 9421 signature algorithm (`"ed25519"`). */
+            algorithm: string;
+            publicKeyJwk: components["schemas"]["PublicJwk"];
+            state: components["schemas"]["SigningKeyState"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            expiresAt?: string | null;
+            /** Format: date-time */
+            revokedAt?: string | null;
+            /** @description Full public RFC 9421 key directory URL for this project. */
+            directoryUrl: string;
+        };
+        /**
+         * @description All persisted Web Bot Auth signing keys for a project, together with its
+         *     public RFC 9421 key directory URL.
+         */
+        ProjectSigningKeys: {
+            /** @description Full public RFC 9421 key directory URL for this project. */
+            directoryUrl: string;
+            items: components["schemas"]["ProjectSigningKey"][];
+        };
+        /**
          * @description What the project's checks and suites say, worst first: an enabled check
          *     failing or a suite's latest run on the default branch failed; a check
          *     degraded or an incident open; nothing to monitor yet; every check
@@ -16238,8 +16642,8 @@ export interface components {
             runs: number;
             /**
              * Format: int64
-             * @description Runs of checks that drive a browser: browser, performance and
-             *     accessibility.
+             * @description Runs of checks that drive a browser: browser, performance,
+             *     accessibility, audit, heap and webmcp.
              */
             browserRuns: number;
             /**
@@ -16352,6 +16756,18 @@ export interface components {
         PublicImpact: {
             name: string;
             impact: components["schemas"]["ComponentImpact"];
+        };
+        /**
+         * @description Public Ed25519 JSON Web Key (RFC 8037) published in the Web Bot Auth
+         *     directory, keyed by its RFC 7638 SHA-256 thumbprint.
+         */
+        PublicJwk: {
+            kty: string;
+            crv: string;
+            x: string;
+            kid: string;
+            use: string;
+            alg: string;
         };
         PublicReport: {
             /** Format: uuid */
@@ -17130,6 +17546,15 @@ export interface components {
             base?: components["schemas"]["Role"] | null;
             orgActions?: components["schemas"]["OrgAction"][] | null;
             projectActions?: components["schemas"]["ProjectAction"][] | null;
+        };
+        /** @description Optional input for rotating a project's Web Bot Auth signing key. */
+        RotateSigningKeyRequest: {
+            /**
+             * Format: int64
+             * @description Hours any currently active key stays in `retiring` state before expiring
+             *     (default 24, clamped to `1..=720`).
+             */
+            gracePeriodHours?: number | null;
         };
         RotatedSecret: {
             /** @description The new signing secret, shown this once. */
@@ -18268,6 +18693,11 @@ export interface components {
             /** @description Everyone named in the shifts. */
             people: components["schemas"]["Person"][];
         };
+        /**
+         * @description Lifecycle state of a project Web Bot Auth signing key.
+         * @enum {string}
+         */
+        SigningKeyState: "active" | "retiring" | "revoked";
         SignupRequest: {
             name: string;
             email: string;
@@ -18305,6 +18735,120 @@ export interface components {
             burnDown?: components["schemas"]["BurnDownPoint"][];
             /** @description Uptime and p95 latency per location over the range. */
             byLocation?: components["schemas"]["LocationSlaRow"][];
+        };
+        /** @description A persisted Service Level Objective belonging to a project. */
+        Slo: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            projectId: string;
+            name: string;
+            description: string;
+            checkIds: string[];
+            sliKind: components["schemas"]["SloSliKind"];
+            /**
+             * Format: int32
+             * @description Required when `sliKind` is `latency_budget`; `null` for `availability`.
+             */
+            latencyThresholdMs?: number | null;
+            /**
+             * Format: double
+             * @description Target attainment percentage strictly between `0` and `100` (e.g. `99.9`).
+             */
+            targetPct: number;
+            /**
+             * Format: int32
+             * @description Rolling compliance window in days (`1` to `90`).
+             */
+            windowDays: number;
+            burnRateRules: components["schemas"]["BurnRateRule"][];
+            /** Format: int32 */
+            minRunsForAlert: number;
+            enabled: boolean;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        /** @description Persisted burn-rate alert state for one rule of an SLO (`slo_alert_states`). */
+        SloAlertState: {
+            ruleName: string;
+            firing: boolean;
+            /** Format: date-time */
+            firedAt?: string | null;
+            /** Format: date-time */
+            resolvedAt?: string | null;
+            /** Format: double */
+            lastBurnRateLong?: number | null;
+            /** Format: double */
+            lastBurnRateShort?: number | null;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        /** @description State transition between the previous and current SLO burn-rate evaluations. */
+        SloAlertTransition: {
+            /** @description Newly firing, or escalated to a higher [`Severity`]. */
+            severity: components["schemas"]["Severity"];
+            /** @enum {string} */
+            transition: "firing";
+        } | {
+            /** @enum {string} */
+            transition: "resolved";
+        } | {
+            /** @enum {string} */
+            transition: "no_change";
+        };
+        /** @description Complete snapshot produced by evaluating an [`SloDefinition`]. */
+        SloEvaluation: {
+            /**
+             * Format: double
+             * @description Allowed failure fraction: `1.0 - target_pct / 100.0`.
+             */
+            errorBudgetFraction: number;
+            /** @description Judged counts across the full rolling compliance window. */
+            windowCounts: components["schemas"]["WindowCounts"];
+            /**
+             * Format: double
+             * @description Actual SLI attainment percentage across the full window (`100.0` when no runs exist).
+             */
+            attainmentPct: number;
+            /**
+             * Format: double
+             * @description Percentage of the rolling error budget consumed (may exceed `100.0` when overspent).
+             */
+            budgetConsumedPct: number;
+            /**
+             * Format: double
+             * @description Percentage of the rolling error budget remaining (negative when overspent).
+             */
+            budgetRemainingPct: number;
+            /**
+             * Format: double
+             * @description Estimated minutes until the remaining budget hits `0` at the active burn rate.
+             *     `Some(0.0)` when already exhausted; `None` when not actively burning.
+             */
+            exhaustionEtaMinutes?: number | null;
+            /** @description Per-rule burn-rate verdicts in rule definition order. */
+            verdicts: components["schemas"]["BurnRateVerdict"][];
+            activeSeverity?: components["schemas"]["Severity"] | null;
+            /** @description Alert transition relative to the prior evaluation's active severity. */
+            transition: components["schemas"]["SloAlertTransition"];
+        };
+        /**
+         * @description How judged check runs are classified as good or bad for an SLO.
+         * @enum {string}
+         */
+        SloSliKind: "availability" | "latency_budget";
+        /**
+         * @description Live multi-window multi-burn-rate evaluation of an SLO alongside its
+         *     persisted per-rule alert states.
+         */
+        SloStatus: {
+            slo: components["schemas"]["Slo"];
+            /** Format: date-time */
+            evaluatedAt: string;
+            evaluation: components["schemas"]["SloEvaluation"];
+            alertStates: components["schemas"]["SloAlertState"][];
         };
         Slot: {
             /** Format: int32 */
@@ -20184,6 +20728,23 @@ export interface components {
             requireMfa?: boolean | null;
             membersCreateProjects?: boolean | null;
         };
+        /** @description Partial update payload for an existing project SLO. */
+        UpdateSloInput: {
+            name?: string | null;
+            description?: string | null;
+            checkIds?: string[] | null;
+            sliKind?: components["schemas"]["SloSliKind"] | null;
+            /** Format: int32 */
+            latencyThresholdMs?: number | null;
+            /** Format: double */
+            targetPct?: number | null;
+            /** Format: int32 */
+            windowDays?: number | null;
+            burnRateRules?: components["schemas"]["BurnRateRule"][] | null;
+            /** Format: int32 */
+            minRunsForAlert?: number | null;
+            enabled?: boolean | null;
+        };
         UploadedBlobs: {
             /** @description Blobs written now. */
             stored: number;
@@ -20899,6 +21460,13 @@ export interface components {
         WhoAmIUser: {
             name: string;
             email: string;
+        };
+        /** @description Total and bad judged run counts over one time window. */
+        WindowCounts: {
+            /** Format: int64 */
+            total: number;
+            /** Format: int64 */
+            bad: number;
         };
         WindowInput: {
             name: string;
@@ -38511,6 +39079,286 @@ export interface operations {
             };
         };
     };
+    projects_list_bot_auth_keys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization slug */
+                org: string;
+                /** @description Project slug or ID */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Project Web Bot Auth signing keys */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectSigningKeys"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    projects_rotate_bot_auth_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization slug */
+                org: string;
+                /** @description Project slug or ID */
+                project: string;
+            };
+            cookie?: never;
+        };
+        /** @description Optional rotation overlap grace period in hours */
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RotateSigningKeyRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Newly activated signing key */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectSigningKey"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The change conflicts with the resource as it is now. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    projects_revoke_bot_auth_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization slug */
+                org: string;
+                /** @description Project slug or ID */
+                project: string;
+                /** @description RFC 7638 JWK thumbprint or signing key UUID */
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revoked signing key */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectSigningKey"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Signing key not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The change conflicts with the resource as it is now. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     browser_files_list: {
         parameters: {
             query?: never;
@@ -39296,6 +40144,284 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    change_events_list_change_events: {
+        parameters: {
+            query?: {
+                /** @description Include events occurring at or after this UTC timestamp. */
+                since?: string;
+                /** @description Include events occurring at or before this UTC timestamp. */
+                until?: string;
+                /** @description Filter to a single change-event kind. */
+                kind?: components["schemas"]["ChangeEventKind"];
+                /** @description Filter to a single environment name. */
+                environment?: string;
+                /** @description Maximum number of events to return (`1` to `200`, default `50`). */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_ChangeEvent"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    change_events_create_change_event: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateChangeEventInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangeEvent"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The change conflicts with the resource as it is now. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    change_events_delete_change_event: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                event: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The change conflicts with the resource as it is now. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -49240,6 +50366,526 @@ export interface operations {
             };
             /** @description The input is not valid; `field` names the part at fault. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    slos_list_slos: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_Slo"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    slos_create_slo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateSloInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Slo"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The change conflicts with the resource as it is now. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    slos_get_slo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                slo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Slo"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    slos_delete_slo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                slo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The change conflicts with the resource as it is now. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    slos_update_slo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                slo: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSloInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Slo"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The change conflicts with the resource as it is now. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    slos_get_slo_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                slo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SloStatus"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

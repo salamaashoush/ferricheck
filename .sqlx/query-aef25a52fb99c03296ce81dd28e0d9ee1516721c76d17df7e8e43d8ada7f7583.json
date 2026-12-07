@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT otlp_headers, otlp_export_metrics, otlp_export_step_spans\n     FROM org_observability WHERE org_id = $1 FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "otlp_headers",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "org_observability",
+            "name": "otlp_headers"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "otlp_export_metrics",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "org_observability",
+            "name": "otlp_export_metrics"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "otlp_export_step_spans",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "org_observability",
+            "name": "otlp_export_step_spans"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "aef25a52fb99c03296ce81dd28e0d9ee1516721c76d17df7e8e43d8ada7f7583"
+}

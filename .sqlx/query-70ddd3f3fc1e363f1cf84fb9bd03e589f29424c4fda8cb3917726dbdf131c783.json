@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT c.name,c.kind,c.project_id,c.retries,c.degraded_ms,c.failure_threshold,c.recovery_threshold,\nc.retry_delay_seconds,c.retry_backoff,c.retry_elsewhere,c.location_quorum,c.muted_until,c.version,c.severity,\no.plan,o.slug AS org_slug,p.name AS project,p.slug AS project_slug,o.artifact_retention_days,o.video_retention_days,\nEXISTS(SELECT 1 FROM org_observability ob WHERE ob.org_id=c.org_id AND ob.otlp_endpoint IS NOT NULL) AS \"otlp!\",\nEXISTS(SELECT 1 FROM maintenance_windows w WHERE w.org_id=c.org_id AND w.starts_at<=now()\n AND maintenance_active(w,now()) AND maintenance_covers(w,c.project_id,c.id,c.tags)) AS \"in_maintenance!\",\n($3::uuid IS NOT NULL AND EXISTS(SELECT 1 FROM runs r WHERE r.id=$3\n AND (r.status='failed' OR (r.status='error' AND coalesce(r.error_cause,'check')='check')))) AS \"previous_failed!\",\nuuidv7() AS \"run_id!\"\nFROM checks c JOIN organizations o ON o.id=c.org_id JOIN projects p ON p.id=c.project_id\nWHERE c.id=$1 AND c.org_id=$2 FOR SHARE OF c",
+  "query": "SELECT c.name,c.kind,c.project_id,c.retries,c.degraded_ms,c.failure_threshold,c.recovery_threshold,\nc.retry_delay_seconds,c.retry_backoff,c.retry_elsewhere,c.location_quorum,c.muted_until,c.version,c.severity,\no.plan,o.slug AS org_slug,p.name AS project,p.slug AS project_slug,o.artifact_retention_days,o.video_retention_days,\n(ob.otlp_endpoint IS NOT NULL) AS \"otlp!\",\ncoalesce(ob.otlp_export_metrics,false) AS \"otlp_export_metrics!\",\ncoalesce(ob.otlp_export_step_spans,true) AS \"otlp_export_step_spans!\",\nEXISTS(SELECT 1 FROM maintenance_windows w WHERE w.org_id=c.org_id AND w.starts_at<=now()\n AND maintenance_active(w,now()) AND maintenance_covers(w,c.project_id,c.id,c.tags)) AS \"in_maintenance!\",\n($3::uuid IS NOT NULL AND EXISTS(SELECT 1 FROM runs r WHERE r.id=$3\n AND (r.status='failed' OR (r.status='error' AND coalesce(r.error_cause,'check')='check')))) AS \"previous_failed!\",\nuuidv7() AS \"run_id!\"\nFROM checks c JOIN organizations o ON o.id=c.org_id JOIN projects p ON p.id=c.project_id\nLEFT JOIN org_observability ob ON ob.org_id=c.org_id\nWHERE c.id=$1 AND c.org_id=$2 FOR SHARE OF c",
   "describe": {
     "columns": [
       {
@@ -231,18 +231,30 @@
       },
       {
         "ordinal": 21,
-        "name": "in_maintenance!",
+        "name": "otlp_export_metrics!",
         "type_info": "Bool",
         "origin": "Expression"
       },
       {
         "ordinal": 22,
-        "name": "previous_failed!",
+        "name": "otlp_export_step_spans!",
         "type_info": "Bool",
         "origin": "Expression"
       },
       {
         "ordinal": 23,
+        "name": "in_maintenance!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 24,
+        "name": "previous_failed!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 25,
         "name": "run_id!",
         "type_info": "Uuid",
         "origin": "Expression"
@@ -279,8 +291,10 @@
       null,
       null,
       null,
+      null,
+      null,
       null
     ]
   },
-  "hash": "f89244f9fe560f435727da8c7ea7e0f5d9a457e1b677ba7877a3262006001c6b"
+  "hash": "70ddd3f3fc1e363f1cf84fb9bd03e589f29424c4fda8cb3917726dbdf131c783"
 }

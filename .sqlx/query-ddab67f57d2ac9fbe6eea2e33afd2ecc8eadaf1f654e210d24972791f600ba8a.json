@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT otlp_endpoint, otlp_headers FROM org_observability WHERE org_id = $1",
+  "query": "SELECT otlp_endpoint, otlp_headers, otlp_export_metrics FROM org_observability WHERE org_id = $1",
   "describe": {
     "columns": [
       {
@@ -24,6 +24,17 @@
             "name": "otlp_headers"
           }
         }
+      },
+      {
+        "ordinal": 2,
+        "name": "otlp_export_metrics",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "org_observability",
+            "name": "otlp_export_metrics"
+          }
+        }
       }
     ],
     "parameters": {
@@ -33,8 +44,9 @@
     },
     "nullable": [
       true,
-      true
+      true,
+      false
     ]
   },
-  "hash": "79d3446f11c96e395b32152c9349c8494f0954d341e26d82ce6d347f13dd4bab"
+  "hash": "ddab67f57d2ac9fbe6eea2e33afd2ecc8eadaf1f654e210d24972791f600ba8a"
 }

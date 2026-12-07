@@ -1,0 +1,39 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT d.day::date AS \"day!\",\n                coalesce(\n                  sum(h.runs) FILTER (\n                    WHERE c.kind NOT IN ('browser', 'performance', 'accessibility', 'audit', 'heap', 'webmcp')\n                  ), 0\n                )::bigint AS \"api_runs!\",\n                coalesce(\n                  sum(h.runs) FILTER (\n                    WHERE c.kind IN ('browser', 'performance', 'accessibility', 'audit', 'heap', 'webmcp')\n                  ), 0\n                )::bigint AS \"browser_runs!\"\n         FROM generate_series($2::date::timestamptz, $3::date::timestamptz, interval '1 day') AS d(day)\n         LEFT JOIN checks c ON c.project_id = $1\n         LEFT JOIN LATERAL (\n           SELECT s.runs FROM check_stats_hourly s\n           WHERE s.check_id = c.id AND s.hour >= d.day AND s.hour < d.day + interval '1 day'\n           UNION ALL\n           SELECT u.runs FROM check_unjudged_hourly u\n           WHERE u.check_id = c.id AND u.hour >= d.day AND u.hour < d.day + interval '1 day'\n         ) h ON true\n         GROUP BY d.day ORDER BY d.day",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "day!",
+        "type_info": "Date",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "api_runs!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "browser_runs!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Date",
+        "Date"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "ad2d21511d46bbf3e75c897f7022b8bb7b8f8be9a2c4030b709f56a535a71c1c"
+}

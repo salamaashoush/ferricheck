@@ -131,7 +131,7 @@ use crate::state::AppState;
     (name = "browser-files"),
     (name = "environments"), (name = "locations"),
     (name = "api-keys"), (name = "agents"), (name = "status-pages"), (name = "agent"), (name = "sessions"), (name = "tunnels"), (name = "suites"), (name = "visual"), (name = "audit"),
-    (name = "sso"), (name = "scim")
+    (name = "sso"), (name = "scim"), (name = "slos"), (name = "change-events"), (name = "bot-auth")
   )
 )]
 struct ApiDoc;
@@ -183,6 +183,9 @@ fn request_router(include_billing: bool) -> OpenApiRouter<AppState> {
     .merge(setup::router())
     .merge(lifecycle::router())
     .merge(checks::router())
+    .merge(slos::router())
+    .merge(change_events::router())
+    .merge(bot_auth::router())
     .merge(check_edits::router())
     .merge(check_moves::router())
     .merge(deploy::router())
@@ -307,6 +310,7 @@ pub fn router(state: AppState, metrics: Option<PrometheusHandle>) -> Router {
     .merge(trace_viewer::router())
     .merge(health::router(&state.config, metrics))
     .merge(crate::issuer::router())
+    .merge(bot_auth::public_router())
     .layer(
       ServiceBuilder::new()
         // Video and archives are already compressed, and a byte range of a

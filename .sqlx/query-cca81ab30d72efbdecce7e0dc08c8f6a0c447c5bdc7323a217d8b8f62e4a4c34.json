@@ -1,0 +1,65 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT hour,\n                coalesce(sum(runs), 0)::bigint AS \"runs!\",\n                coalesce(sum(failures), 0)::bigint AS \"failures!\",\n                coalesce(sum(maintenance_runs), 0)::bigint AS \"maintenance_runs!\",\n                coalesce(sum(maintenance_failures), 0)::bigint AS \"maintenance_failures!\",\n                coalesce(histogram_sum(histogram), '{}') AS \"histogram!\"\n         FROM check_stats_hourly\n         WHERE check_id = ANY($1)\n           AND hour >= $2\n           AND hour < $3\n         GROUP BY hour\n         ORDER BY hour",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "hour",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "check_stats_hourly",
+            "name": "hour"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "runs!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "failures!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "maintenance_runs!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "maintenance_failures!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "histogram!",
+        "type_info": "Int4Array",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "cca81ab30d72efbdecce7e0dc08c8f6a0c447c5bdc7323a217d8b8f62e4a4c34"
+}
