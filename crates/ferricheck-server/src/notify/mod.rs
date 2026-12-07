@@ -207,10 +207,10 @@ async fn claim(
                 row_number() OVER (PARTITION BY c.endpoint ORDER BY c.urgency, c.next_attempt_at, c.id) AS nth
          FROM orgs o CROSS JOIN LATERAL (
            SELECT n.id, n.org_id, notification_urgency(n.event) AS urgency, n.next_attempt_at,
-                  coalesce(n.channel_id, CASE WHEN n.event = 'otlp.span' THEN n.org_id END) AS endpoint
+                  coalesce(n.channel_id, CASE WHEN n.event IN ('otlp.span', 'otlp.metrics') THEN n.org_id END) AS endpoint
            FROM notifications n
            WHERE n.org_id = o.org_id AND n.status = 'pending' AND n.next_attempt_at <= now()
-             AND NOT coalesce(coalesce(n.channel_id, CASE WHEN n.event = 'otlp.span' THEN n.org_id END) = ANY($4), false)
+             AND NOT coalesce(coalesce(n.channel_id, CASE WHEN n.event IN ('otlp.span', 'otlp.metrics') THEN n.org_id END) = ANY($4), false)
              AND NOT EXISTS (SELECT 1 FROM notifications e
                              WHERE e.channel_id = n.channel_id AND e.incident_id = n.incident_id
                                AND e.status = 'pending' AND e.id < n.id)
@@ -233,7 +233,7 @@ async fn claim(
        WHERE id IN (SELECT id FROM picked)
        RETURNING id, org_id, channel_id, incident_id, user_id, method, event, payload, attempts,
                  coalesce(replay_of, id) AS "message_id!", created_at,
-                 coalesce(channel_id, CASE WHEN event = 'otlp.span' THEN org_id END) AS endpoint,
+                 coalesce(channel_id, CASE WHEN event IN ('otlp.span', 'otlp.metrics') THEN org_id END) AS endpoint,
                  notification_urgency(event) AS "urgency!""#,
     room,
     &endpoints,
@@ -486,7 +486,16 @@ fn failed(error: &dyn std::fmt::Display) -> Failure {
 /// the outcome.
 async fn send_one(state: &AppState, row: &Claimed) -> (Option<Value>, Result<Receipt, Failure>) {
   if row.event == "otlp.span" {
-    return (None, export(state, row.org_id, &row.payload).await);
+    return (
+      None,
+      export_otlp(state, row.org_id, &row.payload, OtlpSignal::Traces).await,
+    );
+  }
+  if row.event == "otlp.metrics" {
+    return (
+      None,
+      export_otlp(state, row.org_id, &row.payload, OtlpSignal::Metrics).await,
+    );
   }
   if row.event == HEARTBEAT {
     return (None, ping_operator(state).await);
@@ -702,21 +711,34 @@ fn logged(state: &AppState, payload: &Payload) -> Value {
   }
 }
 
-/// Sends a run's span to the organization's collector as it is configured
-/// now; one removed since the span was queued drops it. A collector that
-/// refuses the span outright is not asked again.
-async fn export(state: &AppState, org: Uuid, body: &Value) -> Result<Receipt, Failure> {
+#[derive(Clone, Copy)]
+enum OtlpSignal {
+  Traces,
+  Metrics,
+}
+
+/// Sends a run's span or metrics to the organization's collector as it is
+/// configured now; one removed (or metrics export disabled) since the row was
+/// queued drops it. A collector that refuses the payload outright is not asked
+/// again.
+async fn export_otlp(state: &AppState, org: Uuid, body: &Value, signal: OtlpSignal) -> Result<Receipt, Failure> {
   let row = sqlx::query!(
-    "SELECT otlp_endpoint, otlp_headers FROM org_observability WHERE org_id = $1",
+    "SELECT otlp_endpoint, otlp_headers, otlp_export_metrics FROM org_observability WHERE org_id = $1",
     org
   )
   .fetch_optional(&state.db)
   .await
   .map_err(|e| failed(&e))?;
-  let Some(endpoint) = row.as_ref().and_then(|row| row.otlp_endpoint.clone()) else {
+  let Some(row) = row else {
     return Ok(Receipt::skipped("no collector is configured"));
   };
-  let headers: std::collections::BTreeMap<String, String> = match row.and_then(|row| row.otlp_headers) {
+  let Some(endpoint) = row.otlp_endpoint else {
+    return Ok(Receipt::skipped("no collector is configured"));
+  };
+  if matches!(signal, OtlpSignal::Metrics) && !row.otlp_export_metrics {
+    return Ok(Receipt::skipped("metrics export is disabled"));
+  }
+  let headers: std::collections::BTreeMap<String, String> = match row.otlp_headers {
     Some(sealed) => state
       .keys
       .open_json(org, crate::crypto::Purpose::OtlpHeaders, &sealed)
@@ -724,15 +746,19 @@ async fn export(state: &AppState, org: Uuid, body: &Value) -> Result<Receipt, Fa
       .map_err(|e| failed(&e))?,
     None => std::collections::BTreeMap::new(),
   };
-  let url = otlp::traces_url(&endpoint);
+  let url = match signal {
+    OtlpSignal::Traces => otlp::traces_url(&endpoint),
+    OtlpSignal::Metrics => otlp::metrics_url(&endpoint),
+  };
   crate::egress::check_url(&url, state.config.allow_private_egress).map_err(|e| failed(&e))?;
-  otlp::send(&state.egress, &endpoint, &headers, body)
-    .await
-    .map(|()| Receipt::default())
-    .map_err(|error| Failure {
-      gone: error.downcast_ref::<otlp::Rejected>().is_some(),
-      ..failed(&error)
-    })
+  let send_result = match signal {
+    OtlpSignal::Traces => otlp::send(&state.egress, &endpoint, &headers, body).await,
+    OtlpSignal::Metrics => otlp::send_metrics(&state.egress, &endpoint, &headers, body).await,
+  };
+  send_result.map(|()| Receipt::default()).map_err(|error| Failure {
+    gone: error.downcast_ref::<otlp::Rejected>().is_some(),
+    ..failed(&error)
+  })
 }
 
 /// Fetches `FERRICHECK_OPERATOR_HEARTBEAT_URL`, which a dead-man's switch

@@ -84,7 +84,7 @@ pub async fn schedule_due(state: &AppState) -> sqlx::Result<i64> {
                ELSE 1 END AS seconds) step
          WHERE s.check_id = due.check_id AND s.location_id = due.location_id
          RETURNING s.check_id, s.location_id, c.org_id, c.project_id, c.interval_seconds, due.next_run_at AS due_at,
-                   c.kind IN ('browser', 'performance', 'accessibility') AS browser,
+                   c.kind IN ('browser', 'performance', 'accessibility', 'audit', 'heap', 'webmcp') AS browser,
                    c.enabled AND p.archived_at IS NULL AND p.deleted_at IS NULL AS live
        )
        INSERT INTO jobs (org_id, project_id, check_id, location_id, kind, trigger, deadline)

@@ -348,8 +348,8 @@ pub struct ProjectUsage {
   pub checks: i64,
   pub browser_checks: i64,
   pub runs: i64,
-  /// Runs of checks that drive a browser: browser, performance and
-  /// accessibility.
+  /// Runs of checks that drive a browser: browser, performance,
+  /// accessibility, audit, heap and webmcp.
   pub browser_runs: i64,
   /// What the runs took, added up.
   pub run_seconds: i64,
@@ -406,7 +406,8 @@ async fn usage_of(
         ProjectUsage,
         r#"SELECT p.id AS project_id, p.slug AS project_slug, p.name AS project_name,
                   (SELECT count(*) FROM checks c WHERE c.project_id = p.id) AS "checks!",
-                  (SELECT count(*) FROM checks c WHERE c.project_id = p.id AND c.kind IN ('browser', 'performance'))
+                  (SELECT count(*) FROM checks c WHERE c.project_id = p.id
+                     AND c.kind IN ('browser', 'performance', 'accessibility', 'audit', 'heap', 'webmcp'))
                     AS "browser_checks!",
                   coalesce(r.runs, 0)::bigint AS "runs!", coalesce(r.browser_runs, 0)::bigint AS "browser_runs!",
                   (coalesce(r.run_ms, 0) / 1000)::bigint AS "run_seconds!",
@@ -417,7 +418,9 @@ async fn usage_of(
            FROM projects p
            LEFT JOIN LATERAL (
              SELECT sum(h.runs) AS runs,
-                    sum(h.runs) FILTER (WHERE c.kind IN ('browser', 'performance', 'accessibility')) AS browser_runs,
+                    sum(h.runs) FILTER (
+                      WHERE c.kind IN ('browser', 'performance', 'accessibility', 'audit', 'heap', 'webmcp')
+                    ) AS browser_runs,
                     sum(h.duration_sum) AS run_ms
              FROM checks c CROSS JOIN LATERAL (
                SELECT s.runs, s.duration_sum FROM check_stats_hourly s
@@ -444,7 +447,8 @@ async fn usage_of(
       ProjectUsage,
       r#"SELECT p.id AS project_id, p.slug AS project_slug, p.name AS project_name,
                 (SELECT count(*) FROM checks c WHERE c.project_id = p.id) AS "checks!",
-                (SELECT count(*) FROM checks c WHERE c.project_id = p.id AND c.kind IN ('browser', 'performance'))
+                (SELECT count(*) FROM checks c WHERE c.project_id = p.id
+                   AND c.kind IN ('browser', 'performance', 'accessibility', 'audit', 'heap', 'webmcp'))
                   AS "browser_checks!",
                 coalesce(r.runs, 0) AS "runs!", coalesce(r.browser_runs, 0) AS "browser_runs!",
                 coalesce(r.run_seconds, 0) AS "run_seconds!",
@@ -455,7 +459,9 @@ async fn usage_of(
          FROM projects p
          LEFT JOIN LATERAL (
            SELECT count(*) AS runs,
-                  count(*) FILTER (WHERE c.kind IN ('browser', 'performance', 'accessibility')) AS browser_runs,
+                  count(*) FILTER (
+                    WHERE c.kind IN ('browser', 'performance', 'accessibility', 'audit', 'heap', 'webmcp')
+                  ) AS browser_runs,
                   (coalesce(sum(r.duration_ms), 0) / 1000)::bigint AS run_seconds
            FROM checks c JOIN runs r ON r.check_id = c.id
            WHERE c.project_id = p.id AND r.started_at >= $3 AND r.started_at < $4
@@ -521,10 +527,16 @@ async fn project_usage(
     sqlx::query_as!(
       ProjectUsageDay,
       r#"SELECT d.day::date AS "day!",
-                coalesce(sum(h.runs) FILTER (WHERE c.kind NOT IN ('browser', 'performance', 'accessibility')), 0)::bigint
-                  AS "api_runs!",
-                coalesce(sum(h.runs) FILTER (WHERE c.kind IN ('browser', 'performance', 'accessibility')), 0)::bigint
-                  AS "browser_runs!"
+                coalesce(
+                  sum(h.runs) FILTER (
+                    WHERE c.kind NOT IN ('browser', 'performance', 'accessibility', 'audit', 'heap', 'webmcp')
+                  ), 0
+                )::bigint AS "api_runs!",
+                coalesce(
+                  sum(h.runs) FILTER (
+                    WHERE c.kind IN ('browser', 'performance', 'accessibility', 'audit', 'heap', 'webmcp')
+                  ), 0
+                )::bigint AS "browser_runs!"
          FROM generate_series($2::date::timestamptz, $3::date::timestamptz, interval '1 day') AS d(day)
          LEFT JOIN checks c ON c.project_id = $1
          LEFT JOIN LATERAL (
@@ -545,8 +557,12 @@ async fn project_usage(
     sqlx::query_as!(
       ProjectUsageDay,
       r#"SELECT d.day::date AS "day!",
-                count(r.id) FILTER (WHERE c.kind NOT IN ('browser', 'performance', 'accessibility')) AS "api_runs!",
-                count(r.id) FILTER (WHERE c.kind IN ('browser', 'performance', 'accessibility')) AS "browser_runs!"
+                count(r.id) FILTER (
+                  WHERE c.kind NOT IN ('browser', 'performance', 'accessibility', 'audit', 'heap', 'webmcp')
+                ) AS "api_runs!",
+                count(r.id) FILTER (
+                  WHERE c.kind IN ('browser', 'performance', 'accessibility', 'audit', 'heap', 'webmcp')
+                ) AS "browser_runs!"
          FROM generate_series($2::date::timestamptz, $3::date::timestamptz, interval '1 day') AS d(day)
          LEFT JOIN runs r ON r.started_at >= d.day AND r.started_at < d.day + interval '1 day'
            AND r.check_id IN (SELECT id FROM checks WHERE project_id = $1)

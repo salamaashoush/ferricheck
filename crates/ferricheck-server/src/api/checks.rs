@@ -869,7 +869,10 @@ async fn within_plan(
   limits: &plans::Limits,
 ) -> ApiResult<()> {
   let counts = sqlx::query!(
-    r#"SELECT count(*) AS "all!", count(*) FILTER (WHERE kind IN ('browser', 'performance')) AS "browser!"
+    r#"SELECT count(*) AS "all!",
+              count(*) FILTER (
+                WHERE kind IN ('browser', 'performance', 'accessibility', 'audit', 'heap', 'webmcp')
+              ) AS "browser!"
        FROM checks WHERE org_id = $1 AND ($2::uuid IS NULL OR id <> $2)"#,
     org,
     existing,
@@ -1041,8 +1044,13 @@ pub(crate) async fn check_references(
       format!("{device} is not a device ferridriver can emulate"),
     ));
   }
-  if let CheckConfig::Accessibility(audit) = config
-    && let Some(device) = &audit.device
+  let device = match config {
+    CheckConfig::Accessibility(a11y) => a11y.device.as_deref(),
+    CheckConfig::Audit(audit) => audit.device.as_deref(),
+    CheckConfig::Heap(heap) => heap.device.as_deref(),
+    _ => None,
+  };
+  if let Some(device) = device
     && !crate::api::editor::is_device(device)
   {
     return Err(ApiError::invalid(
@@ -1053,8 +1061,16 @@ pub(crate) async fn check_references(
   crate::api::browser_files::check_named(state, scope.project, config).await?;
   let mut wanted = config.references();
   // A page load's trace keeps every URL as Chromium loaded it, where no
-  // redaction reaches, so its page may use variables only.
-  let page = matches!(config, CheckConfig::Performance(_) | CheckConfig::Accessibility(_));
+  // redaction reaches, so its page URL may use variables only.
+  let page_url = match config {
+    CheckConfig::Performance(perf) => Some(perf.url.as_str()),
+    CheckConfig::Accessibility(a11y) => Some(a11y.url.as_str()),
+    CheckConfig::Audit(audit) => Some(audit.url.as_str()),
+    CheckConfig::Heap(heap) => Some(heap.url.as_str()),
+    CheckConfig::Webmcp(webmcp) => Some(webmcp.url.as_str()),
+    _ => None,
+  };
+  let in_page_url = |name: &str| page_url.is_some_and(|url| has_placeholder(url, name));
   let no_secret = |name: &str| {
     ApiError::invalid(
       "config.url",
@@ -1063,10 +1079,9 @@ pub(crate) async fn check_references(
       ),
     )
   };
-  if page
-    && let Some(name) = wanted
-      .iter()
-      .find(|name| scope.supplied.iter().any(|var| var.name == **name))
+  if let Some(name) = wanted
+    .iter()
+    .find(|name| in_page_url(name) && scope.supplied.iter().any(|var| var.name == **name))
   {
     return Err(no_secret(name));
   }
@@ -1079,7 +1094,10 @@ pub(crate) async fn check_references(
     return Ok(());
   }
   let known = crate::api::variables::resolve(&state.db, org, scope.project, scope.environment).await?;
-  if page && let Some(secret) = known.iter().find(|value| value.secret && wanted.contains(&value.name)) {
+  if let Some(secret) = known
+    .iter()
+    .find(|value| value.secret && wanted.contains(&value.name) && in_page_url(&value.name))
+  {
     return Err(no_secret(&secret.name));
   }
   let unknown: Vec<&String> = wanted
@@ -1098,14 +1116,22 @@ pub(crate) async fn check_references(
   Err(ApiError::invalid(secret_field(config, first), message))
 }
 
+/// Whether `text` contains a `{{name}}` placeholder (matching trimmed inner identifier).
+fn has_placeholder(mut rest: &str, name: &str) -> bool {
+  while let Some(start) = rest.find("{{") {
+    let after = &rest[start + 2..];
+    let Some(end) = after.find("}}") else { break };
+    if after[..end].trim() == name {
+      return true;
+    }
+    rest = &after[end + 2..];
+  }
+  false
+}
+
 /// The input field a secret reference was found in.
 fn secret_field(config: &CheckConfig, name: &str) -> String {
-  let placeholder = |text: &str| {
-    text
-      .split("{{")
-      .skip(1)
-      .any(|rest| rest.split("}}").next().is_some_and(|inner| inner.trim() == name))
-  };
+  let placeholder = |text: &str| has_placeholder(text, name);
   let field = match config {
     CheckConfig::Multistep(multistep) => {
       let step = multistep

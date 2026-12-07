@@ -122,6 +122,12 @@ impl RunInput {
   }
 }
 
+#[derive(Clone, Copy)]
+struct OtlpExport {
+  metrics: bool,
+  step_spans: bool,
+}
+
 struct CheckFacts {
   name: String,
   kind: String,
@@ -141,7 +147,7 @@ struct CheckFacts {
   org_slug: String,
   project: String,
   project_slug: String,
-  otlp: bool,
+  otlp: Option<OtlpExport>,
   artifact_retention_days: Option<i32>,
   video_retention_days: Option<i32>,
   run_id: Uuid,
@@ -238,13 +244,16 @@ async fn fetch_check_facts(
     r#"SELECT c.name,c.kind,c.project_id,c.retries,c.degraded_ms,c.failure_threshold,c.recovery_threshold,
 c.retry_delay_seconds,c.retry_backoff,c.retry_elsewhere,c.location_quorum,c.muted_until,c.version,c.severity,
 o.plan,o.slug AS org_slug,p.name AS project,p.slug AS project_slug,o.artifact_retention_days,o.video_retention_days,
-EXISTS(SELECT 1 FROM org_observability ob WHERE ob.org_id=c.org_id AND ob.otlp_endpoint IS NOT NULL) AS "otlp!",
+(ob.otlp_endpoint IS NOT NULL) AS "otlp!",
+coalesce(ob.otlp_export_metrics,false) AS "otlp_export_metrics!",
+coalesce(ob.otlp_export_step_spans,true) AS "otlp_export_step_spans!",
 EXISTS(SELECT 1 FROM maintenance_windows w WHERE w.org_id=c.org_id AND w.starts_at<=now()
  AND maintenance_active(w,now()) AND maintenance_covers(w,c.project_id,c.id,c.tags)) AS "in_maintenance!",
 ($3::uuid IS NOT NULL AND EXISTS(SELECT 1 FROM runs r WHERE r.id=$3
  AND (r.status='failed' OR (r.status='error' AND coalesce(r.error_cause,'check')='check')))) AS "previous_failed!",
 uuidv7() AS "run_id!"
 FROM checks c JOIN organizations o ON o.id=c.org_id JOIN projects p ON p.id=c.project_id
+LEFT JOIN org_observability ob ON ob.org_id=c.org_id
 WHERE c.id=$1 AND c.org_id=$2 FOR SHARE OF c"#,
     input.check_id,
     input.org_id,
@@ -274,7 +283,10 @@ WHERE c.id=$1 AND c.org_id=$2 FOR SHARE OF c"#,
     org_slug: row.org_slug,
     project: row.project,
     project_slug: row.project_slug,
-    otlp: row.otlp,
+    otlp: row.otlp.then_some(OtlpExport {
+      metrics: row.otlp_export_metrics,
+      step_spans: row.otlp_export_step_spans,
+    }),
     artifact_retention_days: row.artifact_retention_days,
     video_retention_days: row.video_retention_days,
     run_id: row.run_id,
@@ -404,7 +416,10 @@ async fn record_sidecars(
   check: &CheckFacts,
   status: RunStatus,
 ) -> sqlx::Result<()> {
-  if matches!(check.kind.as_str(), "browser" | "performance" | "accessibility") {
+  if matches!(
+    check.kind.as_str(),
+    "browser" | "performance" | "accessibility" | "audit" | "heap" | "webmcp"
+  ) {
     note_capture(tx, input, status).await?;
   }
   if let Some(vitals) = &input.report.detail.web_vitals {
@@ -812,9 +827,9 @@ async fn export_span(
   run_id: Uuid,
   status: RunStatus,
 ) -> sqlx::Result<()> {
-  if !check.otlp {
+  let Some(otlp) = check.otlp else {
     return Ok(());
-  }
+  };
   let place = sqlx::query!(
     r#"SELECT l.slug, l.name, (SELECT name FROM runners WHERE id = $2) AS "runner?"
        FROM locations l WHERE l.id = $1"#,
@@ -823,7 +838,7 @@ async fn export_span(
   )
   .fetch_one(&mut **tx)
   .await?;
-  let body = crate::notify::otlp::export_request(&crate::notify::otlp::RunSpan {
+  let run_span = crate::notify::otlp::RunSpan {
     organization: &check.org_slug,
     run_id,
     run_url: state
@@ -840,7 +855,15 @@ async fn export_span(
     trigger: input.trigger.as_str(),
     runner: place.runner.as_deref(),
     report: &input.report,
-  });
+  };
+  let mut body = crate::notify::otlp::export_request(&run_span);
+  if !otlp.step_spans
+    && let Some(spans) = body
+      .pointer_mut("/resourceSpans/0/scopeSpans/0/spans")
+      .and_then(serde_json::Value::as_array_mut)
+  {
+    spans.truncate(1);
+  }
   sqlx::query!(
     "INSERT INTO notifications (org_id, event, payload) VALUES ($1, 'otlp.span', $2)",
     input.org_id,
@@ -848,6 +871,16 @@ async fn export_span(
   )
   .execute(&mut **tx)
   .await?;
+  if otlp.metrics {
+    let metrics_body = crate::notify::otlp::export_metrics_request(&run_span);
+    sqlx::query!(
+      "INSERT INTO notifications (org_id, event, payload) VALUES ($1, 'otlp.metrics', $2)",
+      input.org_id,
+      metrics_body,
+    )
+    .execute(&mut **tx)
+    .await?;
+  }
   Ok(())
 }
 
@@ -1137,12 +1170,12 @@ async fn export_not_run_spans(
   let spans = sqlx::query!(
     r#"SELECT r.id, r.org_id, r.check_id, r.attempt, r.trigger, o.slug AS org_slug, c.name AS check_name, c.kind,
               p.name AS project, p.slug AS project_slug, l.slug AS location_slug, l.name AS location_name,
-              rn.name AS "runner?"
+              rn.name AS "runner?", ob.otlp_export_metrics
        FROM runs r JOIN checks c ON c.id = r.check_id JOIN organizations o ON o.id = r.org_id
        JOIN projects p ON p.id = c.project_id JOIN locations l ON l.id = r.location_id
+       JOIN org_observability ob ON ob.org_id = r.org_id AND ob.otlp_endpoint IS NOT NULL
        LEFT JOIN runners rn ON rn.id = r.runner_id
-       WHERE r.id = ANY($1)
-         AND EXISTS (SELECT 1 FROM org_observability ob WHERE ob.org_id = r.org_id AND ob.otlp_endpoint IS NOT NULL)"#,
+       WHERE r.id = ANY($1)"#,
     &ids,
   )
   .fetch_all(&mut **tx)
@@ -1151,12 +1184,12 @@ async fn export_not_run_spans(
     return Ok(());
   }
   let mut orgs = Vec::with_capacity(spans.len());
+  let mut events = Vec::with_capacity(spans.len());
   let mut bodies = Vec::with_capacity(spans.len());
   for span in &spans {
     let error = ids.iter().position(|id| *id == span.id).map_or("", |at| errors[at]);
     let report = not_run(error);
-    orgs.push(span.org_id);
-    bodies.push(crate::notify::otlp::export_request(&crate::notify::otlp::RunSpan {
+    let run_span = crate::notify::otlp::RunSpan {
       organization: &span.org_slug,
       run_id: span.id,
       run_url: state
@@ -1173,12 +1206,20 @@ async fn export_not_run_spans(
       trigger: &span.trigger,
       runner: span.runner.as_deref(),
       report: &report,
-    }));
+    };
+    orgs.push(span.org_id);
+    events.push("otlp.span".to_owned());
+    bodies.push(crate::notify::otlp::export_request(&run_span));
+    if span.otlp_export_metrics {
+      orgs.push(span.org_id);
+      events.push("otlp.metrics".to_owned());
+      bodies.push(crate::notify::otlp::export_metrics_request(&run_span));
+    }
   }
   sqlx::query!(
     "INSERT INTO notifications (org_id, event, payload) SELECT * FROM unnest($1::uuid[], $2::text[], $3::jsonb[])",
     &orgs,
-    &vec!["otlp.span".to_owned(); orgs.len()],
+    &events,
     &bodies,
   )
   .execute(&mut **tx)
