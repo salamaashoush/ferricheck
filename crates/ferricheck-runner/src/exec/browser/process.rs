@@ -308,9 +308,9 @@ pub(crate) async fn acquire_warm_worker(ctx: &Context) -> Option<Arc<WorkerClien
   pool.acquire()
 }
 
-/// Returns `true` when `err` is a transport, protocol, or draining error that
-/// should transparently fall back to cold `ferridriver` CLI execution rather
-/// than failing the check.
+/// Returns `true` when `err` is a transport, protocol, unsupported-verb, or
+/// draining error that should transparently fall back to cold `ferridriver`
+/// CLI execution rather than failing the check.
 pub(crate) fn worker_error_should_fallback(err: &ClientError) -> bool {
   matches!(
     err,
@@ -318,7 +318,7 @@ pub(crate) fn worker_error_should_fallback(err: &ClientError) -> bool {
       | ClientError::Protocol(_)
       | ClientError::WorkerExited(_)
       | ClientError::Remote {
-        code: WorkerErrorCode::UnsupportedProtocol | WorkerErrorCode::Draining,
+        code: WorkerErrorCode::UnknownVerb | WorkerErrorCode::Draining,
         ..
       }
   )
@@ -336,11 +336,9 @@ pub(crate) fn worker_error_outcome(err: ClientError, duration_ms: u32, secrets: 
       duration_ms,
       format!("The browser check did not finish within {} s", deadline.as_secs()),
     ),
-    ClientError::Cancelled { .. }
-    | ClientError::Remote {
-      code: WorkerErrorCode::Cancelled,
-      ..
-    } => Outcome::platform_error(duration_ms, "The job was taken away before it finished".to_owned()),
+    ClientError::Cancelled { .. } => {
+      Outcome::platform_error(duration_ms, "The job was taken away before it finished".to_owned())
+    },
     ClientError::Remote {
       code: WorkerErrorCode::CompileError,
       message,

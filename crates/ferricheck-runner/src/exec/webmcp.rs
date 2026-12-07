@@ -21,7 +21,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::exec::browser::{allowed_target, command, first_lines, job_dir, run_child};
+use crate::exec::browser::{
+  FERRIDRIVER_CONFIG, SecretsDirGuard, allowed_target, command, first_lines, job_dir, prepare_bot_auth_config,
+  redact_bot_auth, run_child, secrets_dir,
+};
 use crate::exec::files::JobFiles;
 use crate::exec::http::elapsed_ms;
 use crate::exec::mcp::{extract_tool_result_body, render_json_value};
@@ -258,12 +261,16 @@ pub async fn run(
   _capture: CaptureDirective,
 ) -> Outcome {
   let started = Instant::now();
+  let secrets = redact_bot_auth(secrets, ctx.bot_auth.as_ref());
+  let secrets = &secrets;
   let url = secrets.render(&config.url);
   if let Err(error) = allowed_target(&url, ctx).await {
     return Outcome::failed(0, secrets.redact(&error), RunDetail::default());
   }
 
   let dir = job_dir(ctx, job);
+  let secrets_path = secrets_dir(ctx, job);
+  let _secrets_guard = SecretsDirGuard::new(secrets_path.clone());
   let _files = match async {
     let files = JobFiles::new(&ctx.work_dir, job, &dir).await?;
     tokio::fs::write(dir.join("webmcp.js"), SCRIPT).await?;
@@ -275,9 +282,27 @@ pub async fn run(
     Err(error) => return Outcome::platform_error(0, format!("Could not prepare the run: {error}")),
   };
 
+  let has_bot_auth_cfg = if let Some(bot_auth) = &ctx.bot_auth {
+    match prepare_bot_auth_config(&dir, &secrets_path, bot_auth).await {
+      Ok(path) => path.is_some(),
+      Err(error) => {
+        return Outcome::platform_error(
+          elapsed_ms(started),
+          secrets.redact(&format!("Could not prepare Web Bot Auth config: {error}")),
+        );
+      },
+    }
+  } else {
+    false
+  };
+
   let options = script_options(config, secrets, timeout, ctx.egress.as_ref()).to_string();
   let mut child = command(ctx, &dir, secrets);
-  child.args(["run", "--no-inherit", "--json", "webmcp.js", "--", &url, &options]);
+  child.args(["run", "--no-inherit"]);
+  if has_bot_auth_cfg {
+    child.args(["-c", FERRIDRIVER_CONFIG]);
+  }
+  child.args(["--json", "webmcp.js", "--", &url, &options]);
 
   let finished = match run_child(child, timeout + STARTUP_GRACE, MAX_OUTPUT).await {
     Ok(finished) => finished,

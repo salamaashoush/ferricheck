@@ -6,7 +6,6 @@
 //! DOM, duplicate strings, and dominators/retaining paths, redacts secrets,
 //! saves `heap-report.json`, and judges against [`HeapConfig::budgets`].
 
-use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -22,14 +21,15 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::exec::browser::{
-  acquire_warm_worker, allowed_target, command, first_lines, job_dir, run_child, worker_error_outcome,
+  FERRIDRIVER_CONFIG, SecretsDirGuard, acquire_warm_worker, allowed_target, command, first_lines, job_dir,
+  prepare_bot_auth_config, redact_bot_auth, run_child, secrets_dir, worker_env_and_secrets, worker_error_outcome,
   worker_error_should_fallback, worker_stop_token,
 };
 use crate::exec::files::JobFiles;
 use crate::exec::http::elapsed_ms;
 use crate::exec::{Context, LocalFile, Outcome};
 use crate::secrets::Secrets;
-use crate::worker::JobHeapCheckArgs;
+use crate::worker::{JobHeapCheckArgs, WireContextOptions, WireProxyConfig, WireViewport};
 
 /// Structured JSON returned by the `QuickJS` heap driver script.
 const MAX_OUTPUT: usize = 64 * 1024 * 1024;
@@ -346,6 +346,102 @@ fn de_i64<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<i64, D::E
   }
 }
 
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkerHeapPayload {
+  #[serde(default)]
+  iterations: u32,
+  #[serde(default, deserialize_with = "de_u64")]
+  baseline_total_bytes: u64,
+  #[serde(default, deserialize_with = "de_u64")]
+  post_total_bytes: u64,
+  #[serde(default)]
+  leak_report: Option<WorkerLeakReport>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkerLeakReport {
+  #[serde(default, deserialize_with = "de_i64")]
+  total_delta_bytes: i64,
+  #[serde(default)]
+  growing_classes: Vec<WorkerLeakedClass>,
+  #[serde(default)]
+  detached_dom: WorkerDetachedDomSummary,
+  #[serde(default)]
+  top_duplicate_strings: Vec<WorkerDuplicateStringGroup>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkerLeakedClass {
+  #[serde(default)]
+  name: String,
+  #[serde(default, deserialize_with = "de_i64")]
+  count_delta: i64,
+  #[serde(default, deserialize_with = "de_i64")]
+  size_delta: i64,
+  #[serde(default)]
+  added_count: u32,
+  #[serde(default)]
+  dominator_chain: Vec<String>,
+  #[serde(default)]
+  retaining_paths: Vec<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkerDetachedDomSummary {
+  #[serde(default)]
+  count: u32,
+  #[serde(default, deserialize_with = "de_u64")]
+  retained_bytes: u64,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkerDuplicateStringGroup {
+  #[serde(default, deserialize_with = "de_u64")]
+  total_self_size: u64,
+}
+
+impl WorkerHeapPayload {
+  fn into_raw(self, url: &str) -> RawHeapResult {
+    let report = self.leak_report.unwrap_or_default();
+    let duplicate_string_bytes = report
+      .top_duplicate_strings
+      .iter()
+      .fold(0_u64, |acc, group| acc.saturating_add(group.total_self_size));
+    let growing_classes = report
+      .growing_classes
+      .into_iter()
+      .map(|cls| RawGrowingClass {
+        name: cls.name,
+        count_delta: cls.count_delta,
+        size_delta_bytes: cls.size_delta,
+        added_count: cls.added_count,
+        sample_retaining_path: cls.retaining_paths.into_iter().next(),
+        dominators: cls.dominator_chain,
+      })
+      .collect();
+    RawHeapResult {
+      compile_error: None,
+      load_error: None,
+      script_error: None,
+      status: 200,
+      url: url.to_owned(),
+      iterations: self.iterations,
+      baseline_bytes: self.baseline_total_bytes,
+      final_bytes: self.post_total_bytes,
+      growth_bytes: report.total_delta_bytes,
+      detached_dom_count: report.detached_dom.count,
+      detached_dom_bytes: report.detached_dom.retained_bytes,
+      duplicate_string_bytes,
+      growing_classes,
+    }
+  }
+}
+
 pub async fn run(
   config: &HeapConfig,
   secrets: &Secrets,
@@ -355,12 +451,16 @@ pub async fn run(
   _capture: CaptureDirective,
 ) -> Outcome {
   let started = Instant::now();
+  let secrets = redact_bot_auth(secrets, ctx.bot_auth.as_ref());
+  let secrets = &secrets;
   let url = secrets.render(&config.url);
   if let Err(error) = allowed_target(&url, ctx).await {
     return Outcome::failed(0, secrets.redact(&error), RunDetail::default());
   }
 
   let dir = job_dir(ctx, job);
+  let secrets_path = secrets_dir(ctx, job);
+  let _secrets_guard = SecretsDirGuard::new(secrets_path.clone());
   let files = match async {
     let files = JobFiles::new(&ctx.work_dir, job, &dir).await?;
     tokio::fs::write(dir.join("heap.js"), SCRIPT).await?;
@@ -373,15 +473,32 @@ pub async fn run(
   };
 
   let (loaded, duration) =
-    if let Some(worker_result) = try_worker_heap(config, &url, secrets, timeout, ctx, &dir, started).await {
+    if let Some(worker_result) = try_worker_heap(config, &url, secrets, timeout, ctx, started).await {
       match worker_result {
         Ok(loaded) => (loaded, elapsed_ms(started)),
         Err(outcome) => return *outcome,
       }
     } else {
+      let has_bot_auth_cfg = if let Some(bot_auth) = &ctx.bot_auth {
+        match prepare_bot_auth_config(&dir, &secrets_path, bot_auth).await {
+          Ok(path) => path.is_some(),
+          Err(error) => {
+            return Outcome::platform_error(
+              elapsed_ms(started),
+              secrets.redact(&format!("Could not prepare Web Bot Auth config: {error}")),
+            );
+          },
+        }
+      } else {
+        false
+      };
       let options = script_options(config, timeout, ctx.egress.as_ref()).to_string();
       let mut child = command(ctx, &dir, secrets);
-      child.args(["run", "--no-inherit", "--json", "heap.js", "--", &url, &options]);
+      child.args(["run", "--no-inherit"]);
+      if has_bot_auth_cfg {
+        child.args(["-c", FERRIDRIVER_CONFIG]);
+      }
+      child.args(["--json", "heap.js", "--", &url, &options]);
 
       let finished = match run_child(child, timeout + STARTUP_GRACE, MAX_OUTPUT).await {
         Ok(finished) => finished,
@@ -442,26 +559,50 @@ async fn try_worker_heap(
   secrets: &Secrets,
   timeout: Duration,
   ctx: &Context,
-  dir: &Path,
   started: Instant,
 ) -> Option<Result<RawHeapResult, Box<Outcome>>> {
+  // ferridriver v0.9.0 validates `[webBotAuth]` in cold CLI config files but
+  // does not yet execute browser-level request signing in either CLI or worker
+  // mode, so do not bypass the warm worker pool solely because `ctx.bot_auth`
+  // is present. Device presets still use cold CLI where `devices[...]` runs.
+  if config.device.is_some() {
+    return None;
+  }
   let worker = acquire_warm_worker(ctx).await?;
+  let (env, secret_vars) = worker_env_and_secrets(secrets);
+  let context_options = WireContextOptions {
+    viewport: config.viewport.map(|v| WireViewport {
+      width: i64::from(v.width),
+      height: i64::from(v.height),
+    }),
+    ..WireContextOptions::default()
+  };
+  let action_script = if config.action_script.contains("iteration") {
+    format!("var iteration = args[0];\n{}", config.action_script)
+  } else {
+    config.action_script.clone()
+  };
+  let top_classes = MAX_GROWING_CLASSES + config.budgets.forbidden_growing_classes.len();
   let args = JobHeapCheckArgs {
-    url: Some(url.to_owned()),
+    url: url.to_owned(),
     setup_script: config.setup_script.clone(),
-    action_script: config.action_script.clone(),
-    iterations: u8::try_from(config.iterations).unwrap_or(u8::MAX),
-    gc_before_snapshot: true,
-    leak_options: Some(json!({
-      "maxClasses": MAX_GROWING_CLASSES,
-      "forbiddenClasses": config.budgets.forbidden_growing_classes,
-      "device": config.device,
-      "viewport": config.viewport,
-    })),
-    proxy: ctx.egress.as_ref().map(crate::egress::Settings::context_proxy),
-    navigation_policy: None,
-    output_dir: Some(dir.to_path_buf()),
-    timeout_ms: u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
+    action_script,
+    iterations: usize::try_from(config.iterations).unwrap_or(1).max(1),
+    top_classes: Some(top_classes),
+    min_delta_bytes: Some(1),
+    max_retaining_paths: Some(2),
+    max_path_depth: Some(12),
+    browser: Some("chromium".to_owned()),
+    headless: Some(true),
+    proxy: ctx
+      .egress
+      .as_ref()
+      .and_then(|egress| WireProxyConfig::from_json(&egress.context_proxy())),
+    context_options: (!context_options.is_empty()).then_some(context_options),
+    secrets: secret_vars,
+    env,
+    timeout_ms: Some(u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX)),
+    ..JobHeapCheckArgs::default()
   };
   match worker
     .heap_check(
@@ -480,18 +621,29 @@ async fn try_worker_heap(
       {
         return Some(read_output(&text, "").map_err(|unjudged| Box::new(unjudged.outcome(duration, secrets))));
       }
+      if value.get("leakReport").is_some() || value.get("baselineTotalBytes").is_some() {
+        return match serde_json::from_value::<WorkerHeapPayload>(value) {
+          Ok(payload) => Some(Ok(payload.into_raw(url))),
+          Err(error) => Some(Err(Box::new(Outcome::platform_error(
+            duration,
+            secrets.redact(&format!(
+              "ferridriver worker heap_check produced unreadable JSON: {error}"
+            )),
+          )))),
+        };
+      }
       match serde_json::from_value::<RawHeapResult>(value) {
         Ok(parsed) => Some(Ok(parsed)),
         Err(error) => Some(Err(Box::new(Outcome::platform_error(
           duration,
           secrets.redact(&format!(
-            "ferridriver worker heap_leak produced unreadable JSON: {error}"
+            "ferridriver worker heap_check produced unreadable JSON: {error}"
           )),
         )))),
       }
     },
     Err(err) if worker_error_should_fallback(&err) => {
-      tracing::debug!(error = %err, "warm worker heap_leak failed; falling back to cold CLI");
+      tracing::debug!(error = %err, "warm worker heap_check failed; falling back to cold CLI");
       None
     },
     Err(err) => Some(Err(Box::new(worker_error_outcome(err, elapsed_ms(started), secrets)))),
@@ -769,28 +921,37 @@ mod tests {
             let mut reader = BufReader::new(server_read);
             while let Ok(Some(bytes)) = read_nul_frame(&mut reader, MAX_FRAME_BYTES).await {
               let cmd: WorkerCommand = serde_json::from_slice(&bytes).unwrap();
-              if cmd.verb == WorkerVerb::HeapLeak && mode == MockHeapMode::DropTransport {
+              if cmd.verb == WorkerVerb::HeapCheck && mode == MockHeapMode::DropTransport {
                 break;
               }
               let resp = match (cmd.verb, mode) {
-                (WorkerVerb::HeapLeak, MockHeapMode::OkResult) => WorkerResponse {
-                  id: cmd.id,
-                  ok: true,
-                  result: Some(json!({
-                    "status": 200,
-                    "url": "http://127.0.0.1/app",
-                    "iterations": 5,
-                    "baselineBytes": 1_000_000,
-                    "finalBytes": 1_050_000,
-                    "growthBytes": 50_000,
-                    "detachedDomCount": 0,
-                    "detachedDomBytes": 0,
-                    "duplicateStringBytes": 1024,
-                    "growingClasses": []
-                  })),
-                  error: None,
+                (WorkerVerb::HeapCheck, MockHeapMode::OkResult) => {
+                  assert_eq!(cmd.args["iterations"], 5);
+                  assert_eq!(cmd.args["contextOptions"]["viewport"]["width"], 1280);
+                  WorkerResponse {
+                    id: cmd.id,
+                    ok: true,
+                    result: Some(json!({
+                      "iterations": 5,
+                      "baselineNodeCount": 10_000,
+                      "postNodeCount": 10_200,
+                      "baselineTotalBytes": 1_000_000,
+                      "postTotalBytes": 1_050_000,
+                      "leakReport": {
+                        "v8DeltaBytes": 50_000,
+                        "nativeDeltaBytes": 0,
+                        "totalDeltaBytes": 50_000,
+                        "detachedDomDeltaCount": 0,
+                        "detachedDomDeltaBytes": 0,
+                        "growingClasses": [],
+                        "detachedDom": { "count": 0, "retainedBytes": 0, "topNodes": [] },
+                        "topDuplicateStrings": [{ "value": "dup", "count": 4, "totalSelfSize": 1024, "totalRetainedSize": 1024, "nodes": [], "truncated": false }]
+                      }
+                    })),
+                    error: None,
+                  }
                 },
-                (WorkerVerb::HeapLeak, MockHeapMode::Draining) => WorkerResponse {
+                (WorkerVerb::HeapCheck, MockHeapMode::Draining) => WorkerResponse {
                   id: cmd.id,
                   ok: false,
                   result: None,

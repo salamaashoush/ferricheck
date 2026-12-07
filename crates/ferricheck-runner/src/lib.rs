@@ -1171,6 +1171,7 @@ async fn run_job(
     } => tracing::warn!(job = %id, "the job did not stop in time; abandoning it"),
   }
   let _ = tokio::fs::remove_dir_all(exec::browser::job_dir(&runner.ctx, id)).await;
+  let _ = tokio::fs::remove_dir_all(exec::browser::secrets_dir(&runner.ctx, id)).await;
   let _ = tokio::fs::remove_dir_all(exec::files::private_dir(&runner.ctx.work_dir, id)).await;
   runner.in_flight.remove(id);
 }
@@ -1456,6 +1457,14 @@ async fn start_sandbox(runner: &Runner, ctx: &Context, job: &Job) -> anyhow::Res
     path: dir,
     writable: true,
   }];
+  if matches!(job.task, Task::Check { .. }) {
+    let secrets = exec::browser::secrets_dir(ctx, job.id);
+    exec::browser::create_secrets_dir(&secrets).await?;
+    mounts.push(Mount {
+      path: secrets,
+      writable: false,
+    });
+  }
   if matches!(job.task, Task::Session(_)) {
     let registry = session::registry_dir(ctx, job.id);
     tokio::fs::create_dir_all(&registry).await?;

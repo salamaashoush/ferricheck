@@ -22,7 +22,6 @@ mod artifacts;
 mod config;
 mod process;
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -35,8 +34,17 @@ use ferricheck_core::{BrowserConfig, ErrorCause, RunStatus, ScriptStyle, TraceCo
 use uuid::Uuid;
 
 use self::artifacts::{assemble, collect, over_budget, prepare};
-pub(crate) use self::config::browser_proxy;
-use self::config::{Launch, RECORDED_HAR, check_proxy, config_json, context_extension};
+#[cfg(test)]
+use self::config::config_json;
+use self::config::{
+  BotAuthLaunch, ClientCertLaunch, Launch, RECORDED_HAR, TLS_CA_BUNDLE, TLS_CLIENT_CERT, TLS_CLIENT_KEY,
+  WEB_BOT_AUTH_KEY, bot_auth_is_https, check_proxy, client_cert_origins, config_toml, context_extension,
+  redact_tls_secrets,
+};
+pub(crate) use self::config::{
+  FERRIDRIVER_CONFIG, SecretsDirGuard, browser_proxy, create_secrets_dir, prepare_bot_auth_config, redact_bot_auth,
+  worker_env_and_secrets,
+};
 pub(crate) use self::process::{
   Ferridriver, Finished, acquire_warm_worker, command, run_child, worker_error_outcome, worker_error_should_fallback,
   worker_stop_token,
@@ -64,6 +72,23 @@ pub fn job_dir(ctx: &Context, job: Uuid) -> PathBuf {
     return standby_dir.join(job.to_string());
   }
   ctx.work_dir.join(job.to_string())
+}
+
+/// Private per-job directory for sensitive PEM keys/certs, kept outside
+/// [`job_dir`] so untrusted check scripts (`permissions.read = ["."]`) cannot
+/// read private key material. Always returned as an absolute path.
+#[must_use]
+pub fn secrets_dir(ctx: &Context, job: Uuid) -> PathBuf {
+  let raw = if let Some(standby_dir) = ctx.sandbox.as_ref().and_then(|container| container.work_dir()) {
+    standby_dir.join(format!(".secrets-{job}"))
+  } else {
+    ctx.work_dir.join(".secrets").join(job.to_string())
+  };
+  if raw.is_absolute() {
+    raw
+  } else {
+    std::env::current_dir().map_or_else(|_| raw.clone(), |cwd| cwd.join(&raw))
+  }
 }
 
 /// What `check.run` tells a script about its run.
@@ -111,7 +136,13 @@ fn unrunnable(config: &BrowserConfig, ctx: &Context, files: &[JobFile]) -> Optio
 }
 
 /// What the child is started with beyond the definition.
-fn launch_for<'a>(config: &BrowserConfig, ctx: &Context, secrets: &Secrets, extras: &Extras<'a>) -> Launch<'a> {
+fn launch_for<'a>(
+  config: &BrowserConfig,
+  ctx: &'a Context,
+  secrets: &Secrets,
+  secrets_dir: &Path,
+  extras: &Extras<'a>,
+) -> Launch<'a> {
   let trace = extras
     .trace
     .filter(|_| !config.trace_hosts.is_empty())
@@ -120,6 +151,46 @@ fn launch_for<'a>(config: &BrowserConfig, ctx: &Context, secrets: &Secrets, extr
     Some(proxy) => Some(check_proxy(proxy, secrets)),
     None => browser_proxy(ctx),
   };
+  let tls_ca_path = config
+    .tls
+    .ca_bundle
+    .as_ref()
+    .map(|_| secrets_dir.join(TLS_CA_BUNDLE).to_string_lossy().into_owned());
+  let tls_client_cert = config
+    .tls
+    .client_cert
+    .as_ref()
+    .zip(config.tls.client_key.as_ref())
+    .and_then(|_| {
+      let origins = client_cert_origins(config, secrets);
+      if origins.is_empty() {
+        tracing::warn!("browser check sets TLS client certificate without an https:// baseUrl or script origin");
+        None
+      } else {
+        Some(ClientCertLaunch {
+          origins,
+          cert_path: secrets_dir.join(TLS_CLIENT_CERT).to_string_lossy().into_owned(),
+          key_path: secrets_dir.join(TLS_CLIENT_KEY).to_string_lossy().into_owned(),
+        })
+      }
+    });
+  let bot_auth = ctx
+    .bot_auth
+    .as_ref()
+    .filter(|cfg| {
+      let ok = bot_auth_is_https(cfg);
+      if !ok {
+        tracing::debug!(
+          signature_agent = %cfg.signature_agent,
+          "skipping [webBotAuth] in browser ferridriver.toml because signatureAgent is not https://"
+        );
+      }
+      ok
+    })
+    .map(|cfg| BotAuthLaunch {
+      config: cfg,
+      key_path: secrets_dir.join(WEB_BOT_AUTH_KEY).to_string_lossy().into_owned(),
+    });
   Launch {
     visual: extras.visual,
     video: extras.capture.video != Keep::Never,
@@ -136,9 +207,13 @@ fn launch_for<'a>(config: &BrowserConfig, ctx: &Context, secrets: &Secrets, extr
       .iter()
       .find(|file| file.kind == BrowserFileKind::StorageState),
     proxy,
+    tls_ca_path,
+    tls_client_cert,
+    bot_auth,
   }
 }
 
+#[allow(clippy::too_many_lines)]
 pub async fn run(
   config: &BrowserConfig,
   secrets: &Secrets,
@@ -150,14 +225,37 @@ pub async fn run(
   if let Some(outcome) = unrunnable(config, ctx, extras.files) {
     return outcome;
   }
-  let launch = launch_for(config, ctx, secrets, &extras);
+  let secrets = redact_bot_auth(&redact_tls_secrets(secrets, &config.tls), ctx.bot_auth.as_ref());
+  let secrets = &secrets;
+  let secrets_path = secrets_dir(ctx, job);
+  let _secrets_guard = SecretsDirGuard::new(secrets_path.clone());
+  let launch = launch_for(config, ctx, secrets, &secrets_path, &extras);
   let Extras {
     capture, live, files, ..
   } = extras;
   let started = Instant::now();
   let dir = job_dir(ctx, job);
-  let settings = config_json(config, timeout, secrets, &launch).to_string();
-  let job_files = match prepare(ctx, job, config, secrets, &settings, &launch.extension, files).await {
+  let settings = match config_toml(config, timeout, secrets, &launch) {
+    Ok(toml_text) => toml_text,
+    Err(error) => {
+      return Outcome::platform_error(
+        elapsed_ms(started),
+        secrets.redact(&format!("Could not render ferridriver.toml: {error}")),
+      );
+    },
+  };
+  let job_files = match prepare(
+    ctx,
+    job,
+    &secrets_path,
+    config,
+    secrets,
+    &settings,
+    &launch.extension,
+    files,
+  )
+  .await
+  {
     Ok(files) => files,
     Err(error) => return Outcome::platform_error(elapsed_ms(started), format!("Could not prepare the run: {error}")),
   };
@@ -307,7 +405,7 @@ fn test_command(ctx: &Context, dir: &Path, secrets: &Secrets, stream: &Path, sty
   };
   let mut command = command(ctx, dir, secrets);
   command
-    .args([subcommand, "--no-inherit", "-c", "ferridriver.json", "--reporter"])
+    .args([subcommand, "--no-inherit", "-c", FERRIDRIVER_CONFIG, "--reporter"])
     .arg(format!("stream={}", stream.display()))
     .arg("--headless");
   command
@@ -433,21 +531,10 @@ async fn try_worker_run_test(
   started: Instant,
 ) -> Option<Result<(Streamed, String), Box<Outcome>>> {
   let worker = acquire_warm_worker(ctx).await?;
-  let mut env = BTreeMap::new();
-  let mut secret_vars = BTreeMap::new();
-  for var in secrets.vars() {
-    if ferricheck_core::protocol::reserved_env_name(&var.name) {
-      continue;
-    }
-    if var.secret {
-      secret_vars.insert(var.name.clone(), var.value.clone());
-    } else {
-      env.insert(var.name.clone(), var.value.clone());
-    }
-  }
+  let (env, secret_vars) = worker_env_and_secrets(secrets);
   let args = crate::worker::JobRunTestArgs {
     work_dir: dir.to_path_buf(),
-    config_path: dir.join("ferridriver.json"),
+    config_path: dir.join(FERRIDRIVER_CONFIG),
     source_digest: Some(ferricheck_core::suite::sha256_hex(config.script.as_bytes())),
     test_list: None,
     env,
@@ -1296,7 +1383,18 @@ mod tests {
       "script": "Feature: Login\n  Scenario: Signs in\n    Given I navigate to \"{{BASE_URL}}/login\"\n    When I fill \"Password\" with \"{{APP_PASSWORD}}\"\n",
     }))
     .unwrap();
-    let _bdd_files = prepare(&ctx, bdd_job, &bdd, &secrets, "{}", "", &[]).await.unwrap();
+    let _bdd_files = prepare(
+      &ctx,
+      bdd_job,
+      &secrets_dir(&ctx, bdd_job),
+      &bdd,
+      &secrets,
+      "{}",
+      "",
+      &[],
+    )
+    .await
+    .unwrap();
     let written = tokio::fs::read_to_string(job_dir(&ctx, bdd_job).join("check.feature"))
       .await
       .unwrap();
@@ -1309,7 +1407,9 @@ mod tests {
       "script": "const x = '{{BASE_URL}}';",
     }))
     .unwrap();
-    let _ts_files = prepare(&ctx, ts_job, &ts, &secrets, "{}", "", &[]).await.unwrap();
+    let _ts_files = prepare(&ctx, ts_job, &secrets_dir(&ctx, ts_job), &ts, &secrets, "{}", "", &[])
+      .await
+      .unwrap();
     let ts_written = tokio::fs::read_to_string(job_dir(&ctx, ts_job).join("check.test.ts"))
       .await
       .unwrap();
@@ -1322,15 +1422,83 @@ mod tests {
   enum MockBrowserWorkerMode {
     Pass,
     Draining,
+    UnknownVerb,
+  }
+
+  fn mock_browser_frames(
+    cmd: &crate::worker::client::WorkerCommand,
+    mode: MockBrowserWorkerMode,
+  ) -> Vec<crate::worker::client::WorkerFrame> {
+    use crate::worker::client::{
+      WorkerError, WorkerErrorCode, WorkerEvent, WorkerEventPayload, WorkerFrame, WorkerResponse, WorkerVerb,
+    };
+
+    match (cmd.verb, mode) {
+      (WorkerVerb::RunTest, MockBrowserWorkerMode::Pass) => vec![
+        WorkerFrame::Event(WorkerEvent {
+          id: cmd.id,
+          payload: WorkerEventPayload::Reporter {
+            data: json!({
+              "kind": "run-started",
+              "preamble": { "suite": { "type": "project", "tests": [{
+                "id": "t1", "title": "loads home", "projectName": "chromium",
+                "location": { "file": "check.test.ts", "line": 1, "column": 1 },
+                "titlePath": ["", "chromium", "check.test.ts", "loads home"],
+                "tags": [], "annotations": [], "retries": 0, "timeout": 30000, "repeatEachIndex": 0
+              }] } }
+            }),
+          },
+        }),
+        WorkerFrame::Event(WorkerEvent {
+          id: cmd.id,
+          payload: WorkerEventPayload::Reporter {
+            data: json!({
+              "kind": "test-finished",
+              "outcome": {
+                "test_id": { "file": "check.test.ts", "suite": "check.test.ts", "name": "loads home", "root_path": "check.test.ts" },
+                "status": "passed", "duration_ms": 42, "attempt": 1, "max_attempts": 1, "attachments": []
+              }
+            }),
+          },
+        }),
+        WorkerFrame::Response(WorkerResponse {
+          id: cmd.id,
+          ok: true,
+          result: Some(json!({ "log": "worker ok" })),
+          error: None,
+        }),
+      ],
+      (WorkerVerb::RunTest, MockBrowserWorkerMode::Draining) => vec![WorkerFrame::Response(WorkerResponse {
+        id: cmd.id,
+        ok: false,
+        result: None,
+        error: Some(WorkerError {
+          code: WorkerErrorCode::Draining,
+          message: "draining".to_owned(),
+        }),
+      })],
+      (WorkerVerb::RunTest, MockBrowserWorkerMode::UnknownVerb) => vec![WorkerFrame::Response(WorkerResponse {
+        id: cmd.id,
+        ok: false,
+        result: None,
+        error: Some(WorkerError {
+          code: WorkerErrorCode::UnknownVerb,
+          message: "unknown verb \"job.run_test\"".to_owned(),
+        }),
+      })],
+      _ => vec![WorkerFrame::Response(WorkerResponse {
+        id: cmd.id,
+        ok: true,
+        result: Some(json!({ "ok": true })),
+        error: None,
+      })],
+    }
   }
 
   fn mock_browser_worker_pool(mode: MockBrowserWorkerMode) -> Arc<crate::worker::ProcessWorkerPool> {
     use tokio::io::{AsyncWriteExt as _, BufReader};
 
-    use crate::worker::client::{
-      MAX_FRAME_BYTES, WorkerClient, WorkerCommand, WorkerError, WorkerErrorCode, WorkerEvent, WorkerEventPayload,
-      WorkerFrame, WorkerResponse, WorkerVerb, encode_nul_frame, read_nul_frame,
-    };
+    use crate::worker::client::{MAX_FRAME_BYTES, WorkerClient, WorkerCommand, encode_nul_frame, read_nul_frame};
     use crate::worker::pool::{BoxFuture, ProcessWorkerPool, WorkerFactory, WorkerPoolConfig};
 
     struct MockFactory(MockBrowserWorkerMode);
@@ -1348,58 +1516,7 @@ mod tests {
             let mut reader = BufReader::new(server_read);
             while let Ok(Some(bytes)) = read_nul_frame(&mut reader, MAX_FRAME_BYTES).await {
               let cmd: WorkerCommand = serde_json::from_slice(&bytes).unwrap();
-              let frames: Vec<WorkerFrame> = match (cmd.verb, mode) {
-                (WorkerVerb::RunTest, MockBrowserWorkerMode::Pass) => vec![
-                  WorkerFrame::Event(WorkerEvent {
-                    id: cmd.id,
-                    payload: WorkerEventPayload::Reporter {
-                      data: json!({
-                        "kind": "run-started",
-                        "preamble": { "suite": { "type": "project", "tests": [{
-                          "id": "t1", "title": "loads home", "projectName": "chromium",
-                          "location": { "file": "check.test.ts", "line": 1, "column": 1 },
-                          "titlePath": ["", "chromium", "check.test.ts", "loads home"],
-                          "tags": [], "annotations": [], "retries": 0, "timeout": 30000, "repeatEachIndex": 0
-                        }] } }
-                      }),
-                    },
-                  }),
-                  WorkerFrame::Event(WorkerEvent {
-                    id: cmd.id,
-                    payload: WorkerEventPayload::Reporter {
-                      data: json!({
-                        "kind": "test-finished",
-                        "outcome": {
-                          "test_id": { "file": "check.test.ts", "suite": "check.test.ts", "name": "loads home", "root_path": "check.test.ts" },
-                          "status": "passed", "duration_ms": 42, "attempt": 1, "max_attempts": 1, "attachments": []
-                        }
-                      }),
-                    },
-                  }),
-                  WorkerFrame::Response(WorkerResponse {
-                    id: cmd.id,
-                    ok: true,
-                    result: Some(json!({ "log": "worker ok" })),
-                    error: None,
-                  }),
-                ],
-                (WorkerVerb::RunTest, MockBrowserWorkerMode::Draining) => vec![WorkerFrame::Response(WorkerResponse {
-                  id: cmd.id,
-                  ok: false,
-                  result: None,
-                  error: Some(WorkerError {
-                    code: WorkerErrorCode::Draining,
-                    message: "draining".to_owned(),
-                  }),
-                })],
-                _ => vec![WorkerFrame::Response(WorkerResponse {
-                  id: cmd.id,
-                  ok: true,
-                  result: Some(json!({ "ok": true })),
-                  error: None,
-                })],
-              };
-              for frame in frames {
+              for frame in mock_browser_frames(&cmd, mode) {
                 let encoded = encode_nul_frame(&frame, MAX_FRAME_BYTES).unwrap();
                 if server_write.write_all(&encoded).await.is_err() {
                   return;
@@ -1461,27 +1578,153 @@ mod tests {
     assert_eq!(outcome.detail.tests[0].title, "[chromium] loads home");
     pool.shutdown().await;
 
-    // 2. Draining worker returns None from try_worker_run_test so caller falls back to cold CLI.
-    let draining_pool = mock_browser_worker_pool(MockBrowserWorkerMode::Draining);
-    assert!(draining_pool.start().await);
-    ctx.worker_pool = Some(draining_pool.clone());
-    let job = Uuid::now_v7();
-    let files = prepare(&ctx, job, &config, &Secrets::default(), "{}", "", &[])
+    // 2. Draining and UnknownVerb (ferridriver v0.9.0) return None so caller falls back to cold CLI.
+    for mode in [MockBrowserWorkerMode::Draining, MockBrowserWorkerMode::UnknownVerb] {
+      let fallback_pool = mock_browser_worker_pool(mode);
+      assert!(fallback_pool.start().await);
+      ctx.worker_pool = Some(fallback_pool.clone());
+      let job = Uuid::now_v7();
+      let files = prepare(
+        &ctx,
+        job,
+        &secrets_dir(&ctx, job),
+        &config,
+        &Secrets::default(),
+        "",
+        "",
+        &[],
+      )
       .await
       .unwrap();
-    let fallback = try_worker_run_test(
+      let fallback = try_worker_run_test(
+        &ctx,
+        &job_dir(&ctx, job),
+        &config,
+        &Secrets::default(),
+        &files,
+        None,
+        Duration::from_secs(10),
+        Instant::now(),
+      )
+      .await;
+      assert!(
+        fallback.is_none(),
+        "unsupported/draining worker triggers cold CLI fallback"
+      );
+      fallback_pool.shutdown().await;
+    }
+
+    let _ = std::fs::remove_dir_all(&work);
+  }
+
+  #[cfg(unix)]
+  #[tokio::test]
+  async fn prepare_writes_mode_0600_tls_and_web_bot_auth_files() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let work = std::env::temp_dir().join(format!("ferricheck-tls-bot-auth-{}", Uuid::now_v7()));
+    let (bot_auth, _jwk) = ferricheck_core::bot_auth::BotAuthSignerConfig::generate(
+      "https://agent.example.com/.well-known/http-message-signatures-directory",
+      vec!["https://mtls.internal:8443".into()],
+    );
+    let mut ctx = crate::exec::testing::ctx(true, crate::exec::net::Proxies::none()).with_bot_auth(Some(bot_auth));
+    ctx.work_dir = work.clone();
+
+    let secrets = Secrets::new(vec![
+      ferricheck_core::protocol::EnvVar {
+        name: "CORP_CA".into(),
+        value: "-----BEGIN CERTIFICATE-----\nCA-CERT\n-----END CERTIFICATE-----\n".into(),
+        secret: false,
+      },
+      ferricheck_core::protocol::EnvVar {
+        name: "CLIENT_CERT".into(),
+        value: "-----BEGIN CERTIFICATE-----\nCLIENT-CERT\n-----END CERTIFICATE-----\n".into(),
+        secret: false,
+      },
+      ferricheck_core::protocol::EnvVar {
+        name: "CLIENT_KEY".into(),
+        value: "-----BEGIN PRIVATE KEY-----\nCLIENT-KEY\n-----END PRIVATE KEY-----\n".into(),
+        secret: true,
+      },
+    ]);
+    let config: BrowserConfig = serde_json::from_value(json!({
+      "script": "test('mtls', async () => {});",
+      "context": {
+        "baseUrl": "https://mtls.internal:8443/app",
+        "ignoreHttpsErrors": true,
+      },
+      "tls": {
+        "caBundle": "{{CORP_CA}}",
+        "clientCert": "{{CLIENT_CERT}}",
+        "clientKey": "{{CLIENT_KEY}}",
+      },
+    }))
+    .unwrap();
+
+    let extras = Extras {
+      run: RunFacts::default(),
+      capture: CaptureDirective::default(),
+      visual: None,
+      live: None,
+      trace: None,
+      files: &[],
+    };
+    let job = Uuid::now_v7();
+    let sec_dir = secrets_dir(&ctx, job);
+    let launch = launch_for(&config, &ctx, &secrets, &sec_dir, &extras);
+    let toml_text = config_toml(&config, Duration::from_secs(30), &secrets, &launch).unwrap();
+    let _files = prepare(
       &ctx,
-      &job_dir(&ctx, job),
+      job,
+      &sec_dir,
       &config,
-      &Secrets::default(),
-      &files,
-      None,
-      Duration::from_secs(10),
-      Instant::now(),
+      &secrets,
+      &toml_text,
+      &launch.extension,
+      &[],
     )
-    .await;
-    assert!(fallback.is_none(), "draining worker triggers cold CLI fallback");
-    draining_pool.shutdown().await;
+    .await
+    .unwrap();
+
+    let dir = job_dir(&ctx, job);
+    assert!(!sec_dir.starts_with(&dir), "secrets dir must live outside job_dir");
+    let sec_dir_mode = std::fs::metadata(&sec_dir).unwrap().permissions().mode() & 0o777;
+    assert_eq!(sec_dir_mode, 0o700, "secrets dir must have mode 0700");
+
+    for file in [TLS_CA_BUNDLE, TLS_CLIENT_CERT, TLS_CLIENT_KEY, WEB_BOT_AUTH_KEY] {
+      assert!(
+        !dir.join(file).exists(),
+        "{file} must NOT be written inside script-readable job_dir"
+      );
+      let path = sec_dir.join(file);
+      assert!(!path.starts_with(&dir), "{file} path must be outside job_dir");
+      let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+      assert_eq!(mode, 0o600, "{file} must have mode 0600");
+    }
+    let key_pem = std::fs::read_to_string(sec_dir.join(WEB_BOT_AUTH_KEY)).unwrap();
+    assert!(key_pem.starts_with("-----BEGIN PRIVATE KEY-----\n"));
+
+    let written_toml: toml::Value =
+      toml::from_str(&std::fs::read_to_string(dir.join(FERRIDRIVER_CONFIG)).unwrap()).unwrap();
+    let use_opts = &written_toml["test"]["browser"]["use"];
+    assert_eq!(
+      use_opts["caCerts"][0].as_str(),
+      Some(sec_dir.join(TLS_CA_BUNDLE).to_string_lossy().as_ref())
+    );
+    let client_cert = &use_opts["clientCertificates"][0];
+    assert_eq!(client_cert["origin"].as_str(), Some("https://mtls.internal:8443"));
+    assert_eq!(
+      client_cert["certPath"].as_str(),
+      Some(sec_dir.join(TLS_CLIENT_CERT).to_string_lossy().as_ref())
+    );
+    assert_eq!(
+      client_cert["keyPath"].as_str(),
+      Some(sec_dir.join(TLS_CLIENT_KEY).to_string_lossy().as_ref())
+    );
+    assert_eq!(
+      written_toml["webBotAuth"]["privateKeyPath"].as_str(),
+      Some(sec_dir.join(WEB_BOT_AUTH_KEY).to_string_lossy().as_ref())
+    );
 
     let _ = std::fs::remove_dir_all(&work);
   }

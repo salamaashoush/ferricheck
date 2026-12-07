@@ -33,13 +33,14 @@ pub struct WorkerPoolConfig {
   pub enabled: bool,
   /// Number of warm `ferridriver worker` processes to maintain (`1..N`, default `1`).
   pub size: usize,
-  /// Browser kinds to pre-warm inside each worker daemon.
-  pub browsers: Vec<String>,
-  pub max_contexts_per_worker: u32,
+  /// Maximum warm browser processes kept alive per worker (`--max-browsers`, default `4`).
+  pub max_browsers: usize,
+  /// Recycle a warm browser when sampled RSS exceeds this value in MiB (`--max-rss-mb`, default `1536`).
   pub max_rss_mb: u64,
+  /// Recycle a warm browser after this many completed runs (`--max-runs`, default `100`).
   pub max_runs: u64,
-  pub max_age_secs: u64,
-  pub bytecode_cache_mb: u64,
+  /// Close idle warm browsers unused for longer than this many seconds (`--idle-timeout`, default `300`).
+  pub idle_timeout_secs: u64,
   pub health_check_interval: Duration,
   pub health_check_timeout: Duration,
   pub initial_backoff: Duration,
@@ -52,12 +53,10 @@ impl Default for WorkerPoolConfig {
     Self {
       enabled: true,
       size: 1,
-      browsers: vec!["chromium".to_owned()],
-      max_contexts_per_worker: 8,
+      max_browsers: 4,
       max_rss_mb: 1536,
       max_runs: 100,
-      max_age_secs: 1800,
-      bytecode_cache_mb: 256,
+      idle_timeout_secs: 300,
       health_check_interval: Duration::from_secs(30),
       health_check_timeout: Duration::from_secs(5),
       initial_backoff: Duration::from_millis(500),
@@ -81,34 +80,27 @@ impl WorkerPoolConfig {
     {
       cfg.size = parsed;
     }
-    if let Ok(raw) = std::env::var("FERRICHECK_WORKER_MAX_CONTEXTS")
-      && let Ok(parsed) = raw.trim().parse::<u32>()
+    if let Ok(raw) = std::env::var("FERRICHECK_WORKER_MAX_BROWSERS")
+      && let Ok(parsed) = raw.trim().parse::<usize>()
       && parsed > 0
     {
-      cfg.max_contexts_per_worker = parsed;
+      cfg.max_browsers = parsed;
     }
     if let Ok(raw) = std::env::var("FERRICHECK_WORKER_MAX_RSS_MB")
       && let Ok(parsed) = raw.trim().parse::<u64>()
-      && parsed > 0
     {
       cfg.max_rss_mb = parsed;
     }
     if let Ok(raw) = std::env::var("FERRICHECK_WORKER_MAX_RUNS")
       && let Ok(parsed) = raw.trim().parse::<u64>()
-      && parsed > 0
     {
       cfg.max_runs = parsed;
     }
-    if let Ok(raw) = std::env::var("FERRICHECK_WORKER_MAX_AGE_SECS")
-      && let Ok(parsed) = raw.trim().parse::<u64>()
-      && parsed > 0
-    {
-      cfg.max_age_secs = parsed;
-    }
-    if let Ok(raw) = std::env::var("FERRICHECK_WORKER_BYTECODE_CACHE_MB")
+    if let Ok(raw) =
+      std::env::var("FERRICHECK_WORKER_IDLE_TIMEOUT_SECS").or_else(|_| std::env::var("FERRICHECK_WORKER_IDLE_TIMEOUT"))
       && let Ok(parsed) = raw.trim().parse::<u64>()
     {
-      cfg.bytecode_cache_mb = parsed;
+      cfg.idle_timeout_secs = parsed;
     }
     cfg
   }
@@ -160,12 +152,10 @@ impl ProcessWorkerFactory {
   #[must_use]
   pub fn new(config: &WorkerPoolConfig, ferridriver: PathBuf, work_dir: PathBuf) -> Self {
     let mut spawn_config = WorkerSpawnConfig::new(ferridriver, work_dir);
-    spawn_config.browsers.clone_from(&config.browsers);
-    spawn_config.max_contexts = config.max_contexts_per_worker;
+    spawn_config.max_browsers = config.max_browsers;
     spawn_config.max_rss_mb = config.max_rss_mb;
     spawn_config.max_runs = config.max_runs;
-    spawn_config.max_age_secs = config.max_age_secs;
-    spawn_config.bytecode_cache_mb = config.bytecode_cache_mb;
+    spawn_config.idle_timeout_secs = config.idle_timeout_secs;
     Self { spawn_config }
   }
 }
@@ -656,7 +646,12 @@ mod tests {
             let resp = WorkerFrame::Response(WorkerResponse {
               id: cmd.id,
               ok: true,
-              result: Some(serde_json::json!({ "pong": pings })),
+              result: Some(serde_json::json!({
+                "ok": true,
+                "version": "0.9.0",
+                "pid": 1234,
+                "protocol": crate::worker::WORKER_PROTOCOL_VERSION,
+              })),
               error: None,
             });
             let _ = server_write
@@ -820,7 +815,8 @@ mod tests {
     // Acquire must return a healthy worker that answers ping.
     let worker = pool.acquire().unwrap();
     let pong = worker.ping(Duration::from_secs(1)).await.unwrap();
-    assert!(pong["pong"].as_u64().unwrap() >= 1);
+    assert!(pong.ok);
+    assert_eq!(pong.protocol, crate::worker::WORKER_PROTOCOL_VERSION);
 
     pool.shutdown().await;
     assert!(!pool.is_available());
