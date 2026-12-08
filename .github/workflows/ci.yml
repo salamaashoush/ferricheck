@@ -146,12 +146,18 @@ jobs:
           echo "$HOME/.local/ferridriver/bin" >> "$GITHUB_PATH"
           ~/.local/ferridriver/bin/ferridriver install --with-deps chromium firefox webkit axe
           sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: The job image for the sandbox tests
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          docker buildx build --load --secret id=github_token,env=GITHUB_TOKEN -f Dockerfile.sandbox -t ferricheck-job:ci .
-          echo "FERRICHECK_SANDBOX_IMAGE=ferricheck-job:ci" >> "$GITHUB_ENV"
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: Dockerfile.sandbox
+          secrets: |
+            github_token=${{ secrets.GITHUB_TOKEN }}
+          cache-from: type=gha,scope=ferricheck-job-amd64
+          load: true
+          tags: ferricheck-job:ci
+      - run: echo "FERRICHECK_SANDBOX_IMAGE=ferricheck-job:ci" >> "$GITHUB_ENV"
       - run: cargo test --workspace --locked
       - name: Disk left after the tests
         if: always()

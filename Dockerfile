@@ -42,36 +42,53 @@ RUN case "$TARGETARCH" in \
 
 # The dependencies build in a layer of their own, from a recipe made of the
 # manifests alone, so a change to the workspace's code reuses it across all
-# runtime targets.
-FROM rust:1-bookworm AS chef
-RUN cargo install --locked cargo-chef --version 0.1.78
+# runtime targets. Prebuilt cargo-chef + lld avoids compiling cargo-chef from
+# source and cuts Rust link times by 3-5x on both amd64 and arm64.
+FROM lukemathwalker/cargo-chef:latest-rust-1-bookworm AS chef
+RUN apt-get update && apt-get install -y --no-install-recommends clang lld \
+ && rm -rf /var/lib/apt/lists/*
+ENV CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=clang \
+    CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=clang \
+    RUSTFLAGS="-C link-arg=-fuse-ld=lld"
 WORKDIR /src
 
 FROM chef AS recipe
 COPY . .
 RUN cargo chef prepare --recipe-path recipe.json
 
-FROM chef AS build
+# Default to `release-fast` (opt-level 3, thin LTO, 16 codegen units, strip) so
+# container builds finish in minutes instead of ~60m of single-threaded fat LTO;
+# pass `--build-arg PROFILE=release` for fat LTO when desired.
+FROM chef AS cook
 ENV SQLX_OFFLINE=true
-# `release-fast` (thin LTO) for a build machine without the memory fat LTO
-# takes, such as a laptop's VM.
-ARG PROFILE=release
+ARG PROFILE=release-fast
 COPY --from=recipe /src/recipe.json recipe.json
-RUN cargo chef cook --locked --profile "$PROFILE" -p ferricheck-tunnel --bin ferricheck-tunnel --recipe-path recipe.json \
- && cargo chef cook --locked --profile "$PROFILE" -p ferricheck-runner --bin ferricheck-runner --recipe-path recipe.json \
- && cargo chef cook --locked --profile "$PROFILE" -p ferricheck-server --no-default-features --features otel --bin ferricheck-server --recipe-path recipe.json \
- && cargo chef cook --locked --profile "$PROFILE" -p ferricheck-server --no-default-features --features otel,embedded-runner --bin ferricheck-server --recipe-path recipe.json
+RUN cargo chef cook --locked --profile "$PROFILE" --no-default-features \
+      -p ferricheck-tunnel -p ferricheck-runner -p ferricheck-server \
+      --features ferricheck-server/otel,ferricheck-server/embedded-runner \
+      --recipe-path recipe.json
+
+# Builds the three split binaries (`server`, `runner`, `tunnel`) in one parallel
+# Cargo invocation. `selfhost` (embedded runner) builds in its own stage below
+# so `server`/`runner`/`tunnel` targets never pay to compile it.
+FROM cook AS build-core
+ARG PROFILE=release-fast
 COPY . .
-# The workspace's own build goes with the layer: kept, it would be a layer
-# cache entry the size of target/ for every commit.
-RUN cargo build --locked --profile "$PROFILE" -p ferricheck-tunnel --bin ferricheck-tunnel \
- && cargo build --locked --profile "$PROFILE" -p ferricheck-runner --bin ferricheck-runner \
- && cargo build --locked --profile "$PROFILE" -p ferricheck-server --no-default-features --features otel --bin ferricheck-server \
+RUN cargo build --locked --profile "$PROFILE" --no-default-features \
+      -p ferricheck-tunnel -p ferricheck-runner -p ferricheck-server \
+      --features ferricheck-server/otel \
  && cp "target/$PROFILE/ferricheck-server" /ferricheck-server \
- && cargo build --locked --profile "$PROFILE" -p ferricheck-server --no-default-features --features otel,embedded-runner --bin ferricheck-server \
- && cp "target/$PROFILE/ferricheck-server" /ferricheck-server-selfhost \
  && cp "target/$PROFILE/ferricheck-runner" /ferricheck-runner \
  && cp "target/$PROFILE/ferricheck-tunnel" /ferricheck-tunnel \
+ && rm -rf target
+
+FROM cook AS build-selfhost
+ARG PROFILE=release-fast
+COPY . .
+RUN cargo build --locked --profile "$PROFILE" --no-default-features \
+      -p ferricheck-server --bin ferricheck-server \
+      --features ferricheck-server/otel,ferricheck-server/embedded-runner \
+ && cp "target/$PROFILE/ferricheck-server" /ferricheck-server-selfhost \
  && rm -rf target
 
 # ---------------------------------------------------------------------------
@@ -82,7 +99,7 @@ FROM debian:bookworm-slim AS server
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates tini \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --create-home --uid 10001 ferricheck
-COPY --from=build /ferricheck-server /usr/local/bin/ferricheck-server
+COPY --from=build-core /ferricheck-server /usr/local/bin/ferricheck-server
 # The commit the image was built from and the newest release that commit
 # contains, whose CLI /install.sh installs; CI sets both for every image.
 ARG FERRICHECK_BUILD_SHA=
@@ -111,7 +128,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
  && apt-get purge -y --auto-remove curl \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --create-home --uid 10001 ferricheck
-COPY --from=build /ferricheck-runner /usr/local/bin/ferricheck-runner
+COPY --from=build-core /ferricheck-runner /usr/local/bin/ferricheck-runner
 USER ferricheck
 EXPOSE 9465
 ENTRYPOINT ["/usr/bin/tini", "--", "ferricheck-runner"]
@@ -124,7 +141,7 @@ FROM debian:bookworm-slim AS tunnel
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates tini \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --create-home --uid 10001 ferricheck
-COPY --from=build /ferricheck-tunnel /usr/local/bin/ferricheck-tunnel
+COPY --from=build-core /ferricheck-tunnel /usr/local/bin/ferricheck-tunnel
 USER ferricheck
 ENTRYPOINT ["/usr/bin/tini", "--", "ferricheck-tunnel"]
 
@@ -143,7 +160,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
  && rm -rf /var/lib/apt/lists/* \
  && useradd --create-home --uid 10001 ferricheck
 COPY docker/fonts.conf /etc/fonts/local.conf
-COPY --from=build /ferricheck-server-selfhost /usr/local/bin/ferricheck-server
+COPY --from=build-selfhost /ferricheck-server-selfhost /usr/local/bin/ferricheck-server
 COPY --from=ferridriver /ferridriver /usr/local/bin/ferridriver
 COPY --from=wlandr /wlandr /usr/local/bin/wlandr
 # Browsers and their system libraries for the embedded runner, and axe-core

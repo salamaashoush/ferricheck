@@ -47,6 +47,12 @@ RUN case "$TARGETARCH" in \
 # `ferricheck-core` and `ferricheck-sandbox`, and without busting the layer
 # cache when other workspace crates change.
 FROM rust:1-bookworm AS bridge
+RUN apt-get update && apt-get install -y --no-install-recommends clang lld \
+ && rm -rf /var/lib/apt/lists/*
+ENV CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=clang \
+    CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=clang \
+    RUSTFLAGS="-C link-arg=-fuse-ld=lld"
+ARG PROFILE=release-fast
 WORKDIR /src
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY crates/ferricheck/Cargo.toml crates/ferricheck/Cargo.toml
@@ -62,7 +68,7 @@ COPY crates/ferricheck-core crates/ferricheck-core
 COPY crates/ferricheck-sandbox crates/ferricheck-sandbox
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
-    cargo build --release --locked -p ferricheck-sandbox && cp target/release/ferricheck-sandbox /ferricheck-sandbox
+    cargo build --profile "$PROFILE" --locked -p ferricheck-sandbox && cp "target/$PROFILE/ferricheck-sandbox" /ferricheck-sandbox
 
 # Ubuntu 24.04 is the distribution ferridriver verifies Chromium's
 # libraries against.
