@@ -138,14 +138,22 @@ video is kept for the plan's video retention (never longer than its
 artifacts), or the organization's shorter one, and is refused past the
 plan's size; the run says which file was not kept and why.
 
-## Audits and comparisons
+## Audits, AI checks, and comparisons
 
-| Capability | Check form | API field | Suite | Test |
+| Capability | Check form / CLI | API field | Suite | Test |
 |---|---|---|---|---|
 | One-time codes (TOTP) | the script: `totp(process.env.NAME)` | a secret | `totp()` in the spec | `conformance.rs` `a_sign_in_behind_an_authenticator_app_passes` |
 | Accessibility audit | Accessibility check | `kind: accessibility` | `page.checkAccessibility()` | `e2e.rs` `accessibility_checks_judge_axe_violations` |
 | Performance audit | Performance check | `kind: performance` | none | `e2e.rs` `performance_checks_measure_web_vitals` |
+| Unified Lighthouse & security-header audit (`ferridriver audit`) | Audit check | `kind: audit` | none | `ferricheck-runner` `exec::audit` `summarizes_unified_report_redacts_secrets_and_judges_budgets` |
+| V8 heap memory-leak check | Heap check | `kind: heap` | none | `ferricheck-runner` `exec::heap` `summarizes_redacts_secrets_and_judges_leaks` |
+| Streamable-HTTP MCP server check (OAuth discovery, schema drift, `tools/call`) | MCP check | `kind: mcp` | none | `ferricheck-runner` `exec::mcp` `json_mcp_handshake_oauth_schema_hash_and_tool_calls_pass`, `snapshot_baseline_reports_structured_schema_diff_on_drift` |
+| Streaming LLM endpoint check (TTFT, stall detection, JSON Schema, tokens/sec) | LLM check | `kind: llm` | none | `ferricheck-runner` `exec::llm` `openai_stream_measures_ttft_validates_schema_and_redacts_secrets`, `detects_mid_stream_stall_and_aborts` |
+| WebMCP site contract check (`--enable-features=WebMCP`) | WebMCP check | `kind: webmcp` | none | `ferricheck-runner` `exec::webmcp` `summarizes_passing_contract_and_redacts_secrets`, `detects_flipped_annotations_missing_tools_schema_drift_and_call_failure` |
 | Visual comparisons | Visual comparisons | `config.visual` | `expect.toHaveScreenshot` | `e2e.rs` `browser_checks_compare_screenshots_with_masks_and_their_policy`, `suite_screenshots_are_recorded_compared_and_approved` |
+| Visual draw-to-mask ignore regions | Visual diff inspector | `GET\|PUT .../visual/masks` | applied to managed visual comparisons | `ferricheck-server` `api::visual` `save_masks_validates_key_and_regions`, `web/test/visual-inspect.test.ts` |
+| Interactive check/test recording (`ferridriver codegen`) | `ferricheck record <url> [--format test\|bdd\|rust]` | none (local CLI) | generates TS, Gherkin BDD, or Rust specs | `crates/ferricheck/src/record.rs` `defaults_map_to_ts_test_on_chromium`, `bdd_format_uses_gherkin_language_without_ts_target` |
+| Playwright suite migration | `ferricheck migrate playwright [--write] [--ci github\|gitlab]` | none (local CLI) | generates `ferridriver.toml` + CI workflow | `crates/ferricheck/src/migrate.rs` `scans_directory_flags_playwright_only_patterns_and_renders_ci`, `write_flag_persists_ferridriver_toml` |
 
 ## Browser sessions
 
@@ -166,7 +174,10 @@ New session dialog, `ferricheck session open` and the MCP tool
 | Viewport | none (the API) | `viewport` | `e2e.rs` `recordings_relay_a_browser_across_replicas_and_become_checks` |
 | Through a tunnel | Tunnel | `tunnelId` | `e2e.rs` `sessions_reach_private_hosts_through_their_tunnel` |
 | In a sandbox | the location's runners | none | `e2e.rs` `sessions_run_in_a_sandbox` |
-| The agent's browser, watched, taken over and handed back | Agent, Write a check with AI; `ferricheck agent write`; `start_agent_run` | `POST .../agent-runs`, `.../agent-runs/{id}/take-over\|hand-back` | `agent.rs` `the_author_agent_writes_a_check_in_a_live_browser`, `api.rs` `an_agent_run_opens_its_browser_and_answers_to_people`, `web/e2e/agent.test.ts` |
+| The agent's browser, watched, taken over and handed back | Agent, Write a check with AI; `ferricheck agent write`; `start_agent_run` | `POST .../agent-runs` (`kind: author\|incident\|task`), `.../agent-runs/{id}/take-over\|hand-back` | `agent.rs` `the_author_agent_writes_a_check_in_a_live_browser`, `api.rs` `an_agent_run_opens_its_browser_and_answers_to_people`, `web/e2e/agent.test.ts` |
+| Autonomous goal-driven browser task agent (`Kind::Task`) | Agent, Run a task; `start_agent_run` (`kind: task`) | `POST .../agent-runs` (`kind: task`) | `crates/ferricheck-server/src/agent/mod.rs` |
+| In-band MCP session tools (drive, inspect, extract without separate CDP/MCP sockets) | `/mcp` tools `session_snapshot`, `session_run_script`, `session_run_bdd`, `session_screenshot`, `session_search_page`, `session_extract`, `session_diagnostics`, `session_webmcp_tools`, `session_webmcp_call` | `POST /mcp` | `crates/ferricheck-server/src/mcp/tools.rs` |
+| Multi-provider BYOK AI (Anthropic, OpenAI-compatible/Ollama/vLLM, Amazon Bedrock) | Organization settings, AI provider | `GET\|PUT\|DELETE .../ai-provider`, `POST .../ai-provider/test` | `ai_provider.rs` |
 
 Sessions run Chromium only.
 
@@ -187,7 +198,10 @@ own suite. The design is `design/suites.md`.
 | Failed tests first | none | `prioritized` on a run | `suites.rs` `tests_that_failed_last_time_go_first` |
 | A muted test fails nothing | Suite, Tests, Mute test; the test's page; the MCP tools `mute_test`, `unmute_test` | `POST\|DELETE .../tests/{id}/mute` | `suites.rs` `a_muted_failure_fails_nothing`, `web/e2e/suites.test.ts` |
 | Told when the default branch fails and recovers | Suite, Settings, Notifications | `notify` on a suite | `suites.rs` `a_suite_tells_its_channels_when_the_default_branch_fails_and_recovers` |
-| Commit status and pull request comment | `ferricheck run --github-status --pr-comment` | GitHub's API, with `GITHUB_TOKEN` | `crates/ferricheck/tests/run.rs` `suites_run_on_the_grid_through_the_cli` |
+| Commit status, GitHub Check Runs, and pull request comment | `ferricheck run --github-status --pr-comment` | GitHub Check Runs & Issues API, with `GITHUB_TOKEN` | `crates/ferricheck/tests/run.rs` `suites_run_on_the_grid_through_the_cli` |
+| GitLab commit status and merge request note | `ferricheck run --gitlab-status --mr-comment` | GitLab Commit Statuses & MR Notes API | `crates/ferricheck/src/gitlab.rs` |
+| Suite report exports (`junit`, `json`, `markdown`, `html`, `ctrf`, `sarif`) | Run, Export; `ferricheck run --reporter` | `GET .../suite-runs/{id}/report?format=` | `ferricheck-server` `api::suites::runs` `ctrf_export_produces_valid_common_test_report_format`, `sarif_export_produces_valid_v210_code_scanning_report`, `html_export_renders_kpis_filters_run_link_and_escapes_xss` |
+| Recurring failure clusters with triage categories & linked issues | Suite, Failure clusters | `GET .../suites/{id}/clusters` | `ferricheck-server` `api::suites::tests` `suite_clusters` |
 | CI cancelling the job cancels the run | SIGTERM to `ferricheck run` | `POST .../suite-runs/{id}/cancel` with `ci` | same test |
 | A job file for the project | Suites, Set up CI | none | `web/e2e/suites.test.ts` |
 
@@ -274,6 +288,17 @@ seconds.
 | A status page at a verified custom domain | Status page, Settings, Custom domain; `ferricheck status-pages domain` | `POST .../status-pages/{id}/domain/verify`, `GET /public/domains/check` | `incidents.rs` `a_custom_domain_answers_once_its_dns_points_here`, `web/e2e/incidents.test.ts` |
 | A page's logo, accent and time zone | Status page, Settings, Appearance; `ferricheck status-pages appearance` | `PUT .../status-pages/{id}/logo`, `PATCH .../status-pages/{id}` | `incidents.rs` `a_page_carries_its_logo_accent_and_time_zone`, `web/e2e/incidents.test.ts` |
 | Maintenance windows announced on a page, moved along at their times | Status page, Reports, Announce maintenance; a window's menu; `ferricheck status-pages announce` | `/orgs/{org}/status-pages/{id}/announcements` | `incidents.rs` `announced_maintenance_is_scheduled_started_and_completed_with_its_window`, `a_repeating_window_is_told_one_occurrence_at_a_time_and_cancelled_with_it`, `web/e2e/incidents.test.ts` |
+
+## Reliability, security, and self-hosting operations
+
+| Capability | Where it is set | API / CLI / Terraform | Test |
+|---|---|---|---|
+| Multi-window, multi-burn-rate SLOs (availability & latency budgets) | Project, SLOs; `ferricheck slos`; `ferricheck_slo`; MCP `list_slos`, `get_slo`, `create_slo`, `delete_slo` | `/orgs/{org}/projects/{project}/slos`, `.../slos/{id}/status` | `ferricheck-server` `api::slos` `openapi_routes_are_well_formed`, `duplicate_burn_rate_rule_names_are_rejected`, `web/test/slo.test.ts` |
+| Change events (deploys, config, feature flags, incidents) & inbound webhook sources | Project, Change events; `ferricheck change-events`; `ferricheck_change_event_source`; MCP `list_change_events`, `create_change_event`, `delete_change_event` | `/orgs/{org}/projects/{project}/change-events`, `.../change-event-sources`, `POST /inbound/change-events/{source}` | `ferricheck-server` `api::change_events` `source_providers_round_trip_and_secrets_are_random_hex`, `web/test/change-events-overlay.test.ts` |
+| Web Bot Auth (RFC 9421 Ed25519 signing keys & public JWK directory) | Project settings, Web Bot Auth; `ferricheck bot-auth`; MCP `list_bot_auth_keys`, `rotate_bot_auth_key`, `revoke_bot_auth_key` | `/orgs/{org}/projects/{project}/bot-auth/keys`, `GET /orgs/{org}/projects/{project}/.well-known/http-message-signatures-directory` | `ferricheck-server` `api::bot_auth` `persisted_directory_lifecycle_handles_rotation_expiration_revocation_and_404`, `authenticated_rotation_listing_revocation_and_directory_e2e` |
+| SIEM audit streaming (S3, Splunk HEC, generic HMAC webhook, Datadog Logs v2, Elasticsearch/OpenSearch) | Organization settings, Audit destinations; `ferricheck audit-destinations`; `ferricheck_audit_destination` | `/orgs/{org}/audit-destinations` | `audit_destinations.rs`, `ferricheck-server` `audit_stream` `webhook_ndjson_and_hmac_sha256_signature_match_exact_body`, `datadog_v2_batch_formats_structured_log_entries`, `elastic_bulk_formats_ndjson_action_and_source_pairs` |
+| Zero-config single-box self-hosting & Day-2 lifecycle | `ferricheck selfhost init --up`, `doctor`, `backup`, `restore`, `upgrade` | `deploy/compose/selfhost.yaml` | `crates/ferricheck/src/selfhost.rs` `init_writes_selfhost_yaml_and_env_with_0600_and_refuses_overwrite_without_force`, `verify_backup_checks_manifest_sha256_and_restore_requires_yes` |
+| Staff Instance Admin & live diagnostics | Admin dashboard (staff accounts; `ferricheck-server operator grant --staff`) | `GET /api/v1/admin/diagnostics`, `GET /api/v1/admin/organizations`, `PUT /api/v1/admin/organizations/{id}/plan` | `ferricheck-server` `api::admin` `instance_diagnostics_serializes_camel_case_with_zero_secrets` |
 
 ## Every surface takes the same shape
 

@@ -1,55 +1,45 @@
 # ferricheck web
 
-The web app: TanStack Start (React, file routes, SSR) with shadcn/ui.
+The web application and `/docs` documentation portal: TanStack Start (React 19, file routes, SSR), Bun, and shadcn/ui.
+
+## Commands
 
 ```bash
 bun install
 bun run dev          # http://localhost:3000, proxies /api and /ping to :8080
-bun run typecheck
-bun run lint
+bun run check        # typecheck, oxlint (--deny-warnings), oxfmt --check, contrast, unit tests
 bun run build && bun run start
 ```
 
-`FERRICHECK_API_URL` points the server-rendered pages, the proxy and the
-session socket relay at the control plane. The built server reads it when it
-starts, so one build serves any control plane, and refuses to start without
-it; `bun run test:server` (after a build) checks both. The development
-server defaults to `http://localhost:8080`.
+Individual scripts:
 
-API types come from the control plane: `just openapi` in the repository root
-writes `src/api/openapi.json`, then `bun run api` regenerates
-`src/api/schema.d.ts`. Add components with `bunx shadcn@latest add <name>`.
+- `bun run typecheck` — typechecks `src`, `src/server`, `scripts`, and `test`.
+- `bun run lint` / `bun run format:check` — runs `oxlint --deny-warnings` and `oxfmt --check`.
+- `bun run test` — runs Bun unit tests under `web/test/`.
+- `bun run contrast` / `bun run page-weight` / `bun run audit` — WCAG contrast checks, bundle weight budgets, and dependency advisory checks.
+- `bun run test:server` — after `bun run build`, verifies the built server obeys runtime `FERRICHECK_API_URL` and refuses to start without it.
 
-## End-to-end specs
+## Runtime Environment
 
-`web/e2e` holds ferridriver specs that drive the production build against a
-live control plane: `just e2e` from the repository root, or
-`cd web/e2e && ferridriver test --no-inherit`. Servers already answering
-are reused; otherwise `ferridriver.config.ts` starts them.
+- **`FERRICHECK_API_URL`** — points SSR requests, the `/api` proxy, and session socket relays at the control plane. Read at runtime when the built server starts (defaulting to `http://localhost:8080` in `bun run dev`); the production server refuses to start without it.
+- **`FERRICHECK_PUBLIC_URL`** — the public origin of the web app (e.g., `https://ferricheck.example.com`). Used for canonical/docs `/llms.txt` links, HTTPS security headers (`Strict-Transport-Security`), and distinguishing the app's own hostname from custom status-page domains.
+- **`FERRICHECK_GATEWAY_URL`** — optional dedicated session gateway URL when browser sessions run on `ferricheck-server gateway`.
 
-- `FERRICHECK_E2E_API_PORT` (default 8080) and `FERRICHECK_E2E_WEB_PORT`
-  (default 3000) say where the control plane and the web app listen, so
-  stacks running side by side do not collide. Specs read every address from
-  these, through `e2e/stack.ts`.
-- `FERRICHECK_E2E_MAIL_PORT` (default 2525) is where `scripts/mail-sink.ts`
-  takes the control plane's email over SMTP; it lists what it got as JSON
-  on the next port, so a spec can follow a link that only an email carries.
-  A control plane that was already running sends its email elsewhere, so
-  specs that read mail need the stack the config starts.
-- The SAML spec signs in through Keycloak, which the config runs in Docker
-  on the mail port plus six (`quay.io/keycloak/keycloak:26.4`, admin
-  `admin`/`admin`), so the full run needs Docker.
-- `FERRICHECK_E2E_DATABASE_URL` names the database a control plane started
-  for the run uses. Specs sign up accounts and run checks, so without it,
-  and with no control plane already answering, the run stops before writing
-  anything. `DATABASE_URL` is deliberately not read: a developer's `.env`
-  sets it for their own server.
-- Specs take `test` and `expect` from `e2e/support.ts`, whose `test`
-  deletes every organization `signUp` made once the spec ends. Runs share
-  the database and the embedded runner's two browser slots, so a check a
-  spec left scheduled would run on every later stack, and a new control
-  plane queues all of them at once. A database that earlier runs filled
-  that way is best recreated before the next run.
+## Generated API Types & Markdoc `/docs`
+
+- API types and reference docs come from the Rust control plane and CLI. After changing any API type, CLI command, `ferricheck.toml` key, or MCP tool, run `just generate` from the repository root (which runs `just openapi`, `just reference`, and `bun run api` to update `src/api/openapi.json`, `src/docs/reference/*.json`, and `src/api/schema.d.ts`).
+- The `/docs` portal (and `/docs/llms.txt` / `/docs/llms-full.txt`) is built from Markdoc files in [`src/docs/content/`](src/docs/content/index.md) via `src/docs/plugin.ts`. During `bun run dev` and `bun run build`, the Vite Markdoc plugin strictly validates front matter, Markdoc tags/syntax, internal doc links, and reference consistency — any broken link or invalid Markdoc tag fails the build.
+- Add UI primitives with `bunx shadcn@latest add <name>`, never by hand.
+
+## End-to-End Specs
+
+`web/e2e` holds [`ferridriver v0.9.0`](https://github.com/salamaashoush/ferridriver/releases/tag/v0.9.0) specs that drive the production build against a live control plane: `just e2e` from the repository root, or `cd web/e2e && ferridriver test --no-inherit`. Servers already answering are reused; otherwise `ferridriver.config.ts` starts them.
+
+- `FERRICHECK_E2E_API_PORT` (default `8080`) and `FERRICHECK_E2E_WEB_PORT` (default `3000`) say where the control plane and web app listen, so parallel stacks do not collide. Specs read every address through `e2e/stack.ts`.
+- `FERRICHECK_E2E_MAIL_PORT` (default `2525`) is where `scripts/mail-sink.ts` accepts SMTP and serves received emails as JSON on the next port.
+- The SAML spec signs in through Keycloak in Docker on the mail port plus six (`quay.io/keycloak/keycloak:26.4`, admin `admin`/`admin`), so the full run needs Docker.
+- `FERRICHECK_E2E_DATABASE_URL` names the dedicated database for a started control plane (`DATABASE_URL` is deliberately ignored to protect your `.env` database).
+- Specs import `test` and `expect` from `e2e/support.ts`, which cleans up organizations created by `signUp`.
 
 ```bash
 FERRICHECK_E2E_DATABASE_URL=postgres://ferricheck:ferricheck@localhost:5440/ferricheck \

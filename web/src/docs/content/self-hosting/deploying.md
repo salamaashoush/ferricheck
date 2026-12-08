@@ -227,6 +227,27 @@ helm install ferricheck deploy/helm/ferricheck \
   `monitoring.grafanaDashboard` install the rules and dashboard (Watching
   ferricheck itself), and `operatorOrg` names the organization that hears
   the platform's alerts.
+- **Artifact storage PVC (`storage.persistence.*`)**: instead of external S3,
+  set `storage.persistence.enabled=true` (alongside `size`, `storageClass`,
+  `accessModes`, and `mountPath`, default `/var/lib/ferricheck/artifacts`) and
+  leave `storage.url` empty (or set `file://<mountPath>`) to mount a
+  PersistentVolumeClaim for artifact storage.
+- **BYOK AI providers (`ai.*`)**: configure server-wide failure diagnosis and
+  built-in agent models via `ai.provider` (`anthropic`, `openai` for
+  OpenAI-compatible / Ollama / vLLM, or `bedrock`), `ai.baseUrl`, `ai.model`,
+  `ai.agentModel`, `ai.triageModel`, and `ai.awsRegion`, pairing with
+  `secrets.anthropicApiKey`, `secrets.openaiApiKey`, or
+  `secrets.bedrockBearerToken` (or AWS IAM/SigV4).
+- **OpenTelemetry trace export (`otel.*`)**: export control plane and session
+  gateway traces to your collector with `otel.endpoint`
+  (`OTEL_EXPORTER_OTLP_ENDPOINT`) and optional `otel.headers`
+  (`OTEL_EXPORTER_OTLP_HEADERS`, stored in the chart Secret or supplied via
+  `secrets.keys.otelHeaders`).
+- **Granular SSRF egress policy (`egress.*`)**: enforced on both the control
+  plane and session gateway for customer-supplied URLs — `egress.allowPrivate`,
+  `egress.allowCidrs`, `egress.allowHosts`, `egress.denyCidrs`, and
+  `egress.allowMetadata` (keep `false` in cloud environments so IMDS stays
+  blocked).
 
 ## Sandboxed runners on Kubernetes
 

@@ -1,10 +1,12 @@
 ---
-summary: The audit log delivered to an S3-compatible bucket as an object an hour, or to Splunk's HTTP Event Collector.
+summary: The audit log delivered to S3-compatible buckets, Splunk HEC, Datadog Logs, Elasticsearch/OpenSearch, or signed HTTPS webhooks.
 ---
 
 Besides a webhook (see [Audit log](/docs/administer/audit-log)), the audit
-log can be delivered to your own archive and SIEM. Add destinations under
-Settings, Audit destinations, or with `POST
+log can be delivered continuously to your own archive and SIEM: S3-compatible
+object storage, Splunk HTTP Event Collector, Datadog Logs HTTP Intake,
+Elasticsearch or OpenSearch, or a signed NDJSON HTTPS webhook. Add
+destinations under Settings, Audit destinations, or with `POST
 /api/v1/orgs/{org}/audit-destinations`. Every entry written from then on is
 delivered to each destination once, in the shape the export writes.
 
@@ -63,6 +65,61 @@ not indexed after ten minutes is sent again, as Splunk advises, and each of
 its events carries the indexed field `ferricheck_resent=true`, so a search
 can tell a possible repeat.
 
+## Datadog Logs HTTP Intake
+
+```json
+{
+  "name": "Datadog SIEM",
+  "secret": "<Datadog API key>",
+  "config": {
+    "kind": "datadog",
+    "site": "datadoghq.com",
+    "service": "ferricheck"
+  }
+}
+```
+
+Delivers batches to Datadog's Logs HTTP Intake v2 API for the configured
+`site` (`datadoghq.com`, `datadoghq.eu`, `us3.datadoghq.com`,
+`us5.datadoghq.com`, `ap1.datadoghq.com`, `ap2.datadoghq.com`, or
+`ddog-gov.com`), sending the secret in `DD-API-KEY`. `service` is optional
+and defaults to `ferricheck`.
+
+## Elasticsearch / OpenSearch
+
+```json
+{
+  "name": "Elastic audit",
+  "secret": "<API key or bearer token>",
+  "config": {
+    "kind": "elastic",
+    "url": "https://elastic.example.com:9200",
+    "index": "ferricheck-audit"
+  }
+}
+```
+
+Streams entries through the cluster's `_bulk` API into the target `index`.
+Each document carries its deterministic audit entry ID so retries remain
+idempotent on the cluster side.
+
+## Signed HTTPS webhook
+
+```json
+{
+  "name": "Custom SIEM ingest",
+  "secret": "<HMAC-SHA256 signing secret>",
+  "config": {
+    "kind": "webhook",
+    "url": "https://siem.example.com/ingest/ferricheck"
+  }
+}
+```
+
+Posts newline-delimited JSON (`application/x-ndjson`) batches to your HTTPS
+endpoint, signed with an HMAC-SHA256 signature computed from the configured
+`secret` so receivers can verify authenticity before ingesting.
+
 ## Delivery
 
 Entries are queued for each destination in the same transaction that
@@ -91,10 +148,12 @@ again: entries written meanwhile are not queued for it, and the stretch
 shows as a gap. What waited before it was switched off is delivered once
 it is on.
 
-The URL of either destination is held to the rules every customer URL is:
-no private, loopback or link-local address, and HTTPS. The secret is sealed
+The URL of any destination is held to the rules every customer URL is:
+no private, loopback or link-local address (unless allowed by your
+self-hosted egress policy), and HTTPS. The secret is sealed
 with the organization's data key and never shown again. Changing where it
-is sent (a collector's `url`, a bucket's `endpoint`, `region`, `bucket` or
+is sent (a collector's `url`, a Datadog `site`, an Elastic `url` or `index`,
+or a bucket's `endpoint`, `region`, `bucket` or
 `pathStyle`) needs the secret given again, so the one held never goes to a
 host it was not given for. Removing a destination drops what waits for it;
 the server deletes those entries a batch at a time. Adding, changing,

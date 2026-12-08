@@ -764,6 +764,30 @@ authorization server metadata (RFC 8414); the issuer is the public URL.
   rules and elements that are new since the last pass. The page's
   Playwright trace is kept per the capture policy, a screenshot otherwise
   on failure. A runner without axe-core installed reports a platform error.
+- `audit`: unified Lighthouse and security-header audit (`ferridriver audit`
+  in Chromium) across Performance, Accessibility, Best Practices, SEO, and
+  security headers (`Content-Security-Policy`, `Strict-Transport-Security`,
+  `Cross-Origin-Opener-Policy`, `X-Frame-Options`, `Trusted-Types`). Captures
+  a bounded `AuditSummary` plus `audit-report.json` and judges against
+  `AuditBudgets`.
+- `heap`: V8 heap memory-leak regression check in Chromium. Runs an optional
+  setup script, captures a baseline heap snapshot after GC, repeats an
+  interaction loop `iterations` times, captures a final heap snapshot after
+  GC, and judges detached DOM count, duplicate strings, growing classes, and
+  retaining paths against `HeapBudgets`.
+- `mcp`: Streamable-HTTP MCP server synthetic check. Optionally verifies
+  RFC 9728 OAuth protected-resource discovery, performs the JSON-RPC
+  `initialize` → `notifications/initialized` → `tools/list` handshake,
+  computes a canonical SHA-256 fingerprint of the tool catalog to detect
+  schema drift, and executes optional `tools/call` assertions.
+- `llm`: streaming LLM / AI endpoint synthetic check against OpenAI Chat,
+  Anthropic Messages, or custom JSON/SSE endpoints. Measures time to first
+  token (TTFT), detects mid-stream stalls, computes tokens/sec, validates
+  optional JSON Schema contracts, and enforces substring rules.
+- `webmcp`: Chromium WebMCP site contract check (`--enable-features=WebMCP`).
+  Enumerates tools advertised via `page.webmcp.tools`, verifies expected
+  tools, `readOnly`/`consequential` annotations, and canonical input-schema
+  SHA-256 digests, and optionally invokes read-only tool call assertions.
 - `heartbeat`: the monitored job pings `/ping/{token}`; a missed deadline is a
   failed run produced by the control plane, no runner involved.
 
@@ -1143,10 +1167,13 @@ address policy. `job_runs_customer_code` in SQL and
   the disk limit. The deadline is the job's own limit (the check's timeout,
   the unit's, the session's) plus a grace: the bridge ends the container
   then, and the runner removes it five seconds later if it has not gone.
-- **One per job.** Each container is removed when its job ends; the bridge
-  ends when the runner's pipe closes, so a crashed runner takes its
-  containers with it, and a runner starting again removes any left under
-  its label. One browser per job, never shared.
+- **One per job, with warm standby.** Each container is removed when its job
+  ends; the bridge ends when the runner's pipe closes, so a crashed runner
+  takes its containers with it, and a runner starting again removes any left
+  under its label. One browser per job, never shared. When configured
+  (`sandbox/standby.rs`, `StandbyPool`), a runner pre-boots empty sandbox
+  containers so incoming browser jobs skip container startup latency; once
+  leased to a job, a container is still single-use and destroyed on completion.
 - **On Kubernetes** (`sandbox/pod.rs`) the job is a pod in a gVisor or Kata
   `RuntimeClass` made through `kubectl`, with the container's settings
   translated: the same user, capabilities, read-only root, limits (as
@@ -1424,18 +1451,27 @@ showed the very same image and was decided, whose decision it takes. A
 monitor's new screenshot becomes its baseline at once, `ON CONFLICT DO
 NOTHING` so two locations' first runs agree on one.
 
-**Review and merge.** `POST /visual/review` locks the comparisons, checks
+**Review, draw-to-mask, and merge.** `POST /visual/review` locks the comparisons, checks
 each is a change or a new screenshot with an image and, to approve, that
 its project's baselines are managed, then upserts the baseline of each
 screenshot's branch (the newest comparison when two name one), marks the
 decision on every unreviewed comparison of the same screenshot and image,
-audits and publishes `visual.updated`, all in one transaction. An agent's
+audits and publishes `visual.updated`, all in one transaction. Reviewers can
+also persist pixel ignore regions per test screenshot and browser directly
+from the diff inspector (`GET`/`PUT /visual/masks`, stored in `visual_masks`)
+so dynamic areas (timestamps, charts, ads) are masked on subsequent runs. An agent's
 review always takes the confirmation of destructive changes, an API key's
 past ten comparisons. `POST /visual/baselines/merge` moves a branch's
 baselines onto the default branch under the project's row lock, replacing
 those of the same screenshots. `visual:approve` is the scope of both.
 Comparisons go with their attempts (and so with run retention); the blob
 sweep leaves any digest a baseline or a comparison names.
+
+Suite runs additionally group recurring failures into **failure clusters**
+(`GET .../suites/{id}/clusters`, with triage categories and linked issue URLs),
+export reports as `junit`, `json`, `markdown`, `html`, `ctrf`, or `sarif`, and
+report live status to both GitHub (Check Runs + PR comments) and GitLab (commit
+statuses + MR notes).
 
 ## Variables, secrets and environments
 
@@ -1935,9 +1971,16 @@ view, through its server's relay at `/sockets/sessions/{org}/{project}/{id}`,
 since the `/api` proxy is fetch-based and cannot carry a WebSocket; a CDP
 connect URL names `/sockets/sessions/{org}/{project}/{id}/cdp` for the same
 reason. `ferricheck session open` opens one for CI and keeps it alive,
-`ferricheck session end --all --label` ends a CI run's, and the MCP tools
-`create_session`, `list_sessions`, `get_session`, `connect_session`,
-`extend_session`, `request_human` and `end_session` do the same for agents;
+`ferricheck session end --all --label` ends a CI run's, and the MCP server
+exposes both session lifecycle/control tools (`create_session`, `list_sessions`,
+`get_session`, `connect_session`, `control_session`, `extend_session`,
+`end_session`, `export_session`, `get_session_evidence`, `take_session_control`,
+`release_session_control`, `answer_session_human_request`) and **in-band
+browser session tools** (`session_snapshot`, `session_run_script`,
+`session_run_bdd`, `session_screenshot`, `session_search_page`,
+`session_extract`, `session_diagnostics`, `session_webmcp_tools`,
+`session_webmcp_call`) so any MCP client can drive, inspect, and extract data
+from a live session without opening a separate CDP/MCP connection.
 `create_session`, like the CLI, asks again through `no_capacity` until its
 `timeout_seconds`, with one idempotency key. A path segment that does not
 parse (a malformed id) is `404 not_found`, and every refusal of a path,
@@ -1945,10 +1988,15 @@ query or body carries the error envelope with its code.
 
 ## The agent
 
-`agent` is a tool loop over the Messages API (`ai::messages::Client::create_raw`,
-content kept as the API wrote it). A run is a row in `agent_runs`: its kind
-(`author` writes a check, `incident` works one), the conversation
-(`messages`), the tool calls of the last turn not yet done (`pending`),
+`agent` is a tool loop over ferricheck's multi-provider AI client (`ai/`),
+supporting Anthropic Messages, OpenAI-compatible endpoints (including local
+Ollama and vLLM via custom base URLs), and Amazon Bedrock — configured either
+server-wide or per-organization via BYOK (`api/ai_provider.rs`, credentials
+envelope-encrypted under the org's data key). A run is a row in `agent_runs`:
+its kind (`author` writes a browser check from a goal, `incident` investigates
+an open incident, `task` executes an autonomous goal-driven browser workflow),
+the conversation (`messages`), the tool calls of the last turn not yet done
+(`pending`),
 notes a person left for the next turn, the frozen system prompt and tool
 definitions, budgets of turns, seconds and millionths of a dollar, and what
 it has spent. Every replica runs the loop: it claims a due run with `FOR
@@ -2178,6 +2226,17 @@ at once on a 4xx other than 408 and 429. Sent spans are deleted after a
 day. The control plane's own traces go out over OTLP when
 `ferricheck-server` is built with the `otel` feature and
 `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
+
+**Web Bot Auth (RFC 9421).** Projects can mint and rotate Ed25519 signing keys
+(`api/bot_auth.rs`, `ferricheck_core::bot_auth`) whose private seeds are
+envelope-encrypted at rest under the organization's data key and never returned
+by the API. The control plane publishes each project's active and grace-period
+public keys as an unauthenticated RFC 9421 JWK directory at
+`GET /orgs/{org}/projects/{project}/.well-known/http-message-signatures-directory`.
+Runners sign outbound synthetic check requests with `Signature`,
+`Signature-Input`, and `Signature-Agent` headers so CDNs and WAFs (such as
+Cloudflare Verified Bots) can cryptographically verify ferricheck traffic
+without static IP allowlists.
 
 ## Private locations
 
@@ -2490,6 +2549,25 @@ Postmortems (`incident_postmortems`) are one per incident;
 `incident_follow_ups` are listed across projects for whoever reaches them,
 and their access follows the incident's project (`incidents.respond`).
 
+## SLOs and change events
+
+**Service Level Objectives (`api/slos.rs`, `engine/slos.rs`, `ferricheck_core::slo`).**
+Projects define persisted availability and latency-budget SLOs over selected
+checks or tags across rolling windows (up to 90 days; default 28 days) with
+Google SRE multi-window, multi-burn-rate alerting rules. Only judged runs
+count toward the error budget (`platform` and `tunnel_offline` unjudged runs
+never consume budget). SLOs are managed via the UI, REST API, CLI
+(`ferricheck slos`), Terraform (`ferricheck_slo`), and MCP (`list_slos`,
+`get_slo`, `create_slo`, `delete_slo`).
+
+**Change events (`api/change_events.rs`, `api/inbound.rs`).** Projects record
+deployments, configuration changes, feature-flag toggles, and incident markers
+via authenticated API/CLI (`ferricheck change-events`), MCP
+(`create_change_event`), or signed inbound webhook sources (managed via UI,
+API, or `ferricheck_change_event_source` in Terraform). Change events overlay
+directly on check latency/status timelines and are passed to the built-in
+incident agent (`recent_changes`) for root-cause correlation.
+
 ## The platform's own health
 
 `engine/platform.rs`. Every replica upserts a row in `replicas` every 30
@@ -2508,6 +2586,15 @@ progress). A condition that has held for its hold queues
 alert, and `platform.recovered` when it clears. `/metrics` renders the same
 reading at each scrape, so any replica answers alike and Prometheus can
 alert on its own when ferricheck cannot.
+
+**Staff Instance Admin (`api/admin.rs`).** Staff accounts (the first account on
+a fresh install, or accounts granted via `ferricheck-server operator grant
+--staff`) have access to instance-wide diagnostics
+(`GET /api/v1/admin/diagnostics` — live Postgres ping latency, applied SQLx
+migrations, runner fleet and job queue counts, org/project/check/SLO/open
+incident totals, and non-secret storage, email, AI, signup, and egress policy
+flags), organization listing (`GET /api/v1/admin/organizations`), manual plan
+assignment, and rejected billing report retries.
 
 ## Audit
 
@@ -2528,8 +2615,11 @@ retention. An entry about something in a project carries its
 `/projects/{project}/audit`.
 
 Audit destinations (`audit_destinations`, `audit_stream.rs`) deliver the
-log to an S3-compatible bucket or a Splunk HTTP Event Collector. The
-statement writing an entry also queues it in `audit_deliveries` for each
+log to five SIEM and archival backends: an S3-compatible bucket (`s3`), a
+Splunk HTTP Event Collector (`splunk`), a generic HTTPS webhook with
+HMAC-SHA256 signed NDJSON batches (`webhook`), Datadog Logs HTTP Intake v2
+(`datadog`), and Elasticsearch or OpenSearch via the `_bulk` API (`elastic`).
+The statement writing an entry also queues it in `audit_deliveries` for each
 destination, so an entry is queued exactly when it is written. A
 destination's lease (`leased_until`, claimed `FOR NO KEY UPDATE SKIP
 LOCKED`, so the key-share locks the queue takes never wait on it) lets one
@@ -2541,7 +2631,9 @@ written as one gzipped JSON Lines object at
 create-only semantics, so a resend after a crash finds the object there
 and compares it; for Splunk, up to 500 entries on a channel of the batch's
 own, marked sent before they go and confirmed through indexer
-acknowledgement. Splunk answers an acknowledgement true once and then
+acknowledgement; for generic webhooks, Datadog, and Elasticsearch/OpenSearch,
+sealed batches delivered over HTTPS through the egress client with retry
+backoff and idempotent batch tracking. Splunk answers an acknowledgement true once and then
 forgets it, so the answer is recorded (`confirmed_at`) the moment it is
 heard, and a replica dying after that finishes the batch without asking
 again; a batch whose answer was lost is asked about rather than sent
@@ -2605,26 +2697,35 @@ the project's rows (`docs/design/projects.md`, Lifecycle).
 
 ## Crates
 
-- `ferricheck-core`: domain types shared by server, runner and CLI, the
+- `ferricheck-core`: domain types shared by server, runner and CLI (all 14
+  check configs, SLOs, Web Bot Auth RFC 9421 signing, visual masks), the
   runner wire protocol, the stream multiplexer of sessions and tunnels,
   tunnel allowlists, assertion evaluation, the shutdown signal and the MCP
   tools' documented shape.
 - `ferricheck-server`: database, API, scheduler, engine, notifier, storage,
-  AI, and the operator's binary, `ferricheck-server` (`src/bin`): `serve`
-  (with `--embedded-runner`, a runner in its process for a small install),
-  `gateway`, `migrate`, `keys`, `operator`, `openapi`, and the hidden
-  `reference` that prints its commands and the MCP tools for the docs.
-- `ferricheck-runner`: the runner agent and its executors, a job's egress
-  proxy, its sandbox, and the tunnel agent.
-- `ferricheck-sandbox`: the program inside a job's sandbox, the bridge to
-  the runner and the `exec` that starts ferridriver; built into the job
-  image only.
+  multi-provider BYOK AI, 129-tool `/mcp` server, SIEM audit streaming, Staff
+  Instance Admin, and the operator's binary, `ferricheck-server` (`src/bin`):
+  `serve` (with `--embedded-runner`, a runner in its process for a small
+  install), `gateway`, `migrate`, `keys`, `operator`, `openapi`, and the
+  hidden `reference` that prints its commands and the MCP tools for the docs.
+  Optional Cargo features: `cloud` (default, commercial SaaS billing/Stripe;
+  omit with `--no-default-features` for a stripped self-hosted-only binary)
+  and `otel` (control-plane OTLP trace export).
+- `ferricheck-runner`: the runner agent and its executors powered by
+  `ferridriver v0.9.0`, a job's egress proxy, Docker/Podman/Kubernetes
+  sandboxes with `StandbyPool` pre-booted containers, browser sessions, and
+  the tunnel agent.
+- `ferricheck-sandbox`: the program inside a job's sandbox (`Dockerfile.sandbox`),
+  the bridge to the runner and the `exec` that starts `ferridriver`; built
+  into the job image only.
 - `ferricheck`: the CLI customers install (`/install.sh`), which drives a
-  control plane over its API (`login`, `deploy`, `export`, `test`,
-  `trigger`, `run`, `session`, `visual`, `locations`, `runners`, `skills`,
-  each with `--output json`) and runs a private location's `runner` and
-  `tunnel` agent. It links nothing of the control plane: no
-  `ferricheck-server`, no sqlx, no mail or billing, and
+  control plane over its API (`login`, `selfhost`, `init`, `migrate`,
+  `record`, `deploy`, `export`, `test`, `trigger`, `run`, `session`, `agent`,
+  `checks`, `runs`, `slos`, `change-events`, `bot-auth`, `incidents`,
+  `status-pages`, `visual`, `locations`, `runners`, `tunnels`, `variables`,
+  `audit-destinations`, `skills`, each with `--output json`) and runs a
+  private location's `runner` and `tunnel` agent. It links nothing of the
+  control plane: no `ferricheck-server`, no sqlx, no mail or billing, and
   `tests/dependencies.rs` fails when one comes back. `skills` describes the
   MCP tools from the reference `ferricheck-server reference mcp` writes into
   the docs, which a test holds equal to the server's.
@@ -2632,6 +2733,11 @@ the project's rows (`docs/design/projects.md`, Lifecycle).
   options every command takes (`--output`, `--log-json`), logging and the
   `otel` feature, the `{ ok, data, error }` envelope, and the command
   reference the docs render.
+- `ferricheck-load`: load and soak test harness (`just load`) that spins up
+  two release `ferricheck-server` replicas, real `ferricheck runner`
+  processes, and a tunnel agent to benchmark suite scale, concurrent
+  sessions, tunnel throughput, replica/runner failover, monitor isolation,
+  traffic interference, and multi-tenant dispatch latency.
 
 The web app (`web/`) is TanStack Start with shadcn/ui, talking to `/api/v1`.
 Its navigation is one declaration, `web/src/lib/navigation.ts`: the

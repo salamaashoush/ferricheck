@@ -176,9 +176,10 @@ keys reach ferricheck's resources and nothing else.
 8. **An uptime service** that probes a URL from outside: Better Stack
    (free: 10 monitors, every 3 minutes) or UptimeRobot (free: 50 monitors,
    every 5 minutes, commercial use allowed).
-9. **GitHub**: the images are on ghcr.io. While the packages are private
-   the hosts need a token with `read:packages` (a classic personal access
-   token) to pull them.
+9. **GitHub Container Registry**: the official release images are public on
+   `ghcr.io`, so hosts can pull them without authentication. If you mirror
+   images into a private registry or pull private builds, create a token
+   with `read:packages` (or your registry's pull credential) for the hosts.
 10. **1Password**: one item holding every secret below as its own field,
     in a vault only operators reach.
 
@@ -313,7 +314,7 @@ deploy/hetzner/deploy ferricheck-1 <sha or release> controlplane.env.op backup.e
    afterwards it runs `ferricheck-host upgrade <version>` (Upgrading and
    rolling back).
 
-The first time, log the host in to ghcr.io before deploying:
+If you pull from a private registry mirror, log the host in before deploying:
 
 ```bash
 op read "op://<vault>/<item>/ghcr-token" |

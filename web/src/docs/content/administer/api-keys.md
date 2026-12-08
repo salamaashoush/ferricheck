@@ -39,4 +39,18 @@ Writing implies reading the same thing, and `projects:write`,
 scopes existed, holds what that role implies: viewer the four read scopes,
 member everything but `admin`, admin everything. A request outside a key's
 scopes answers 403 with the code `insufficient_scope`. A CI job can hold a
-short-lived token instead of a key; see Running from CI without an API key.
+short-lived token instead of a key; see [CI without API keys](/docs/automate/ci-without-api-keys).
+
+## Overlap key rotation
+
+Rotate a long-lived API key without breaking active CI workflows or scripts:
+click **Rotate** on the key under **Settings → API keys**, or call
+`POST /api/v1/orgs/{org}/api-keys/{id}/rotate`.
+
+Rotation creates a replacement key with the exact same role, scopes and
+project memberships, returns the new `fck_...` secret once, and keeps the
+previous key valid during a configurable **overlap grace window** (default
+`24` hours, up to `168` hours / 7 days; capped at the old key's existing
+expiration if sooner). Update your CI secret store during the overlap window
+so requests transition cleanly before the previous key expires automatically.
+Every rotation is recorded in the audit log as `api_key.rotated`.

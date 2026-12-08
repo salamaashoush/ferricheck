@@ -11,9 +11,15 @@ An incident is the team's account of one problem in one project. A check opens o
 - **Resolve** closes it, as fixed or as not an incident, a false alarm left out of incident counts. A check's incident also resolves itself when the check recovers.
 - An email's acknowledge and resolve links work without signing in, for the person they were sent to.
 
-## Attaching incidents
+## Attaching and automatic grouping
 
 When several incidents are one outage, attach each to the one the team works. An attached incident keeps its own lifecycle but stops paging; the parent pages for the outage, and its postmortem covers its children.
+
+To reduce alert storms automatically, configure a project's **incident grouping window** (`incidentGroupingWindowSeconds`) in project settings: when another check in the same project fails while an active incident was opened within that window, ferricheck automatically attaches the new incident to the active parent so responders receive one coordinated page instead of a flood.
+
+## Cooldown reopen
+
+Flapping checks can briefly recover and fail again minutes later. Configure a project's **reopen cooldown** (`reopenCooldownSeconds`) so that if a check fails again within the cooldown window after its incident was resolved as **Fixed**, ferricheck reopens the existing incident (recording the reopen on its timeline) instead of creating duplicate incident numbers and fresh escalations. Incidents resolved as **Not an incident** are never automatically reopened.
 
 ## Telling customers
 

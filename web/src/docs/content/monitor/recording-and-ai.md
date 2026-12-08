@@ -6,7 +6,20 @@ A browser check can start from a script you write, a journey you record, or a go
 
 ## Record a journey
 
-**Record a journey** opens a browser on a location's runner and shows it live. Click and type through the journey as a user would; each step becomes a line of the script, with locators chosen as Playwright's code generator chooses them. Values you type into fields marked secret stay out of the steps, the replay and the viewers, and become the project's secrets when you save. **Use as check** turns the recording into a browser check you can edit before saving.
+You can record a journey either in a remote browser inside the web app or locally from the CLI with `ferricheck record`:
+
+- **In the web app**: **Record a journey** opens a browser on a location's runner and shows it live. Click and type through the journey as a user would; each step becomes a line of the script, with locators chosen as Playwright's code generator chooses them. Values you type into fields marked secret stay out of the steps, the replay and the viewers, and become the project's secrets when you save. **Use as check** turns the recording into a browser check you can edit before saving.
+- **From the CLI (`ferricheck record`)**: launch an interactive local recording browser powered by `ferridriver codegen` and write a ready-to-deploy TypeScript spec, Gherkin `.feature` file, or Rust integration test:
+
+```bash
+# Record a TypeScript @ferridriver/test check script
+ferricheck record https://shop.example.com --out checks/checkout.test.ts
+
+# Record a Cucumber Gherkin feature file in Firefox
+ferricheck record https://shop.example.com --format bdd --browser firefox -o features/checkout.feature
+```
+
+`--format` accepts `test` (default), `bdd`, or `rust`; `--browser` accepts `chromium` (default), `firefox`, or `webkit`. When `-o` / `--out` is omitted, the generated code is written to standard output. When the browser closes, `ferricheck record` prints the exact next commands to dry-run (`ferricheck test`) and deploy (`ferricheck deploy`) your check.
 
 ## Write a check with AI
 

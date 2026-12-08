@@ -29,6 +29,30 @@ By default, new SLOs use three Google SRE burn-rate rules:
 
 When a rule transitions state, ferricheck emits `slo.burn_rate.firing` and `slo.burn_rate.resolved` events through your project's [alert routes](/docs/respond/alerts) and [webhooks](/docs/respond/webhooks).
 
+## Monitoring as code and CLI
+
+Declare SLOs alongside your checks in `ferricheck.toml` using `[[slo]]` blocks (see [Monitoring as code](/docs/automate/monitoring-as-code)):
+
+```toml
+[[slo]]
+name = "Checkout Availability"
+description = "Core checkout flow"
+sliKind = "availability"
+targetPct = 99.9
+windowDays = 30
+minRunsForAlert = 10
+enabled = true
+checks = ["checkout"]
+```
+
+Deploy with `ferricheck deploy --yes`, and pass `--record-change` to stamp a [change event](/docs/respond/change-events) whenever your release ships:
+
+```shell
+ferricheck deploy --yes --record-change --change-revision "$GITHUB_SHA"
+```
+
+You can also inspect and manage SLOs directly from the CLI (`ferricheck slos list`, `get`, `create`, `delete`) or declaratively with the `ferricheck_slo` [Terraform resource](/docs/automate/terraform).
+
 ## API
 
 SLOs can be managed programmatically through the REST API:

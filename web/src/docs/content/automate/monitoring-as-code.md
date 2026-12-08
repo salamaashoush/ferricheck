@@ -88,3 +88,52 @@ A check's run policy sits beside its other settings: `retries`,
 `retryElsewhere` (retry a failed attempt from another of the check's
 locations with a runner online; the result still counts for the location
 that failed), `locationQuorum` and `runStrategy`.
+
+## Declaring SLOs (`[[slo]]`)
+
+Declare project [SLOs](/docs/respond/slos) alongside your checks with one
+`[[slo]]` table per objective. Reference checks declared in the same file by
+their `key` (leave `checks` empty to cover every check in the project):
+
+```toml
+[[slo]]
+name = "API Availability"
+description = "Core API uptime"
+sliKind = "availability"
+targetPct = 99.9
+windowDays = 30
+minRunsForAlert = 10
+enabled = true
+checks = ["api-health"]
+
+[[slo]]
+name = "Global Latency"
+sliKind = "latency_budget"
+latencyThresholdMs = 500
+targetPct = 99.5
+windowDays = 14
+minRunsForAlert = 20
+enabled = true
+```
+
+`ferricheck export` writes existing SLOs as `[[slo]]` blocks too, and
+`ferricheck deploy` creates, updates, and prunes managed SLOs in the same
+pass as checks.
+
+## Recording a deployment change event
+
+Pass `--record-change` to `ferricheck deploy` to automatically record a
+`deploy` [change event](/docs/respond/change-events) whenever a non-dry-run
+deploy succeeds, so check charts and incident timelines mark the exact moment
+monitoring or service configuration changed:
+
+```bash
+ferricheck deploy --environment production --yes \
+  --record-change \
+  --change-title "Deploy storefront v2.14.0" \
+  --change-revision "${GITHUB_SHA}"
+```
+
+`--change-title` and `--change-revision` each imply `--record-change`. When
+omitted, ferricheck derives a concise title summarizing the deploy and picks
+up the Git commit SHA from CI or the local checkout when available.

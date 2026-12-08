@@ -93,12 +93,17 @@ Options:
   passed. A test muted on the suite's page still runs, and its failure is
   printed as muted and fails nothing.
 - `--github-status` posts a commit status `ferricheck/<suite>` (pending,
-  then the verdict) and `--pr-comment` keeps one comment per suite on the
-  pull request with the failed and flaky tests, each failure marked new or
-  failing on the default branch too. Both use the job's `GITHUB_TOKEN`
-  (`permissions: statuses: write, pull-requests: write`); the server holds
-  no repository credential. What GitHub refuses, a spent rate limit
-  included, is printed and never fails the run.
+  then the verdict), `--github-check` creates a **GitHub Check Run** with
+  structured failure annotations on the commit (`permissions: checks: write`),
+  and `--pr-comment` keeps one comment per suite on the pull request with the
+  failed and flaky tests, each failure marked new or failing on the default
+  branch too (`permissions: statuses: write, pull-requests: write`). All three
+  use the job's `GITHUB_TOKEN`; the server holds no repository credential.
+  What GitHub refuses, a spent rate limit included, is printed and never fails
+  the run.
+- On **GitLab CI**, `--gitlab-status` posts a commit status and `--mr-comment`
+  maintains a single merge-request note with failed and flaky tests, using
+  `GITLAB_TOKEN` (or `CI_JOB_TOKEN`).
 - `--source` names the suite and scopes test identities within the
   project. It defaults to the repository and the suite's directory
   (`acme/web:e2e`), so a test keeps its history across runs, branches and
@@ -164,3 +169,48 @@ only the files it shipped itself, `POST /suite-runs` starts a run
 `GET /suite-runs/{id}?waitSeconds=25`, `.../results?after=<seq>`,
 `.../tests?outcome=failed,flaky` and `POST .../cancel` follow it. Suite runs
 are kept as long as the organization's runs.
+
+## Migrating an existing Playwright suite
+
+Run `ferricheck migrate playwright` inside any repository with a
+`playwright.config.{ts,js,mjs,cjs}` to scan your specs, flag Playwright-only
+patterns, generate a drop-in `ferridriver.toml` (with `@playwright/test`
+module aliasing), and print a ready-to-commit GitHub Actions or GitLab CI
+workflow:
+
+```bash
+ferricheck migrate playwright --dir ./e2e --write --ci github
+```
+
+Pass `--ci gitlab` for a GitLab CI template, or `--overwrite` to replace an
+existing `ferridriver.toml`.
+
+## Report exports (CTRF, SARIF, HTML, JUnit)
+
+Download any completed suite run in six standard formats from the run's
+**Export** menu or via
+`GET /api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/export?format=<fmt>`:
+
+- `ctrf`: **Common Test Report Format (CTRF)** JSON for universal CI dashboards and flaky-test tools.
+- `sarif`: **SARIF v2.1.0** JSON for GitHub Code Scanning and security/quality gates.
+- `html`: self-contained standalone HTML report for archiving or sharing offline.
+- `junit`, `json`, and `markdown`: XML test reports, raw JSON, and PR-friendly Markdown summaries.
+
+## Suite failure clusters
+
+Each suite aggregates recurring failures across recent runs into
+**Failure Clusters** on the suite's page (and at
+`GET /api/v1/orgs/{org}/projects/{project}/suites/{id}/clusters`), grouping
+tests that fail with the same normalized error signature so a single broken
+dependency or selector change surfaces as one cluster instead of dozens of
+unrelated red rows.
+
+## Built-in BDD step catalog
+
+Cucumber `.feature` suites running on `ferridriver-bdd` ship with a
+**17-module built-in step catalog** (with syntax highlighting and live
+autocompletion in the web editor) covering `navigation`, `interaction`,
+`assertion`, `wait`, `api`, `cookie`, `dialog`, `emulation`, `file`, `frame`,
+`javascript`, `mouse`, `network`, `screenshot`, `storage`, `variable`, and
+`window` steps — so common browser journeys need little or no custom step
+glue.

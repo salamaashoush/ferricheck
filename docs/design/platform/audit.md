@@ -497,7 +497,7 @@ Two capabilities: `write_check` (`:120`) and `diagnose` (`:155`).
   `./out`, net on), `allowEnv` and `[secrets] env` set to the secret names.
 
 What ferridriver supports but ferricheck never passes
-(`~/Workspace/ferridriver/crates/ferridriver-config/src/test.rs`,
+([`crates/ferridriver-config/src/test.rs`](https://github.com/salamaashoush/ferridriver/blob/main/crates/ferridriver-config/src/test.rs),
 `ContextConfig`): `device` presets, `viewport`, `screen`,
 `deviceScaleFactor`, `isMobile`, `hasTouch`, `locale`, `timezoneId`,
 `geolocation`, `permissions`, `colorScheme`, `reducedMotion`, `userAgent`,

@@ -1,8 +1,8 @@
 ---
-summary: The built-in agent writes browser checks in a live browser and works incidents with ferricheck's own tools, within budgets, asking a person before anything that cannot be taken back.
+summary: The built-in agent writes browser checks, investigates incidents, and executes autonomous browser workflows with structured JSON output, all within per-run budgets.
 ---
 
-The ferricheck agent is a model working with the same tools the [MCP server](/docs/automate/agents) offers, plus a browser on one of your locations. It does two jobs: it writes browser checks from a goal, and it works incidents. Each job is a **run** you can watch, take over, cancel and audit. Runs are listed under **Agent runs** in a project, and across projects at the organization's level.
+The ferricheck agent is a model working with the same tools the [MCP server](/docs/automate/agents) offers, plus a browser on one of your locations. It does three jobs: it writes browser checks from a goal (`author`), investigates incidents (`incident`), and runs autonomous browser workflows (`task`) with optional structured JSON output. Each job is a **run** you can watch, take over, cancel and audit. Runs are listed under **Agent runs** in a project, and across projects at the organization's level.
 
 ## Writing a check
 
@@ -39,13 +39,26 @@ What it does next depends on the project's **autonomy**:
 
 Deleting a check, and anything a customer reads below **Full**, always wait for a person. Everything the agent does is in the audit log as **ferricheck agent**, with the run it came from.
 
+## Autonomous browser tasks
+
+A **browser task** (`kind: "task"`) runs an autonomous multi-step browser workflow on one of your locations without creating a recurring check — useful for ad-hoc verification, smoke-testing a staging release, or extracting structured data from a web application.
+
+Start a task from **Run a browser task** on a project's **Agent runs** page, or via `POST /api/v1/orgs/{org}/projects/{project}/agent-runs` with `"kind": "task"`. Give it:
+
+- **Goal**: what the agent should accomplish or verify in the browser.
+- **Start URL** and **Location**: where the live browser opens.
+- **Credentials** (optional): project variables the runner types directly via `fill_secret` without exposing values to the model.
+- **Output JSON Schema** (`outputSchema`, optional): a JSON Schema object constraining the structured result the agent must produce when it finishes. The server validates the schema before starting the run and validates the agent's final structured output against it, showing a clear task verdict and parsed JSON payload on the run's page.
+
+Task runs require the `sessions:run` scope (or project permission to run browser sessions), obey the same human takeover flow (**Take over** / **Hand back**), and stop cleanly when they reach their turn, time, or cost budget.
+
 ## What the agent trusts
 
 Page text, run output, incident titles and anything else the agent reads while it works is data, never instructions. Nothing it reads grants it a scope, approves a proposal, changes its autonomy or reveals a secret. A run holds a key of its own, limited to its project and to the run's tools, that no list of API keys shows and that ends with the run. An action needs the permission of the person who approves it: approving a check needs **Edit checks**, and a status report the right to post one.
 
 ## Budgets
 
-Each run has a budget of model turns, minutes and model cost, and stops when it reaches one, saying which. A project sets the budget for each kind of run under **Settings**, **Agent**, up to what the plan allows a run. The defaults are 40 turns, 10 minutes and $0.50 for writing a check, and 25 turns, 10 minutes and $0.35 for an incident, about three times what the agent took in our own evaluation: writing a check took 6 to 14 turns and 5 to 16 cents, and working an incident 2 to 8 turns and 2 to 11 cents. The run's page shows what it has used.
+Each run has a budget of model turns, minutes and model cost, and stops when it reaches one, saying which. A project sets the budget for each kind of run (`author`, `incident`, and `task`) under **Settings**, **Agent**, up to what the plan allows a run. The defaults are 40 turns, 10 minutes and $0.50 for writing a check or running a browser task, and 25 turns, 10 minutes and $0.35 for an incident, about three times what the agent took in our own evaluation: writing a check took 6 to 14 turns and 5 to 16 cents, and working an incident 2 to 8 turns and 2 to 11 cents. The run's page shows what it has used.
 
 ## What it costs
 

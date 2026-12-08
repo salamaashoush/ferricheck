@@ -3,7 +3,25 @@ summary: Day to day on a Hetzner install, logs, health, psql, disk and memory, a
 ---
 
 Everything here runs on the host as `ops`, through `ferricheck-host`,
-which runs `docker compose` on the host's project with its files.
+which runs `docker compose` on the host's project with its files. Staff
+operators can also inspect live platform health directly from the web app's
+**Instance Admin** hub at `/{org}/admin`.
+
+## Staff Instance Admin diagnostics hub
+
+Any account granted staff (`ferricheck-server operator grant <email> --staff`)
+can open `/{org}/admin` in the web app (backed by `GET /api/v1/admin/diagnostics`)
+for a live operational overview without SSHing into the host:
+
+- **Runtime & database**: server version and build SHA, live Postgres query
+  latency (`dbLatencyMs`), applied migration count and latest migration version.
+- **Platform configuration**: active artifact storage backend (`s3`, `file`,
+  or `memory`), email delivery mode, AI provider configuration status, signup
+  mode, and SSRF egress policy state (`allowPrivateEgress` and custom allow/deny
+  rules).
+- **Fleet & workload**: online vs. total runners, queued and running jobs,
+  plus total organizations, projects, checks, SLOs, and open incidents,
+  alongside organization management.
 
 ## Day to day
 

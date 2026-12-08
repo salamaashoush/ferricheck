@@ -17,9 +17,55 @@ Every change event belongs to a project and carries:
 - **Link** (optional): `http://` or `https://` URL to a release, pull request, or change ticket.
 - **Occurred at** (optional): UTC timestamp of the change (defaults to now).
 
-## Recording from CI/CD
+## Inbound webhook sources (6 providers)
 
-Send a `POST` request from your deployment workflow right after a rollout completes:
+Connect your deployment and feature-flag platforms directly so every rollout
+is recorded automatically without custom `curl` steps. Create a source under
+{% app path="/[org]/[project]/change-events" %}Change events{% /app %} (or
+declaratively with `ferricheck_change_event_source` in
+[Terraform](/docs/automate/terraform)), choosing one of six signed webhook
+providers:
+
+- **GitHub** (`github`): deployments, releases, and workflow runs verified with `X-Hub-Signature-256`.
+- **GitLab** (`gitlab`): deployment and pipeline hooks verified with `X-Gitlab-Token`.
+- **Vercel** (`vercel`): deployment webhooks verified with `x-vercel-signature`.
+- **Argo CD** (`argocd`): sync and rollout notifications.
+- **LaunchDarkly** (`launchdarkly`): feature-flag toggles verified with `X-LD-Signature`.
+- **Generic** (`generic`): HMAC-SHA256 signed JSON webhook for any custom pipeline.
+
+Each source generates a unique `webhookUrl` and a one-time `signingSecret`
+for verifying incoming payloads, and can optionally stamp a default
+`environment` onto every ingested event.
+
+## Recording from the CLI and CI/CD
+
+Record, list, or delete change events directly from the CLI with
+`ferricheck change-events`:
+
+```shell
+# Record a deployment event
+ferricheck change-events record \
+  --project storefront \
+  --kind deploy \
+  --title "Deploy storefront v2.14.0" \
+  --environment production \
+  --version v2.14.0 \
+  --commit-sha "$GITHUB_SHA"
+
+# List recent events
+ferricheck change-events list --project storefront --environment production
+```
+
+When deploying checks with [monitoring as code](/docs/automate/monitoring-as-code),
+pass `--record-change` (and optionally `--change-title` / `--change-revision`)
+to `ferricheck deploy` to record a `deploy` change event automatically upon a
+successful non-dry-run deploy:
+
+```shell
+ferricheck deploy --environment production --yes --record-change --change-revision "$GITHUB_SHA"
+```
+
+Or send a `POST` request directly from any workflow right after a rollout completes:
 
 ```shell
 curl -sS -X POST "{% var "origin" /%}/api/v1/orgs/{% var "org" /%}/projects/{% var "project" /%}/change-events" \
