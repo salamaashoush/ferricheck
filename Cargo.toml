@@ -70,14 +70,14 @@ http = "1"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1", "http2"] }
 hyper-util = { version = "0.1", features = ["tokio", "client-proxy"] }
-jsonschema = { version = "0.61", default-features = false }
+jsonschema = { version = "0.64", default-features = false }
 hkdf = "0.13"
 hmac = "0.13"
 lettre = { version = "0.11", default-features = false, features = ["builder", "hostname", "smtp-transport", "tokio1-rustls", "rustls-native-certs", "ring", "pool"] }
 metrics = "0.24"
 metrics-exporter-prometheus = { version = "0.18", default-features = false }
 mimalloc = "0.1"
-nix = { version = "0.31", default-features = false, features = ["fs", "hostname", "signal", "user"] }
+nix = { version = "0.32", default-features = false, features = ["fs", "hostname", "signal", "user"] }
 parking_lot = "0.13"
 rustc-hash = "2"
 object_store = { version = "0.14", features = ["aws"] }

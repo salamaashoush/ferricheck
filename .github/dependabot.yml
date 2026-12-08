@@ -4,7 +4,13 @@ updates:
     directory: /
     schedule:
       interval: weekly
-    open-pull-requests-limit: 10
+    open-pull-requests-limit: 5
+    groups:
+      rust-dependencies:
+        patterns:
+          - "*"
+    ignore:
+      - dependency-name: "ferridriver-*"
     commit-message:
       prefix: "build(deps)"
 
@@ -12,7 +18,11 @@ updates:
     directory: /terraform-provider-ferricheck
     schedule:
       interval: weekly
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 3
+    groups:
+      terraform-dependencies:
+        patterns:
+          - "*"
     commit-message:
       prefix: "build(terraform)"
 
@@ -20,7 +30,13 @@ updates:
     directory: /web
     schedule:
       interval: weekly
-    open-pull-requests-limit: 10
+    open-pull-requests-limit: 5
+    groups:
+      web-dependencies:
+        patterns:
+          - "*"
+    ignore:
+      - dependency-name: "wland"
     commit-message:
       prefix: "build(web)"
 
@@ -30,7 +46,10 @@ updates:
       - /web
     schedule:
       interval: weekly
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 3
+    ignore:
+      - dependency-name: "ubuntu"
+        update-types: ["version-update:semver-major"]
     commit-message:
       prefix: "build(docker)"
 
@@ -38,6 +57,10 @@ updates:
     directory: /
     schedule:
       interval: weekly
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 3
+    groups:
+      github-actions:
+        patterns:
+          - "*"
     commit-message:
       prefix: "ci(deps)"

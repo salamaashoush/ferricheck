@@ -49,6 +49,10 @@ fn authority() -> &'static Authority {
       .unwrap()
       .signed_by(&key, &ca)
       .unwrap();
+    #[expect(
+      deprecated,
+      reason = "ferricheck uses rustls's ring crypto provider consistently across crates"
+    )]
     let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
       .with_safe_default_protocol_versions()
       .unwrap()

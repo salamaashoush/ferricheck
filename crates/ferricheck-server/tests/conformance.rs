@@ -95,6 +95,10 @@ async fn self_signed_site() -> u16 {
     .unwrap()
     .self_signed(&key)
     .unwrap();
+  #[expect(
+    deprecated,
+    reason = "ferricheck uses rustls's ring crypto provider consistently across crates"
+  )]
   let provider = Arc::new(rustls::crypto::ring::default_provider());
   let mut config = rustls::ServerConfig::builder_with_provider(provider)
     .with_safe_default_protocol_versions()

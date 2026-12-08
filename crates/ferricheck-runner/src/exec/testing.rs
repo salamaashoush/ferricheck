@@ -105,6 +105,10 @@ async fn echo(stream: &mut (impl AsyncRead + AsyncWrite + Unpin)) -> String {
 pub async fn mtls_server(pki: &Pki) -> (u16, mpsc::UnboundedReceiver<String>) {
   let mut roots = rustls::RootCertStore::empty();
   roots.add(pki.ca_der.clone()).unwrap();
+  #[expect(
+    deprecated,
+    reason = "ferricheck uses rustls's ring crypto provider consistently across crates"
+  )]
   let provider = Arc::new(rustls::crypto::ring::default_provider());
   let verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider.clone())
     .build()

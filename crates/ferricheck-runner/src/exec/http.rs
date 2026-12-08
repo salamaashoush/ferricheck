@@ -773,6 +773,10 @@ impl TlsConfigs {
   /// `extra_roots` are trusted beside the webpki roots: the CA of a proxy
   /// that intercepts TLS, or of a company's internal services.
   pub fn new(extra_roots: &[CertificateDer<'static>]) -> anyhow::Result<Self> {
+    #[expect(
+      deprecated,
+      reason = "ferricheck uses rustls's ring crypto provider consistently across crates"
+    )]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let mut roots = rustls::RootCertStore {
       roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),

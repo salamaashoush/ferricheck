@@ -524,6 +524,10 @@ impl Store {
     static BASE_ROOTS: LazyLock<rustls::RootCertStore> = LazyLock::new(|| rustls::RootCertStore {
       roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
     });
+    #[expect(
+      deprecated,
+      reason = "ferricheck uses rustls's ring crypto provider consistently across crates"
+    )]
     static DEFAULT_TLS_PROVIDER: LazyLock<Arc<rustls::crypto::CryptoProvider>> =
       LazyLock::new(|| Arc::new(rustls::crypto::ring::default_provider()));
     static DEFAULT_STORE_TLS: LazyLock<Result<Arc<rustls::ClientConfig>, String>> = LazyLock::new(|| {

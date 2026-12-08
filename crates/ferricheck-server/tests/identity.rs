@@ -3922,7 +3922,7 @@ async fn nameserver(records: Arc<std::sync::Mutex<HashMap<String, String>>>) -> 
           response.add_answer(Record::from_rdata(
             query.name().clone(),
             60,
-            RData::TXT(TXT::new(vec![value.clone()])),
+            RData::TXT(TXT::try_new(std::iter::once(value.as_bytes())).unwrap()),
           ));
         }
       }
