@@ -11,6 +11,7 @@ import { FieldGroup } from "#/components/ui/field";
 import { ProviderButtons } from "#/components/app/providers";
 import { useServerMeta } from "#/lib/meta";
 import { landing, remember } from "#/lib/session";
+import { siteQuery } from "#/lib/site";
 
 export const Route = createFileRoute("/_auth/signup")({
   validateSearch: z.object({ redirect: z.string().optional(), invitation: z.string().optional() }),
@@ -29,6 +30,7 @@ function Signup() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const meta = useServerMeta();
+  const { data: site } = useQuery(siteQuery);
   const [error, setError] = useState<string>();
   // An invitation names the address it went to, which is the only one that
   // may accept it, so the person is not asked to type it again.
@@ -102,7 +104,7 @@ function Signup() {
           invitation
             ? "Create your account with the address the invitation was sent to."
             : meta.plans
-              ? "Free for up to 20 checks. No credit card needed."
+              ? "Free for up to 10 checks. No credit card needed."
               : "Create your account to start monitoring."
         }
       />
@@ -143,6 +145,19 @@ function Signup() {
           <form.AppForm>
             <form.SubmitButton className="w-full">Create account</form.SubmitButton>
           </form.AppForm>
+          {site?.enabled && (
+            <p className="text-center type-meta text-muted-foreground">
+              By creating an account you agree to the{" "}
+              <Link to="/terms" className="text-foreground underline-offset-4 hover:underline">
+                Terms of Service
+              </Link>{" "}
+              and{" "}
+              <Link to="/privacy" className="text-foreground underline-offset-4 hover:underline">
+                Privacy Policy
+              </Link>
+              .
+            </p>
+          )}
         </FieldGroup>
       </form>
       <p className="text-center text-muted-foreground">

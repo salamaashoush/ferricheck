@@ -18,6 +18,8 @@ import {
 } from "#/components/ui/navigation-menu";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "#/components/ui/sheet";
 
+const GITHUB_URL = "https://github.com/salamaashoush/ferricheck";
+
 const NAV_LINK =
   "inline-flex h-9 items-center rounded-md px-3 text-sm text-muted-foreground transition-colors duration-(--duration-fast) hover:text-foreground aria-[current=page]:text-foreground";
 
@@ -102,6 +104,14 @@ function MobileMenu() {
           <Link to={PRICING} className="rounded-md px-2 py-2.5 text-base font-medium hover:bg-accent">
             Pricing
           </Link>
+          <a
+            href={GITHUB_URL}
+            target="_blank"
+            rel="noreferrer"
+            className="rounded-md px-2 py-2.5 text-base font-medium hover:bg-accent"
+          >
+            GitHub
+          </a>
           <div className="mt-6 grid grid-cols-2 gap-2">
             <Button variant="outline" size="lg" asChild>
               <Link to="/login">Sign in</Link>
@@ -132,6 +142,9 @@ function SiteHeader() {
           <Link to={PRICING} className={NAV_LINK}>
             Pricing
           </Link>
+          <a href={GITHUB_URL} target="_blank" rel="noreferrer" className={NAV_LINK}>
+            GitHub
+          </a>
         </nav>
         <div className="ml-auto flex items-center gap-2">
           <Button variant="ghost" asChild className="hidden text-muted-foreground hover:text-foreground sm:inline-flex">
@@ -198,7 +211,7 @@ function FooterColumn({ title, children }: { title: string; children: ReactNode 
 function SiteFooter() {
   return (
     <footer className="border-t bg-sunken">
-      <div className="site-frame site-pad grid gap-10 py-14 sm:grid-cols-2 lg:grid-cols-[1.4fr_1fr_1fr_1fr]">
+      <div className="site-frame site-pad grid gap-10 py-14 sm:grid-cols-2 lg:grid-cols-[1.4fr_1fr_1fr_1fr_1fr]">
         <div className="flex flex-col items-start gap-4">
           <Wordmark />
           <p className="max-w-xs text-sm text-muted-foreground">
@@ -267,6 +280,33 @@ function SiteFooter() {
             <DocsLink path="/docs/api" className={FOOTER_LINK}>
               REST API
             </DocsLink>
+          </li>
+          <li>
+            <a href={GITHUB_URL} target="_blank" rel="noreferrer" className={FOOTER_LINK}>
+              GitHub
+            </a>
+          </li>
+        </FooterColumn>
+        <FooterColumn title="Trust & legal">
+          <li>
+            <Link to="/security" className={FOOTER_LINK}>
+              Security
+            </Link>
+          </li>
+          <li>
+            <Link to="/privacy" className={FOOTER_LINK}>
+              Privacy
+            </Link>
+          </li>
+          <li>
+            <Link to="/terms" className={FOOTER_LINK}>
+              Terms
+            </Link>
+          </li>
+          <li>
+            <a href={`${GITHUB_URL}/security/advisories/new`} target="_blank" rel="noreferrer" className={FOOTER_LINK}>
+              Report a vulnerability
+            </a>
           </li>
         </FooterColumn>
       </div>

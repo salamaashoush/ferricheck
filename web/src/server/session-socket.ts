@@ -63,7 +63,7 @@ export default defineWebSocketHandler({
     const upstreamUrl = new URL(found.path, sessionTarget());
     upstreamUrl.protocol = upstreamUrl.protocol === "https:" ? "wss:" : "ws:";
     const headers: Record<string, string> = {};
-    for (const name of ["cookie", "origin", "user-agent", "authorization"]) {
+    for (const name of ["cookie", "origin", "user-agent", "authorization", "x-forwarded-for"]) {
       const value = peer.request.headers.get(name);
       if (value) headers[name] = value;
     }
@@ -93,8 +93,12 @@ export default defineWebSocketHandler({
         peer.send(new Uint8Array(data));
       }
     });
+    upstream.addEventListener("error", () => {
+      if (!relays.delete(peer.id)) return;
+      peer.close(1011, "upstream socket error");
+    });
     upstream.addEventListener("close", (event) => {
-      relays.delete(peer.id);
+      if (!relays.delete(peer.id)) return;
       peer.close(reserved(event.code) ? 1011 : event.code, event.reason);
     });
   },

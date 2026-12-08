@@ -198,8 +198,10 @@ at the plan they were used on.
 - For the agent, the part of each model call's cost that fell past the
   plan's credit, only for subscriptions that carry the agent's price and
   are past their trial: a trial and every other plan stop at the credit,
-  so nothing past it is ever spent there. An organization with its own
-  Anthropic key is never metered. It goes in its own event, one per
+  so nothing past it is ever spent there. An organization with its own AI
+  provider key configured in **Settings → AI** (Anthropic, OpenAI-compatible
+  such as Ollama, vLLM, OpenRouter or LiteLLM, or Amazon Bedrock) is never
+  metered. It goes in its own event, one per
   organization and hour, with its own identifier, by the same loop and
   with the same guarantees as browser time below. The spend limit an
   owner sets covers both.

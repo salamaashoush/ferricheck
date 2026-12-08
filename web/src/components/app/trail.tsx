@@ -45,7 +45,7 @@ export function Trail({ crumbs, lead }: { crumbs: Crumb[]; lead?: ReactNode }) {
           const last = i === crumbs.length - 1;
           return (
             <Fragment key={crumb.id}>
-              {(lead || i > 0) && <Slash always={last} />}
+              {(lead || i > 0) && <Slash always={Boolean(lead) && last} />}
               <li className={cn("flex min-w-0 items-center", !last && "hidden md:flex")}>
                 {last ? (
                   <span aria-current="page" title={crumb.label} className="truncate font-medium text-foreground">

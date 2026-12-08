@@ -34,7 +34,10 @@ import { Route as DesignIndexRouteImport } from './routes/[_]design/index'
 import { Route as DesignDefinitionRouteImport } from './routes/[_]design/definition'
 import { Route as DesignLocationsRouteImport } from './routes/[_]design/locations'
 import { Route as SitePricingRouteImport } from './routes/_site/pricing'
+import { Route as SitePrivacyRouteImport } from './routes/_site/privacy'
+import { Route as SiteSecurityRouteImport } from './routes/_site/security'
 import { Route as SiteSelfHostingRouteImport } from './routes/_site/self-hosting'
+import { Route as SiteTermsRouteImport } from './routes/_site/terms'
 import { Route as DocsIndexRouteImport } from './routes/docs/index'
 import { Route as DocsSplatRouteImport } from './routes/docs/$'
 import { Route as DocsLlmsFullDottxtRouteImport } from './routes/docs/llms-full[.]txt'
@@ -414,9 +417,24 @@ const SitePricingRoute = SitePricingRouteImport.update({
   path: '/pricing',
   getParentRoute: () => SiteRoute,
 } as any)
+const SitePrivacyRoute = SitePrivacyRouteImport.update({
+  id: '/privacy',
+  path: '/privacy',
+  getParentRoute: () => SiteRoute,
+} as any)
+const SiteSecurityRoute = SiteSecurityRouteImport.update({
+  id: '/security',
+  path: '/security',
+  getParentRoute: () => SiteRoute,
+} as any)
 const SiteSelfHostingRoute = SiteSelfHostingRouteImport.update({
   id: '/self-hosting',
   path: '/self-hosting',
+  getParentRoute: () => SiteRoute,
+} as any)
+const SiteTermsRoute = SiteTermsRouteImport.update({
+  id: '/terms',
+  path: '/terms',
   getParentRoute: () => SiteRoute,
 } as any)
 const DocsIndexRoute = DocsIndexRouteImport.update({
@@ -1879,7 +1897,10 @@ export interface FileRoutesByFullPath {
   '/_design/definition': typeof DesignDefinitionRoute
   '/_design/locations': typeof DesignLocationsRoute
   '/pricing': typeof SitePricingRoute
+  '/privacy': typeof SitePrivacyRoute
+  '/security': typeof SiteSecurityRoute
   '/self-hosting': typeof SiteSelfHostingRoute
+  '/terms': typeof SiteTermsRoute
   '/docs/$': typeof DocsSplatRoute
   '/docs/llms-full.txt': typeof DocsLlmsFullDottxtRoute
   '/docs/llms.txt': typeof DocsLlmsDottxtRoute
@@ -2139,7 +2160,10 @@ export interface FileRoutesByTo {
   '/_design/definition': typeof DesignDefinitionRoute
   '/_design/locations': typeof DesignLocationsRoute
   '/pricing': typeof SitePricingRoute
+  '/privacy': typeof SitePrivacyRoute
+  '/security': typeof SiteSecurityRoute
   '/self-hosting': typeof SiteSelfHostingRoute
+  '/terms': typeof SiteTermsRoute
   '/docs/$': typeof DocsSplatRoute
   '/docs/llms-full.txt': typeof DocsLlmsFullDottxtRoute
   '/docs/llms.txt': typeof DocsLlmsDottxtRoute
@@ -2366,7 +2390,10 @@ export interface FileRoutesById {
   '/_design/definition': typeof DesignDefinitionRoute
   '/_design/locations': typeof DesignLocationsRoute
   '/_site/pricing': typeof SitePricingRoute
+  '/_site/privacy': typeof SitePrivacyRoute
+  '/_site/security': typeof SiteSecurityRoute
   '/_site/self-hosting': typeof SiteSelfHostingRoute
+  '/_site/terms': typeof SiteTermsRoute
   '/docs/$': typeof DocsSplatRoute
   '/docs/llms-full.txt': typeof DocsLlmsFullDottxtRoute
   '/docs/llms.txt': typeof DocsLlmsDottxtRoute
@@ -2649,7 +2676,10 @@ export interface FileRouteTypes {
     | '/_design/definition'
     | '/_design/locations'
     | '/pricing'
+    | '/privacy'
+    | '/security'
     | '/self-hosting'
+    | '/terms'
     | '/docs/$'
     | '/docs/llms-full.txt'
     | '/docs/llms.txt'
@@ -2909,7 +2939,10 @@ export interface FileRouteTypes {
     | '/_design/definition'
     | '/_design/locations'
     | '/pricing'
+    | '/privacy'
+    | '/security'
     | '/self-hosting'
+    | '/terms'
     | '/docs/$'
     | '/docs/llms-full.txt'
     | '/docs/llms.txt'
@@ -3135,7 +3168,10 @@ export interface FileRouteTypes {
     | '/_design/definition'
     | '/_design/locations'
     | '/_site/pricing'
+    | '/_site/privacy'
+    | '/_site/security'
     | '/_site/self-hosting'
+    | '/_site/terms'
     | '/docs/$'
     | '/docs/llms-full.txt'
     | '/docs/llms.txt'
@@ -3590,11 +3626,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SitePricingRouteImport
       parentRoute: typeof SiteRoute
     }
+    '/_site/privacy': {
+      id: '/_site/privacy'
+      path: '/privacy'
+      fullPath: '/privacy'
+      preLoaderRoute: typeof SitePrivacyRouteImport
+      parentRoute: typeof SiteRoute
+    }
+    '/_site/security': {
+      id: '/_site/security'
+      path: '/security'
+      fullPath: '/security'
+      preLoaderRoute: typeof SiteSecurityRouteImport
+      parentRoute: typeof SiteRoute
+    }
     '/_site/self-hosting': {
       id: '/_site/self-hosting'
       path: '/self-hosting'
       fullPath: '/self-hosting'
       preLoaderRoute: typeof SiteSelfHostingRouteImport
+      parentRoute: typeof SiteRoute
+    }
+    '/_site/terms': {
+      id: '/_site/terms'
+      path: '/terms'
+      fullPath: '/terms'
+      preLoaderRoute: typeof SiteTermsRouteImport
       parentRoute: typeof SiteRoute
     }
     '/docs/': {
@@ -6693,7 +6750,10 @@ const DesignRouteWithChildren =
 
 interface SiteRouteChildren {
   SitePricingRoute: typeof SitePricingRoute
+  SitePrivacyRoute: typeof SitePrivacyRoute
+  SiteSecurityRoute: typeof SiteSecurityRoute
   SiteSelfHostingRoute: typeof SiteSelfHostingRoute
+  SiteTermsRoute: typeof SiteTermsRoute
   SiteProductAgentsRoute: typeof SiteProductAgentsRoute
   SiteProductBrowserSessionsRoute: typeof SiteProductBrowserSessionsRoute
   SiteProductIncidentsRoute: typeof SiteProductIncidentsRoute
@@ -6703,7 +6763,10 @@ interface SiteRouteChildren {
 
 const SiteRouteChildren: SiteRouteChildren = {
   SitePricingRoute: SitePricingRoute,
+  SitePrivacyRoute: SitePrivacyRoute,
+  SiteSecurityRoute: SiteSecurityRoute,
   SiteSelfHostingRoute: SiteSelfHostingRoute,
+  SiteTermsRoute: SiteTermsRoute,
   SiteProductAgentsRoute: SiteProductAgentsRoute,
   SiteProductBrowserSessionsRoute: SiteProductBrowserSessionsRoute,
   SiteProductIncidentsRoute: SiteProductIncidentsRoute,

@@ -29,7 +29,7 @@ function Fence({ language, parts }: { language: CodeLanguage; parts: RenderableT
     )
     .join("")
     .replace(/\n$/, "");
-  return <CodeBlock code={code} language={language} label="Copy code" className="my-4" />;
+  return <CodeBlock code={code} language={language} label="Copy code" className="my-4" unbounded />;
 }
 
 function Heading({ id, level, children }: { id: string; level: number; children: ReactNode }) {
@@ -166,7 +166,10 @@ function render(node: RenderableTreeNode, key: number | string): ReactNode {
       return <Fence key={key} language={attributes.language as CodeLanguage} parts={node.children} />;
     case "Code":
       return (
-        <code key={key} className="rounded-sm bg-muted px-1 py-0.5 font-mono type-meta">
+        <code
+          key={key}
+          className="rounded-sm bg-muted px-1 py-0.5 font-mono type-meta break-words [overflow-wrap:anywhere]"
+        >
           {children}
         </code>
       );

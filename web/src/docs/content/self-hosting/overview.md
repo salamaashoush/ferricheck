@@ -14,9 +14,11 @@ summary: The pieces of an install: the control plane, embedded or distributed ru
 - **Runners**: `ferricheck runner`, one or more per location: the same
   `ferricheck` binary people install as the CLI, which carries nothing of the
   control plane. They need
-  `ferridriver` and Chromium for browser, performance and accessibility
-  checks, and axe-core (`ferridriver install axe`) for accessibility checks;
-  the image has all three. A runner without axe-core reports an
+  `ferridriver` and a browser for browser, performance, accessibility, audit,
+  heap and WebMCP checks, and axe-core (`ferridriver install axe`) for
+  accessibility checks; HTTP, multistep, TCP, DNS, SSL, heartbeat, MCP and
+  LLM checks run without a browser. The image has all three. A runner without
+  axe-core reports an
   accessibility run as a platform error, not judged and retried at another
   location, rather than failing the check. Runners only make outbound HTTPS
   requests to the control plane.
@@ -57,15 +59,20 @@ summary: The pieces of an install: the control plane, embedded or distributed ru
 - **Single-box Docker Compose** (`deploy/compose/selfhost.yaml`): Postgres,
   the control plane with `--embedded-runner`, and the web app—no S3 bucket or
   SMTP server required. See [Deploying](/docs/self-hosting/deploying).
-- **AI & multi-provider LLMs**: configure server-wide Anthropic or any
-  OpenAI-compatible endpoint (OpenAI, Ollama, OpenRouter, vLLM) via
-  `FERRICHECK_AI_PROVIDER`, `FERRICHECK_AI_BASE_URL`, `FERRICHECK_AI_API_KEY`,
-  and `FERRICHECK_AI_MODEL`, or set per-organization Anthropic keys in
-  **Settings → AI**. See [Configuration](/docs/self-hosting/configuration).
+- **AI & multi-provider LLMs**: configure server-wide Anthropic, Amazon
+  Bedrock, or any OpenAI-compatible endpoint (OpenAI, Ollama, vLLM,
+  OpenRouter, LiteLLM) via `FERRICHECK_AI_PROVIDER`, `FERRICHECK_AI_BASE_URL`,
+  `FERRICHECK_AI_API_KEY`, and `FERRICHECK_AI_MODEL`, or configure
+  per-organization BYOK providers (Anthropic, OpenAI-compatible, or Amazon
+  Bedrock) in **Settings → AI**. See [Configuration](/docs/self-hosting/configuration).
 - **Agentic workflows**: point MCP clients at
   `/mcp/{org}/{project}?toolsets=triage&compact=true` for a 66–95% smaller
-  tool-list token footprint, read run diagnostics via MCP resources
-  (`ferricheck://runs/{id}/context`, `/network`, `/artifacts/{name}`), invoke
-  built-in MCP prompts (`triage-incident`, `author-browser-check`,
-  `draft-postmortem`), discover endpoints at `/llms.txt`, and run checks
-  offline with `ferricheck test --local`. See [Agents and MCP](/docs/automate/agents).
+  tool-list token footprint, read run, session, agent and incident evidence
+  via 6 MCP resource templates (`ferricheck://runs/{run_id}/context`,
+  `/network`, `/artifacts/{name}`, `ferricheck://sessions/{session_id}/evidence`,
+  `ferricheck://agent-runs/{run_id}/transcript`, and
+  `ferricheck://incidents/{incident_id}`), invoke 5 built-in MCP prompts
+  (`triage-incident`, `author-browser-check`, `draft-postmortem`,
+  `heal-flaky-suite`, `audit-webmcp-site`), discover endpoints at `/llms.txt`,
+  and run checks offline with `ferricheck test --local`. See
+  [Agents and MCP](/docs/automate/agents).

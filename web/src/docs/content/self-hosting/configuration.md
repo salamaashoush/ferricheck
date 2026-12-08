@@ -28,7 +28,7 @@ summary: Every setting the control plane reads, and the ones every install needs
 | `AWS_REGION`, `AWS_DEFAULT_REGION`, `FERRICHECK_AWS_REGION`             | AWS region for `FERRICHECK_AI_PROVIDER=bedrock` (`FERRICHECK_AWS_REGION` takes precedence over `AWS_REGION` and `AWS_DEFAULT_REGION`; defaults to `us-east-1`)                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `AWS_BEARER_TOKEN_BEDROCK`                                              | Amazon Bedrock Bearer API key when `FERRICHECK_AI_PROVIDER=bedrock` (takes priority over IAM SigV4 credentials when set)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`       | Standard AWS IAM credentials signed with AWS4-HMAC-SHA256 (`SigV4`) when `FERRICHECK_AI_PROVIDER=bedrock` and no Bedrock Bearer token is set (`AWS_SESSION_TOKEN` is optional, for temporary STS credentials)                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `ANTHROPIC_API_KEY`                                                     | Turns on failure explanations and the agent with ferricheck's own Anthropic key (alias for `FERRICHECK_AI_API_KEY` when `FERRICHECK_AI_PROVIDER=anthropic`); when plans are enabled, each organization's use is held to its plan's explanations a month, agent credit and calls an hour. An organization can also manage its own BYOK Anthropic key in **Settings → AI**, with or without a server-wide key                                                                                                                                                                                                             |
+| `ANTHROPIC_API_KEY`                                                     | Turns on failure explanations and the agent with ferricheck's own Anthropic key (alias for `FERRICHECK_AI_API_KEY` when `FERRICHECK_AI_PROVIDER=anthropic`); when plans are enabled, each organization's use is held to its plan's explanations a month, agent credit and calls an hour. An organization can also manage its own BYOK AI provider (Anthropic, OpenAI-compatible such as Ollama, vLLM, OpenRouter or LiteLLM, or Amazon Bedrock) in **Settings → AI**, with or without a server-wide key                                                                                                                 |
 | `FERRICHECK_AI_MODEL`                                                   | The model failure explanations use (`claude-sonnet-5-5` by default for Anthropic; `us.anthropic.claude-sonnet-4-5-20250929-v1:0` by default for Bedrock, or e.g. `amazon.nova-pro-v1:0`; `gpt-4o-mini` by default for OpenAI-compatible providers, or e.g. `qwen2.5-coder:32b`). Usage is priced at the model's list prices, and an unknown model is priced at the dearest known tier when metering is active                                                                                                                                                                                                           |
 | `FERRICHECK_AI_AGENT_MODEL`                                             | The model the built-in agent works with (`claude-sonnet-5-5` by default for Anthropic; inherits `FERRICHECK_AI_MODEL` for Bedrock and OpenAI-compatible providers)                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `FERRICHECK_AI_TRIAGE_MODEL`                                            | The small model the incident agent asks whether incidents are one outage (`claude-haiku-5-5` by default for Anthropic; `us.anthropic.claude-haiku-4-5-20251001-v1:0` by default for Bedrock; inherits `FERRICHECK_AI_MODEL` for OpenAI-compatible providers)                                                                                                                                                                                                                                                                                                                                                            |
@@ -120,9 +120,10 @@ FERRICHECK_AI_API_KEY=sk-ant-...
 FERRICHECK_AI_MODEL=claude-sonnet-5-5
 ```
 
-Individual organizations can also configure a BYOK Anthropic API key under
-**Settings → AI**, which overrides the server-wide default for that
-organization.
+Individual organizations can also configure their own BYOK AI provider
+(Anthropic, OpenAI-compatible endpoints such as Ollama, vLLM, OpenRouter or
+LiteLLM, or Amazon Bedrock) under **Settings → AI**, which overrides the
+server-wide default for that organization.
 
 ## Agentic workflows and MCP
 
@@ -133,11 +134,16 @@ Every self-hosted server exposes a full agentic surface out of the box (see
   `/mcp/{org}/{project}?toolsets=triage&compact=true` to limit the exposed
   tools to a focused toolset and strip verbose schema prose—cutting the
   initial tool-list token footprint by 66–95%.
-- **MCP resources**: read structured run evidence directly via
-  `ferricheck://runs/{id}/context`, `ferricheck://runs/{id}/network`, and
-  `ferricheck://runs/{id}/artifacts/{name}`.
-- **Built-in MCP prompts**: invoke `triage-incident`,
-  `author-browser-check`, and `draft-postmortem` from any MCP client.
+- **6 MCP resource templates**: read structured run, session, agent and
+  incident evidence directly via `ferricheck://runs/{run_id}/context`,
+  `ferricheck://runs/{run_id}/network`,
+  `ferricheck://runs/{run_id}/artifacts/{name}`,
+  `ferricheck://sessions/{session_id}/evidence`,
+  `ferricheck://agent-runs/{run_id}/transcript`, and
+  `ferricheck://incidents/{incident_id}`.
+- **5 built-in MCP prompts**: invoke `triage-incident`,
+  `author-browser-check`, `draft-postmortem`, `heal-flaky-suite`, and
+  `audit-webmcp-site` from any MCP client.
 - **Agent discovery (`/llms.txt`)**: the web app serves `/llms.txt` and
   `/llms-full.txt` directly at the root origin so coding agents can discover
   documentation, CLI usage, and MCP endpoints automatically.

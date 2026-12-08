@@ -37,7 +37,8 @@ once.
 ## Reviewing
 
 A run with screenshots to look at says so on its page, linked to its visual
-review (`/{org}/suites/{run}/visual`, and `/{org}/checks/{check}/visual`
+review (`/{org}/{project}/suites/{suite}/runs/{run}/visual`, and
+`/{org}/{project}/checks/{check}/visual`
 for a browser check's recent changes). The review lists the screenshots
 that changed, are new or could not be taken beside a diff viewer: side by
 side, the actual over the baseline with an opacity, a slider between them,
@@ -86,7 +87,7 @@ when it decides more than ten screenshots at once. The MCP tools are
 address:
 
 ```text
-screenshots: 24 compared, 2 changed, 1 new; 3 to review at https://ferricheck.example.com/acme/suites/01a1.../visual
+screenshots: 24 compared, 2 changed, 1 new; 3 to review at https://ferricheck.example.com/acme/web/suites/e2e/runs/01a1.../visual
 ```
 
 `--visual-changes fail` (the default) fails the command while any

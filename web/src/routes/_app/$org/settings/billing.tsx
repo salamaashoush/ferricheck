@@ -367,7 +367,7 @@ function Billing() {
       {billing.usage.includedSeconds != null && (
         <SettingsCard
           title="Browser minutes"
-          description="The time browser checks, performance and accessibility checks, suites and sessions hold a browser on ferricheck's locations, counted to the second. Work on your own runners is never metered."
+          description="The time browser, performance, accessibility, audit, heap and WebMCP checks, suites and sessions hold a browser on ferricheck's locations, counted to the second. HTTP, multistep, TCP, DNS, SSL, heartbeat, MCP and LLM checks, and work on your own runners, are never metered."
         >
           <BrowserMinutes billing={billing} />
         </SettingsCard>

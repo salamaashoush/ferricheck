@@ -1,6 +1,6 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Fingerprint } from "lucide-react";
 import { z } from "zod";
 import { ApiError, api, errorMessage, unwrap } from "#/api/client";
@@ -26,6 +26,10 @@ function Challenge() {
   const [expired, setExpired] = useState(false);
   const [error, setError] = useState<string>();
   const [unlocking, setUnlocking] = useState(false);
+  const [canPasskey, setCanPasskey] = useState(false);
+  useEffect(() => {
+    setCanPasskey(passkeysSupported());
+  }, []);
   async function answerWithPasskey() {
     setError(undefined);
     setUnlocking(true);
@@ -107,7 +111,7 @@ function Challenge() {
               <form.AppForm>
                 <form.SubmitButton className="w-full">Verify</form.SubmitButton>
               </form.AppForm>
-              {passkeysSupported() && (
+              {canPasskey && (
                 <Button
                   type="button"
                   variant="outline"

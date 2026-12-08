@@ -9,9 +9,11 @@ and cancel there; everyone else reads it. The same summary is
 `GET /api/v1/orgs/{org}/billing`, and the plans with their limits and
 prices are `GET /api/v1/public/plans`, which needs no credentials.
 
-On a server that takes no payments, the page shows the plan its operator
-assigned and the plan's limits, and nothing on this page about minutes
-applies: browser time is not metered there.
+Self-hosted servers without Stripe run unrestricted under **FSL-1.1-ALv2**
+with no plan limits or browser-minute metering unless an operator enables
+plan enforcement with `FERRICHECK_PLANS_ENABLED=on`. On a server with plans
+enabled and no payments configured, the page shows the operator-assigned plan
+and its limits, and browser time is not metered there.
 
 ## Plans
 
@@ -48,12 +50,12 @@ A browser minute is a minute a browser runs for you on one of ferricheck's
 locations. It is counted to the second from when a runner starts a job to
 when the job ends, for the work that holds a browser:
 
-- browser, performance and accessibility checks;
+- browser, performance, accessibility, audit, heap and WebMCP checks;
 - the units of a test suite;
 - browser sessions, for as long as they are open.
 
-HTTP, multistep, TCP, DNS, SSL and heartbeat checks are part of every plan
-and never metered. Work on a [private location](/docs/monitor/private-locations)
+HTTP, multistep, TCP, DNS, SSL, heartbeat, MCP and LLM checks are part of
+every plan and never metered. Work on a [private location](/docs/monitor/private-locations)
 is never metered either, browsers included. When a runner is lost and a
 job is handed out again, only the delivery that ran it counts, and work
 the platform lost or could not run counts for nothing.
@@ -99,11 +101,12 @@ used of it.
   the credit is billed at the agent's price on the period's invoice
   ($1.30 on ferricheck's own service).
 
-An organization that stores its own Anthropic API key (Settings, Billing,
-Anthropic API key) calls the model with it: Anthropic bills it directly,
-and neither the agent nor failure explanations count against the plan. The
-key is stored encrypted, never shown again, and storing or removing it is
-in the audit log.
+An organization that brings its own AI provider key in **Settings → AI**
+(Anthropic, OpenAI-compatible endpoints such as Ollama, vLLM, OpenRouter or
+LiteLLM, or Amazon Bedrock) calls the model with it: its provider bills it
+directly, and neither the agent nor failure explanations count against the
+plan. The key is stored encrypted, never shown again, and storing or removing
+it is in the audit log.
 
 ## Spend limit
 

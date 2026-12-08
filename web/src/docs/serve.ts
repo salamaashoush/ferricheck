@@ -68,7 +68,7 @@ export function llmsIndex(request: Request): Response {
   const body = [
     "# ferricheck",
     "",
-    "> Synthetic monitoring: browser and API checks on a schedule from public or private locations, incidents, alerts and status pages, driven from the web app, the CLI, the REST API or an MCP server.",
+    "> Synthetic monitoring across 14 check kinds (HTTP, multistep API, heartbeat, browser, performance, accessibility, audit, heap, MCP, LLM, WebMCP, TCP, DNS, SSL), SLOs, change events, test suites, hosted browser sessions, incidents, on-call and status pages — driven from the web app, CLI, Terraform provider, REST API or MCP server.",
     "",
     `Every page is also Markdown at its path with \`.md\` appended. The MCP server is at ${origin}/mcp.`,
     "",

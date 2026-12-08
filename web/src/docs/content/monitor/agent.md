@@ -62,7 +62,7 @@ Each run has a budget of model turns, minutes and model cost, and stops when it 
 
 ## What it costs
 
-The agent's model cost, at Anthropic's list prices, counts against the plan's monthly agent credit: $1 on Free, $10 on Pro, $50 on Team, $500 on Enterprise. On Pro and Team the agent carries on past the credit and what it costs after is billed, up to the organization's spend limit ([Plans and billing](/docs/administer/billing)). On Free and during a trial a run that reaches the credit stops, and new runs wait for the next month. An organization with its own Anthropic API key (**Settings**, **Billing**) is billed by Anthropic directly, and its runs count against nothing. **Usage** shows the period's cost.
+The agent's model cost, at Anthropic's list prices, counts against the plan's monthly agent credit: $1 on Free, $10 on Pro, $50 on Team, $500 on Enterprise. On Pro and Team the agent carries on past the credit and what it costs after is billed, up to the organization's spend limit ([Plans and billing](/docs/administer/billing)). On Free and during a trial a run that reaches the credit stops, and new runs wait for the next month. An organization that configures its own AI provider in **Settings → AI** (Anthropic, OpenAI-compatible endpoints such as Ollama, vLLM, OpenRouter or LiteLLM, or Amazon Bedrock) is billed by its provider directly, and its runs count against nothing. **Usage** shows the period's cost.
 
 ## From the command line and MCP
 

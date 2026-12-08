@@ -10,7 +10,10 @@ export function InlineText({ text }: { text: string }) {
     <>
       {parts.map((part, i) =>
         i % 2 === 1 && i < parts.length - 1 ? (
-          <code key={i} className="rounded-sm bg-muted px-1 font-mono type-meta text-foreground">
+          <code
+            key={i}
+            className="rounded-sm bg-muted px-1 font-mono type-meta break-words text-foreground [overflow-wrap:anywhere]"
+          >
             {part}
           </code>
         ) : (

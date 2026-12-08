@@ -59,7 +59,7 @@ SLOs can be managed programmatically through the REST API:
 
 ```shell
 curl -sS -X POST "{% var "origin" /%}/api/v1/orgs/{% var "org" /%}/projects/{% var "project" /%}/slos" \
-  -H "Authorization: Bearer $FERRICHECK_TOKEN" \
+  -H "Authorization: Bearer $FERRICHECK_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "name": "Checkout availability",

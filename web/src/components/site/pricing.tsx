@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { ArrowRight, Check } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Check } from "lucide-react";
 import { useId, useState } from "react";
 import type { ReactNode } from "react";
 import { cn } from "cn";
@@ -58,7 +58,11 @@ function PlanCta({ plan, catalogue }: { plan: PlanEntry; catalogue: PlanCatalogu
       <Button variant="outline" size="lg" className="w-full" asChild>
         <a href={catalogue.contact}>Talk to us</a>
       </Button>
-    ) : null;
+    ) : (
+      <Button variant="outline" size="lg" className="w-full" asChild>
+        <Link to="/self-hosting">Self-host free</Link>
+      </Button>
+    );
   const trial = plan.price && catalogue.trialDays > 0;
   return (
     <Button
@@ -129,7 +133,7 @@ function PlanCards({ catalogue }: { catalogue: PlanCatalogue }) {
             Billed through Stripe.
           </>
         ) : (
-          "Billing is not set up on this server. Its operator assigns plans, and browser time is not metered."
+          "Self-hosted installs without Stripe run unrestricted under FSL-1.1-ALv2 with no plan limits or browser-minute metering unless FERRICHECK_PLANS_ENABLED=on."
         )}
       </p>
     </Section>
@@ -220,13 +224,13 @@ function BrowserMinute({ catalogue }: { catalogue: PlanCatalogue }) {
           <div className="site-copy flex flex-col gap-3">
             <p>
               It is counted to the second, from when a runner starts a job to when the job ends, for the work that holds
-              a browser: browser, performance and accessibility checks, the units of a test suite, and browser sessions
-              on Chromium, Firefox or WebKit, which count for as long as they are open.
+              a browser: browser, performance, accessibility, audit, heap and WebMCP checks, the units of a test suite,
+              and browser sessions on Chromium, Firefox, WebKit or Lightpanda, which count for as long as they are open.
             </p>
             <p>
-              HTTP, multistep, TCP, DNS, SSL and heartbeat checks are part of every plan and never metered. Anything on
-              your own runners is never metered either, browsers included. A run the platform lost and ran again is
-              counted once.
+              HTTP, multistep, TCP, DNS, SSL, heartbeat, MCP and LLM checks are part of every plan and never metered.
+              Anything on your own runners is never metered either, browsers included. A run the platform lost and ran
+              again is counted once.
             </p>
           </div>
           <MoreLink path="/docs/administer/billing">How billing works</MoreLink>
@@ -468,8 +472,16 @@ function SelfHost() {
             Running it yourself
           </h2>
           <p className="site-copy">
-            The control plane, the web app and the runners run on your own machines with Docker Compose or the Helm
-            chart. A server without billing set up meters nothing: its operator assigns each organization a plan.
+            The control plane, the web app and the runners run on your own machines with a single command (
+            <code className="rounded-sm bg-muted px-1 py-0.5 font-mono text-[0.875em] text-foreground">
+              ferricheck selfhost init --up
+            </code>
+            ), Docker Compose or the Helm chart. Self-hosted installs without Stripe run unrestricted under FSL-1.1-ALv2
+            with zero paywalls or browser-minute metering unless{" "}
+            <code className="rounded-sm bg-muted px-1 py-0.5 font-mono text-[0.875em] text-foreground">
+              FERRICHECK_PLANS_ENABLED=on
+            </code>
+            .
           </p>
         </div>
         <Button variant="outline" size="lg" asChild>
@@ -517,8 +529,9 @@ function questions(catalogue: PlanCatalogue): { question: string; answer: ReactN
           {paid?.price && agentRate(paid.price)
             ? ` On Pro and Team the agent carries on past the credit, and each dollar of model cost after it is billed at ${agentRate(paid.price)}.`
             : ""}{" "}
-          On Free and during a trial it waits for the next month. An organization that adds its own Anthropic API key
-          pays Anthropic directly, and its agent counts against nothing.
+          On Free and during a trial it waits for the next month. An organization that brings its own AI provider key
+          (Anthropic, OpenAI-compatible endpoints such as Ollama, vLLM, OpenRouter or LiteLLM, or Amazon Bedrock) in
+          Settings &rarr; AI pays its provider directly, and its agent and failure explanations count against nothing.
         </>
       ),
     },
@@ -592,8 +605,91 @@ function Questions({ catalogue }: { catalogue: PlanCatalogue }) {
   );
 }
 
+const SELF_HOSTED_FEATURES = [
+  "All 14 check kinds: HTTP, multistep API, heartbeat, browser, performance, accessibility, audit, heap, MCP, LLM, WebMCP, TCP, DNS and SSL",
+  "Chromium, Firefox, WebKit and Lightpanda browsers on your own runners with zero minute metering",
+  "SLOs with multi-window burn-rate alerts, change events, incidents, on-call schedules and public status pages",
+  "Full 129-tool MCP server, 9 in-band browser session tools, CLI, REST API and 15-resource Terraform provider",
+  "BYOK AI for failure explanations and the built-in agent (Anthropic, OpenAI-compatible / Ollama / vLLM / OpenRouter / LiteLLM, and Amazon Bedrock)",
+  "SSO (OIDC and SAML 2.0), SCIM, custom roles, audit log streaming (S3, Splunk, Datadog, Elastic and webhooks), and RFC 9421 Web Bot Auth",
+];
+
+function SelfHostedPricing({ catalogue, origin }: { catalogue: PlanCatalogue | null; origin: string }) {
+  return (
+    <>
+      <Hydrated />
+      <Section className="relative overflow-hidden" labelledBy="page-title">
+        <div aria-hidden="true" className="site-dots pointer-events-none absolute inset-x-0 top-0 h-[24rem]" />
+        <div className="site-pad relative flex max-w-4xl flex-col items-start gap-5 pt-14 pb-12 md:pt-20 md:pb-16">
+          <p className="site-eyebrow">Self-Hosting &amp; Cloud Pricing</p>
+          <h1 id="page-title" className="site-title">
+            Free to self-host, unrestricted under FSL-1.1-ALv2.
+          </h1>
+          <p className="site-lede max-w-2xl">
+            This server has commercial billing turned off. Every self-hosted ferricheck install includes the entire
+            product with zero paywalls, no check caps and no browser-minute metering, unless an operator opts into
+            hosted plan enforcement with{" "}
+            <code className="rounded-sm bg-muted px-1 py-0.5 font-mono text-[0.875em] text-foreground">
+              FERRICHECK_PLANS_ENABLED=on
+            </code>
+            .
+          </p>
+          <div className="flex flex-wrap items-center gap-3 pt-1">
+            <Button size="lg" asChild>
+              <Link to="/self-hosting">
+                Self-hosting guide <ArrowRight />
+              </Link>
+            </Button>
+            <Button size="lg" variant="outline" asChild>
+              <DocsLink path="/docs/self-hosting/deploying">Deploying with Compose &amp; Helm</DocsLink>
+            </Button>
+            <Button size="lg" variant="outline" asChild>
+              <a href="https://github.com/salamaashoush/ferricheck" target="_blank" rel="noreferrer">
+                View on GitHub <ArrowUpRight />
+              </a>
+            </Button>
+          </div>
+        </div>
+      </Section>
+      <Section labelledBy="self-hosted-included">
+        <div className="grid lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+          <div className="site-pad flex flex-col items-start gap-4 py-14 lg:border-r lg:py-20">
+            <p className="site-eyebrow">FSL-1.1-ALv2</p>
+            <h2 id="self-hosted-included" className="site-h2">
+              Every feature, zero paywalls.
+            </h2>
+            <p className="site-copy">
+              Start a single-box install with{" "}
+              <code className="rounded-sm bg-muted px-1 py-0.5 font-mono text-[0.875em] text-foreground">
+                ferricheck selfhost init --up
+              </code>
+              , pull public images from{" "}
+              <code className="rounded-sm bg-muted px-1 py-0.5 font-mono text-[0.875em] text-foreground">ghcr.io</code>,
+              or deploy multi-replica on Docker Compose and Kubernetes with Helm.
+            </p>
+            <MoreLink path="/docs/self-hosting/billing">Configuring Stripe for Cloud deployments</MoreLink>
+          </div>
+          <ul className="site-pad flex flex-col justify-center gap-3.5 bg-sunken/60 py-12 text-sm leading-6 lg:py-20">
+            {SELF_HOSTED_FEATURES.map((item) => (
+              <li key={item} className="flex gap-3">
+                <Check aria-hidden className="mt-1 size-4 shrink-0 text-faint" />
+                <span>{item}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </Section>
+      {catalogue && <Compare catalogue={catalogue} />}
+      <Closing origin={origin} title="Start with one check, or run it on your own servers." />
+    </>
+  );
+}
+
 /** The pricing page, every number on it read from the plan catalogue the control plane serves. */
-export function Pricing({ catalogue, origin }: { catalogue: PlanCatalogue; origin: string }) {
+export function Pricing({ catalogue, origin }: { catalogue: PlanCatalogue | null; origin: string }) {
+  if (!catalogue || !catalogue.billing) {
+    return <SelfHostedPricing catalogue={catalogue} origin={origin} />;
+  }
   return (
     <>
       <Hydrated />

@@ -37,6 +37,6 @@ An explanation is made once per incident, not for each failure while it stays op
 
 Each plan explains a number of failures a month: 50 on Free, 500 on Pro, 2,000 on Team and 20,000 on Enterprise. The agent has a monthly credit of model cost at Anthropic's list prices: $1, $10, $50 and $500. On Pro and Team the agent carries on past its credit, and what it costs after is billed ([Plans and billing](/docs/administer/billing)); on Free and during a trial it waits for the next month. An organization makes at most 20, 60, 120 or 600 model calls an hour. **Usage** shows this month's explanations and the agent's cost, by feature. Once the explanations are used, new ones are refused until the first of the next month (UTC), and the refusal names the date.
 
-An organization that adds its own Anthropic API key in **Settings**, **Billing** calls the model with it: Anthropic bills the organization directly, and nothing it does counts against the plan.
+An organization that configures its own AI provider key in **Settings → AI** (Anthropic, OpenAI-compatible endpoints such as Ollama, vLLM, OpenRouter or LiteLLM, or Amazon Bedrock) calls the model with it: its provider bills the organization directly, and nothing it does counts against the plan.
 
 On a self-hosted install, explanations and the agent need a model key in the control plane's configuration or the organization's own key ([Configuration](/docs/self-hosting/configuration)).

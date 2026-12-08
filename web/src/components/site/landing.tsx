@@ -30,21 +30,20 @@ locations = ["eu-west", "us-east"]
 
 [check.config]
 scriptFile = "checks/checkout.ts"
-browsers = ["chromium", "firefox", "webkit"]`;
+browsers = ["chromium", "firefox", "webkit", "lightpanda"]`;
 
-const COMPOSE = `cd deploy/compose
-cp .env.example .env
-docker compose up -d`;
+const COMPOSE = `mkdir -p ~/ferricheck && cd ~/ferricheck
+ferricheck selfhost init --up`;
 
 const KINDS: [name: string, what: string][] = [
-  ["HTTP", "status, headers, body, timing"],
-  ["Multistep API", "requests that read each other's answers"],
-  ["Browser", "a scripted journey in a real browser"],
+  ["HTTP & Multistep", "requests, chained flows, assertions"],
+  ["Browser", "scripted journeys across 4 engines"],
   ["Performance", "Core Web Vitals against budgets"],
-  ["Accessibility", "an axe audit of a page"],
-  ["Heartbeat", "a job that must ping on time"],
-  ["TCP", "a port accepts a connection"],
-  ["DNS", "what a name resolves to"],
+  ["Accessibility", "axe-core WCAG audits"],
+  ["Audit & Heap", "page hygiene & JS memory leaks"],
+  ["MCP, LLM & WebMCP", "AI servers, models & browser tools"],
+  ["Heartbeat", "cron jobs that must ping on time"],
+  ["TCP & DNS", "ports, banners & record checks"],
   ["SSL certificate", "validity, chain, days to expiry"],
 ];
 
@@ -164,9 +163,9 @@ function Steps() {
         more={{ path: "/docs/monitor/browser-checks", label: "How a browser check runs" }}
         artefact={<Shot name="checks" crop sizes={CROPPED} />}
       >
-        Chromium, Firefox or WebKit, on a schedule, from our locations or from runners inside your network. Every
-        browser call is a step with its timing. A failed run keeps its screenshot, trace, video and network log, and{" "}
-        <C>diagnose_run</C> explains it.
+        Chromium, Firefox, WebKit or Lightpanda, on a schedule, from our locations or from runners inside your network.
+        Every browser call is a step with its timing. A failed run keeps its screenshot, trace, video and network log,
+        and <C>diagnose_run</C> explains it.
       </Step>
       <Step
         number="03"
@@ -185,27 +184,27 @@ function Steps() {
 type Facts = [name: string, what: string][];
 
 const TEST_FACTS: Facts = [
-  ["Suites", "JS and TS specs, Cucumber features"],
+  ["Suites", "JS/TS specs, 17-module BDD catalog"],
+  ["Migrate", "ferricheck migrate playwright"],
   ["Workers", "spread across a location's runners"],
-  ["Flaky tests", "counted across runs, muted with a reason"],
+  ["Flaky & clusters", "flake rates, mutes, failure clusters"],
   ["Re-attempts", "rerun only what failed"],
-  ["Pull requests", "commit status and one comment"],
-  ["Reports", "JUnit, JSON, blob"],
-  ["Visual", "screenshot baselines per branch"],
+  ["PR & MR", "GitHub Check Runs, GitLab MR notes"],
+  ["Reports", "CTRF, SARIF, HTML, JUnit, JSON, blob"],
+  ["Visual", "branch baselines, draw-to-mask, loupe"],
   ["Network", "a private location or a tunnel"],
-  ["Exit codes", "0 passed, 1 failed, 3 not judged"],
 ];
 
 const SESSION_FACTS: Facts = [
   ["CDP", "for Playwright-compatible clients"],
-  ["MCP", "ferridriver's tools on that browser"],
-  ["Live view", "watch, and take control"],
+  ["MCP", "9 in-band session_* & ferridriver tools"],
+  ["Live view", "Wayland & screencast, human takeover"],
   ["request_human", "the agent asks, a person answers"],
   ["Replay", "frames, console and network"],
-  ["Sign-in", "from a sealed storage state"],
-  ["Network", "through a tunnel"],
-  ["Recorder", "a session becomes a browser check"],
-  ["Browser", "Chromium"],
+  ["Sign-in", "sealed storage state or profiles"],
+  ["Network", "through a tunnel or proxy"],
+  ["Recorder", "live view or ferricheck record"],
+  ["Browser", "Chromium, Firefox, WebKit, Lightpanda"],
 ];
 
 function FactList({ facts }: { facts: Facts }) {
@@ -266,9 +265,14 @@ function Pillars() {
         monitor, a test and something an agent can drive.
       </SectionHeading>
       <div className="grid lg:grid-cols-3">
-        <Pillar to="/product/monitoring" label="Monitor" title="Nine kinds of check, three browsers" facts={KINDS}>
-          Alert routes, escalation policies, on-call schedules, incidents, postmortems and public status pages come with
-          it, not as a second product.
+        <Pillar
+          to="/product/monitoring"
+          label="Monitor"
+          title="Fourteen kinds of check, four browser engines"
+          facts={KINDS}
+        >
+          HTTP, multistep API, heartbeat, browser, performance, accessibility, audit, heap, MCP, LLM, WebMCP, TCP, DNS
+          and SSL checks — with SLOs, change events, incidents, on-call and status pages built in.
         </Pillar>
         <Pillar
           to="/product/test-suites"
@@ -277,8 +281,8 @@ function Pillars() {
           className="lg:border-l"
           facts={TEST_FACTS}
         >
-          <C>ferricheck run</C> ships a Playwright-style suite to a location&rsquo;s workers and exits with its verdict.
-          The engine runs TypeScript without Node.
+          <C>ferricheck run</C> ships a Playwright-style or Cucumber suite to a location&rsquo;s workers and exits with
+          its verdict. The engine runs TypeScript without Node.
         </Pillar>
         <Pillar
           to="/product/browser-sessions"
@@ -287,8 +291,8 @@ function Pillars() {
           className="lg:border-l"
           facts={SESSION_FACTS}
         >
-          A session is a Chromium, Firefox or WebKit browser on a runner that an agent or a CI job drives while your
-          team watches. Built for your own and internal apps, QA agents and CI.
+          A session is a Chromium, Firefox, WebKit or Lightpanda browser on a runner that an agent or CI job drives
+          while your team watches. Built for your own and internal apps, QA agents and CI.
         </Pillar>
       </div>
     </Section>
@@ -345,8 +349,9 @@ function Differences({ origin }: { origin: string }) {
             </ul>
           }
         >
-          Not a read-only integration. Checks, incidents, on-call, status pages, suites and sessions are all tools, each
-          gated by a scope you tick at sign-in. A change that deletes checks answers with a plan and waits for you.
+          Not a read-only integration. 129 MCP tools, 9 in-band browser session tools, 6 resources and 5 workflow
+          prompts cover checks, SLOs, change events, incidents, on-call, status pages, suites and sessions — each gated
+          by scopes you tick at sign-in. A change that deletes checks answers with a plan and waits for you.
         </Cell>
         <Cell
           title="One binary, no Node"
@@ -365,12 +370,12 @@ function Differences({ origin }: { origin: string }) {
           runs TypeScript specs and Cucumber features natively, without a Node runtime.
         </Cell>
         <Cell
-          title="Three browsers, one check"
+          title="Four browser engines, one check"
           more={<MoreLink path="/docs/monitor/browser-checks">Browser checks</MoreLink>}
           artefact={<SiteCode title="ferricheck.toml" language="toml" code={DECLARATION} />}
         >
-          Name Chromium, Firefox and WebKit on a check and each run reports a result per browser. Emulation the chosen
-          browser cannot do is refused when you save, naming the field, instead of being skipped silently.
+          Name Chromium, Firefox, WebKit and Lightpanda on a check and each run reports a result per browser. Emulation
+          the chosen engine cannot do is refused when you save, naming the field, instead of being skipped silently.
         </Cell>
         <Cell
           title="Tunnels to localhost and staging"
@@ -400,8 +405,9 @@ function Differences({ origin }: { origin: string }) {
           }
           artefact={<SiteCode title="Terminal" language="shell" prompt code={COMPOSE} />}
         >
-          The control plane, the web app and the runners are three images, with a Compose file and a Helm chart. It
-          needs Postgres and an S3-compatible bucket or a volume.
+          Source-available under <C>FSL-1.1-ALv2</C> with public <C>ghcr.io</C> images, a one-command single-box
+          installer, multi-replica Docker Compose and a Helm chart. Runs unrestricted with zero paywalls on Postgres and
+          an S3-compatible bucket or local volume.
         </Cell>
         <Cell
           title="Evidence, not a red dot"

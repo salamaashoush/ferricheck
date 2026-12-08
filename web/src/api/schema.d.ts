@@ -12795,6 +12795,11 @@ export interface components {
              *     buckets and Splunk.
              */
             maxAuditDestinations: number;
+            /**
+             * Format: int64
+             * @description Service Level Objectives evaluated across the organization's projects.
+             */
+            maxSlos: number;
         };
         /** @description One test as ferridriver lists it. */
         ListedTest: {

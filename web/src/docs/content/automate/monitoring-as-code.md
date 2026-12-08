@@ -1,5 +1,5 @@
 ---
-summary: Declare a project's checks, values, alert routes and maintenance windows in a ferricheck.toml and deploy it.
+summary: Declare a project's checks, [[slo]] objectives, values, alert routes and maintenance windows in a ferricheck.toml and deploy it.
 ---
 
 `ferricheck deploy` syncs a project to a TOML declaration in the API's own

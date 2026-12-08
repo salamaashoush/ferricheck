@@ -13,7 +13,7 @@ export const PRODUCT: { to: ProductPath; title: string; blurb: string; icon: Luc
   {
     to: "/product/monitoring",
     title: "Monitoring",
-    blurb: "Nine kinds of check, three browsers, from our locations or inside your network.",
+    blurb: "Fourteen kinds of check, four browser engines, from our locations or inside your network.",
     icon: Activity,
   },
   {

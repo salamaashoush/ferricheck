@@ -125,7 +125,7 @@ export function CliCommandView({ command }: { command: CliPage }) {
   return (
     <>
       <RefHeading id="usage">Usage</RefHeading>
-      <CodeBlock code={command.usage} language="shell" label="Copy usage" />
+      <CodeBlock code={command.usage} language="shell" label="Copy usage" unbounded />
       {command.longAbout && command.longAbout !== command.about && (
         <div className="mt-4 flex flex-col gap-3">
           {command.longAbout.split("\n\n").map((paragraph) => (
@@ -167,7 +167,7 @@ export function CliExamples({ command }: { command: CliPage }) {
       <h2 id="examples" className="mb-3 scroll-mt-20 type-heading">
         Examples
       </h2>
-      <CodeBlock code={command.examples.join("\n")} language="shell" label="Copy examples" />
+      <CodeBlock code={command.examples.join("\n")} language="shell" label="Copy examples" unbounded />
     </section>
   );
 }
@@ -322,7 +322,7 @@ export function ApiExample({ operation }: { operation: ApiOperation }) {
         <h2 id="request" className="mb-3 type-heading">
           Request
         </h2>
-        <CodeBlock code={lines.join(" \\\n")} language="shell" label="Copy request" />
+        <CodeBlock code={lines.join(" \\\n")} language="shell" label="Copy request" unbounded />
       </section>
       {success?.schema && success.contentType === "application/json" && (
         <section aria-labelledby="response">
@@ -333,6 +333,7 @@ export function ApiExample({ operation }: { operation: ApiOperation }) {
             code={JSON.stringify(exampleOf(success.schema, operation.defs), null, 2)}
             language="json"
             label="Copy response"
+            unbounded
           />
         </section>
       )}

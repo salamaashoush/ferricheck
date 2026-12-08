@@ -156,7 +156,7 @@ export function comparison(catalogue: PlanCatalogue): ComparisonGroup[] {
         limit("Network allowlist", (l) =>
           l.maxAllowedNetworks > 0 ? `Up to ${count(l.maxAllowedNetworks)} ranges` : null,
         ),
-        limit("Audit log to S3 and Splunk", (l) =>
+        limit("Audit log to S3, Splunk, Datadog, Elastic & webhooks", (l) =>
           l.maxAuditDestinations > 0
             ? `${count(l.maxAuditDestinations)} ${l.maxAuditDestinations === 1 ? "destination" : "destinations"}`
             : null,

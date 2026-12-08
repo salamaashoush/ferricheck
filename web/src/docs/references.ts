@@ -78,6 +78,7 @@ const TAG_TITLES: Record<string, string> = {
   "status-pages": "Status pages",
   drafts: "AI drafts",
   sessions: "Browser sessions",
+  slos: "SLOs",
   tunnels: "Tunnels",
   suites: "Suites",
   visual: "Visual comparisons",
@@ -88,8 +89,28 @@ const TAG_TITLES: Record<string, string> = {
   editor: "Script editor",
 };
 
+const TAG_ACRONYMS: Record<string, string> = {
+  slos: "SLOs",
+  mcp: "MCP",
+  api: "API",
+  sso: "SSO",
+  scim: "SCIM",
+  dns: "DNS",
+  ssl: "SSL",
+  tcp: "TCP",
+  llm: "LLM",
+  siem: "SIEM",
+};
+
 export function tagTitle(tag: string): string {
-  return TAG_TITLES[tag] ?? tag.replace(/-/g, " ").replace(/^./, (c) => c.toUpperCase());
+  const mapped = TAG_TITLES[tag];
+  if (mapped) return mapped;
+  const words = tag.split("-").map((word, index) => {
+    const acronym = TAG_ACRONYMS[word.toLowerCase()];
+    if (acronym) return acronym;
+    return index === 0 ? word.replace(/^./, (c) => c.toUpperCase()) : word;
+  });
+  return words.join(" ");
 }
 
 /** Every schema `value` names, and every one those name, by name. */

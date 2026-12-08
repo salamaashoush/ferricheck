@@ -1,6 +1,6 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Fingerprint, KeyRound } from "lucide-react";
 import { z } from "zod";
 import { ApiError, api, errorMessage, unwrap } from "#/api/client";
@@ -34,6 +34,10 @@ function Login() {
   );
   const [finding, setFinding] = useState(false);
   const [unlocking, setUnlocking] = useState(false);
+  const [canPasskey, setCanPasskey] = useState(false);
+  useEffect(() => {
+    setCanPasskey(passkeysSupported());
+  }, []);
   const form = useAppForm({
     defaultValues: { email: "", password: "" },
     validators: {
@@ -170,7 +174,7 @@ function Login() {
             <form.AppForm>
               <form.SubmitButton className="w-full">Sign in</form.SubmitButton>
             </form.AppForm>
-            {passkeysSupported() && (
+            {canPasskey && (
               <Button
                 type="button"
                 variant="outline"

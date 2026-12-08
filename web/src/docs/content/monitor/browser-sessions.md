@@ -13,7 +13,7 @@ for someone elsewhere to drive. It offers one endpoint, its kind:
 
 ## Browsers
 
-A session runs Chromium unless it asks for `firefox` or `webkit`
+A session runs Chromium unless it asks for `firefox`, `webkit` or `lightpanda`
 (`browser` in the API, `--browser` on `ferricheck session open`, `browser`
 on the MCP tool, **Browser** in the dialog). A Firefox or WebKit session is
 a live view, a recording or an `mcp` session, and does what a Chromium one
@@ -21,17 +21,18 @@ does: ferridriver's tools drive it, the live view shows its tabs, switches
 between them, drives the page shown and offers a dropdown's options, a
 recording records what is done there, it starts from a storage state or a
 profile and saves its sign-in, it leaves through a proxy or a tunnel, and its
-replay keeps the frames, the pages, their console and their requests. A
-`cdp` session runs Chromium, the engine that serves the Chrome DevTools
-Protocol, and so does the agent's. A phone's device opens on Chromium or
-WebKit. A session goes to a runner at the location that has the browser it
-asks for; the job image carries all three.
+replay keeps the frames, the pages, their console and their requests. Lightpanda
+runs headless with Screencast display mode. A `cdp` session runs Chromium, the
+engine that serves the Chrome DevTools Protocol, and so does the agent's. A
+phone's device opens on Chromium or WebKit. A session goes to a runner at the
+location that has the browser it asks for; the job image carries Chromium,
+Firefox, WebKit and Lightpanda.
 
 Each session holds one of the runner's browser slots
 (`FERRICHECK_RUNNER_BROWSERS`) while it is open. It is wanted now or not at
 all: a request is answered `429` with `Retry-After` when the organization has
-as many sessions open as its plan allows (5 on Free, 20 on Team, 200 on
-Enterprise; the code is `quota_exceeded`), or when no runner at the location
+as many sessions open as its plan allows (2 on Free, 10 on Pro, 30 on Team,
+200 on Enterprise; the code is `quota_exceeded`), or when no runner at the location
 has a browser free within five seconds (`no_capacity`). One a runner does not
 start within 30 seconds ends as `no_runner`. Nothing waits in the queue for
 minutes.
@@ -41,7 +42,7 @@ on its page, `end_session`, or `ferricheck session end`), after its idle
 timeout with no client connected and nothing sent to it
 (`FERRICHECK_RECORDING_IDLE_SECONDS`, 300, unless it asks for another, which
 must be under its time limit), or at its time limit (an hour by default, at
-most 1, 4 or 12 hours by plan; recordings
+most 1, 2, 4 or 12 hours by plan; recordings
 `FERRICHECK_RECORDING_MAX_MINUTES`). A connected CDP client keeps it from
 going idle; `POST .../sessions/{id}/keepalive` (Keep alive) does too,
 between connections, and `POST .../sessions/{id}/extend` (Extend) raises the
@@ -112,8 +113,8 @@ sessions" in its data controls: frames of the page at most every 500 ms and
 after input, the pages each tab visited, the console and the network
 without bodies. URLs, console text and header values are redacted as a
 check's are: the values of a browser file the session started from and
-credential headers. The frames stop at the plan's video size (50, 200 or
-500 MB), which a page changing continuously reaches in about 5, 20 or 50
+credential headers. The frames stop at the plan's video size (50, 100, 200 or
+500 MB), which a page changing continuously reaches in about 5, 10, 20 or 50
 minutes, and the replay says it was cut short. They are served at
 `GET .../sessions/{id}/replay`, `.../console`, `.../network` and
 `.../timeline` and stored under the session's prefix in the artifact
@@ -234,7 +235,13 @@ test still gets a fresh context; the browser is shared by the suite, so
 The MCP tools `create_session`, `list_sessions`, `get_session`,
 `connect_session`, `extend_session` and `end_session` open a browser and
 hand the agent its connect URL, which it then uses directly: a CDP library,
-or ferridriver's MCP tools on the session's `mcp` endpoint. An agent's OAuth
+or ferridriver's MCP tools on the session's `mcp` endpoint. Agents can also
+drive any live `mcp` session **in-band over `/mcp`** without opening a second
+connection using 9 browser session tools: `session_snapshot`,
+`session_extract`, `session_run_script`, `session_run_bdd`,
+`session_diagnostics`, `session_screenshot`, `session_search_page`,
+`session_webmcp_tools` and `session_webmcp_call` (see
+[Agents and MCP](/docs/automate/agents)). An agent's OAuth
 access token is accepted at the session endpoints as well as at `/mcp`.
 People can watch what the agent does on the session's page. When the agent
 needs a person (a one-time code, a CAPTCHA), `request_human` shows its

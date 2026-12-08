@@ -330,6 +330,19 @@
         },
         {
           "default": null,
+          "env": "FERRICHECK_SANDBOX_DOCKER_RUNTIME",
+          "help": "OCI runtime passed as `--runtime <name>` to `docker run` / `podman run` (for example `runsc` for gVisor or `kata-runtime` for Kata Containers).",
+          "long": "sandbox-docker-runtime",
+          "name": "--sandbox-docker-runtime",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "DOCKER_RUNTIME",
+          "values": []
+        },
+        {
+          "default": null,
           "env": "FERRICHECK_SANDBOX_NAMESPACE",
           "help": "The namespace job pods are made in; the runner's own by default.",
           "long": "sandbox-namespace",

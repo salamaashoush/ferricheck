@@ -77711,7 +77711,8 @@
           "maxPhonePages",
           "maxCustomRoles",
           "maxAllowedNetworks",
-          "maxAuditDestinations"
+          "maxAuditDestinations",
+          "maxSlos"
         ],
         "properties": {
           "maxChecks": {
@@ -77872,6 +77873,11 @@
             "type": "integer",
             "format": "int64",
             "description": "Where the audit log is delivered besides webhooks: S3-compatible\nbuckets and Splunk."
+          },
+          "maxSlos": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Service Level Objectives evaluated across the organization's projects."
           }
         }
       },

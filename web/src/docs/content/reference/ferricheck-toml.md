@@ -2,7 +2,7 @@
 summary: Every key of the file ferricheck deploy and ferricheck test read, generated from the deploy API's own schema.
 ---
 
-A `ferricheck.toml` beside your code declares a project's checks, its values, its alert routes and its maintenance windows. `ferricheck test` runs the checks it declares once without saving them; `ferricheck deploy` makes the project match it.
+A `ferricheck.toml` beside your code declares a project's checks, `[[slo]]` objectives, values, alert routes and maintenance windows. `ferricheck test` runs the checks it declares once without saving them; `ferricheck deploy` makes the project match it.
 
 ```toml
 project = "{% var "project" /%}"

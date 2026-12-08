@@ -9,11 +9,12 @@ Settings, Billing shows the plan, its limits and the billing period
 ([Plans and billing](/docs/administer/billing)):
 
 - Browser minutes this billing period against those the plan includes:
-  the time browser, performance and accessibility checks, suite units and
-  sessions held a browser on ferricheck's locations, counted to the second.
-  This is the one figure a plan meters, and on a paid plan the one an
-  invoice carries beyond the plan's price. A server that takes no payments
-  does not show it.
+  the time browser, performance, accessibility, audit, heap and WebMCP checks,
+  suite units and sessions held a browser on ferricheck's locations, counted
+  to the second. HTTP, multistep, TCP, DNS, SSL, heartbeat, MCP and LLM checks
+  are never metered. This is the one figure a plan meters, and on a paid plan
+  the one an invoice carries beyond the plan's price. A server that takes no
+  payments does not show it.
 - Worker time on ferricheck's locations, by kind of work and browser: from
   the moment a runner started a job to its end. When a runner is lost and
   the job is handed out again, only the delivery that ran it counts, and
@@ -27,8 +28,10 @@ Settings, Billing shows the plan, its limits and the billing period
   agent's model cost this billing period against its credit and what of it
   is billed past the credit, and each feature's model calls, tokens and
   cost at the model's list prices ([The agent](/docs/monitor/agent)). Each
-  call is counted as it returns. An organization with its own Anthropic
-  key sees its use here too, counted against nothing.
+  call is counted as it returns. An organization with its own AI provider key
+  in **Settings → AI** (Anthropic, OpenAI-compatible such as Ollama, vLLM,
+  OpenRouter or LiteLLM, or Amazon Bedrock) sees its use here too, counted
+  against nothing.
 
 Each project's runs and the time they took are counted from its checks'
 hourly history ([Run history](/docs/administer/data-controls#run-history)),

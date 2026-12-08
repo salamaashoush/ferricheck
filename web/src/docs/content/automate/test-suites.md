@@ -41,7 +41,7 @@ In the suite's directory (or with `-C <dir>`):
 listed 214 tests with ferridriver test
 shipped 3120 files (4 new, 18 KiB)
 suite run 01a1645f-6cc9-7163-a2aa-f987e12bb7ff: 214 tests in 12 units on eu-pool
-  https://ferricheck.example.com/acme/suites/01a1645f-6cc9-7163-a2aa-f987e12bb7ff
+  https://ferricheck.example.com/acme/web/suites/e2e/runs/01a1645f-6cc9-7163-a2aa-f987e12bb7ff
   passed   tests/cart.spec.ts › adds to cart  812 ms
   retry    tests/checkout.spec.ts › pays  30012 ms: Test timeout of 30000ms exceeded
   flaky    tests/checkout.spec.ts › pays  2210 ms

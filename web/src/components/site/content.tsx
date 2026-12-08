@@ -107,7 +107,7 @@ ferricheck tunnel --name office`;
       ...SITE_META["/product/monitoring"]!,
       eyebrow: "Monitoring",
       title: "Checks for the API, the page and the journey that pays for both.",
-      lede: "Nine kinds of check on a schedule, from our locations or from inside your network. Browser checks are scripts in a Playwright-shaped API, run in Chromium, Firefox and WebKit.",
+      lede: "Fourteen kinds of check on a schedule, from our locations or from inside your network. Browser checks are scripts or BDD features run in Chromium, Firefox, WebKit and Lightpanda.",
       docs: { path: "/docs/monitor/checks", label: "How checks work" },
       opening: { shot: "checks" },
       features: [
@@ -116,9 +116,9 @@ ferricheck tunnel --name office`;
           body: (
             <>
               <p>
-                Write the journey by hand, record it in a remote browser, or describe it and watch the agent write it in
-                a live browser. Whichever way it starts, what runs on the schedule is a plain script: a model never sits
-                in the path of a run.
+                Write the journey by hand, record it locally with <C>ferricheck record</C> or in a remote browser, or
+                describe it and watch the agent write it in a live browser. Whichever way it starts, what runs on the
+                schedule is a plain script: a model never sits in the path of a run.
               </p>
               <p>
                 Each browser call is a step on the run page with its timing. <C>check.metric()</C> records a number and
@@ -178,12 +178,14 @@ ferricheck tunnel --name office`;
       specsTitle: "What a check can be told.",
       specs: [
         {
-          name: "Check kinds",
-          value: "HTTP, multistep API, heartbeat, browser, performance, accessibility, TCP, DNS and SSL certificate.",
+          name: "Check kinds (14)",
+          value:
+            "HTTP, multistep API, heartbeat, browser, performance, accessibility, audit, heap, MCP, LLM, WebMCP, TCP, DNS and SSL certificate.",
         },
         {
           name: "Browsers",
-          value: "Chromium, Firefox and WebKit. One check can name several and gets a result for each.",
+          value:
+            "Chromium, Firefox, WebKit and Lightpanda. One check can name several and gets a result for each engine.",
         },
         {
           name: "Emulation",
@@ -191,8 +193,9 @@ ferricheck tunnel --name office`;
             "Device, viewport, locale, time zone, geolocation, permissions, user agent, colour scheme and reduced motion.",
         },
         {
-          name: "Network",
-          value: "Extra headers, HTTP credentials, a proxy, offline, and network and CPU throttling on Chromium.",
+          name: "Network & Web Bot Auth",
+          value:
+            "Extra headers, HTTP credentials, proxies, Chromium throttling, and RFC 9421 Ed25519 Web Bot Auth signatures with public key directories for WAFs and CDNs.",
         },
         {
           name: "Starting state",
@@ -206,7 +209,13 @@ ferricheck tunnel --name office`;
         },
         {
           name: "Visual comparisons",
-          value: "Screenshots compared against baselines, with masks, reviewed and approved in the app.",
+          value:
+            "Screenshots compared against baselines with interactive draw-to-mask ignore regions, a 1:1 pixel loupe and 1px pixel grid, reviewed and approved in the app.",
+        },
+        {
+          name: "SLOs & change events",
+          value:
+            "Multi-window, multi-burn-rate SLOs declared in the app or via [[slo]] in ferricheck.toml, with deploy and feature-flag change events overlaid on every chart.",
         },
         {
           name: "Variables and secrets",
@@ -345,7 +354,8 @@ ferricheck tunnel --name office`;
         },
         {
           name: "How people are paged",
-          value: "Email and browser push, at once or after a delay, set by each person.",
+          value:
+            "Email, browser push, SMS and voice call (with reply or keypress acknowledgement), at once or after a delay, set by each person.",
         },
         {
           name: "Severity routing",
@@ -357,8 +367,19 @@ ferricheck tunnel --name office`;
             "Every alert sent, every attempt and what the far end answered. A failed delivery retries and can be sent again.",
         },
         {
-          name: "Attached incidents",
-          value: "Several incidents that are one outage attach to the one the team works, and stop paging.",
+          name: "Grouping & cooldown reopen",
+          value:
+            "Related failures group into one incident automatically, flapping checks reopen within a configurable cooldown instead of paging twice, and separate incidents attach to one active outage.",
+        },
+        {
+          name: "SLOs & burn-rate alerts",
+          value:
+            "Availability and latency-budget SLOs with Google SRE multi-window burn-rate rules, declared in the app, Terraform or [[slo]] in ferricheck.toml.",
+        },
+        {
+          name: "Change events",
+          value:
+            "6 signed inbound webhook providers (GitHub, GitLab, Vercel, Argo CD, LaunchDarkly, generic), CLI or ferricheck deploy --record-change, overlaid on check charts and incident timelines.",
         },
         {
           name: "Maintenance",
@@ -458,15 +479,30 @@ ferricheck tunnel --name office`;
       specsTitle: "What a run takes and gives back.",
       specs: [
         {
-          name: "Suites",
+          name: "Suites & 17-module BDD",
           value:
-            "JS and TS specs, or Cucumber features, with the suite's own config. Files, grep, tags and projects select tests.",
+            "JS/TS specs or Cucumber features backed by a 17-module built-in BDD step catalog. Migrate existing Playwright repos in one command with ferricheck migrate playwright.",
         },
         {
           name: "Browsers",
-          value: "Chromium, Firefox and WebKit, picked per run or per matrix leg, each leg a run of its own.",
+          value:
+            "Chromium, Firefox, WebKit and Lightpanda, picked per run or per matrix leg, each leg a run of its own.",
         },
-        { name: "Reports", value: "JUnit, JSON and blob reporters, every attempt of a test folded into one." },
+        {
+          name: "Reports & exports",
+          value:
+            "CTRF, SARIF v2.1.0, standalone HTML, JUnit, JSON, Markdown and blob exports, every attempt of a test folded into one.",
+        },
+        {
+          name: "GitHub & GitLab feedback",
+          value:
+            "GitHub Check Runs with failure annotations, commit statuses and PR comments, plus GitLab commit statuses and MR notes.",
+        },
+        {
+          name: "Failure clusters",
+          value:
+            "Recurring failures across runs are grouped automatically by normalized error signature so one broken dependency or selector surfaces as one cluster.",
+        },
         {
           name: "Stopping early",
           value: "--max-failures stops handing out tests, and tests that failed last time go first.",
@@ -481,7 +517,8 @@ ferricheck tunnel --name office`;
         },
         {
           name: "Visual testing",
-          value: "toHaveScreenshot baselines kept per branch, reviewed in a diff viewer and merged with the branch.",
+          value:
+            "toHaveScreenshot baselines kept per branch, reviewed with interactive draw-to-mask ignore regions, a 1:1 pixel loupe and 1px pixel grid, and merged with the branch.",
         },
         {
           name: "Notifications",
@@ -500,7 +537,7 @@ ferricheck tunnel --name office`;
       ...SITE_META["/product/browser-sessions"]!,
       eyebrow: "Browser sessions",
       title: "A browser for your agent, that your team can watch.",
-      lede: "A session is a Chromium, Firefox or WebKit browser on a runner that an agent drives over MCP, a CI job over CDP, or a person in the live view. People see it live, take over when the agent asks, and replay it afterwards. It is built for your own and internal apps, QA agents and CI.",
+      lede: "A session is a Chromium, Firefox, WebKit or Lightpanda browser on a runner that an agent drives over MCP, a CI job over CDP, or a person in the live view. People see it live, take over when the agent asks, and replay it afterwards. It is built for your own and internal apps, QA agents and CI.",
       docs: { path: "/docs/monitor/browser-sessions", label: "How sessions work" },
       opening: { shot: "session" },
       features: [
@@ -600,12 +637,12 @@ ferricheck tunnel --name office`;
         {
           name: "Browsers",
           value:
-            "Chromium, Firefox and WebKit, each with the live view, its tabs and dropdowns, recordings, sign-ins, profiles, proxies, tunnels and a replay of its console and network.",
+            "Chromium, Firefox, WebKit and Lightpanda, with live view (native Wayland on Chromium, Firefox and WebKit; Screencast everywhere), recordings, sign-ins, profiles, proxies, tunnels and a replay of console and network.",
         },
         {
           name: "Endpoints",
           value:
-            "MCP for ferridriver's tools or the live view alone, on any of the three; CDP on Chromium for Playwright-compatible clients and agent frameworks.",
+            "9 in-band session_* tools over /mcp, direct ferridriver MCP or live view on any engine, and CDP on Chromium for Playwright-compatible clients and agent frameworks.",
         },
         {
           name: "Lifetime",
@@ -632,7 +669,8 @@ ferricheck tunnel --name office`;
         },
         {
           name: "Recorder",
-          value: "A session with the recorder on turns what a person does in the live view into a browser check.",
+          value:
+            "Record in the live view or locally with ferricheck record to turn browser actions into a TypeScript spec, Gherkin feature or browser check.",
         },
         {
           name: "Audit",
@@ -666,13 +704,13 @@ ferricheck tunnel --name office`;
       },
       features: [
         {
-          title: "Or let ferricheck's own agent write the check",
+          title: "Or let ferricheck's own agent write checks, triage incidents and run browser tasks",
           body: (
             <>
               <p>
-                Describe the journey in a sentence. The agent opens a browser at one of your locations, walks the
-                journey while you watch, writes the script and runs it until it passes. Nothing is saved until you
-                approve the check it proposes.
+                Describe a journey or an autonomous <C>task</C> workflow in a sentence. The agent opens a browser at one
+                of your locations, walks the page while you watch, and either writes and verifies a check script or
+                returns structured JSON validated against your output schema. Nothing is saved until you approve.
               </p>
               <p>
                 Passwords stay on the runner: the agent asks for one by name and the runner types it. When a captcha or
@@ -746,10 +784,11 @@ ferricheck tunnel --name office`;
           title: "Monitoring is a file in the repository",
           body: (
             <p>
-              <C>ferricheck deploy</C> makes a project match a <C>ferricheck.toml</C>: checks, variables, alert routes
-              and maintenance windows. <C>--dry-run</C> prints what would change, and <C>ferricheck export</C> writes
-              the file from a project that already exists. Teams on Terraform manage the same, and status pages and
-              locations, with the ferricheck provider.
+              <C>ferricheck deploy</C> makes a project match a <C>ferricheck.toml</C>: checks, <C>[[slo]]</C>{" "}
+              objectives, variables, alert routes and maintenance windows — with <C>--record-change</C> to stamp a
+              deployment change event automatically. <C>--dry-run</C> prints what would change, and{" "}
+              <C>ferricheck export</C> writes the file from a project that already exists. Teams on Terraform manage the
+              same, plus status pages, locations and SIEM destinations, with the 15-resource ferricheck provider.
             </p>
           ),
           artefact: { code: { title: "ferricheck.toml", language: "toml", code: DECLARATION } },
@@ -778,23 +817,35 @@ ferricheck tunnel --name office`;
       specsTitle: "What the agent is given.",
       specs: [
         {
-          name: "Checks",
+          name: "129 MCP tools",
           value:
-            "List, try without saving, create, change, run, pause, mute and move checks, and explain a failed run.",
+            "List, test, create, deploy and diagnose checks, manage SLOs and change events, work incidents, on-call, status pages, suites and sessions — filterable with ?toolsets=...&compact=true.",
         },
         {
-          name: "Incidents",
-          value: "Open, acknowledge, comment, attach, resolve, publish to a status page and draft the postmortem.",
+          name: "9 in-band session tools",
+          value:
+            "Drive live browsers directly over /mcp with session_snapshot, session_extract, session_run_script, session_run_bdd, session_diagnostics, session_screenshot, session_search_page, session_webmcp_tools and session_webmcp_call.",
         },
         {
-          name: "On-call",
-          value: "Who is on call, overrides, alert routes, maintenance windows, channels and the delivery log.",
+          name: "6 resources & 5 prompts",
+          value:
+            "Read run context, network traces, artifacts, session evidence, transcripts and incidents by URI, or invoke triage-incident, author-browser-check, draft-postmortem, heal-flaky-suite and audit-webmcp-site.",
         },
         {
-          name: "Suites",
-          value: "Run specs inline or rerun a suite, list failing and flaky tests, mute a test with a reason.",
+          name: "Autonomous browser tasks",
+          value:
+            "Start Kind::Task browser workflows with optional JSON Schema structured output and per-run turn, time and cost budgets.",
         },
-        { name: "Sessions", value: "Open a browser, connect to it, extend it, ask a person for help and end it." },
+        {
+          name: "Incidents & on-call",
+          value:
+            "Open, acknowledge, comment, attach, resolve, publish to a status page, draft postmortems, check schedules and inspect delivery logs.",
+        },
+        {
+          name: "Suites & sessions",
+          value:
+            "Run specs inline or rerun a suite, list failing and flaky tests, mute with a reason, open browsers, ask a person for help and end sessions.",
+        },
         {
           name: "Retries",
           value: "Tools that start work take an idempotency key, so a call that timed out is not done twice.",
@@ -804,9 +855,9 @@ ferricheck tunnel --name office`;
           value: "Every docs page is Markdown at its address with .md, and llms.txt lists them all.",
         },
         {
-          name: "CI",
+          name: "CI & Terraform",
           value:
-            "An API key, or the job's OIDC token under a project's trust policy on GitHub Actions, GitLab CI and Buildkite.",
+            "API keys or OIDC trust policies on GitHub Actions, GitLab CI and Buildkite, plus the 15-resource Terraform provider.",
         },
         { name: "Audit", value: "What a person, a key or an agent did is recorded in the organization's audit log." },
       ],
@@ -818,21 +869,21 @@ ferricheck tunnel --name office`;
       ...SITE_META["/self-hosting"]!,
       eyebrow: "Self-hosting",
       title: "Run all of it yourself, or only the part that touches your network.",
-      lede: "Three images, a Compose file and a Helm chart. Or keep the hosted control plane and start only runners and tunnel agents inside your network: they call out, and nothing is opened inbound.",
+      lede: "Source-available under FSL-1.1-ALv2 with public ghcr.io images, a one-command installer (ferricheck selfhost init --up), Docker Compose and a Helm chart. Or keep the hosted control plane and run only runners and tunnels inside your network.",
       docs: { path: "/docs/self-hosting/overview", label: "The pieces of an install" },
       opening: {
         codes: [
           {
-            title: "Docker Compose",
+            title: "Single-box quick start",
+            language: "shell",
+            prompt: true,
+            code: `mkdir -p ~/ferricheck && cd ~/ferricheck\nferricheck selfhost init --up`,
+          },
+          {
+            title: "Multi-replica Docker Compose",
             language: "shell",
             prompt: true,
             code: `cd deploy/compose\ncp .env.example .env     # the version, the domain, three secrets, SMTP\ndocker compose up -d`,
-          },
-          {
-            title: "The binaries, by hand",
-            language: "shell",
-            prompt: true,
-            code: `ferricheck-server migrate\nferricheck-server serve\nferricheck runner`,
           },
         ],
       },
@@ -854,10 +905,10 @@ ferricheck tunnel --name office`;
           ),
           artefact: {
             code: {
-              title: "Images",
+              title: "Public ghcr.io images",
               language: "shell",
               prompt: true,
-              code: `docker build -t registry.example.com/ferricheck:0.1.0 .\ndocker build -t registry.example.com/ferricheck-web:0.1.0 web\ndocker build -f Dockerfile.sandbox -t registry.example.com/ferricheck-job:0.1.0 .`,
+              code: `docker pull ghcr.io/salamaashoush/ferricheck:latest\ndocker pull ghcr.io/salamaashoush/ferricheck-web:latest\ndocker pull ghcr.io/salamaashoush/ferricheck-job:latest`,
             },
           },
           more: { path: "/docs/self-hosting/overview", label: "Overview" },
@@ -946,7 +997,17 @@ ferricheck tunnel --name office`;
         {
           name: "AI features",
           value:
-            "Failure explanations and the agent turn on with a model key in the configuration, or with each organization's own Anthropic key.",
+            "Failure explanations and the agent work with Anthropic, OpenAI-compatible endpoints (Ollama, vLLM, OpenRouter, LiteLLM), or Amazon Bedrock — configured server-wide or per organization in Settings → AI.",
+        },
+        {
+          name: "License & limits",
+          value:
+            "Source-available under FSL-1.1-ALv2 with public ghcr.io images. Self-hosted installs run unrestricted with zero paywalls unless FERRICHECK_PLANS_ENABLED=on.",
+        },
+        {
+          name: "Audit & SIEM",
+          value:
+            "Stream organization audit logs continuously to Amazon S3, Splunk, Datadog, Elasticsearch or signed HTTPS webhooks.",
         },
         {
           name: "Runbooks",

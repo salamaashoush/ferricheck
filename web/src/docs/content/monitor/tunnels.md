@@ -112,7 +112,7 @@ filtered by window, outcome and target, with totals. The same is
 `GET /api/v1/orgs/{org}/projects/{project}/tunnels/{id}/streams`
 (`outcome`, `kind`, `host`, `since`, `before`, `limit`), and
 `ferricheck tunnels get office` prints the agents. Streams are kept 7 days. A
-tunnel with an agent connected counts against the plan (2 on Free, 10 on
+tunnel with an agent connected counts against the plan (2 on Free, 5 on Pro, 10 on
 Team, 200 on Enterprise, ephemeral ones included); an agent past it is
 refused with `429` and tries again later.
 

@@ -150,7 +150,7 @@ export function PlanComparison({
             aria-pressed={plan.id === focused}
             onClick={() => setFocused(plan.id)}
             className={cn(
-              "h-8 min-w-0 flex-1 truncate rounded-md px-2 text-sm font-medium text-muted-foreground",
+              "h-8 min-w-0 flex-auto rounded-md px-2 text-xs font-medium whitespace-nowrap text-muted-foreground sm:px-3 sm:text-sm",
               plan.id === focused && "bg-background text-foreground shadow-xs",
             )}
           >

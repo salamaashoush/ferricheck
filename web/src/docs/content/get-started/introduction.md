@@ -6,7 +6,7 @@ ferricheck runs synthetic checks against your websites, APIs, networks, and AI e
 
 ## What it checks (14 check kinds)
 
-- **APIs and jobs**: `http` requests with assertions on status, headers, body, JSON paths and timings; `api` multistep request flows that pass extracted values between steps; and `heartbeat` dead-man's switches your cron jobs ping.
+- **APIs and jobs**: `http` requests with assertions on status, headers, body, JSON paths and timings; `multistep` API request flows that pass extracted values between steps; and `heartbeat` dead-man's switches your cron jobs ping.
 - **Networks**: `tcp` socket connections and banner checks, `dns` record and latency assertions, and `ssl` certificate expiry, chain and TLS protocol checks.
 - **Browsers and frontend quality**: `browser` scripted journeys in a real browser (Chromium, Firefox, WebKit, or Lightpanda), `performance` checks tracking Core Web Vitals, `accessibility` audits powered by axe-core, `audit` checks inspecting security headers, console errors and page hygiene, and `heap` memory-leak checks measuring JS heap growth across repeated interactions.
 - **AI and agent protocols**: `mcp` checks exercising Model Context Protocol servers and tool calls, `llm` checks validating model endpoints, latency and structured JSON output, and `webmcp` checks discovering and calling browser-exposed WebMCP tools.

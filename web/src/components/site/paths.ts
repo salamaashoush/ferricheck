@@ -8,4 +8,7 @@ export const SITE_PATHS = [
   "/product/agents",
   "/pricing",
   "/self-hosting",
+  "/terms",
+  "/privacy",
+  "/security",
 ] as const;

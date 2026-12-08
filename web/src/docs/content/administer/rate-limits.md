@@ -8,6 +8,7 @@ against the person. Budgets are per minute and refill continuously (GCRA),
 so a client that waits `Retry-After` is let through.
 
 - Free: 300 per key, 600 per organization.
+- Pro: 450 per key, 900 per organization.
 - Team: 600 per key, 1200 per organization.
 - Enterprise: 1200 per key, 6000 per organization.
 - Browser sessions: 1200 per person on every plan.

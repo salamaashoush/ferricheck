@@ -38,7 +38,7 @@ Rotating generates a fresh Ed25519 key as `active` and moves the previous active
 
 ```shell
 curl -sS -X POST "{% var "origin" /%}/api/v1/orgs/{% var "org" /%}/projects/{% var "project" /%}/bot-auth/keys/rotate" \
-  -H "Authorization: Bearer $FERRICHECK_TOKEN" \
+  -H "Authorization: Bearer $FERRICHECK_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{ "gracePeriodHours": 24 }'
 ```
@@ -49,7 +49,7 @@ Revoking a key immediately removes its JWK from `/.well-known/http-message-signa
 
 ```shell
 curl -sS -X POST "{% var "origin" /%}/api/v1/orgs/{% var "org" /%}/projects/{% var "project" /%}/bot-auth/keys/<key-id>/revoke" \
-  -H "Authorization: Bearer $FERRICHECK_TOKEN"
+  -H "Authorization: Bearer $FERRICHECK_API_KEY"
 ```
 
 {% callout tone="warn" %}

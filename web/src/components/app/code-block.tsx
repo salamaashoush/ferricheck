@@ -42,6 +42,7 @@ export function CodeBlock({
   label = "Copy",
   className,
   wrap = false,
+  unbounded = false,
   language = "text",
 }: {
   code: string;
@@ -49,6 +50,8 @@ export function CodeBlock({
   className?: string;
   /** Break long single values (keys, URLs) instead of scrolling. */
   wrap?: boolean;
+  /** Render the full block height without a vertical scroll cap (for documentation). */
+  unbounded?: boolean;
   language?: CodeLanguage;
 }) {
   const content = useMemo(() => highlight(code, language), [code, language]);
@@ -56,7 +59,8 @@ export function CodeBlock({
     <div className={cn("group flex min-w-0 items-start rounded-md border bg-sunken", className)}>
       <pre
         className={cn(
-          "max-h-96 min-w-0 flex-1 overflow-auto py-2.5 pr-2 pl-3 font-mono type-meta leading-5",
+          "min-w-0 flex-1 overflow-auto py-2.5 pr-2 pl-3 font-mono type-meta leading-5",
+          !unbounded && "max-h-96",
           wrap ? "break-all whitespace-pre-wrap" : "whitespace-pre",
         )}
       >

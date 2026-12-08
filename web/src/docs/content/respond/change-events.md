@@ -69,7 +69,7 @@ Or send a `POST` request directly from any workflow right after a rollout comple
 
 ```shell
 curl -sS -X POST "{% var "origin" /%}/api/v1/orgs/{% var "org" /%}/projects/{% var "project" /%}/change-events" \
-  -H "Authorization: Bearer $FERRICHECK_TOKEN" \
+  -H "Authorization: Bearer $FERRICHECK_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "kind": "deploy",
