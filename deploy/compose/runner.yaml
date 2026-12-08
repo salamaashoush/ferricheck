@@ -21,8 +21,8 @@ services:
     volumes: ["/var/lib/ferricheck-runner:/var/lib/ferricheck-runner"]
 
   runner:
-    image: ${FERRICHECK_IMAGE:-ghcr.io/salamaashoush/ferricheck}:${FERRICHECK_VERSION:?set FERRICHECK_VERSION}
-    command: ["ferricheck", "runner"]
+    image: ${FERRICHECK_RUNNER_IMAGE:-ghcr.io/salamaashoush/ferricheck-runner}:${FERRICHECK_VERSION:-0.1.0}
+    command: ["run"]
     restart: unless-stopped
     depends_on:
       runner-dir:
@@ -46,7 +46,7 @@ services:
       FERRICHECK_SANDBOX_WARM_STANDBY:
       FERRICHECK_SANDBOX_STANDBY_TTL_SECS:
       FERRICHECK_SANDBOX_DOCKER_RUNTIME:
-      FERRICHECK_SANDBOX_IMAGE: ${FERRICHECK_JOB_IMAGE:-ghcr.io/salamaashoush/ferricheck-job}:${FERRICHECK_VERSION}
+      FERRICHECK_SANDBOX_IMAGE: ${FERRICHECK_JOB_IMAGE:-ghcr.io/salamaashoush/ferricheck-job}:${FERRICHECK_VERSION:-0.1.0}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /var/lib/ferricheck-runner:/var/lib/ferricheck-runner
@@ -61,7 +61,7 @@ services:
         limits:
           memory: 512m
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:9465/readyz"]
+      test: ["CMD", "ferricheck-runner", "healthcheck"]
       interval: 10s
       timeout: 5s
       retries: 6

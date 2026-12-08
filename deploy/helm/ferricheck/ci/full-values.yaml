@@ -22,8 +22,6 @@ tunnel:
   enabled: true
   keySecret: ferricheck-tunnel
 operatorOrg: ops
-web:
-  site: true
 monitoring:
   serviceMonitor:
     enabled: true

@@ -51,11 +51,13 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY crates/ferricheck/Cargo.toml crates/ferricheck/Cargo.toml
 COPY crates/ferricheck-cli-common/Cargo.toml crates/ferricheck-cli-common/Cargo.toml
+COPY crates/ferricheck-exec/Cargo.toml crates/ferricheck-exec/Cargo.toml
 COPY crates/ferricheck-load/Cargo.toml crates/ferricheck-load/Cargo.toml
 COPY crates/ferricheck-runner/Cargo.toml crates/ferricheck-runner/Cargo.toml
 COPY crates/ferricheck-server/Cargo.toml crates/ferricheck-server/Cargo.toml
-RUN mkdir -p crates/ferricheck/src crates/ferricheck-cli-common/src crates/ferricheck-load/src crates/ferricheck-runner/src crates/ferricheck-server/src \
- && touch crates/ferricheck/src/main.rs crates/ferricheck-cli-common/src/lib.rs crates/ferricheck-load/src/main.rs crates/ferricheck-runner/src/lib.rs crates/ferricheck-server/src/lib.rs
+COPY crates/ferricheck-tunnel/Cargo.toml crates/ferricheck-tunnel/Cargo.toml
+RUN mkdir -p crates/ferricheck/src crates/ferricheck-cli-common/src crates/ferricheck-exec/src crates/ferricheck-load/src crates/ferricheck-runner/src crates/ferricheck-server/src crates/ferricheck-tunnel/src \
+ && touch crates/ferricheck/src/main.rs crates/ferricheck-cli-common/src/lib.rs crates/ferricheck-exec/src/lib.rs crates/ferricheck-load/src/main.rs crates/ferricheck-runner/src/lib.rs crates/ferricheck-runner/src/main.rs crates/ferricheck-server/src/lib.rs crates/ferricheck-tunnel/src/lib.rs crates/ferricheck-tunnel/src/main.rs
 COPY crates/ferricheck-core crates/ferricheck-core
 COPY crates/ferricheck-sandbox crates/ferricheck-sandbox
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
@@ -81,7 +83,9 @@ COPY --from=wlandr /wlandr /usr/local/bin/wlandr
 # browsers its image has.
 ENV FERRIDRIVER_BROWSERS_PATH=/opt/ferridriver
 ARG BROWSERS="chromium firefox webkit lightpanda axe"
-RUN apt-get update && ferridriver install --with-deps $BROWSERS \
+RUN --mount=type=secret,id=github_token,required=false \
+    if [ -f /run/secrets/github_token ]; then export GITHUB_TOKEN="$(cat /run/secrets/github_token)"; fi \
+ && apt-get update && ferridriver install --with-deps $BROWSERS \
  && chmod -R a+rX,go-w /opt/ferridriver && rm -rf /var/lib/apt/lists/*
 COPY --from=bridge /ferricheck-sandbox /usr/local/bin/ferricheck-sandbox
 # The runner names its own user at run time; this one is for running the

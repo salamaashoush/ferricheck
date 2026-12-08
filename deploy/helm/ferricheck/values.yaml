@@ -1,8 +1,25 @@
-# The ferricheck image (control plane, runner and tunnel agent) and the web
-# app's. The tag defaults to the chart's appVersion; pin by digest in
-# production.
-image:
-  repository: ghcr.io/salamaashoush/ferricheck
+# The ferricheck images: slim control plane (`serverImage`), sandboxed runner
+# (`runnerImage`), private-network tunnel agent (`tunnelImage`), all-in-one
+# self-hosted server with embedded runner (`selfhostImage`), web app
+# (`webImage`), and per-job browser sandbox (`jobImage`). Tags default to the
+# chart's appVersion; pin by digest in production.
+serverImage:
+  repository: ghcr.io/salamaashoush/ferricheck-server
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+runnerImage:
+  repository: ghcr.io/salamaashoush/ferricheck-runner
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+tunnelImage:
+  repository: ghcr.io/salamaashoush/ferricheck-tunnel
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+selfhostImage:
+  repository: ghcr.io/salamaashoush/ferricheck-selfhost
   tag: ""
   digest: ""
   pullPolicy: IfNotPresent
@@ -11,6 +28,10 @@ webImage:
   tag: ""
   digest: ""
   pullPolicy: IfNotPresent
+jobImage:
+  repository: ghcr.io/salamaashoush/ferricheck-job
+  tag: ""
+  digest: ""
 imagePullSecrets: []
 
 # The web app's origin: links, the Origin check on cookie writes, and how
@@ -32,7 +53,10 @@ secrets:
   smtpUrl: ""
   anthropicApiKey: ""
   openaiApiKey: ""
+  aiApiKey: ""
   bedrockBearerToken: ""
+  bedrockAccessKeyId: ""
+  bedrockSecretAccessKey: ""
   awsAccessKeyId: ""
   awsSecretAccessKey: ""
   # The platform's own public locations, slug=key pairs separated by
@@ -51,7 +75,10 @@ secrets:
     smtpUrl: smtp-url
     anthropicApiKey: anthropic-api-key
     openaiApiKey: openai-api-key
+    aiApiKey: ai-api-key
     bedrockBearerToken: bedrock-bearer-token
+    bedrockAccessKeyId: bedrock-access-key-id
+    bedrockSecretAccessKey: bedrock-secret-access-key
     awsAccessKeyId: aws-access-key-id
     awsSecretAccessKey: aws-secret-access-key
     publicLocations: public-locations
@@ -95,8 +122,10 @@ ai:
   agentModel: ""
   # Model for fast triage and routing calls (FERRICHECK_AI_TRIAGE_MODEL).
   triageModel: ""
-  # AWS region for Amazon Bedrock (FERRICHECK_AWS_REGION), independent of
+  # AWS region for Amazon Bedrock (FERRICHECK_BEDROCK_REGION), independent of
   # storage.region.
+  bedrockRegion: ""
+  # Legacy alias for bedrockRegion (FERRICHECK_AWS_REGION).
   awsRegion: ""
 
 # OpenTelemetry OTLP trace export for the control plane and session gateway.
@@ -128,6 +157,10 @@ egress:
   # (FERRICHECK_EGRESS_ALLOW_METADATA). Keep false in cloud environments.
   allowMetadata: false
 
+# Deployment edition (FERRICHECK_EDITION): `self-hosted` (default, refuses to
+# start if Stripe billing variables are set) or `cloud` (commercial SaaS).
+edition: self-hosted
+
 # Verification, invitation and password reset emails and email alerts go
 # out through secrets.smtpUrl (FERRICHECK_EMAIL). `required` refuses to
 # render without it, and with secrets.existingSecret the pods wait for its
@@ -148,11 +181,12 @@ extraEnv: []
 
 controlPlane:
   replicas: 2
-  # Connections each replica's API pool and background pool hold; replicas
-  # times their sum must stay under Postgres's max_connections with room
-  # for migrations and psql.
+  # Connections each replica's API, background, and runner-claim pools hold
+  # (plus 1 PgListener connection per replica); replicas times their sum must
+  # stay under Postgres's max_connections with room for migrations and psql.
   databasePool: 20
   databaseBackgroundPool: 10
+  databaseClaimPool: 4
   resources:
     requests: { cpu: 250m, memory: 256Mi }
     limits: { memory: 1Gi }
@@ -203,8 +237,6 @@ migrations:
 
 web:
   replicas: 2
-  # Serve the marketing site at / (FERRICHECK_SITE=true).
-  site: false
   extraEnv: []
   resources:
     requests: { cpu: 100m, memory: 192Mi }
@@ -249,13 +281,9 @@ runner:
   tolerations: []
   affinity: {}
   # Each job in a pod of its own, in the runtime class below; a public
-  # pool requires a sandbox.
+  # pool requires a sandbox. The container image comes from top-level jobImage.
   sandbox:
     enabled: true
-    image:
-      repository: ghcr.io/salamaashoush/ferricheck-job
-      tag: ""
-      digest: ""
     runtimeClassName: gvisor
     # Make the RuntimeClass too, for a cluster whose nodes have the handler
     # (runsc for gVisor, kata for Kata Containers) but no class for it.

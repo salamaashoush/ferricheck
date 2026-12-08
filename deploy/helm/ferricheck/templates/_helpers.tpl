@@ -48,6 +48,14 @@ URL unless email is off, so a release that could only crash loop fails here
 instead; an existingSecret's key is checked by the kubelet, which holds the
 pods until the key is there.
 */}}
+{{- define "ferricheck.edition" -}}
+{{- $edition := .Values.edition | default "self-hosted" -}}
+{{- if not (has $edition (list "self-hosted" "cloud")) -}}
+{{- fail (printf "edition must be self-hosted or cloud, not %q" (toString $edition)) -}}
+{{- end -}}
+{{- $edition -}}
+{{- end -}}
+
 {{- define "ferricheck.email" -}}
 {{- $email := .Values.email -}}
 {{- if not (has $email (list "required" "off")) -}}
@@ -103,6 +111,9 @@ s3://ferricheck/artifacts
 {{- end }}
 {{- with .triageModel }}
 - { name: FERRICHECK_AI_TRIAGE_MODEL, value: {{ . | quote }} }
+{{- end }}
+{{- with .bedrockRegion }}
+- { name: FERRICHECK_BEDROCK_REGION, value: {{ . | quote }} }
 {{- end }}
 {{- with .awsRegion }}
 - { name: FERRICHECK_AWS_REGION, value: {{ . | quote }} }

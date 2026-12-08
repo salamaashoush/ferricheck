@@ -11,8 +11,8 @@
 #
 #   sudo deploy/hetzner/smoke.sh <tag>
 #
-# The three images must be in this host's Docker as ferricheck:<tag>,
-# ferricheck-web:<tag> and ferricheck-job:<tag>. It needs a disposable
+# The four images must be in this host's Docker as ferricheck-server:<tag>,
+# ferricheck-runner:<tag>, ferricheck-web:<tag> and ferricheck-job:<tag>. It needs a disposable
 # Linux host with systemd, Docker 27 or newer, jq, restic and openssl (a CI
 # runner or a scratch VM): it is root, writes /etc/ferricheck and publishes
 # 80, 443 and the stand-ins' ports. SMOKE_KEEP=1 leaves it all running.
@@ -36,7 +36,7 @@ if docker volume ls -q --filter name='^ferricheck' | grep -q .; then
   echo "smoke.sh: ferricheck volumes exist from an earlier run; remove them first" >&2
   exit 1
 fi
-for image in ferricheck ferricheck-web ferricheck-job; do
+for image in ferricheck-server ferricheck-runner ferricheck-web ferricheck-job; do
   docker image inspect "$image:$tag" >/dev/null 2>&1 || { echo "smoke.sh: no image $image:$tag" >&2; exit 1; }
 done
 
@@ -171,7 +171,7 @@ done
 
 standin up -d --build --wait --quiet-pull >"$SMOKE_WORK/standins.log" 2>&1 || { cat "$SMOKE_WORK/standins.log"; exit 1; }
 standin run --rm s3-setup >>"$SMOKE_WORK/standins.log" 2>&1 || { cat "$SMOKE_WORK/standins.log"; exit 1; }
-for image in ferricheck ferricheck-web ferricheck-job; do
+for image in ferricheck-server ferricheck-runner ferricheck-web ferricheck-job; do
   docker tag "$image:$tag" "localhost:5000/$image:$tag"
   docker push -q "localhost:5000/$image:$tag" >/dev/null
   docker rmi "localhost:5000/$image:$tag" >/dev/null
@@ -192,7 +192,8 @@ location_key="fcl_$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"
 operator_key="fck_$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"
 cat >/etc/ferricheck/ferricheck.env <<EOF
 FERRICHECK_VERSION=$tag
-FERRICHECK_IMAGE=localhost:5000/ferricheck
+FERRICHECK_SERVER_IMAGE=localhost:5000/ferricheck-server
+FERRICHECK_RUNNER_IMAGE=localhost:5000/ferricheck-runner
 FERRICHECK_WEB_IMAGE=localhost:5000/ferricheck-web
 FERRICHECK_JOB_IMAGE=localhost:5000/ferricheck-job
 FERRICHECK_DOMAIN=$domain
@@ -264,7 +265,7 @@ expect_status() {
 }
 check "the web app answers its sign-in page" expect_status 200 /login
 check "the docs answer /docs" expect_status 200 /docs/self-hosting/hetzner
-check "the API answers through the web app" expect_status 200 /api/v1/auth/providers
+check "the API answers directly through Caddy" expect_status 200 /api/v1/auth/providers
 check "/install.sh is the CLI's installer" bash -c "
   curl -sS --resolve $domain:443:127.0.0.1 -D - -o $SMOKE_WORK/install.sh $origin/install.sh | grep -i '^content-type: text/x-shellscript' &&
   grep -q '$origin' $SMOKE_WORK/install.sh"
@@ -316,7 +317,7 @@ check "the declared public location was made, sandboxed" declared
 location=$(jq -r '.[] | select(.slug == "smoke") | .id' "$SMOKE_WORK/locations.json")
 cat >"$SMOKE_WORK/runner.env" <<EOF
 FERRICHECK_VERSION=$tag
-FERRICHECK_IMAGE=localhost:5000/ferricheck
+FERRICHECK_RUNNER_IMAGE=localhost:5000/ferricheck-runner
 FERRICHECK_JOB_IMAGE=localhost:5000/ferricheck-job
 FERRICHECK_URL=$origin
 FERRICHECK_LOCATION_KEY=$location_key

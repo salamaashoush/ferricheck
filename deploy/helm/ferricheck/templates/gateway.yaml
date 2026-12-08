@@ -40,9 +40,9 @@ spec:
         seccompProfile: { type: RuntimeDefault }
       containers:
         - name: gateway
-          image: {{ include "ferricheck.image" (dict "root" . "image" .Values.image) }}
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
-          args: ["ferricheck-server", "gateway"]
+          image: {{ include "ferricheck.image" (dict "root" . "image" .Values.serverImage) }}
+          imagePullPolicy: {{ .Values.serverImage.pullPolicy }}
+          args: ["gateway"]
           ports:
             - { name: http, containerPort: 8080 }
           env:

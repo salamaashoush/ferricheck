@@ -15,7 +15,7 @@ serve:
   cargo run -p ferricheck-server -- serve --embedded-runner
 
 runner:
-  cargo run -p ferricheck -- runner
+  cargo run -p ferricheck-runner --bin ferricheck-runner -- run
 
 web:
   cd web && bun run dev
@@ -52,20 +52,48 @@ reference:
 generate: openapi reference
   cd web && bun run api
 
-# A binary for one target, packaged as a release asset in dist/: the CLI
-# (`ferricheck`, which /install.sh installs and checks against the SHA-256
-# beside it) or the operator's `ferricheck-server`, in <binary>-<target>.tar.gz.
-# Linux targets cross-compile with cargo-zigbuild.
+# A binary for one target, packaged as a release asset in dist/: `ferricheck`,
+# `ferricheck-runner`, `ferricheck-tunnel`, or `ferricheck-server` (built with
+# `otel,embedded-runner`), in <binary>-<target>.tar.gz (or .zip on Windows)
+# alongside its .sha256 checksum. Linux targets cross-compile with cargo-zigbuild.
 release-binary binary target:
   #!/usr/bin/env sh
   set -eu
+  extra=""
+  if [ "{{binary}}" = "ferricheck-server" ]; then
+    extra="--no-default-features --features otel,embedded-runner"
+  fi
   case "{{target}}" in
-    *-linux-*) cargo zigbuild --release --locked -p "{{binary}}" --bin "{{binary}}" --target "{{target}}" ;;
-    *) cargo build --release --locked -p "{{binary}}" --bin "{{binary}}" --target "{{target}}" ;;
+    *-linux-*)
+      # shellcheck disable=SC2086
+      cargo zigbuild --release --locked -p "{{binary}}" --bin "{{binary}}" $extra --target "{{target}}"
+      ;;
+    *)
+      # shellcheck disable=SC2086
+      cargo build --release --locked -p "{{binary}}" --bin "{{binary}}" $extra --target "{{target}}"
+      ;;
   esac
   mkdir -p dist
-  tar -czf "dist/{{binary}}-{{target}}.tar.gz" -C "${CARGO_TARGET_DIR:-target}/{{target}}/release" "{{binary}}"
-  cd dist && shasum -a 256 "{{binary}}-{{target}}.tar.gz" > "{{binary}}-{{target}}.tar.gz.sha256"
+  bin_dir="${CARGO_TARGET_DIR:-target}/{{target}}/release"
+  case "{{target}}" in
+    *-windows-*)
+      asset="{{binary}}-{{target}}.zip"
+      if command -v zip >/dev/null 2>&1; then
+        zip -j "dist/$asset" "$bin_dir/{{binary}}.exe" >/dev/null
+      else
+        powershell.exe -NoProfile -Command "Compress-Archive -Force -Path '$bin_dir/{{binary}}.exe' -DestinationPath 'dist/$asset'"
+      fi
+      ;;
+    *)
+      asset="{{binary}}-{{target}}.tar.gz"
+      tar -czf "dist/$asset" -C "$bin_dir" "{{binary}}"
+      ;;
+  esac
+  if command -v sha256sum >/dev/null 2>&1; then
+    (cd dist && sha256sum "$asset" > "$asset.sha256")
+  else
+    (cd dist && shasum -a 256 "$asset" > "$asset.sha256")
+  fi
 
 # The job image sandboxed runners start a container of per job, which the
 # sandbox tests take as FERRICHECK_SANDBOX_IMAGE. Further arguments go to
@@ -78,12 +106,16 @@ sandbox-image tag="ferricheck-job:dev" *args:
 check-rust:
   cargo fmt --all --check
   cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-  cargo clippy -p ferricheck-server --no-default-features --all-targets --locked -- -D warnings
+  cargo clippy -p ferricheck-server --no-default-features --features otel --all-targets --locked -- -D warnings
   cargo check -p ferricheck-core --no-default-features --locked
 
 # Web app typecheck, lint, format check, contrast and unit tests.
 check-web:
   cd web && bun run check
+
+# Standalone marketing site typecheck, lint and format check.
+check-site:
+  cd site && bun run check
 
 # Terraform provider formatting, vet, race tests and module tidiness.
 check-terraform:
@@ -92,8 +124,8 @@ check-terraform:
   cd terraform-provider-ferricheck && go test -race -count=1 ./...
   cd terraform-provider-ferricheck && go mod tidy -diff
 
-# Fast static checks across the entire monorepo (Rust, web and Terraform).
-check: check-rust check-web check-terraform
+# Fast static checks across the entire monorepo (Rust, web, site and Terraform).
+check: check-rust check-web check-site check-terraform
 
 test:
   cargo test --workspace
@@ -115,7 +147,7 @@ e2e *args:
 # FERRICHECK_LOAD_DATABASE_URL names, which must be one of its own, with
 # real runners and a tunnel agent. `just load all`, or name scenarios.
 load *args:
-  cargo build --release -p ferricheck -p ferricheck-server -p ferricheck-load
+  cargo build --release -p ferricheck -p ferricheck-runner -p ferricheck-server -p ferricheck-load
   ./target/release/ferricheck-load {{args}}
 
 # The AI features against the real model (crates/ferricheck-server/examples/ai_eval.rs):

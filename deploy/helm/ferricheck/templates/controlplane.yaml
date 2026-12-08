@@ -36,11 +36,12 @@ spec:
         fsGroup: 10001
         {{- end }}
         seccompProfile: { type: RuntimeDefault }
+      {{- $cpImage := ternary .Values.selfhostImage .Values.serverImage .Values.controlPlane.embeddedRunner.enabled }}
       containers:
         - name: controlplane
-          image: {{ include "ferricheck.image" (dict "root" . "image" .Values.image) }}
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
-          args: ["ferricheck-server", "serve"]
+          image: {{ include "ferricheck.image" (dict "root" . "image" $cpImage) }}
+          imagePullPolicy: {{ $cpImage.pullPolicy }}
+          args: ["serve"]
           ports:
             - { name: http, containerPort: 8080 }
             - { name: metrics, containerPort: 9464 }
@@ -51,7 +52,10 @@ spec:
             - { name: FERRICHECK_EMAIL, value: {{ $email | quote }} }
             {{- include "ferricheck.secretEnv" (dict "root" . "name" "ANTHROPIC_API_KEY" "key" "anthropicApiKey" "optional" true) | nindent 12 }}
             {{- include "ferricheck.secretEnv" (dict "root" . "name" "OPENAI_API_KEY" "key" "openaiApiKey" "optional" true) | nindent 12 }}
+            {{- include "ferricheck.secretEnv" (dict "root" . "name" "FERRICHECK_AI_API_KEY" "key" "aiApiKey" "optional" true) | nindent 12 }}
             {{- include "ferricheck.secretEnv" (dict "root" . "name" "AWS_BEARER_TOKEN_BEDROCK" "key" "bedrockBearerToken" "optional" true) | nindent 12 }}
+            {{- include "ferricheck.secretEnv" (dict "root" . "name" "FERRICHECK_BEDROCK_ACCESS_KEY_ID" "key" "bedrockAccessKeyId" "optional" true) | nindent 12 }}
+            {{- include "ferricheck.secretEnv" (dict "root" . "name" "FERRICHECK_BEDROCK_SECRET_ACCESS_KEY" "key" "bedrockSecretAccessKey" "optional" true) | nindent 12 }}
             {{- include "ferricheck.secretEnv" (dict "root" . "name" "AWS_ACCESS_KEY_ID" "key" "awsAccessKeyId" "optional" true) | nindent 12 }}
             {{- include "ferricheck.secretEnv" (dict "root" . "name" "AWS_SECRET_ACCESS_KEY" "key" "awsSecretAccessKey" "optional" true) | nindent 12 }}
             {{- include "ferricheck.secretEnv" (dict "root" . "name" "FERRICHECK_PUBLIC_LOCATIONS" "key" "publicLocations" "optional" true) | nindent 12 }}
@@ -65,6 +69,7 @@ spec:
             {{- with (include "ferricheck.egressEnv" . | trim) }}
             {{- . | nindent 12 }}
             {{- end }}
+            - { name: FERRICHECK_EDITION, value: {{ include "ferricheck.edition" . | quote }} }
             - { name: FERRICHECK_BIND, value: "0.0.0.0:8080" }
             # /metrics on a port of its own, which only the cluster reaches;
             # the API's port serves none.
@@ -73,6 +78,7 @@ spec:
             - { name: FERRICHECK_STORAGE, value: {{ include "ferricheck.storageUrl" . | quote }} }
             - { name: FERRICHECK_DATABASE_POOL, value: {{ .Values.controlPlane.databasePool | quote }} }
             - { name: FERRICHECK_DATABASE_BACKGROUND_POOL, value: {{ .Values.controlPlane.databaseBackgroundPool | quote }} }
+            - { name: FERRICHECK_DATABASE_CLAIM_POOL, value: {{ .Values.controlPlane.databaseClaimPool | quote }} }
             - { name: FERRICHECK_TRUST_PROXY, value: {{ .Values.trustProxy | quote }} }
             {{- if .Values.controlPlane.embeddedRunner.enabled }}
             - { name: HOME, value: "/tmp" }
@@ -86,7 +92,7 @@ spec:
             {{- with .Values.operatorOrg }}
             - { name: FERRICHECK_OPERATOR_ORG, value: {{ . | quote }} }
             {{- end }}
-            - { name: FERRICHECK_RUNNER_IMAGE, value: {{ include "ferricheck.image" (dict "root" . "image" .Values.image) | quote }} }
+            - { name: FERRICHECK_RUNNER_IMAGE, value: {{ include "ferricheck.image" (dict "root" . "image" .Values.runnerImage) | quote }} }
             - { name: AWS_REGION, value: {{ .Values.storage.region | quote }} }
             {{- with .Values.storage.endpoint }}
             - { name: AWS_ENDPOINT, value: {{ . | quote }} }

@@ -9,7 +9,7 @@
 #   deploy/hetzner/deploy <ssh host> <version> <ferricheck.env.op> [backup.env.op]
 #
 # <version> is a release (0.2.0) or the full SHA of a commit on main. The
-# host refuses one whose three images are not all published for both
+# host refuses one whose four images are not all published for both
 # architectures, which CI does only once every check on the commit passed.
 # The templates name 1Password fields as {{ op://<vault>/<item>/<field> }}
 # (deploy/hetzner/env.op.example); a control plane takes both, a runner the

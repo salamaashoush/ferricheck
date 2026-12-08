@@ -17,11 +17,11 @@
 # else waits on it and it is the slowest to come back. Deploying, Docker Compose
 # (web/src/docs/content/self-hosting/deploying.md) walks through it.
 
-x-image: &image ${FERRICHECK_IMAGE:-ghcr.io/salamaashoush/ferricheck}:${FERRICHECK_VERSION:?set FERRICHECK_VERSION}
+x-image: &image ${FERRICHECK_SERVER_IMAGE:-ghcr.io/salamaashoush/ferricheck-server}:${FERRICHECK_VERSION:-0.1.0}
 
 x-control-plane: &control-plane
   image: *image
-  command: ["ferricheck-server", "serve"]
+  command: ["serve"]
   restart: unless-stopped
   depends_on:
     migrate:
@@ -64,13 +64,17 @@ x-control-plane: &control-plane
     FERRICHECK_METRICS_TOKEN:
     # Caddy is the only way in, and it sets X-Forwarded-For.
     FERRICHECK_TRUST_PROXY: "true"
-    FERRICHECK_RUNNER_IMAGE: ${FERRICHECK_IMAGE:-ghcr.io/salamaashoush/ferricheck}:${FERRICHECK_VERSION}
+    FERRICHECK_DATABASE_POOL: "${FERRICHECK_DATABASE_POOL:-24}"
+    FERRICHECK_DATABASE_BACKGROUND_POOL:
+    FERRICHECK_DATABASE_CLAIM_POOL:
+    FERRICHECK_RUNNER_IMAGE: ${FERRICHECK_RUNNER_IMAGE:-ghcr.io/salamaashoush/ferricheck-runner}:${FERRICHECK_VERSION:-0.1.0}
     FERRICHECK_SANDBOX_IMAGE:
     FERRICHECK_MIN_RUNNER_VERSION:
     FERRICHECK_MIN_TUNNEL_VERSION:
     FERRICHECK_RETENTION_DAYS:
     FERRICHECK_RUN_DETAIL_DAYS:
-    # SaaS billing (Stripe), plans, social OAuth, and SMS alerts (Twilio).
+    # Edition (`self-hosted` or `cloud`), SaaS billing (Stripe), social OAuth, and SMS alerts (Twilio).
+    FERRICHECK_EDITION:
     STRIPE_SECRET_KEY:
     STRIPE_WEBHOOK_SECRET:
     STRIPE_PRO_PRICE:
@@ -79,7 +83,6 @@ x-control-plane: &control-plane
     STRIPE_TEAM_USAGE_PRICE:
     STRIPE_AGENT_PRICE:
     STRIPE_TRIAL_DAYS:
-    FERRICHECK_PLANS_ENABLED:
     FERRICHECK_SALES_CONTACT:
     FERRICHECK_GITHUB_CLIENT_ID:
     FERRICHECK_GITHUB_CLIENT_SECRET:
@@ -96,6 +99,10 @@ x-control-plane: &control-plane
     FERRICHECK_AI_MODEL:
     FERRICHECK_AI_AGENT_MODEL:
     FERRICHECK_AI_TRIAGE_MODEL:
+    FERRICHECK_BEDROCK_REGION:
+    FERRICHECK_BEDROCK_ACCESS_KEY_ID:
+    FERRICHECK_BEDROCK_SECRET_ACCESS_KEY:
+    FERRICHECK_BEDROCK_SESSION_TOKEN:
     FERRICHECK_AWS_REGION:
     AWS_DEFAULT_REGION:
     AWS_BEARER_TOKEN_BEDROCK:
@@ -113,7 +120,7 @@ x-control-plane: &control-plane
       limits:
         memory: 1g
   healthcheck:
-    test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/readyz"]
+    test: ["CMD", "ferricheck-server", "healthcheck"]
     interval: 10s
     timeout: 5s
     retries: 6
@@ -127,8 +134,11 @@ services:
       POSTGRES_USER: ferricheck
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ferricheck
-    # Each replica holds two pools of its own (FERRICHECK_DATABASE_POOL for
-    # the API, FERRICHECK_DATABASE_BACKGROUND_POOL for its loops).
+    # Each replica holds three pools (FERRICHECK_DATABASE_POOL for the API,
+    # FERRICHECK_DATABASE_BACKGROUND_POOL for background loops, and
+    # FERRICHECK_DATABASE_CLAIM_POOL for runner claims) plus 1 PgListener
+    # connection. Default 24 + 10 + 4 + 1 = 39 per replica (78 across two
+    # replicas + ~17 for the gateway), leaving headroom under 200.
     command: ["postgres", "-c", "max_connections=200"]
     volumes: ["postgres:/var/lib/postgresql"]
     # Parallel queries share memory through /dev/shm, 64 MB by default.
@@ -177,7 +187,7 @@ services:
   # Schema and data migrations, once, before any replica starts.
   migrate:
     image: *image
-    command: ["ferricheck-server", "migrate"]
+    command: ["migrate"]
     deploy:
       resources:
         limits:
@@ -208,7 +218,7 @@ services:
   # answer requests whatever the sessions carry.
   gateway:
     <<: *control-plane
-    command: ["ferricheck-server", "gateway"]
+    command: ["gateway"]
     environment:
       <<: *control-plane-env
       FERRICHECK_INTERNAL_URL: http://gateway:8080
@@ -224,7 +234,7 @@ services:
           memory: 512m
 
   web:
-    image: ${FERRICHECK_WEB_IMAGE:-ghcr.io/salamaashoush/ferricheck-web}:${FERRICHECK_VERSION}
+    image: ${FERRICHECK_WEB_IMAGE:-ghcr.io/salamaashoush/ferricheck-web}:${FERRICHECK_VERSION:-0.1.0}
     restart: unless-stopped
     depends_on:
       controlplane-1:
@@ -234,7 +244,6 @@ services:
       FERRICHECK_API_URL: http://caddy:8080
       FERRICHECK_GATEWAY_URL: http://gateway:8080
       FERRICHECK_PUBLIC_URL: ${FERRICHECK_PUBLIC_URL:-https://${FERRICHECK_DOMAIN}}
-      FERRICHECK_SITE:
     stop_grace_period: 35s
     # 50 to 75 MiB measured.
     oom_score_adj: 200

@@ -35,6 +35,8 @@ packages:
   - unattended-upgrades
   - restic
   - jq
+  - curl
+  - gnupg
 
 # Browsers and Postgres take memory in bursts; a little swap turns an
 # out-of-memory kill into a slow minute.
@@ -102,6 +104,7 @@ write_files:
 
 runcmd:
   - [chmod, "700", /etc/ferricheck]
+  - [sh, -c, 'if [ "$(cat /etc/ferricheck/role)" = runner ]; then curl -fsSL https://gvisor.dev/archive.key | gpg --dearmor -o /usr/share/keyrings/gvisor-archive-keyring.gpg && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/gvisor-archive-keyring.gpg] https://storage.googleapis.com/gvisor/releases release main" >/etc/apt/sources.list.d/gvisor.list && apt-get update && apt-get install -y --no-install-recommends runsc && jq ". + {runtimes: {runsc: {path: \"/usr/bin/runsc\"}}}" /etc/docker/daemon.json >/etc/docker/daemon.json.tmp && mv /etc/docker/daemon.json.tmp /etc/docker/daemon.json; fi']
   - [systemctl, daemon-reload]
   - [systemctl, restart, docker]
   - [systemctl, restart, chrony]

@@ -1,7 +1,8 @@
 name: Images
 
-# A release's images, tagged with its version (build-images.yml); every
-# commit on main gets its own from ci.yml once its checks pass.
+# A release's images, tagged with `<version>`, `<major>.<minor>`, and `latest`
+# (stable semver tags) or `<version>` alone (pre-releases), via build-images.yml;
+# every commit on main gets `<sha>` and `main` from ci.yml once its checks pass.
 on:
   push:
     tags: ["v*"]
@@ -19,12 +20,22 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      version: ${{ steps.version.outputs.version }}
+      tags: ${{ steps.version.outputs.tags }}
     steps:
       - id: version
         env:
           INPUT: ${{ inputs.version }}
-        run: echo "version=${INPUT:-${GITHUB_REF_NAME#v}}" >> "$GITHUB_OUTPUT"
+        run: |
+          version="${INPUT:-${GITHUB_REF_NAME#v}}"
+          {
+            echo "tags<<EOF"
+            echo "$version"
+            if [[ "$version" =~ ^([0-9]+\.[0-9]+)\.[0-9]+$ ]]; then
+              echo "${BASH_REMATCH[1]}"
+              echo "latest"
+            fi
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
 
   images:
     needs: version
@@ -33,4 +44,4 @@ jobs:
       packages: write
     uses: ./.github/workflows/build-images.yml
     with:
-      tags: ${{ needs.version.outputs.version }}
+      tags: ${{ needs.version.outputs.tags }}

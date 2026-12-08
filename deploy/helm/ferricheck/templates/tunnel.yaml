@@ -29,9 +29,9 @@ spec:
         seccompProfile: { type: RuntimeDefault }
       containers:
         - name: tunnel
-          image: {{ include "ferricheck.image" (dict "root" . "image" .Values.image) }}
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
-          args: ["ferricheck", "tunnel"]
+          image: {{ include "ferricheck.image" (dict "root" . "image" .Values.tunnelImage) }}
+          imagePullPolicy: {{ .Values.tunnelImage.pullPolicy }}
+          args: ["run"]
           ports:
             - { name: health, containerPort: 9090 }
           env:

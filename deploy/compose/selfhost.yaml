@@ -34,8 +34,8 @@ services:
       retries: 30
 
   server:
-    image: ${FERRICHECK_IMAGE:-ghcr.io/salamaashoush/ferricheck}:${FERRICHECK_VERSION:-main}
-    command: ["ferricheck-server", "serve", "--embedded-runner"]
+    image: ${FERRICHECK_SELFHOST_IMAGE:-ghcr.io/salamaashoush/ferricheck-selfhost}:${FERRICHECK_VERSION:-0.1.0}
+    command: ["serve", "--embedded-runner"]
     restart: unless-stopped
     depends_on:
       postgres:
@@ -48,7 +48,7 @@ services:
       FERRICHECK_EMAIL: ${FERRICHECK_EMAIL:-off}
       FERRICHECK_SMTP_URL:
       FERRICHECK_MAIL_FROM: ${FERRICHECK_MAIL_FROM:-ferricheck <alerts@example.com>}
-      FERRICHECK_SIGNUP: ${FERRICHECK_SIGNUP:-open}
+      FERRICHECK_SIGNUP: ${FERRICHECK_SIGNUP:-invite}
       FERRICHECK_ADMIN_EMAIL:
       FERRICHECK_ADMIN_PASSWORD:
       FERRICHECK_ALLOW_PRIVATE_EGRESS: ${FERRICHECK_ALLOW_PRIVATE_EGRESS:-false}
@@ -69,6 +69,10 @@ services:
       FERRICHECK_AI_MODEL:
       FERRICHECK_AI_AGENT_MODEL:
       FERRICHECK_AI_TRIAGE_MODEL:
+      FERRICHECK_BEDROCK_REGION:
+      FERRICHECK_BEDROCK_ACCESS_KEY_ID:
+      FERRICHECK_BEDROCK_SECRET_ACCESS_KEY:
+      FERRICHECK_BEDROCK_SESSION_TOKEN:
       FERRICHECK_AWS_REGION:
       AWS_REGION:
       AWS_DEFAULT_REGION:
@@ -89,14 +93,14 @@ services:
         limits:
           memory: ${FERRICHECK_SERVER_MEM_LIMIT:-4g}
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/readyz"]
+      test: ["CMD", "ferricheck-server", "healthcheck"]
       interval: 10s
       timeout: 5s
       retries: 6
       start_period: 30s
 
   web:
-    image: ${FERRICHECK_WEB_IMAGE:-ghcr.io/salamaashoush/ferricheck-web}:${FERRICHECK_VERSION:-main}
+    image: ${FERRICHECK_WEB_IMAGE:-ghcr.io/salamaashoush/ferricheck-web}:${FERRICHECK_VERSION:-0.1.0}
     restart: unless-stopped
     depends_on:
       server:
@@ -142,7 +146,7 @@ configs:
       }
       {$$FERRICHECK_DOMAIN} {
         encode zstd gzip
-        @sessions path_regexp sessions ^/(api/v1/orgs/[^/]+/projects/[^/]+/sessions/[^/]+/(cdp|mcp|socket)|runner/v1/sessions/[^/]+/socket)$
+        @sessions path_regexp sessions ^/(api/v1/orgs/[^/]+/projects/[^/]+/sessions/[^/]+/(cdp|mcp|socket|wland)|runner/v1/sessions/[^/]+/socket)$
         handle @sessions {
           reverse_proxy server:8080 {
             header_up X-Forwarded-For {client_ip}

@@ -40,7 +40,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-      - run: cargo clippy -p ferricheck-server --no-default-features --all-targets --locked -- -D warnings
+      - run: cargo clippy -p ferricheck-server --no-default-features --features otel --all-targets --locked -- -D warnings
       - run: cargo check -p ferricheck-core --no-default-features --locked
       # Cargo.toml is the one place the ferridriver pin is written; the images
       # and web install snippet must agree with each other and with it.
@@ -147,8 +147,10 @@ jobs:
           ~/.local/ferridriver/bin/ferridriver install --with-deps chromium firefox webkit axe
           sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - name: The job image for the sandbox tests
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          docker buildx build --load -f Dockerfile.sandbox -t ferricheck-job:ci .
+          docker buildx build --load --secret id=github_token,env=GITHUB_TOKEN -f Dockerfile.sandbox -t ferricheck-job:ci .
           echo "FERRICHECK_SANDBOX_IMAGE=ferricheck-job:ci" >> "$GITHUB_ENV"
       - run: cargo test --workspace --locked
       - name: Disk left after the tests
@@ -246,8 +248,13 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/rules" -w /rules --entrypoint promtool prom/prometheus:v3.2.1 check rules prometheus-rules.yaml
           docker run --rm -v "$PWD:/rules" -w /rules --entrypoint promtool prom/prometheus:v3.2.1 test rules prometheus-rules.test.yaml
-      - name: Shellcheck Hetzner scripts
-        run: shellcheck -S warning deploy/hetzner/*.sh deploy/hetzner/smoke/*.sh
+      - name: Shellcheck install and Hetzner scripts
+        run: shellcheck -S warning install.sh deploy/hetzner/*.sh deploy/hetzner/smoke/*.sh deploy/hetzner/ferricheck-host deploy/hetzner/deploy deploy/hetzner/user-data
+      - name: Validate Compose Caddyfile
+        run: |
+          docker run --rm -v "$PWD/deploy/compose/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            -e FERRICHECK_DOMAIN=example.com -e ACME_EMAIL=ops@example.com \
+            caddy:2.11.9 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
       # The stack starts before any location exists, so before a runner's
       # key and socket group are known; the runner's file needs both.
       - name: The compose files with their example settings
@@ -292,17 +299,31 @@ jobs:
         with:
           context: .
           file: Dockerfile
+          target: server
           build-args: |
             FERRICHECK_BUILD_SHA=${{ github.sha }}
             FERRICHECK_CLI_RELEASE=${{ steps.inputs.outputs.cli-release }}
           cache-from: type=gha,scope=ferricheck-amd64
           cache-to: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'type=gha,scope=ferricheck-amd64,mode=max' || '' }}
           load: true
-          tags: ferricheck:ci
+          tags: ferricheck-server:ci
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: Dockerfile
+          target: runner
+          cache-from: |
+            type=gha,scope=ferricheck-runner-amd64
+            type=gha,scope=ferricheck-amd64
+          cache-to: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'type=gha,scope=ferricheck-runner-amd64,mode=max' || '' }}
+          load: true
+          tags: ferricheck-runner:ci
       - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           file: Dockerfile.sandbox
+          secrets: |
+            github_token=${{ secrets.GITHUB_TOKEN }}
           cache-from: type=gha,scope=ferricheck-job-amd64
           cache-to: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'type=gha,scope=ferricheck-job-amd64,mode=max' || '' }}
           load: true
@@ -324,10 +345,11 @@ jobs:
           retention-days: 7
 
   # Images of every commit on main whose checks all passed, tagged with its
-  # SHA, `main`, and `latest`; a version tag publishes its own (images.yml).
+  # SHA and `main`; version tags publish `<version>`, `<major>.<minor>`, and
+  # `latest` (images.yml).
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [lint, test, deploy, web, smoke, terraform]
+    needs: [lint, test, deploy, web, site, smoke, terraform]
     permissions:
       contents: read
       packages: write
@@ -336,7 +358,6 @@ jobs:
       tags: |
         ${{ github.sha }}
         main
-        latest
 
   web:
     runs-on: ubuntu-latest
@@ -371,6 +392,29 @@ jobs:
       - run: git diff --exit-code -- src/routeTree.gen.ts
       - run: bun run test:server
       - run: bun run page-weight
+
+  site:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.4.5"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-site-${{ hashFiles('site/bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-site-
+      - run: bun install --frozen-lockfile
+      - run: bun run check
+      - run: bun run build
 
   # The Terraform provider: it builds, its unit tests pass, and its docs
   # are what tfplugindocs makes of its schema and examples.

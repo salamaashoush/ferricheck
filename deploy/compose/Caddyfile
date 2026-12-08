@@ -8,8 +8,8 @@
 	on_demand_tls {
 		ask http://127.0.0.1:8080/api/v1/public/domains/check
 	}
-	# The internal listener hears the web app, which passes on the
-	# X-Forwarded-For a public site below set; its first entry is the client.
+	# The internal listener hears the web app (SSR requests) and any runner
+	# beside the stack, passing on the client's X-Forwarded-For.
 	servers :8080 {
 		trusted_proxies static private_ranges
 		client_ip_headers X-Forwarded-For
@@ -28,8 +28,7 @@
 	}
 }
 
-# Both replicas, for runners and tunnel agents elsewhere, which speak to
-# the control plane itself, and for the web app and a runner beside them.
+# Both replicas, for API traffic, runners, tunnel agents, MCP/OAuth, and SSR.
 (to-control-plane) {
 	reverse_proxy controlplane-1:8080 controlplane-2:8080 {
 		health_uri /readyz
@@ -39,8 +38,8 @@
 	}
 }
 
-# The session gateway, for browser session traffic: clients' CDP, MCP and
-# live view endpoints and runners' session sockets.
+# The session gateway, for browser session traffic: clients' CDP, MCP,
+# Wayland (wland), and live view endpoints and runners' session sockets.
 (to-gateway) {
 	reverse_proxy gateway:8080 {
 		header_up X-Forwarded-For {client_ip}
@@ -54,20 +53,41 @@ www.{$FERRICHECK_DOMAIN} {
 
 {$FERRICHECK_DOMAIN} {
 	encode zstd gzip
-	@sessions path_regexp ^/(api/v1/orgs/[^/]+/projects/[^/]+/sessions/[^/]+/(cdp|mcp|socket|wland)|runner/v1/sessions/[^/]+/socket)$
-	handle @sessions {
-		import to-gateway
-	}
-	@bot_auth_directory path_regexp ^/orgs/[^/]+/projects/[^/]+/\.well-known/http-message-signatures-directory$
-	handle @bot_auth_directory {
-		import to-control-plane
-	}
-	@control_plane path /runner/* /tunnel/* /scim/v2 /scim/v2/* /.well-known/openid-configuration /.well-known/jwks.json
-	handle @control_plane {
-		import to-control-plane
-	}
-	handle {
-		import to-web
+	# Direct session traffic to the gateway before /api/* and /runner/* reach
+	# the control plane. `route` preserves declaration order so path_regexp
+	# matchers always run ahead of the broader /api/* and /runner/* prefixes.
+	route {
+		@sessions path_regexp ^/(api/v1/orgs/[^/]+/projects/[^/]+/sessions/[^/]+/(cdp|mcp|socket|wland)|runner/v1/sessions/[^/]+/socket)$
+		handle @sessions {
+			import to-gateway
+		}
+		# Browser session WebSockets bypass the Bun web server completely:
+		# rewrite /sockets/sessions/{org}/{project}/{id}[/cdp|/wland] to the
+		# gateway's native paths (matching web/src/server/session-socket.ts).
+		@session_live path_regexp session_live ^/sockets/sessions/([^/]+)/([^/]+)/([^/]+)$
+		handle @session_live {
+			rewrite * /api/v1/orgs/{re.session_live.1}/projects/{re.session_live.2}/sessions/{re.session_live.3}/socket
+			import to-gateway
+		}
+		@session_stream path_regexp session_stream ^/sockets/sessions/([^/]+)/([^/]+)/([^/]+)/(cdp|wland)$
+		handle @session_stream {
+			rewrite * /api/v1/orgs/{re.session_stream.1}/projects/{re.session_stream.2}/sessions/{re.session_stream.3}/{re.session_stream.4}
+			import to-gateway
+		}
+		@bot_auth_directory path_regexp ^/orgs/[^/]+/projects/[^/]+/\.well-known/http-message-signatures-directory$
+		handle @bot_auth_directory {
+			import to-control-plane
+		}
+		# Route API, heartbeat pings, MCP, trace viewer, installer, runners,
+		# tunnels, SCIM, and OAuth/OIDC discovery directly to the control plane
+		# without bouncing through Bun.
+		@control_plane path /api/* /ping/* /mcp /mcp/* /trace/* /install.sh /runner/* /tunnel/* /scim/v2 /scim/v2/* /.well-known/oauth-* /.well-known/openid-configuration /.well-known/jwks.json
+		handle @control_plane {
+			import to-control-plane
+		}
+		handle {
+			import to-web
+		}
 	}
 }
 
@@ -79,7 +99,7 @@ https:// {
 	import to-web
 }
 
-# The control plane for the web app and a runner beside it; not published.
+# The control plane for the web app (SSR) and a runner beside it; not published.
 http://:8080 {
 	import to-control-plane
 }
