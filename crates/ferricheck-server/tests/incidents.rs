@@ -629,6 +629,12 @@ async fn automation_drafts_a_report_and_resolves_it_with_its_incident(pool: PgPo
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn a_failure_within_the_cool_down_reopens_the_report(pool: PgPool) {
   let org = Org::new(pool).await;
+  // Disable the project's 5-minute incident reopen cooldown so the second
+  // failure opens a distinct incident within the status report's cooldown.
+  sqlx::query("UPDATE projects SET reopen_cooldown_seconds = 0")
+    .execute(&org.app.state.db)
+    .await
+    .unwrap();
   let office = org.location("Office").await;
   let charge = org.check(common::PROJECT, "Card charge", &[office]).await;
   let (page, _, _) = page_with(&org, &[charge], "publish").await;

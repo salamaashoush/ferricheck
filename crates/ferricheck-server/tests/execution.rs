@@ -883,7 +883,10 @@ async fn a_report_sent_again_records_one_run(pool: PgPool) {
   let release = async {
     loop {
       let waiting: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%FOR SHARE OF c%'",
+        "SELECT count(*) FROM pg_stat_activity
+         WHERE datname = current_database()
+           AND wait_event_type = 'Lock'
+           AND query LIKE 'SELECT c.name,c.kind,c.project_id%'",
       )
       .fetch_one(&app.state.db)
       .await

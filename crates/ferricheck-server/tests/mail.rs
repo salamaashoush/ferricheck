@@ -40,6 +40,10 @@ async fn mail_waits_out_an_smtp_outage(pool: PgPool) {
 
   // Sign-up and an invitation go through while the SMTP server is down.
   let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  sqlx::query("UPDATE users SET email_verified_at = now() WHERE email = 'salama@example.com'")
+    .execute(&pool)
+    .await
+    .unwrap();
   let invited = app
     .post(
       &format!("/api/v1/orgs/{org}/invitations"),
