@@ -18873,6 +18873,108 @@
         ]
       }
     },
+    "/api/v1/orgs/{org}/metrics": {
+      "get": {
+        "tags": [
+          "organizations"
+        ],
+        "summary": "Export organization metrics",
+        "description": "Exports live check health, latest check durations, and SLO targets, attainment, remaining error budgets, and burn rates across every project the caller can read. Requires `checks:read` scope when authenticated with an API key.",
+        "operationId": "organizations_org_metrics",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Prometheus text exposition (version 0.0.4)",
+            "content": {
+              "text/plain; version=0.0.4; charset=utf-8": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "checks:read"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/orgs/{org}/network": {
       "get": {
         "tags": [
@@ -42947,6 +43049,133 @@
           "206": {
             "content": {
               "application/octet-stream": {}
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "checks:read"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/results/{result}/heal-hints": {
+      "get": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "Get locator healing hints",
+        "description": "Lazily inspects the attempt's recorded trace archive (when present) using `ferridriver-trace`'s zero-LLM multi-locator scorer and returns ranked Playwright locator suggestions. Returns an empty list when no trace artifact is attached or no failed interactions have matching candidates.",
+        "operationId": "suites_result_heal_hints",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "result",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealHintsResponse"
+                }
+              }
             }
           },
           "400": {
@@ -70013,6 +70242,7 @@
           "less_than",
           "greater_than",
           "matches",
+          "matches_schema",
           "is_empty",
           "not_empty"
         ]
@@ -70578,7 +70808,8 @@
             "items": {
               "type": "string",
               "format": "uuid"
-            }
+            },
+            "description": "Checks covered by this SLO; an empty list covers all checks in the project."
           },
           "sliKind": {
             "$ref": "#/components/schemas/SloSliKind"
@@ -73621,6 +73852,54 @@
           },
           "value": {
             "type": "string"
+          }
+        }
+      },
+      "HealHint": {
+        "type": "object",
+        "description": "One deterministic, zero-LLM locator healing suggestion for a failed\ninteraction recorded in a test attempt's trace archive.",
+        "required": [
+          "action",
+          "failedSelector",
+          "suggested",
+          "strategy",
+          "confidence",
+          "reason"
+        ],
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "failedSelector": {
+            "type": "string"
+          },
+          "suggested": {
+            "type": "string"
+          },
+          "strategy": {
+            "type": "string"
+          },
+          "confidence": {
+            "type": "number",
+            "format": "double"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "HealHintsResponse": {
+        "type": "object",
+        "description": "Ranked deterministic locator healing hints for a test attempt.",
+        "required": [
+          "hints"
+        ],
+        "properties": {
+          "hints": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HealHint"
+            }
           }
         }
       },
@@ -84174,7 +84453,8 @@
                   "items": {
                     "type": "string",
                     "format": "uuid"
-                  }
+                  },
+                  "description": "Checks covered by this SLO; an empty list covers all checks in the project."
                 },
                 "sliKind": {
                   "$ref": "#/components/schemas/SloSliKind"
@@ -93590,7 +93870,8 @@
             "items": {
               "type": "string",
               "format": "uuid"
-            }
+            },
+            "description": "Checks covered by this SLO; an empty list covers all checks in the project."
           },
           "sliKind": {
             "$ref": "#/components/schemas/SloSliKind"
@@ -93916,7 +94197,11 @@
           "tls_protocol",
           "response",
           "response_bytes",
-          "connect_time"
+          "connect_time",
+          "timing_dns",
+          "timing_connect",
+          "timing_tls",
+          "timing_ttfb"
         ]
       },
       "SpendLimit": {

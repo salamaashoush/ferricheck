@@ -1,19 +1,43 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
-import { useSuspenseInfiniteQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { ArrowRight, ArrowUpRight, MonitorPlay, Plus, Radar, Zap } from "lucide-react";
+import {
+  useInfiniteQuery,
+  useQueries,
+  useQuery,
+  useSuspenseInfiniteQuery,
+  useSuspenseQuery,
+} from "@tanstack/react-query";
+import {
+  ArrowRight,
+  ArrowUpRight,
+  GitCommitHorizontal,
+  MonitorPlay,
+  Plus,
+  Radar,
+  Sparkles,
+  Target,
+  Zap,
+} from "lucide-react";
+import { useMemo } from "react";
+import { cn } from "cn";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import {
+  agentRunsQuery,
+  browserSessionsQuery,
   keys,
   meQuery,
   overviewQuery,
   projectLocationsQuery,
   projectsQuery,
   setupQuery,
+  sloStatusQuery,
+  slosQuery,
   suiteRunsQuery,
   worstChecksQuery,
 } from "#/api/queries";
 import { ChartLegend, LatencyChart, RunsChart, latencyLegend, runsLegend } from "#/components/app/charts";
+import { ChangeEventMarkerStrip, useWindowChangeEvents } from "#/components/app/charts/change-events-markers";
+import { bucketChangeEvents, changeEventWindowBounds } from "#/components/app/charts/change-events-overlay";
 import { CodeBlock } from "#/components/app/code-block";
 import { DocsLink } from "#/components/app/docs-link";
 import { checkColumns } from "#/components/app/check-columns";
@@ -28,7 +52,7 @@ import { useAction } from "#/hooks/use-action";
 import { useRights } from "#/hooks/use-rights";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { StatStrip } from "#/components/app/stat";
-import { StatusBadge } from "#/components/app/status";
+import { DOT, StatusBadge, TEXT } from "#/components/app/status";
 import { SuiteRunsTable } from "#/components/app/suites";
 import { useUrlProbe } from "#/components/app/url-probe";
 import { Button } from "#/components/ui/button";
@@ -58,6 +82,23 @@ function plural(n: number, word: string) {
   return `${count(n)} ${word}${n === 1 ? "" : "s"}`;
 }
 
+function seriesWindowLabel(series: readonly { at: string }[]): string {
+  const times = series.map((point) => Date.parse(point.at)).filter((t) => Number.isFinite(t));
+  if (times.length < 2) return "in window";
+  times.sort((a, b) => a - b);
+  let minStep = Number.POSITIVE_INFINITY;
+  for (let i = 1; i < times.length; i++) {
+    const diff = times[i]! - times[i - 1]!;
+    if (diff > 0 && diff < minStep) minStep = diff;
+  }
+  const stepMs = Number.isFinite(minStep) ? minStep : 60 * 60 * 1000;
+  const spanMs = times[times.length - 1]! - times[0]! + stepMs;
+  const hours = Math.round(spanMs / (60 * 60 * 1000));
+  if (hours <= 48) return `in ${hours}h`;
+  const days = Math.round(spanMs / (24 * 60 * 60 * 1000));
+  return `in ${days}d`;
+}
+
 function Overview() {
   const { org, project } = Route.useParams();
   const { data: overview } = useSuspenseQuery(overviewQuery(org, project));
@@ -73,6 +114,73 @@ function Overview() {
   const current = projects.find((p) => p.slug === project);
   const empty = worst.counts.all === 0 && overview.suiteRuns.finished === 0 && suites.length === 0;
   const guide = useSetupGuide(org, project);
+  const slos = useQuery({ ...slosQuery(org, project), enabled: !empty });
+  const enabledSlos = useMemo(() => (slos.data ?? []).filter((slo) => slo.enabled), [slos.data]);
+  const sloStatuses = useQueries({
+    queries: enabledSlos.map((slo) => sloStatusQuery(org, project, slo.id)),
+  });
+  const evaluatedSlos = sloStatuses.filter((status) => status.isSuccess);
+  const evaluatedCount = evaluatedSlos.length;
+  const pendingCount = sloStatuses.filter((status) => status.isPending).length;
+  const errorCount = sloStatuses.filter((status) => status.isError).length;
+  const burningSlos = evaluatedSlos.filter((status) => status.data.evaluation.activeSeverity != null);
+  const hasCriticalBurn = burningSlos.some((status) => {
+    const severity = status.data.evaluation.activeSeverity;
+    return severity === "critical" || severity === "major";
+  });
+  const healthySlos = evaluatedCount - burningSlos.length;
+
+  const changeBounds = useMemo(
+    () => (overview.series.length > 0 ? changeEventWindowBounds(overview.series) : null),
+    [overview.series],
+  );
+  const changeEvents = useWindowChangeEvents({
+    org,
+    project,
+    sinceIso: changeBounds?.sinceIso,
+    untilIso: changeBounds?.untilIso,
+    enabled: !empty && overview.series.length > 0 && Boolean(changeBounds),
+  });
+  const changesInWindow = useMemo(
+    () =>
+      overview.series.length > 0 && changeEvents.data
+        ? bucketChangeEvents(overview.series, changeEvents.data).inWindow
+        : [],
+    [overview.series, changeEvents.data],
+  );
+
+  const agentRuns = useInfiniteQuery({
+    ...agentRunsQuery(org, project),
+    enabled: !empty,
+  });
+  const activeAgentRuns = useMemo(
+    () =>
+      (agentRuns.data?.pages[0]?.items ?? []).filter(
+        (run) => run.status === "queued" || run.status === "running" || run.status === "paused",
+      ),
+    [agentRuns.data],
+  );
+  const liveSessions = useInfiniteQuery({
+    ...browserSessionsQuery(org, project, { status: "live" }),
+    enabled: !empty,
+  });
+  const activeSessionsCount = liveSessions.data?.pages[0]?.items.length ?? 0;
+  const visibleSignals = [
+    enabledSlos.length > 0,
+    changesInWindow.length > 0,
+    activeAgentRuns.length > 0,
+    activeSessionsCount > 0,
+  ].filter(Boolean).length;
+  const showSignals = visibleSignals > 0;
+  const signalsGridClass =
+    visibleSignals <= 1
+      ? "grid-cols-1"
+      : visibleSignals === 2
+        ? "grid-cols-1 sm:grid-cols-2"
+        : visibleSignals === 3
+          ? "grid-cols-1 sm:grid-cols-3"
+          : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-4";
+  const changeWindowLabel = useMemo(() => seriesWindowLabel(overview.series), [overview.series]);
   const runFailing = useAction(
     (ids: string[]) =>
       unwrap(
@@ -306,6 +414,134 @@ function Overview() {
         />
       </div>
 
+      {showSignals && (
+        <section aria-label="Operational signals" className="mt-4">
+          <div className={cn("grid gap-3", signalsGridClass)}>
+            {enabledSlos.length > 0 && (
+              <Link
+                to="/$org/$project/slos"
+                params={{ org, project }}
+                className={cn(
+                  "flex items-center justify-between gap-3 rounded-lg border bg-card px-3.5 py-2.5 transition-colors hover:border-border-strong hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                  hasCriticalBurn ? "border-bad/40" : burningSlos.length > 0 ? "border-warn/40" : undefined,
+                )}
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 type-meta text-muted-foreground">
+                    <Target className="size-3.5 shrink-0" aria-hidden />
+                    <span>SLOs</span>
+                  </div>
+                  <div className="mt-0.5 flex items-center gap-1.5 text-sm font-medium tabular-nums">
+                    <span
+                      aria-hidden
+                      className={cn(
+                        "size-2 shrink-0 rounded-full",
+                        hasCriticalBurn
+                          ? DOT.bad
+                          : burningSlos.length > 0
+                            ? DOT.warn
+                            : pendingCount > 0 || errorCount > 0 || evaluatedCount === 0
+                              ? DOT.neutral
+                              : DOT.ok,
+                      )}
+                    />
+                    {burningSlos.length > 0 ? (
+                      <span className="truncate">
+                        {healthySlos > 0 && (
+                          <>
+                            {count(healthySlos)} healthy{" · "}
+                          </>
+                        )}
+                        <span className={hasCriticalBurn ? TEXT.bad : TEXT.warn}>
+                          {count(burningSlos.length)} burning
+                        </span>
+                        {errorCount > 0 && (
+                          <span className="text-muted-foreground">
+                            {" · "}
+                            {count(errorCount)} unavailable
+                          </span>
+                        )}
+                      </span>
+                    ) : pendingCount > 0 ? (
+                      <span className="truncate text-muted-foreground">Evaluating...</span>
+                    ) : evaluatedCount === 0 ? (
+                      <span className="truncate text-muted-foreground">Status unavailable</span>
+                    ) : (
+                      <span className="truncate">
+                        {count(healthySlos)} healthy
+                        {errorCount > 0 && (
+                          <span className="text-muted-foreground">
+                            {" · "}
+                            {count(errorCount)} unavailable
+                          </span>
+                        )}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <ArrowUpRight className="size-3.5 shrink-0 text-faint" aria-hidden />
+              </Link>
+            )}
+            {changesInWindow.length > 0 && (
+              <Link
+                to="/$org/$project/change-events"
+                params={{ org, project }}
+                className="flex items-center justify-between gap-3 rounded-lg border bg-card px-3.5 py-2.5 transition-colors hover:border-border-strong hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 type-meta text-muted-foreground">
+                    <GitCommitHorizontal className="size-3.5 shrink-0" aria-hidden />
+                    <span>Change events</span>
+                  </div>
+                  <div className="mt-0.5 truncate text-sm font-medium tabular-nums">
+                    {plural(changesInWindow.length, "change")} {changeWindowLabel}
+                  </div>
+                </div>
+                <ArrowUpRight className="size-3.5 shrink-0 text-faint" aria-hidden />
+              </Link>
+            )}
+            {activeAgentRuns.length > 0 && (
+              <Link
+                to="/$org/$project/agent-runs"
+                params={{ org, project }}
+                className="flex items-center justify-between gap-3 rounded-lg border bg-card px-3.5 py-2.5 transition-colors hover:border-border-strong hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 type-meta text-muted-foreground">
+                    <Sparkles className="size-3.5 shrink-0" aria-hidden />
+                    <span>Agent runs</span>
+                  </div>
+                  <div className="mt-0.5 flex items-center gap-1.5 text-sm font-medium tabular-nums">
+                    <span aria-hidden className={cn("size-2 shrink-0 rounded-full", DOT.info)} />
+                    <span className="truncate">{plural(activeAgentRuns.length, "active run")}</span>
+                  </div>
+                </div>
+                <ArrowUpRight className="size-3.5 shrink-0 text-faint" aria-hidden />
+              </Link>
+            )}
+            {activeSessionsCount > 0 && (
+              <Link
+                to="/$org/$project/sessions"
+                params={{ org, project }}
+                className="flex items-center justify-between gap-3 rounded-lg border bg-card px-3.5 py-2.5 transition-colors hover:border-border-strong hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 type-meta text-muted-foreground">
+                    <MonitorPlay className="size-3.5 shrink-0" aria-hidden />
+                    <span>Browser sessions</span>
+                  </div>
+                  <div className="mt-0.5 flex items-center gap-1.5 text-sm font-medium tabular-nums">
+                    <span aria-hidden className={cn("size-2 shrink-0 rounded-full", DOT.ok)} />
+                    <span className="truncate">{plural(activeSessionsCount, "live session")}</span>
+                  </div>
+                </div>
+                <ArrowUpRight className="size-3.5 shrink-0 text-faint" aria-hidden />
+              </Link>
+            )}
+          </div>
+        </section>
+      )}
+
       {overview.openIncidents > 0 && (
         <Section
           id="incidents"
@@ -372,11 +608,16 @@ function Overview() {
             <h2 id="runs-title" className="type-heading">
               Runs, last 24 hours
             </h2>
-            {last24h.runs > 0 && <ChartLegend items={runsLegend()} />}
+            {last24h.runs > 0 && <ChartLegend items={runsLegend(changesInWindow.length)} />}
           </div>
           {last24h.runs > 0 ? (
             <Panel className="px-2 pt-3 pb-1">
-              <RunsChart series={overview.series} className="h-48" />
+              <RunsChart
+                series={overview.series}
+                changeEvents={changeEvents.data}
+                showChangeStrip={false}
+                className="h-48"
+              />
             </Panel>
           ) : (
             <Panel>
@@ -390,11 +631,16 @@ function Overview() {
             <h2 id="latency-title" className="type-heading">
               Response time, last 24 hours
             </h2>
-            {hasLatency && <ChartLegend items={latencyLegend()} />}
+            {hasLatency && <ChartLegend items={latencyLegend(undefined, changesInWindow.length)} />}
           </div>
           {hasLatency ? (
             <Panel className="px-2 pt-3 pb-1">
-              <LatencyChart series={overview.series} className="h-48" />
+              <LatencyChart
+                series={overview.series}
+                changeEvents={changeEvents.data}
+                showChangeStrip={false}
+                className="h-48"
+              />
             </Panel>
           ) : (
             <Panel>
@@ -403,6 +649,12 @@ function Overview() {
           )}
         </section>
       </div>
+
+      {changesInWindow.length > 0 && (
+        <Panel className="mt-3 px-2 py-1.5">
+          <ChangeEventMarkerStrip events={changesInWindow} className="mt-0 border-t-0 py-0.5" />
+        </Panel>
+      )}
 
       <Section
         id="suites"
@@ -534,7 +786,12 @@ function joined(parts: (string | false)[]): string {
 
 function incidentColumns(org: string): Column<Schemas["IncidentBrief"]>[] {
   return [
-    { id: "status", header: "Status", width: "w-32", cell: (i) => <StatusBadge status={i.status} /> },
+    {
+      id: "status",
+      header: "Status",
+      width: "w-32",
+      cell: (i) => <StatusBadge status={i.status} />,
+    },
     {
       id: "incident",
       header: "Incident",

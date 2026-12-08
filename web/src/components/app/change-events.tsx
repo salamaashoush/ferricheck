@@ -33,6 +33,7 @@ import { Input } from "#/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
 import { useAction } from "#/hooks/use-action";
+import { useCreateDialog } from "#/hooks/use-create-dialog";
 import { useRights } from "#/hooks/use-rights";
 import { safeExternalHref } from "#/lib/slo";
 
@@ -289,7 +290,7 @@ export function ChangeEventsPage({ org, project }: { org: string; project: strin
   const [kindFilter, setKindFilter] = useState<ChangeEventKind[]>([]);
   const [environmentInput, setEnvironmentInput] = useState("");
   const [debouncedEnvironment, setDebouncedEnvironment] = useState("");
-  const [recordOpen, setRecordOpen] = useState(false);
+  const [recordOpen, setRecordOpen] = useCreateDialog();
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedEnvironment(environmentInput.trim()), 200);

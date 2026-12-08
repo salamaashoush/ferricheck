@@ -7,6 +7,7 @@ import type { Schemas } from "#/api/client";
 import {
   deletedProjectsQuery,
   incidentsQuery,
+  locationsQuery,
   membersQuery,
   orgQuery,
   overviewQuery,
@@ -17,6 +18,7 @@ import { DataTable, Truncate, aboveRowLink, rowLink } from "#/components/app/dat
 import type { Column } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { FilterBar } from "#/components/app/filter-bar";
+import { InlineAlert } from "#/components/app/inline-alert";
 import { NewProjectDialog, NewProjectForm } from "#/components/app/new-project";
 import { Page, PageHeader, Panel } from "#/components/app/page";
 import { RestoreProject, daysLeft } from "#/components/app/project-lifecycle";
@@ -187,7 +189,12 @@ function ProjectCard({ org, project }: { org: string; project: Schemas["Project"
 
 function incidentColumns(org: string, names: Map<string, string>): Column<Schemas["Incident"]>[] {
   return [
-    { id: "status", header: "Status", width: "w-28", cell: (i) => <StatusBadge status={i.status} /> },
+    {
+      id: "status",
+      header: "Status",
+      width: "w-28",
+      cell: (i) => <StatusBadge status={i.status} />,
+    },
     {
       id: "incident",
       header: "Incident",
@@ -313,11 +320,16 @@ function OrgTelemetry({ overview }: { overview: Schemas["Overview"] }) {
 function Health({ org, projects }: { org: string; projects: Schemas["Project"][] }) {
   const { data: overview } = useSuspenseQuery(overviewQuery(org));
   const incidents = useInfiniteQuery(incidentsQuery(org, null, ACTIVE));
+  const locations = useQuery(locationsQuery(org));
   const names = new Map(projects.map((p) => [p.slug, p.name]));
   const live = projects.filter((p) => !p.archivedAt);
   const failing = sortProjects(live).filter((p) => p.status === "failing");
   const open = incidents.data?.pages.flatMap((page) => page.items).slice(0, 6);
   const { checks, last7d } = overview;
+  const enabledChecks = Math.max(0, checks.total - checks.paused);
+  const offlineLocations = (locations.data ?? []).filter(
+    (location) => location.attention || (location.runnersOnline === 0 && (location.checks > 0 || location.queued > 0)),
+  );
   const rows: {
     label: string;
     value: string;
@@ -387,6 +399,31 @@ function Health({ org, projects }: { org: string; projects: Schemas["Project"][]
             );
           })}
         </dl>
+        {enabledChecks > 0 && offlineLocations.length > 0 && (
+          <InlineAlert
+            tone="warn"
+            className="mt-3"
+            title={
+              offlineLocations.length === 1
+                ? `No online runners at ${offlineLocations[0]!.name}`
+                : `${count(offlineLocations.length)} locations have no online runners`
+            }
+            action={
+              <Link
+                to="/$org/locations"
+                params={{ org }}
+                className="inline-flex items-center gap-1 font-medium text-link hover:underline"
+              >
+                Locations
+                <ArrowUpRight className="size-3.5" aria-hidden />
+              </Link>
+            }
+          >
+            {offlineLocations.length > 1
+              ? `${list(offlineLocations.slice(0, 2).map((l) => l.name))}${offlineLocations.length > 2 ? ` and ${offlineLocations.length - 2} more` : ""}. Checks assigned there stay pending until a runner connects.`
+              : "Checks assigned there stay pending until a runner connects."}
+          </InlineAlert>
+        )}
       </section>
       <section aria-labelledby="open-incidents-title">
         <div className="mb-3 flex items-baseline justify-between gap-3">
@@ -502,8 +539,16 @@ function Projects() {
               onChange={(next) => set({ state: next === "active" ? undefined : next })}
               items={[
                 { value: "active", label: "Active", count: active.length },
-                { value: "archived", label: "Archived", count: archived.length },
-                { value: "deleted", label: "Recently deleted", count: restorable.length },
+                {
+                  value: "archived",
+                  label: "Archived",
+                  count: archived.length,
+                },
+                {
+                  value: "deleted",
+                  label: "Recently deleted",
+                  count: restorable.length,
+                },
               ]}
             />
             {state !== "deleted" && (

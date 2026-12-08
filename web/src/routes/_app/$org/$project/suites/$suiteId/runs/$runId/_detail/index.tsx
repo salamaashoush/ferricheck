@@ -423,7 +423,11 @@ function buildErrorClusters(tests: SuiteTest[]): ErrorCluster[] {
     if (existing) {
       existing.tests.push(test);
     } else {
-      map.set(signature, { signature, sample: raw.split("\n")[0] ?? raw, tests: [test] });
+      map.set(signature, {
+        signature,
+        sample: raw.split("\n")[0] ?? raw,
+        tests: [test],
+      });
     }
   }
   return [...map.values()].sort((a, b) => b.tests.length - a.tests.length || a.signature.localeCompare(b.signature));
@@ -681,7 +685,9 @@ function TestsTab() {
   const activeSelectedSet = useMemo(() => new Set(activeSelectedIds), [activeSelectedIds]);
 
   const invalidateTests = () =>
-    void queryClient.invalidateQueries({ queryKey: suiteTestsQuery(org, project, runId).queryKey });
+    void queryClient.invalidateQueries({
+      queryKey: suiteTestsQuery(org, project, runId).queryKey,
+    });
 
   const bulkTriage = useAction(
     async ({ testIds, category }: { testIds: string[]; category: TriageCategory | null }) => {
@@ -730,10 +736,16 @@ function TestsTab() {
   );
 
   const selectTest = (testId: string) =>
-    void navigate({ search: (previous) => ({ ...previous, test: testId }), replace: true });
+    void navigate({
+      search: (previous) => ({ ...previous, test: testId }),
+      replace: true,
+    });
   const toggleTag = (tag: string) =>
     void navigate({
-      search: (previous) => ({ ...previous, tag: previous.tag === tag ? undefined : tag }),
+      search: (previous) => ({
+        ...previous,
+        tag: previous.tag === tag ? undefined : tag,
+      }),
       replace: true,
     });
   const toggleConfigProject = (configProject: string) =>
@@ -799,7 +811,12 @@ function TestsTab() {
     : undefined;
 
   const columns: Column<SuiteTest>[] = [
-    { id: "outcome", header: "Outcome", width: "w-28", cell: (test) => <StatusBadge status={test.outcome} /> },
+    {
+      id: "outcome",
+      header: "Outcome",
+      width: "w-28",
+      cell: (test) => <StatusBadge status={test.outcome} />,
+    },
     {
       id: "test",
       header: "Test",
@@ -857,7 +874,12 @@ function TestsTab() {
       hideBelow: "2xl",
       cell: (test) => (test.attempts.length > 1 ? count(test.attempts.length) : null),
     },
-    { id: "duration", header: "Duration", align: "end", cell: (test) => ms(test.durationMs) },
+    {
+      id: "duration",
+      header: "Duration",
+      align: "end",
+      cell: (test) => ms(test.durationMs),
+    },
   ];
 
   const hasFacets = allTags.length > 0 || allConfigProjects.length > 0;
@@ -871,10 +893,25 @@ function TestsTab() {
             label="Tests"
             size="sm"
             value={filter}
-            onChange={(next) => navigate({ search: (previous) => ({ ...previous, filter: next }), replace: true })}
+            onChange={(next) =>
+              navigate({
+                search: (previous) => ({ ...previous, filter: next }),
+                replace: true,
+              })
+            }
             items={[
-              { value: "failed", label: "Failed", tone: "bad", count: run.counts.failed },
-              { value: "flaky", label: "Flaky", tone: "warn", count: run.counts.flaky },
+              {
+                value: "failed",
+                label: "Failed",
+                tone: "bad",
+                count: run.counts.failed,
+              },
+              {
+                value: "flaky",
+                label: "Flaky",
+                tone: "warn",
+                count: run.counts.flaky,
+              },
               { value: "slow", label: "Slowest" },
               { value: "all", label: "All", count: run.counts.total },
             ]}
@@ -885,7 +922,10 @@ function TestsTab() {
             value={view}
             onChange={(next) =>
               navigate({
-                search: (previous) => ({ ...previous, view: next === defaultView ? undefined : next }),
+                search: (previous) => ({
+                  ...previous,
+                  view: next === defaultView ? undefined : next,
+                }),
                 replace: true,
               })
             }
@@ -991,7 +1031,11 @@ function TestsTab() {
               className="h-6 gap-1 px-2 text-xs text-muted-foreground"
               onClick={() =>
                 void navigate({
-                  search: (previous) => ({ ...previous, tag: undefined, configProject: undefined }),
+                  search: (previous) => ({
+                    ...previous,
+                    tag: undefined,
+                    configProject: undefined,
+                  }),
                   replace: true,
                 })
               }
@@ -1117,7 +1161,12 @@ function TestsTab() {
                   return (
                     <DropdownMenuItem
                       key={category.value}
-                      onSelect={() => bulkTriage.mutate({ testIds: activeSelectedIds, category: category.value })}
+                      onSelect={() =>
+                        bulkTriage.mutate({
+                          testIds: activeSelectedIds,
+                          category: category.value,
+                        })
+                      }
                     >
                       <Icon className="size-4" />
                       {category.label}
@@ -1125,7 +1174,14 @@ function TestsTab() {
                   );
                 })}
                 <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={() => bulkTriage.mutate({ testIds: activeSelectedIds, category: null })}>
+                <DropdownMenuItem
+                  onSelect={() =>
+                    bulkTriage.mutate({
+                      testIds: activeSelectedIds,
+                      category: null,
+                    })
+                  }
+                >
                   <X className="size-4" />
                   Clear category
                 </DropdownMenuItem>
@@ -1146,10 +1202,14 @@ function TestsTab() {
       <Sheet
         open={!!selected}
         onOpenChange={(open) =>
-          !open && navigate({ search: (previous) => ({ ...previous, test: undefined }), replace: true })
+          !open &&
+          navigate({
+            search: (previous) => ({ ...previous, test: undefined }),
+            replace: true,
+          })
         }
       >
-        <SheetContent className="w-full overflow-y-auto sm:max-w-2xl">
+        <SheetContent className="w-full overflow-y-auto sm:max-w-3xl">
           {selected && (
             <>
               <SheetHeader>

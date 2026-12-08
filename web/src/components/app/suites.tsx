@@ -1,14 +1,15 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ArrowUpRight, ChevronDown, ChevronRight } from "lucide-react";
+import { ArrowUpRight, ChevronDown, ChevronRight, Eye, Sparkles } from "lucide-react";
 import { useState } from "react";
 import type { ReactNode } from "react";
 import { Area, AreaChart, CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts";
 import { cn } from "cn";
+import { ApiError, api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { suiteResultDetailQuery } from "#/api/queries";
+import { keys, suiteResultDetailQuery } from "#/api/queries";
 import type { Suite, SuiteAttempt, SuiteRunSummary } from "#/api/queries";
-import { CodeBlock } from "#/components/app/code-block";
+import { CodeBlock, CopyButton } from "#/components/app/code-block";
 import { DataTable, LoadMore, Truncate, aboveRowLink, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
 import { Disclosure } from "#/components/app/disclosure";
@@ -17,8 +18,10 @@ import { VideoPlayer } from "#/components/app/run/video-player";
 import { DOT, StatusBadge, StatusDot, TEXT, statusLabel } from "#/components/app/status";
 import { Elapsed, Timestamp } from "#/components/app/time";
 import { Badge } from "#/components/ui/badge";
+import { Button } from "#/components/ui/button";
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from "#/components/ui/chart";
 import type { ChartConfig } from "#/components/ui/chart";
+import { Spinner } from "#/components/ui/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
 import { calendarDay, count, ms, percent } from "#/lib/format";
 import { suiteRunName } from "#/lib/suites";
@@ -183,7 +186,17 @@ function parseSteps(raw: unknown): ParsedStep[] {
       parseDocString(item.docstring) ??
       (arg ? parseDocString(arg.docString ?? arg) : undefined);
     const children = parseSteps(item.steps ?? item.children);
-    parsed.push({ title, keyword, status, durationMs, category, error, dataTable, docString, children });
+    parsed.push({
+      title,
+      keyword,
+      status,
+      durationMs,
+      category,
+      error,
+      dataTable,
+      docString,
+      children,
+    });
   }
   return parsed;
 }
@@ -345,6 +358,200 @@ function AttemptDetail({
   );
 }
 
+function isFailedAttemptStatus(status: string): boolean {
+  return status === "failed" || status === "timed_out" || status === "error";
+}
+
+function formatArtifactBytes(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+function InlineTracePreview({
+  url,
+  name,
+  size,
+  showName = false,
+}: {
+  url: string;
+  name: string;
+  size: number;
+  showName?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const traceViewerUrl = `/trace/index.html?trace=${encodeURIComponent(url)}`;
+
+  const toggle = () => {
+    setOpen((value) => {
+      const next = !value;
+      if (next) setLoaded(false);
+      return next;
+    });
+  };
+
+  return (
+    <div className="overflow-hidden rounded-md border bg-sunken/30">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <Eye className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <span className="truncate type-meta font-medium text-foreground">
+            {showName ? `Trace · ${name}` : "Trace"}
+          </span>
+          <span className="type-meta text-faint tabular-nums">{formatArtifactBytes(size)}</span>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Button
+            type="button"
+            variant={open ? "secondary" : "outline"}
+            size="sm"
+            aria-expanded={open}
+            className="h-7 px-2.5 text-xs"
+            onClick={toggle}
+          >
+            {open ? (
+              <ChevronDown className="size-3.5" aria-hidden="true" />
+            ) : (
+              <ChevronRight className="size-3.5" aria-hidden="true" />
+            )}
+            {open ? "Hide trace" : "Inspect trace"}
+          </Button>
+          <Button variant="outline" size="sm" className="h-7 px-2.5 text-xs" asChild>
+            <a href={traceViewerUrl} target="_blank" rel="noreferrer">
+              Open in new tab
+              <ArrowUpRight className="size-3.5" aria-hidden="true" />
+            </a>
+          </Button>
+        </div>
+      </div>
+      {open && (
+        <div className="relative h-[min(540px,70dvh)] w-full border-t bg-card">
+          {!loaded && (
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 bg-card/90 type-meta text-muted-foreground">
+              <Spinner className="size-4" />
+              <span>Loading trace viewer…</span>
+            </div>
+          )}
+          <iframe
+            title={`Trace viewer: ${name}`}
+            src={traceViewerUrl}
+            onLoad={() => setLoaded(true)}
+            className="size-full bg-card"
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function LocatorHealHints({
+  org,
+  project,
+  runId,
+  resultId,
+}: {
+  org: string;
+  project: string;
+  runId: string;
+  resultId: string;
+}) {
+  const query = useQuery<Schemas["HealHintsResponse"]>({
+    queryKey: [...keys.org(org), "projects", project, "suite-runs", runId, "results", resultId, "heal-hints"],
+    queryFn: async ({ signal }) => {
+      try {
+        return await unwrap(
+          api.GET("/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/results/{result}/heal-hints", {
+            params: { path: { org, project, id: runId, result: resultId } },
+            signal,
+          }),
+        );
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 404) {
+          return { hints: [] };
+        }
+        throw error;
+      }
+    },
+    retry: false,
+    staleTime: 60_000,
+  });
+
+  const hints = query.data?.hints ?? [];
+  if (hints.length === 0) return null;
+
+  return (
+    <div className="flex flex-col gap-2 rounded-md border bg-sunken/30 p-3">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5">
+          <Sparkles className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <span className="type-label text-foreground">Suggested locator fixes</span>
+        </div>
+        <Badge
+          variant="outline"
+          className="h-5 px-1.5 font-mono text-[11px] font-normal text-muted-foreground tabular-nums"
+        >
+          {count(hints.length)}
+        </Badge>
+      </div>
+      <ul className="flex flex-col gap-2">
+        {hints.map((hint, index) => {
+          const confidencePct = Math.round(Math.max(0, Math.min(1, hint.confidence)) * 100);
+          const confidenceClass =
+            confidencePct >= 80
+              ? "border-ok/40 bg-ok-subtle text-ok-foreground"
+              : confidencePct >= 50
+                ? "border-warn/40 bg-warn-subtle text-warn-foreground"
+                : "border-border bg-sunken text-muted-foreground";
+          return (
+            <li
+              key={`${hint.failedSelector}-${hint.suggested}-${index}`}
+              className="flex flex-col gap-2 rounded-md border bg-card p-2.5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {hint.action && (
+                    <span className="font-mono type-meta font-medium text-foreground">{hint.action}</span>
+                  )}
+                  <Badge
+                    variant="outline"
+                    className="h-5 px-1.5 font-mono text-[11px] font-normal text-muted-foreground"
+                  >
+                    {hint.strategy}
+                  </Badge>
+                  <span
+                    className={cn(
+                      "inline-flex items-center rounded-full border px-1.5 py-0 font-mono text-[11px] leading-4 font-medium tabular-nums",
+                      confidenceClass,
+                    )}
+                  >
+                    {confidencePct}% confidence
+                  </span>
+                </div>
+                <CopyButton value={hint.suggested} label="Copy suggested selector" />
+              </div>
+              <div className="flex flex-col gap-1 font-mono text-xs">
+                <div className="flex items-start gap-2 rounded-sm border border-bad/25 bg-bad-subtle/60 px-2 py-1 text-bad-foreground">
+                  <span aria-hidden className="select-none font-semibold">
+                    -
+                  </span>
+                  <code className="min-w-0 flex-1 break-all line-through">{hint.failedSelector}</code>
+                </div>
+                <div className="flex items-start gap-2 rounded-sm border border-ok/25 bg-ok-subtle/60 px-2 py-1 text-ok-foreground">
+                  <span aria-hidden className="select-none font-semibold">
+                    +
+                  </span>
+                  <code className="min-w-0 flex-1 break-all font-medium">{hint.suggested}</code>
+                </div>
+              </div>
+              {hint.reason && <p className="type-meta text-muted-foreground">{hint.reason}</p>}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 export function Attempts({
   attempts,
   artifactUrl,
@@ -363,46 +570,71 @@ export function Attempts({
   }
   return (
     <ol className="flex flex-col gap-3">
-      {attempts.map((attempt, index) => (
-        <li key={attempt.resultId}>
-          <Panel className="flex flex-col gap-3 p-4">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <span className="font-medium">{index === 0 ? "First attempt" : `Retry ${index}`}</span>
-              <StatusBadge status={attempt.status} />
-              <span className="text-muted-foreground tabular-nums">{ms(attempt.durationMs)}</span>
-              {attempt.workerIndex != null && (
-                <Badge variant="outline" className="h-5 px-1.5 font-mono text-[11px] font-normal text-muted-foreground">
-                  worker {attempt.workerIndex}
-                </Badge>
+      {attempts.map((attempt, index) => {
+        const failedAttempt = isFailedAttemptStatus(attempt.status);
+        const inlineTraces = failedAttempt ? attempt.artifacts.filter((artifact) => artifact.kind === "trace") : [];
+        const chipArtifacts = attempt.artifacts.filter(
+          (artifact) => artifact.kind !== "video" && !(failedAttempt && artifact.kind === "trace"),
+        );
+
+        return (
+          <li key={attempt.resultId}>
+            <Panel className="flex flex-col gap-3 p-4">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span className="font-medium">{index === 0 ? "First attempt" : `Retry ${index}`}</span>
+                <StatusBadge status={attempt.status} />
+                <span className="text-muted-foreground tabular-nums">{ms(attempt.durationMs)}</span>
+                {attempt.workerIndex != null && (
+                  <Badge
+                    variant="outline"
+                    className="h-5 px-1.5 font-mono text-[11px] font-normal text-muted-foreground"
+                  >
+                    worker {attempt.workerIndex}
+                  </Badge>
+                )}
+                <span className="ml-auto type-meta text-faint">{describe(attempt)}</span>
+              </div>
+              {attempt.error && <CodeBlock code={attempt.error} wrap label="Copy error" />}
+              {failedAttempt && detailScope && (
+                <LocatorHealHints
+                  org={detailScope.org}
+                  project={detailScope.project}
+                  runId={detailScope.runId}
+                  resultId={attempt.resultId}
+                />
               )}
-              <span className="ml-auto type-meta text-faint">{describe(attempt)}</span>
-            </div>
-            {attempt.error && <CodeBlock code={attempt.error} wrap label="Copy error" />}
-            {detailScope && (
-              <AttemptDetail
-                org={detailScope.org}
-                project={detailScope.project}
-                runId={detailScope.runId}
-                resultId={attempt.resultId}
-              />
-            )}
-            {attempt.artifacts
-              .filter((artifact) => artifact.kind === "video")
-              .map((artifact) => (
-                <VideoPlayer
+              {detailScope && (
+                <AttemptDetail
+                  org={detailScope.org}
+                  project={detailScope.project}
+                  runId={detailScope.runId}
+                  resultId={attempt.resultId}
+                />
+              )}
+              {inlineTraces.map((artifact) => (
+                <InlineTracePreview
                   key={artifact.name}
-                  src={artifactUrl(attempt, artifact.name)}
+                  url={artifactUrl(attempt, artifact.name)}
                   name={artifact.name}
-                  bytes={artifact.size}
-                  expiresAt={artifact.expiresAt}
-                  label={`the recording of the ${index === 0 ? "first attempt" : `retry ${index}`}`}
+                  size={artifact.size}
+                  showName={inlineTraces.length > 1}
                 />
               ))}
-            {attempt.artifacts.some((artifact) => artifact.kind !== "video") && (
-              <div className="flex flex-wrap gap-2">
-                {attempt.artifacts
-                  .filter((artifact) => artifact.kind !== "video")
-                  .map((artifact) => {
+              {attempt.artifacts
+                .filter((artifact) => artifact.kind === "video")
+                .map((artifact) => (
+                  <VideoPlayer
+                    key={artifact.name}
+                    src={artifactUrl(attempt, artifact.name)}
+                    name={artifact.name}
+                    bytes={artifact.size}
+                    expiresAt={artifact.expiresAt}
+                    label={`the recording of the ${index === 0 ? "first attempt" : `retry ${index}`}`}
+                  />
+                ))}
+              {chipArtifacts.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {chipArtifacts.map((artifact) => {
                     const url = artifactUrl(attempt, artifact.name);
                     const href = artifact.kind === "trace" ? `/trace/index.html?trace=${encodeURIComponent(url)}` : url;
                     return (
@@ -417,18 +649,17 @@ export function Attempts({
                         )}
                       >
                         {ARTIFACT_LABEL[artifact.kind ?? ""] ?? artifact.attachment ?? artifact.name}
-                        <span className="text-faint tabular-nums">
-                          {Math.max(1, Math.round(artifact.size / 1024))} KB
-                        </span>
+                        <span className="text-faint tabular-nums">{formatArtifactBytes(artifact.size)}</span>
                         <ArrowUpRight className="size-3.5 text-faint" />
                       </a>
                     );
                   })}
-              </div>
-            )}
-          </Panel>
-        </li>
-      ))}
+                </div>
+              )}
+            </Panel>
+          </li>
+        );
+      })}
     </ol>
   );
 }
@@ -729,7 +960,12 @@ export function SuiteRunsTable({
       cell: (run) => (
         <Link
           to="/$org/$project/suites/$suiteId/runs/$runId"
-          params={{ org, project: run.projectSlug, suiteId: run.suite.id, runId: run.id }}
+          params={{
+            org,
+            project: run.projectSlug,
+            suiteId: run.suite.id,
+            runId: run.id,
+          }}
           className={`block min-w-0 truncate ${rowLink}`}
         >
           {suiteRunName(run)}
@@ -761,7 +997,11 @@ export function SuiteRunsTable({
             cell: (run) => (
               <Link
                 to="/$org/$project/suites/$suiteId"
-                params={{ org, project: run.projectSlug, suiteId: run.suite.id }}
+                params={{
+                  org,
+                  project: run.projectSlug,
+                  suiteId: run.suite.id,
+                }}
                 className={`block truncate text-muted-foreground hover:text-foreground ${aboveRowLink}`}
               >
                 <Truncate>{run.suite.name}</Truncate>
@@ -780,7 +1020,13 @@ export function SuiteRunsTable({
         <span className={run.counts.failed > 0 ? TEXT.bad : "text-muted-foreground"}>{testsSummary(run.counts)}</span>
       ),
     },
-    { id: "duration", header: "Duration", align: "end", hideBelow: "sm", cell: (run) => <SuiteDuration run={run} /> },
+    {
+      id: "duration",
+      header: "Duration",
+      align: "end",
+      hideBelow: "sm",
+      cell: (run) => <SuiteDuration run={run} />,
+    },
     {
       id: "created",
       header: "Started",

@@ -16,6 +16,7 @@ import { KeyValue } from "#/components/app/key-value";
 import { DetailLayout, DetailMain, DetailRail, Page, PageHeader, Panel, Section } from "#/components/app/page";
 import { ShareButton } from "#/components/app/share-dialog";
 import { PageSkeleton } from "#/components/app/skeletons";
+import { CoveringSloPills } from "#/components/app/slos";
 import { StatStrip } from "#/components/app/stat";
 import { KindIcon, SEVERITIES, StatusBadge, StatusDot, statusLabel } from "#/components/app/status";
 import type { CheckKind, Severity } from "#/components/app/status";
@@ -79,7 +80,9 @@ function IncidentDetail() {
         for (const open of openReports(incident)) {
           await unwrap(
             api.POST("/api/v1/orgs/{org}/status-pages/{id}/reports/{report}/updates", {
-              params: { path: { org, id: open.pageId, report: open.reportId } },
+              params: {
+                path: { org, id: open.pageId, report: open.reportId },
+              },
               body: { state: "resolved", message: report, notify: true },
             }),
           );
@@ -91,27 +94,56 @@ function IncidentDetail() {
   );
   const rename = useAction(
     (title: string) =>
-      unwrap(api.PATCH("/api/v1/orgs/{org}/projects/{project}/incidents/{id}", { params, body: { title } })),
+      unwrap(
+        api.PATCH("/api/v1/orgs/{org}/projects/{project}/incidents/{id}", {
+          params,
+          body: { title },
+        }),
+      ),
     { success: "Incident renamed", invalidates, inline: true },
   );
   const setSeverity = useAction(
     (severity: Severity) =>
-      unwrap(api.PATCH("/api/v1/orgs/{org}/projects/{project}/incidents/{id}", { params, body: { severity } })),
-    { success: (saved) => `Severity set to ${statusLabel(saved.severity).toLowerCase()}`, invalidates },
+      unwrap(
+        api.PATCH("/api/v1/orgs/{org}/projects/{project}/incidents/{id}", {
+          params,
+          body: { severity },
+        }),
+      ),
+    {
+      success: (saved) => `Severity set to ${statusLabel(saved.severity).toLowerCase()}`,
+      invalidates,
+    },
   );
   const assign = useAction(
     (assigneeId: string | null) =>
-      unwrap(api.PATCH("/api/v1/orgs/{org}/projects/{project}/incidents/{id}", { params, body: { assigneeId } })),
-    { success: (saved) => (saved.assignee ? `Assigned to ${saved.assignee}` : "Unassigned"), invalidates },
+      unwrap(
+        api.PATCH("/api/v1/orgs/{org}/projects/{project}/incidents/{id}", {
+          params,
+          body: { assigneeId },
+        }),
+      ),
+    {
+      success: (saved) => (saved.assignee ? `Assigned to ${saved.assignee}` : "Unassigned"),
+      invalidates,
+    },
   );
   const setParent = (parentId: string | null) =>
-    unwrap(api.PATCH("/api/v1/orgs/{org}/projects/{project}/incidents/{id}", { params, body: { parentId } }));
+    unwrap(
+      api.PATCH("/api/v1/orgs/{org}/projects/{project}/incidents/{id}", {
+        params,
+        body: { parentId },
+      }),
+    );
   const attach = useAction(setParent, {
     success: (saved) => `Attached to INC-${saved.parentNumber}; it stops paging`,
     invalidates,
     inline: true,
   });
-  const detach = useAction(() => setParent(null), { success: "Detached", invalidates });
+  const detach = useAction(() => setParent(null), {
+    success: "Detached",
+    invalidates,
+  });
   const people = access.people.filter((person) => person.role && !person.suspended);
   const failing = incident.failingLocations.map((id) => locations.find((l) => l.id === id)?.name ?? "Control plane");
   const open = incident.status !== "resolved";
@@ -155,7 +187,10 @@ function IncidentDetail() {
                   <InlineSelect
                     label="Severity"
                     value={incident.severity}
-                    options={SEVERITIES.map((s) => ({ ...s, icon: <StatusDot status={s.value} /> }))}
+                    options={SEVERITIES.map((s) => ({
+                      ...s,
+                      icon: <StatusDot status={s.value} />,
+                    }))}
                     onChange={(severity) => setSeverity.mutate(severity as Severity)}
                     pending={setSeverity.isPending}
                     disabled={!can("edit")}
@@ -170,9 +205,17 @@ function IncidentDetail() {
                     value={incident.assigneeId ?? UNASSIGNED}
                     options={[
                       { value: UNASSIGNED, label: "Nobody" },
-                      ...people.map((person) => ({ value: person.userId, label: person.name })),
+                      ...people.map((person) => ({
+                        value: person.userId,
+                        label: person.name,
+                      })),
                       ...(incident.assigneeId && !people.some((person) => person.userId === incident.assigneeId)
-                        ? [{ value: incident.assigneeId, label: incident.assignee ?? "Someone" }]
+                        ? [
+                            {
+                              value: incident.assigneeId,
+                              label: incident.assignee ?? "Someone",
+                            },
+                          ]
                         : []),
                     ]}
                     onChange={(user) => assign.mutate(user === UNASSIGNED ? null : user)}
@@ -253,7 +296,10 @@ function IncidentDetail() {
         <IncidentAgent org={org} project={project} incident={incident.id} open={incident.status !== "resolved"} />
       ),
     },
-    { id: "paging", section: <IncidentPaging org={org} project={project} incident={incident.id} /> },
+    {
+      id: "paging",
+      section: <IncidentPaging org={org} project={project} incident={incident.id} />,
+    },
     {
       id: "details",
       title: "Details",
@@ -261,7 +307,10 @@ function IncidentDetail() {
         <Panel className="p-4">
           <KeyValue
             items={[
-              { label: "Opened", value: <Timestamp iso={incident.openedAt} absolute /> },
+              {
+                label: "Opened",
+                value: <Timestamp iso={incident.openedAt} absolute />,
+              },
               ...(incident.acknowledgedAt
                 ? [
                     {
@@ -286,12 +335,29 @@ function IncidentDetail() {
                   ]
                 : []),
               ...(incident.checkId
-                ? [{ label: "Failing in", value: failing.length ? failing.join(", ") : "Nowhere now" }]
+                ? [
+                    {
+                      label: "Failing in",
+                      value: failing.length ? failing.join(", ") : "Nowhere now",
+                    },
+                  ]
                 : []),
               ...(incident.firstRunId
-                ? [{ label: "First failure", value: runLink(incident.firstRunId, "View run") }]
+                ? [
+                    {
+                      label: "First failure",
+                      value: runLink(incident.firstRunId, "View run"),
+                    },
+                  ]
                 : []),
-              ...(incident.lastRunId ? [{ label: "Latest run", value: runLink(incident.lastRunId, "View run") }] : []),
+              ...(incident.lastRunId
+                ? [
+                    {
+                      label: "Latest run",
+                      value: runLink(incident.lastRunId, "View run"),
+                    },
+                  ]
+                : []),
               {
                 label: "Announced by",
                 value: (
@@ -329,7 +395,11 @@ function IncidentDetail() {
                   <Link
                     key="parent"
                     to="/$org/$project/incidents/$incidentId"
-                    params={{ org, project: incident.parent.projectSlug, incidentId: incident.parent.id }}
+                    params={{
+                      org,
+                      project: incident.parent.projectSlug,
+                      incidentId: incident.parent.id,
+                    }}
                     className="inline-flex items-center gap-1.5 hover:text-foreground"
                   >
                     <Link2 className="size-3.5" aria-hidden /> Attached to {incidentRef(incident.parent)}
@@ -431,10 +501,14 @@ function IncidentDetail() {
           open={publishing}
           onOpenChange={setPublishing}
           onCreated={() =>
-            void queryClient.invalidateQueries({ queryKey: incidentQuery(org, project, incidentId).queryKey })
+            void queryClient.invalidateQueries({
+              queryKey: incidentQuery(org, project, incidentId).queryKey,
+            })
           }
         />
       )}
+
+      {incident.checkId && <CoveringSloPills org={org} project={project} checkId={incident.checkId} className="mb-5" />}
 
       <DetailLayout>
         <DetailMain>
@@ -465,7 +539,11 @@ function IncidentDetail() {
           <DetailTabs
             label="Incident"
             tabs={[
-              { label: "Timeline", to: "/$org/$project/incidents/$incidentId", params: tabParams },
+              {
+                label: "Timeline",
+                to: "/$org/$project/incidents/$incidentId",
+                params: tabParams,
+              },
               {
                 label: "Status updates",
                 to: "/$org/$project/incidents/$incidentId/status",

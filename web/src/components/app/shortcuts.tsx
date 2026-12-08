@@ -2,7 +2,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { Fragment, useEffect, useState } from "react";
 import { Modal } from "#/components/app/dialog";
 import { Kbd, KbdGroup } from "#/components/ui/kbd";
-import { entryPath, sectionEntry } from "#/lib/navigation";
+import { entryPath, entryVisibleAt, sectionEntry } from "#/lib/navigation";
 import type { SectionKey } from "#/lib/navigation";
 
 const createListeners = new Set<() => void>();
@@ -27,9 +27,12 @@ const GO: Record<string, SectionKey> = {
   o: "home",
   c: "checks",
   r: "runs",
+  l: "slos",
   i: "incidents",
   a: "alerts",
+  d: "change-events",
   s: "suites",
+  b: "sessions",
   ",": "settings",
 };
 
@@ -37,12 +40,18 @@ function shortcutSheet(inProject: boolean): { keys: string[][]; what: string }[]
   return [
     { keys: [["⌘", "K"]], what: "Find anything" },
     { keys: [["?"]], what: "Show these shortcuts" },
-    { keys: [["g"], ["o"]], what: inProject ? "Go to Overview" : "Go to Projects" },
+    {
+      keys: [["g"], ["o"]],
+      what: inProject ? "Go to Overview" : "Go to Projects",
+    },
     { keys: [["g"], ["c"]], what: "Go to Checks" },
     { keys: [["g"], ["r"]], what: "Go to Runs" },
+    ...(inProject ? [{ keys: [["g"], ["l"]], what: "Go to SLOs" }] : []),
     { keys: [["g"], ["i"]], what: "Go to Incidents" },
     { keys: [["g"], ["a"]], what: "Go to Alerts" },
+    ...(inProject ? [{ keys: [["g"], ["d"]], what: "Go to Change events" }] : []),
     { keys: [["g"], ["s"]], what: "Go to Suites" },
+    { keys: [["g"], ["b"]], what: "Go to Browser sessions" },
     { keys: [["g"], [","]], what: "Go to Settings" },
     { keys: [["c"]], what: "Open the Create menu" },
     { keys: [["/"]], what: "Search the list on the page" },
@@ -65,8 +74,10 @@ export function Shortcuts({ org, project }: { org: string; project?: string }) {
       const key = event.key;
       if (leader && Date.now() - leader < 1500 && GO[key]) {
         leader = 0;
+        const entry = sectionEntry(GO[key]);
+        if (!entryVisibleAt(entry, Boolean(project))) return;
         event.preventDefault();
-        void navigate({ to: entryPath(sectionEntry(GO[key]), org, project) });
+        void navigate({ to: entryPath(entry, org, project) });
         return;
       }
       leader = 0;

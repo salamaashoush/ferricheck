@@ -7,6 +7,7 @@ import {
   Download,
   FileCode2,
   FileJson,
+  FileText,
   Grid2x2,
   MoreHorizontal,
   RotateCcw,
@@ -206,13 +207,15 @@ function SuiteRunDetail() {
   };
   const running = run.status === "running";
   const mayRun = run.can.includes("suites.run");
-  const exportUrl = (format: "junit" | "json" | "markdown") =>
+  const exportUrl = (format: "junit" | "json" | "markdown" | "html") =>
     `/api/v1/orgs/${encodeURIComponent(org)}/projects/${encodeURIComponent(project)}/suite-runs/${encodeURIComponent(runId)}/export?format=${format}`;
 
-  const downloadExport = async (format: "junit" | "json", ext: "xml" | "json") => {
+  const downloadExport = async (format: "junit" | "json" | "html", ext: "xml" | "json" | "html") => {
     setExporting(true);
     try {
-      const response = await fetch(exportUrl(format), { credentials: "same-origin" });
+      const response = await fetch(exportUrl(format), {
+        credentials: "same-origin",
+      });
       if (!response.ok) throw new Error(`Export failed (${response.status})`);
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);
@@ -222,7 +225,7 @@ function SuiteRunDetail() {
       document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();
-      URL.revokeObjectURL(url);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
       toast.success(`Downloaded ${format.toUpperCase()} report`);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Export failed");
@@ -234,7 +237,9 @@ function SuiteRunDetail() {
   const copyMarkdownExport = async () => {
     setExporting(true);
     try {
-      const response = await fetch(exportUrl("markdown"), { credentials: "same-origin" });
+      const response = await fetch(exportUrl("markdown"), {
+        credentials: "same-origin",
+      });
       if (!response.ok) throw new Error(`Export failed (${response.status})`);
       const text = await response.text();
       await navigator.clipboard.writeText(text);
@@ -255,7 +260,10 @@ function SuiteRunDetail() {
     {
       success: "Suite run cancelled",
       invalidates: [keys.suites(org)],
-      onSuccess: () => void queryClient.invalidateQueries({ queryKey: suiteRunQuery(org, project, runId).queryKey }),
+      onSuccess: () =>
+        void queryClient.invalidateQueries({
+          queryKey: suiteRunQuery(org, project, runId).queryKey,
+        }),
     },
   );
   const rerun = useAction(
@@ -275,7 +283,12 @@ function SuiteRunDetail() {
       onSuccess: (started) =>
         void navigate({
           to: "/$org/$project/suites/$suiteId/runs/$runId",
-          params: { org, project, suiteId: started.suite.id, runId: started.id },
+          params: {
+            org,
+            project,
+            suiteId: started.suite.id,
+            runId: started.id,
+          },
         }),
     },
   );
@@ -319,6 +332,9 @@ function SuiteRunDetail() {
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={() => void downloadExport("html", "html")}>
+                  <FileText /> Download HTML report
+                </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => void downloadExport("junit", "xml")}>
                   <FileCode2 /> Download JUnit XML
                 </DropdownMenuItem>
@@ -376,7 +392,11 @@ function SuiteRunDetail() {
               <SuiteProgress counts={run.counts} />
               <StatStrip
                 items={[
-                  { label: "Passed", value: count(run.counts.passed), sub: `of ${count(run.counts.total)} tests` },
+                  {
+                    label: "Passed",
+                    value: count(run.counts.passed),
+                    sub: `of ${count(run.counts.total)} tests`,
+                  },
                   {
                     label: "Failed",
                     value: count(run.counts.failed),
@@ -389,7 +409,11 @@ function SuiteRunDetail() {
                     sub: "Failed, then passed on a retry",
                   },
                   run.counts.muted > 0
-                    ? { label: "Muted", value: count(run.counts.muted), sub: "Failed, failing nothing" }
+                    ? {
+                        label: "Muted",
+                        value: count(run.counts.muted),
+                        sub: "Failed, failing nothing",
+                      }
                     : {
                         label: running ? "Pending" : "Skipped",
                         value: count(running ? run.counts.pending : run.counts.skipped),
@@ -486,7 +510,11 @@ function SuiteRunDetail() {
                           value: (
                             <Link
                               to="/$org/$project/settings/ci/$policyId"
-                              params={{ org, project, policyId: run.trustPolicy.id }}
+                              params={{
+                                org,
+                                project,
+                                policyId: run.trustPolicy.id,
+                              }}
                               className="text-link hover:underline"
                             >
                               {run.trustPolicy.name}
@@ -502,10 +530,18 @@ function SuiteRunDetail() {
                           value: (
                             <Link
                               to="/$org/$project/suites/$suiteId/runs/$runId"
-                              params={{ org, project, suiteId, runId: run.baseline.id }}
+                              params={{
+                                org,
+                                project,
+                                suiteId,
+                                runId: run.baseline.id,
+                              }}
                               className="text-link hover:underline"
                             >
-                              {suiteRunName({ id: run.baseline.id, ci: run.baseline })}
+                              {suiteRunName({
+                                id: run.baseline.id,
+                                ci: run.baseline,
+                              })}
                             </Link>
                           ),
                         },
@@ -518,7 +554,12 @@ function SuiteRunDetail() {
                           value: (
                             <Link
                               to="/$org/$project/suites/$suiteId/runs/$runId"
-                              params={{ org, project, suiteId, runId: run.rerunOf }}
+                              params={{
+                                org,
+                                project,
+                                suiteId,
+                                runId: run.rerunOf,
+                              }}
                               className="text-link hover:underline"
                             >
                               {`Run ${run.rerunOf.slice(-8)}`}
@@ -535,7 +576,10 @@ function SuiteRunDetail() {
                         },
                       ]
                     : []),
-                  { label: "Runs", value: `${MODE[run.mode]} with ferridriver ${run.mode}` },
+                  {
+                    label: "Runs",
+                    value: `${MODE[run.mode]} with ferridriver ${run.mode}`,
+                  },
                   ...(run.ci.repository ? [{ label: "Repository", value: run.ci.repository }] : []),
                   ...(run.ci.branch ? [{ label: "Branch", value: run.ci.branch }] : []),
                   ...(run.ci.commit
@@ -563,10 +607,25 @@ function SuiteRunDetail() {
                       ]
                     : []),
                   ...(run.createdBy ? [{ label: "Started by", value: run.createdBy }] : []),
-                  ...(run.ci.trigger ? [{ label: "Trigger", value: TRIGGER[run.ci.trigger] ?? run.ci.trigger }] : []),
-                  { label: "Created", value: <Timestamp iso={run.createdAt} absolute /> },
+                  ...(run.ci.trigger
+                    ? [
+                        {
+                          label: "Trigger",
+                          value: TRIGGER[run.ci.trigger] ?? run.ci.trigger,
+                        },
+                      ]
+                    : []),
+                  {
+                    label: "Created",
+                    value: <Timestamp iso={run.createdAt} absolute />,
+                  },
                   ...(run.finishedAt
-                    ? [{ label: "Finished", value: <Timestamp iso={run.finishedAt} absolute /> }]
+                    ? [
+                        {
+                          label: "Finished",
+                          value: <Timestamp iso={run.finishedAt} absolute />,
+                        },
+                      ]
                     : []),
                   {
                     label: "Settings",
@@ -580,8 +639,14 @@ function SuiteRunDetail() {
                       .join(", "),
                   },
                   ...(run.labels.length > 0 ? [{ label: "Labels", value: run.labels.join(", ") }] : []),
-                  { label: "Source", value: <span className="break-all">{run.source}</span> },
-                  { label: "Run ID", value: <span className="font-mono type-meta break-all">{run.id}</span> },
+                  {
+                    label: "Source",
+                    value: <span className="break-all">{run.source}</span>,
+                  },
+                  {
+                    label: "Run ID",
+                    value: <span className="font-mono type-meta break-all">{run.id}</span>,
+                  },
                 ]}
               />
             </Panel>
@@ -687,7 +752,12 @@ function BrowserMatrixSheet({
                             {matchedRun ? (
                               <Link
                                 to="/$org/$project/suites/$suiteId/runs/$runId"
-                                params={{ org, project, suiteId, runId: matchedRun.id }}
+                                params={{
+                                  org,
+                                  project,
+                                  suiteId,
+                                  runId: matchedRun.id,
+                                }}
                                 search={{}}
                                 onClick={onNavigate}
                                 className="truncate capitalize text-link hover:underline"
@@ -733,7 +803,12 @@ function BrowserMatrixSheet({
                             {cell ? (
                               <Link
                                 to="/$org/$project/suites/$suiteId/runs/$runId"
-                                params={{ org, project, suiteId, runId: cell.runId }}
+                                params={{
+                                  org,
+                                  project,
+                                  suiteId,
+                                  runId: cell.runId,
+                                }}
                                 search={{ test: cell.testId }}
                                 onClick={onNavigate}
                                 className="flex items-center justify-between gap-2 rounded px-1.5 py-1 transition-colors hover:bg-muted"

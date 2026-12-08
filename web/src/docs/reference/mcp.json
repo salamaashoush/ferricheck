@@ -3057,6 +3057,7 @@
             "less_than",
             "greater_than",
             "matches",
+            "matches_schema",
             "is_empty",
             "not_empty"
           ],
@@ -3974,7 +3975,11 @@
             "tls_protocol",
             "response",
             "response_bytes",
-            "connect_time"
+            "connect_time",
+            "timing_dns",
+            "timing_connect",
+            "timing_tls",
+            "timing_ttfb"
           ],
           "type": "string"
         },
@@ -5141,6 +5146,7 @@
             "less_than",
             "greater_than",
             "matches",
+            "matches_schema",
             "is_empty",
             "not_empty"
           ],
@@ -6087,7 +6093,11 @@
             "tls_protocol",
             "response",
             "response_bytes",
-            "connect_time"
+            "connect_time",
+            "timing_dns",
+            "timing_connect",
+            "timing_tls",
+            "timing_ttfb"
           ],
           "type": "string"
         },
@@ -8898,6 +8908,7 @@
           "type": "array"
         },
         "checkIds": {
+          "description": "Checks covered by this SLO; an empty list covers all checks in the project.",
           "items": {
             "format": "uuid",
             "type": "string"
@@ -10283,6 +10294,7 @@
             "less_than",
             "greater_than",
             "matches",
+            "matches_schema",
             "is_empty",
             "not_empty"
           ],
@@ -11312,7 +11324,11 @@
             "tls_protocol",
             "response",
             "response_bytes",
-            "connect_time"
+            "connect_time",
+            "timing_dns",
+            "timing_connect",
+            "timing_tls",
+            "timing_ttfb"
           ],
           "type": "string"
         },
@@ -15518,6 +15534,7 @@
             "less_than",
             "greater_than",
             "matches",
+            "matches_schema",
             "is_empty",
             "not_empty"
           ],
@@ -16546,7 +16563,11 @@
             "tls_protocol",
             "response",
             "response_bytes",
-            "connect_time"
+            "connect_time",
+            "timing_dns",
+            "timing_connect",
+            "timing_tls",
+            "timing_ttfb"
           ],
           "type": "string"
         },
@@ -18555,6 +18576,7 @@
             "less_than",
             "greater_than",
             "matches",
+            "matches_schema",
             "is_empty",
             "not_empty"
           ],
@@ -20149,7 +20171,11 @@
             "tls_protocol",
             "response",
             "response_bytes",
-            "connect_time"
+            "connect_time",
+            "timing_dns",
+            "timing_connect",
+            "timing_tls",
+            "timing_ttfb"
           ],
           "type": "string"
         },
@@ -22278,6 +22304,7 @@
             "less_than",
             "greater_than",
             "matches",
+            "matches_schema",
             "is_empty",
             "not_empty"
           ],
@@ -23914,7 +23941,11 @@
             "tls_protocol",
             "response",
             "response_bytes",
-            "connect_time"
+            "connect_time",
+            "timing_dns",
+            "timing_connect",
+            "timing_tls",
+            "timing_ttfb"
           ],
           "type": "string"
         },
@@ -26822,6 +26853,7 @@
               "type": "array"
             },
             "checkIds": {
+              "description": "Checks covered by this SLO; an empty list covers all checks in the project.",
               "items": {
                 "format": "uuid",
                 "type": "string"
@@ -33806,6 +33838,7 @@
               "type": "array"
             },
             "checkIds": {
+              "description": "Checks covered by this SLO; an empty list covers all checks in the project.",
               "items": {
                 "format": "uuid",
                 "type": "string"
@@ -42403,6 +42436,7 @@
             "less_than",
             "greater_than",
             "matches",
+            "matches_schema",
             "is_empty",
             "not_empty"
           ],
@@ -43267,7 +43301,11 @@
             "tls_protocol",
             "response",
             "response_bytes",
-            "connect_time"
+            "connect_time",
+            "timing_dns",
+            "timing_connect",
+            "timing_tls",
+            "timing_ttfb"
           ],
           "type": "string"
         },
@@ -45375,6 +45413,7 @@
             "less_than",
             "greater_than",
             "matches",
+            "matches_schema",
             "is_empty",
             "not_empty"
           ],
@@ -46321,7 +46360,11 @@
             "tls_protocol",
             "response",
             "response_bytes",
-            "connect_time"
+            "connect_time",
+            "timing_dns",
+            "timing_connect",
+            "timing_tls",
+            "timing_ttfb"
           ],
           "type": "string"
         },
@@ -48248,6 +48291,7 @@
             "less_than",
             "greater_than",
             "matches",
+            "matches_schema",
             "is_empty",
             "not_empty"
           ],
@@ -49842,7 +49886,11 @@
             "tls_protocol",
             "response",
             "response_bytes",
-            "connect_time"
+            "connect_time",
+            "timing_dns",
+            "timing_connect",
+            "timing_tls",
+            "timing_ttfb"
           ],
           "type": "string"
         },

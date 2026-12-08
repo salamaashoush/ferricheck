@@ -2557,6 +2557,26 @@ export interface paths {
         patch: operations["organizations_update_member"];
         trace?: never;
     };
+    "/api/v1/orgs/{org}/metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export organization metrics
+         * @description Exports live check health, latest check durations, and SLO targets, attainment, remaining error budgets, and burn rates across every project the caller can read. Requires `checks:read` scope when authenticated with an API key.
+         */
+        get: operations["organizations_org_metrics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/network": {
         parameters: {
             query?: never;
@@ -5357,6 +5377,26 @@ export interface paths {
          * @description A trace, video, screenshot or error context of one attempt. Answers byte ranges, so a video seeks.
          */
         get: operations["suites_result_artifact"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/results/{result}/heal-hints": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get locator healing hints
+         * @description Lazily inspects the attempt's recorded trace archive (when present) using `ferridriver-trace`'s zero-LLM multi-locator scorer and returns ranked Playwright locator suggestions. Returns an empty list when no trace artifact is attached or no failed interactions have matching candidates.
+         */
+        get: operations["suites_result_heal_hints"];
         put?: never;
         post?: never;
         delete?: never;
@@ -10096,7 +10136,7 @@ export interface components {
             body: string;
         };
         /** @enum {string} */
-        Comparison: "equals" | "not_equals" | "contains" | "not_contains" | "less_than" | "greater_than" | "matches" | "is_empty" | "not_empty";
+        Comparison: "equals" | "not_equals" | "contains" | "not_contains" | "less_than" | "greater_than" | "matches" | "matches_schema" | "is_empty" | "not_empty";
         /** @description Which images a comparison has. */
         ComparisonImages: {
             actual: boolean;
@@ -10294,6 +10334,7 @@ export interface components {
         CreateSloInput: {
             name: string;
             description?: string;
+            /** @description Checks covered by this SLO; an empty list covers all checks in the project. */
             checkIds?: string[];
             sliKind?: components["schemas"]["SloSliKind"];
             /** Format: int32 */
@@ -11463,6 +11504,23 @@ export interface components {
         Header: {
             name: string;
             value: string;
+        };
+        /**
+         * @description One deterministic, zero-LLM locator healing suggestion for a failed
+         *     interaction recorded in a test attempt's trace archive.
+         */
+        HealHint: {
+            action: string;
+            failedSelector: string;
+            suggested: string;
+            strategy: string;
+            /** Format: double */
+            confidence: number;
+            reason: string;
+        };
+        /** @description Ranked deterministic locator healing hints for a test attempt. */
+        HealHintsResponse: {
+            hints: components["schemas"]["HealHint"][];
         };
         Health: {
             status: components["schemas"]["HealthStatus"];
@@ -15381,6 +15439,7 @@ export interface components {
                 projectId: string;
                 name: string;
                 description: string;
+                /** @description Checks covered by this SLO; an empty list covers all checks in the project. */
                 checkIds: string[];
                 sliKind: components["schemas"]["SloSliKind"];
                 /**
@@ -18744,6 +18803,7 @@ export interface components {
             projectId: string;
             name: string;
             description: string;
+            /** @description Checks covered by this SLO; an empty list covers all checks in the project. */
             checkIds: string[];
             sliKind: components["schemas"]["SloSliKind"];
             /**
@@ -18867,7 +18927,7 @@ export interface components {
             browser: components["schemas"]["SlotCount"];
         };
         /** @enum {string} */
-        Source: "status_code" | "response_time" | "header" | "body" | "json_body" | "cert_expiry_days" | "records" | "record_count" | "cert_issuer" | "cert_subject" | "cert_names" | "tls_protocol" | "response" | "response_bytes" | "connect_time";
+        Source: "status_code" | "response_time" | "header" | "body" | "json_body" | "cert_expiry_days" | "records" | "record_count" | "cert_issuer" | "cert_subject" | "cert_names" | "tls_protocol" | "response" | "response_bytes" | "connect_time" | "timing_dns" | "timing_connect" | "timing_tls" | "timing_ttfb";
         SpendLimit: {
             /**
              * Format: int64
@@ -35828,6 +35888,82 @@ export interface operations {
             };
         };
     };
+    organizations_org_metrics: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Prometheus text exposition (version 0.0.4) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain; version=0.0.4; charset=utf-8": string;
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     organizations_get_network: {
         parameters: {
             query?: never;
@@ -51845,6 +51981,84 @@ export interface operations {
                 };
                 content: {
                     "application/octet-stream": unknown;
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    suites_result_heal_hints: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+                result: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HealHintsResponse"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */

@@ -29,10 +29,25 @@ mode whenever `STRIPE_SECRET_KEY` is unset).
 
 ## Quick start: single-box self-hosting
 
-For a fast, single-host install without S3/RustFS or an SMTP server, use
-`deploy/compose/selfhost.yaml` and `deploy/compose/.env.selfhost.example`.
-It starts Postgres 18, `ferricheck-server serve --embedded-runner` (with
-artifacts stored on a local Docker volume), and `web` in one command:
+For a fast, single-host install without S3/RustFS or an SMTP server, run
+`ferricheck selfhost init --up` in any empty directory. It writes both the
+single-box Compose file (`selfhost.yaml`, with memory limits for Postgres, the
+control plane + embedded runner, and `web`) and a `0600` `.env` file with
+cryptographically generated secrets, then starts the stack:
+
+```bash
+mkdir -p ~/ferricheck && cd ~/ferricheck
+ferricheck selfhost init --up
+```
+
+Open `http://localhost:3000` (or the port set in `FERRICHECK_PORT`). To pass a
+public URL or pin a release tag:
+
+```bash
+ferricheck selfhost init --url https://monitor.example.com --tag v0.9.0 --up
+```
+
+If you prefer to start from a git checkout manually instead of using the CLI:
 
 ```bash
 cd deploy/compose
@@ -40,7 +55,35 @@ cp .env.selfhost.example .env   # set POSTGRES_PASSWORD and FERRICHECK_SECRET_KE
 docker compose -f selfhost.yaml up -d
 ```
 
-Open `http://localhost:3000` (or the port set in `FERRICHECK_PORT`).
+- **Day-2 lifecycle commands**:
+  - `ferricheck selfhost doctor [--dir .] [--url ...]`: verifies Docker,
+    Compose >= 2.23, `selfhost.yaml`, `.env` `0600` permissions, control-plane
+    readiness (`/readyz` / `/api/v1/meta`), heartbeat `/ping`, and public OIDC
+    discovery proxy (`/.well-known/openid-configuration`). Supports
+    `--output json`.
+  - `ferricheck selfhost backup [--dir .] [--out ./backups]`: creates a
+    timestamped backup directory with `database.dump` (`pg_dump -Fc`) and a
+    SHA-256 `manifest.json`. Store `FERRICHECK_SECRET_KEY` separately in a
+    password manager or KMS so encrypted database secrets stay recoverable.
+  - `ferricheck selfhost restore <backup_path> [--dir .] --yes`: verifies the
+    SHA-256 checksum in `manifest.json` before restoring Postgres via
+    `pg_restore --clean --if-exists`.
+  - `ferricheck selfhost upgrade [--dir .] [--tag <tag>] [--skip-backup]`:
+    takes a pre-upgrade backup (unless `--skip-backup`), updates
+    `FERRICHECK_VERSION` in `.env` (preserving mode `0600`), pulls and restarts
+    the containers, and probes readiness.
+- **Container memory limits**: `selfhost.yaml` sets memory limits
+  (`FERRICHECK_SERVER_MEM_LIMIT=4g`, `FERRICHECK_PG_MEM_LIMIT=2g`,
+  `FERRICHECK_WEB_MEM_LIMIT=1g`) and `oom_score_adj: -900` on Postgres so
+  embedded Chromium cannot OOM-kill the database.
+- **Granular SSRF egress controls**: tenant webhooks and integrations refuse
+  private networks and cloud metadata IPs (`169.254.169.254`, `169.254.170.2`,
+  `100.100.100.200`, `fd00:ec2::254`) by default. Use
+  `FERRICHECK_EGRESS_ALLOW_CIDRS`, `FERRICHECK_EGRESS_ALLOW_HOSTS`, and
+  `FERRICHECK_EGRESS_DENY_CIDRS` to open specific internal targets without
+  exposing IMDS. Operator-configured `FERRICHECK_AI_BASE_URL` allows local
+  Ollama (`http://host.docker.internal:11434/v1`) out of the box while keeping
+  IMDS and tenant SSRF protections active.
 
 - **Optional automatic HTTPS (Caddy)**: set `FERRICHECK_DOMAIN`,
   `ACME_EMAIL`, `FERRICHECK_PUBLIC_URL=https://<domain>`, and

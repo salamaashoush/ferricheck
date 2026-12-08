@@ -17,6 +17,7 @@ import {
   BookOpen,
   Bot,
   Building2,
+  Cable,
   CalendarDays,
   Check as CheckMark,
   CheckCheck,
@@ -25,6 +26,7 @@ import {
   FlaskConical,
   FolderKanban,
   FolderPlus,
+  GitCommitHorizontal,
   Link2,
   ListChecks,
   MapPin,
@@ -36,13 +38,17 @@ import {
   Plus,
   Radar,
   Search,
+  Shield,
+  Sparkles,
   Sun,
+  Target,
   Zap,
 } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import type { Check } from "#/api/queries";
 import {
+  agentRunsQuery,
   browserSessionsQuery,
   channelsQuery,
   checkChoicesQuery,
@@ -57,8 +63,10 @@ import {
   resolveQuery,
   schedulesQuery,
   setupQuery,
+  slosQuery,
   statusPagesQuery,
   suitesQuery,
+  tunnelsQuery,
 } from "#/api/queries";
 import { useCheckActions } from "#/components/app/check-actions";
 import { useConnectAgent } from "#/components/app/connect-agent";
@@ -83,6 +91,7 @@ import { SidebarMenuButton } from "#/components/ui/sidebar";
 import { useAction } from "#/hooks/use-action";
 import { useGateRights, useRights } from "#/hooks/use-rights";
 import { kindLabel, sessionTitle } from "#/lib/browser-sessions";
+import { formatSloPercent } from "#/lib/slo";
 import {
   FOOT,
   SIDEBAR,
@@ -103,9 +112,15 @@ function useShortcut() {
   return mac ? "⌘K" : "Ctrl K";
 }
 
-type FindState = { open: boolean; setOpen: (open: boolean | ((open: boolean) => boolean)) => void };
+type FindState = {
+  open: boolean;
+  setOpen: (open: boolean | ((open: boolean) => boolean)) => void;
+};
 
-const FindContext = createContext<FindState>({ open: false, setOpen: () => {} });
+const FindContext = createContext<FindState>({
+  open: false,
+  setOpen: () => {},
+});
 
 /**
  * Whether Find is open, held above the sidebar: on a phone the sidebar is a
@@ -202,7 +217,9 @@ function IncidentActions({
     () =>
       unwrap(
         api.POST("/api/v1/orgs/{org}/projects/{project}/incidents/{id}/acknowledge", {
-          params: { path: { org, project: incident.projectSlug, id: incident.id } },
+          params: {
+            path: { org, project: incident.projectSlug, id: incident.id },
+          },
         }),
       ),
     { success: `${incidentRef(incident)} acknowledged`, invalidates },
@@ -211,7 +228,9 @@ function IncidentActions({
     () =>
       unwrap(
         api.POST("/api/v1/orgs/{org}/projects/{project}/incidents/{id}/resolve", {
-          params: { path: { org, project: incident.projectSlug, id: incident.id } },
+          params: {
+            path: { org, project: incident.projectSlug, id: incident.id },
+          },
           body: {},
         }),
       ),
@@ -273,10 +292,22 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
   const projectSettings = useSettingsGroups("project", org, slug);
   // The server finds checks by what is typed, a page of them, however many
   // the project holds.
-  const checks = useQuery({ ...checkChoicesQuery(org, slug ?? null, [], query), enabled: open && hasQuery });
-  const locations = useQuery({ ...locationsQuery(org), enabled: open && hasQuery });
-  const statusPages = useQuery({ ...statusPagesQuery(org), enabled: open && hasQuery });
-  const incidents = useInfiniteQuery({ ...incidentsQuery(org, slug ?? null, ACTIVE), enabled: open && hasQuery });
+  const checks = useQuery({
+    ...checkChoicesQuery(org, slug ?? null, [], query),
+    enabled: open && hasQuery,
+  });
+  const locations = useQuery({
+    ...locationsQuery(org),
+    enabled: open && hasQuery,
+  });
+  const statusPages = useQuery({
+    ...statusPagesQuery(org),
+    enabled: open && hasQuery,
+  });
+  const incidents = useInfiniteQuery({
+    ...incidentsQuery(org, slug ?? null, ACTIVE),
+    enabled: open && hasQuery,
+  });
   const active = incidents.data?.pages[0]?.items ?? [];
   const channels = useQuery({
     ...channelsQuery(org),
@@ -286,8 +317,14 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
     ...schedulesQuery(org),
     enabled: open && hasQuery && organization.can.includes("alerts.read"),
   });
-  const setup = useQuery({ ...setupQuery(org, slug ?? ""), enabled: open && hasQuery && Boolean(slug) });
-  const here = useParams({ strict: false }) as { checkId?: string; incidentId?: string };
+  const setup = useQuery({
+    ...setupQuery(org, slug ?? ""),
+    enabled: open && hasQuery && Boolean(slug),
+  });
+  const here = useParams({ strict: false }) as {
+    checkId?: string;
+    incidentId?: string;
+  };
   const currentCheck = useQuery({
     ...checkQuery(org, slug ?? "", here.checkId ?? ""),
     enabled: open && Boolean(slug && here.checkId),
@@ -296,7 +333,23 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
     ...incidentQuery(org, slug ?? "", here.incidentId ?? ""),
     enabled: open && Boolean(slug && here.incidentId),
   });
-  const suites = useQuery({ ...suitesQuery(org, slug ?? null, {}), enabled: open && hasQuery });
+  const suites = useQuery({
+    ...suitesQuery(org, slug ?? null, {}),
+    enabled: open && hasQuery,
+  });
+  const slos = useQuery({
+    ...slosQuery(org, slug ?? ""),
+    enabled: open && hasQuery && Boolean(slug),
+  });
+  const tunnels = useQuery({
+    ...tunnelsQuery(org, slug ?? null),
+    enabled: open && hasQuery,
+  });
+  const agentRuns = useInfiniteQuery({
+    ...agentRunsQuery(org, slug ?? null),
+    enabled: open && hasQuery,
+  });
+  const recentAgentRuns = agentRuns.data?.pages[0]?.items.slice(0, 10) ?? [];
   const sessions = useInfiniteQuery({
     ...browserSessionsQuery(org, slug ?? null, { status: "live" }),
     enabled: open && hasQuery,
@@ -327,7 +380,9 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
         );
     },
     onSettled: async () => {
-      await queryClient.invalidateQueries({ queryKey: [...keys.org(org), "setup"] });
+      await queryClient.invalidateQueries({
+        queryKey: [...keys.org(org), "setup"],
+      });
       await navigate({ to: "/$org/$project", params: { org, project: slug! } });
     },
   });
@@ -399,7 +454,12 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
                 forceMount
                 onSelect={() => {
                   close();
-                  openUrlProbe({ org, project: probeProjectSlug, url: pastedUrl, autoRun: true });
+                  openUrlProbe({
+                    org,
+                    project: probeProjectSlug,
+                    url: pastedUrl,
+                    autoRun: true,
+                  });
                 }}
               >
                 <Radar />
@@ -449,6 +509,33 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
                 New check
               </CommandItem>
             )}
+            {slug && canEdit && (
+              <CommandItem
+                value="New SLO objective error budget"
+                onSelect={() => go(`/${org}/${slug}/slos`, { create: true })}
+              >
+                <Target />
+                New SLO…
+              </CommandItem>
+            )}
+            {slug && canEdit && (
+              <CommandItem
+                value="Record change event deploy release"
+                onSelect={() => go(`/${org}/${slug}/change-events`, { create: true })}
+              >
+                <GitCommitHorizontal />
+                Record change event
+              </CommandItem>
+            )}
+            {slug && canEdit && (
+              <CommandItem
+                value="Start agent run write check with AI"
+                onSelect={() => go(`/${org}/${slug}/agent-runs`, { create: true })}
+              >
+                <Sparkles />
+                Start agent run…
+              </CommandItem>
+            )}
             {slug && canRun && (
               <CommandItem
                 value="New session browser"
@@ -456,6 +543,12 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
               >
                 <MonitorPlay />
                 New session…
+              </CommandItem>
+            )}
+            {me.data?.user.isStaff && (
+              <CommandItem value="Instance Admin staff organizations plans" onSelect={() => go(`/${org}/admin`)}>
+                <Shield />
+                Instance Admin
               </CommandItem>
             )}
             <CommandItem
@@ -479,6 +572,54 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
               Copy link to this page
             </CommandItem>
           </CommandGroup>
+          {hasQuery && slug && slos.data && slos.data.length > 0 && (
+            <CommandGroup heading="SLOs">
+              {slos.data.map((slo) => (
+                <CommandItem
+                  key={slo.id}
+                  value={`SLO ${slo.name} ${slo.description} ${slo.sliKind} ${slo.id}`}
+                  onSelect={() => go(`/${org}/${slug}/slos`)}
+                >
+                  <Target />
+                  <span className="flex-1 truncate">{slo.name}</span>
+                  <span className="type-meta text-faint tabular-nums">{formatSloPercent(slo.targetPct)}</span>
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          )}
+          {hasQuery && tunnels.data && tunnels.data.length > 0 && (
+            <CommandGroup heading="Tunnels">
+              {tunnels.data.map((tunnel) => (
+                <CommandItem
+                  key={tunnel.id}
+                  value={`Tunnel ${tunnel.name} ${tunnel.description} ${tunnel.projectSlug} ${tunnel.id}`}
+                  onSelect={() => go(`/${org}/${tunnel.projectSlug}/tunnels/${tunnel.id}`)}
+                >
+                  <Cable />
+                  <span className="flex-1 truncate">{tunnel.name}</span>
+                  {!project && <span className="type-meta text-faint">{names.get(tunnel.projectSlug)}</span>}
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          )}
+          {hasQuery && recentAgentRuns.length > 0 && (
+            <CommandGroup heading="Agent runs">
+              {recentAgentRuns.map((run) => {
+                const label = run.goal || run.summary || run.url || `Agent run ${run.id.slice(0, 8)}`;
+                return (
+                  <CommandItem
+                    key={run.id}
+                    value={`Agent run ${label} ${run.kind} ${run.status} ${run.projectSlug} ${run.id}`}
+                    onSelect={() => go(`/${org}/${run.projectSlug}/agent-runs/${run.id}`)}
+                  >
+                    <Sparkles />
+                    <span className="flex-1 truncate">{label}</span>
+                    <span className="type-meta text-faint">{run.status}</span>
+                  </CommandItem>
+                );
+              })}
+            </CommandGroup>
+          )}
           {hasQuery && suites.data && suites.data.length > 0 && (
             <CommandGroup heading="Suites">
               {suites.data.map((suite) => (
