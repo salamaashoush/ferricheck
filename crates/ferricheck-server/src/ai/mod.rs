@@ -144,7 +144,8 @@ pub fn credential_hint(auth_mode: AiAuthMode, creds: &OrgAiCredentials) -> Optio
 ///
 /// Enforces length <= 2048, no whitespace or control characters, `https`
 /// scheme (`http` only when `allow_private_egress` is enabled), no userinfo,
-/// no query string or fragment, and [`crate::egress::check_url`].
+/// no query string or fragment, and [`crate::egress::check_url`] (which always
+/// refuses cloud metadata endpoints unless explicitly allowed).
 ///
 /// # Errors
 /// Human-readable validation error when the URL is invalid or refused.
@@ -173,6 +174,53 @@ pub fn validate_base_url(raw: &str, allow_private_egress: bool) -> Result<url::U
   }
   crate::egress::check_url(parsed.as_str(), allow_private_egress)?;
   Ok(parsed)
+}
+
+/// Validates a customer-supplied AI provider base URL against an explicit
+/// [`crate::egress::EgressPolicy`].
+///
+/// # Errors
+/// Human-readable validation error when the URL is invalid or refused.
+pub fn validate_base_url_with_policy(raw: &str, policy: &crate::egress::EgressPolicy) -> Result<url::Url, String> {
+  if raw.is_empty() || raw.len() > MAX_BASE_URL_LEN {
+    return Err(format!("base URL must be between 1 and {MAX_BASE_URL_LEN} characters"));
+  }
+  if raw.chars().any(|c| c.is_control() || c.is_whitespace()) {
+    return Err("base URL must not contain whitespace or control characters".to_owned());
+  }
+  let parsed = url::Url::parse(raw).map_err(|e| format!("invalid base URL: {e}"))?;
+  match parsed.scheme() {
+    "https" => {},
+    "http" if policy.allows_plaintext_http(&parsed) => {},
+    "http" => return Err("base URL must use https".to_owned()),
+    other => return Err(format!("unsupported base URL scheme: {other}")),
+  }
+  if parsed.host().is_none() {
+    return Err("base URL must include a host".to_owned());
+  }
+  if !parsed.username().is_empty() || parsed.password().is_some() {
+    return Err("base URL must not contain embedded credentials".to_owned());
+  }
+  if parsed.query().is_some() || parsed.fragment().is_some() {
+    return Err("base URL must not contain a query string or fragment".to_owned());
+  }
+  crate::egress::check_url_with_policy(parsed.as_str(), policy)?;
+  Ok(parsed)
+}
+
+/// Validates an operator-configured server AI base URL (`FERRICHECK_AI_BASE_URL`).
+///
+/// Permits private, loopback, and container-host targets such as
+/// `http://host.docker.internal:11434/v1` (local Ollama/vLLM) without requiring
+/// `FERRICHECK_ALLOW_PRIVATE_EGRESS=true` for tenant webhooks, while still
+/// refusing cloud metadata endpoints (IMDS) unless `allow_metadata` is enabled
+/// and honoring runtime `deny_cidrs`.
+///
+/// # Errors
+/// Human-readable validation error when the URL is invalid or targets cloud IMDS.
+pub fn validate_operator_base_url(raw: &str, allow_metadata: bool) -> Result<url::Url, String> {
+  let policy = crate::egress::EgressPolicy::operator_ai(allow_metadata);
+  validate_base_url_with_policy(raw, &policy)
 }
 
 /// Canonicalizes official provider default base URLs to `None` so only truly
@@ -659,9 +707,26 @@ fn non_empty(value: Option<String>) -> Option<String> {
   value.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty())
 }
 
+fn allow_metadata_from(env: &impl Fn(&str) -> Option<String>) -> bool {
+  non_empty(env("FERRICHECK_EGRESS_ALLOW_METADATA")).map_or_else(crate::egress::runtime_allow_metadata, |v| {
+    matches!(v.to_ascii_lowercase().as_str(), "true" | "1" | "on" | "yes")
+  })
+}
+
+#[cfg(test)]
 pub(crate) fn resolve_provider(
   config: &crate::config::ServerConfig,
   env: impl Fn(&str) -> Option<String>,
+) -> ResolvedProvider {
+  let allow_metadata = allow_metadata_from(&env);
+  let policy = crate::egress::EgressPolicy::operator_ai(allow_metadata);
+  resolve_provider_with_policy(config, env, &policy)
+}
+
+pub(crate) fn resolve_provider_with_policy(
+  config: &crate::config::ServerConfig,
+  env: impl Fn(&str) -> Option<String>,
+  operator_policy: &crate::egress::EgressPolicy,
 ) -> ResolvedProvider {
   let provider = match non_empty(env("FERRICHECK_AI_PROVIDER"))
     .as_deref()
@@ -680,12 +745,14 @@ pub(crate) fn resolve_provider(
     },
   };
 
-  let base_url_env = non_empty(env("FERRICHECK_AI_BASE_URL")).and_then(|raw| match url::Url::parse(&raw) {
-    Ok(parsed) => Some(parsed),
-    Err(error) => {
-      tracing::warn!(%error, url = raw, "ignoring invalid FERRICHECK_AI_BASE_URL");
-      None
-    },
+  let base_url_env = non_empty(env("FERRICHECK_AI_BASE_URL")).and_then(|raw| {
+    match validate_base_url_with_policy(&raw, operator_policy) {
+      Ok(parsed) => Some(parsed),
+      Err(error) => {
+        tracing::warn!(%error, url = raw, "ignoring invalid or refused FERRICHECK_AI_BASE_URL");
+        None
+      },
+    }
   });
 
   let custom_ai_url = config.ai_url.as_str().trim_end_matches('/') != DEFAULT_ANTHROPIC_URL;
@@ -850,16 +917,30 @@ impl Ai {
     config: &crate::config::ServerConfig,
     env: impl Fn(&str) -> Option<String>,
   ) -> Self {
-    let resolved = resolve_provider(config, env);
+    let allow_metadata = allow_metadata_from(&env);
+    let operator_policy = egress.policy().for_operator_ai(allow_metadata);
+    let resolved = resolve_provider_with_policy(config, env, &operator_policy);
+    let operator_transport = match crate::egress::Egress::with_policy(operator_policy) {
+      Ok(operator_egress) => Transport::Egress(operator_egress),
+      Err(error) => {
+        // Never fail-open to `Transport::Direct`: retain the strict egress client.
+        tracing::error!(%error, "could not build operator AI egress client; keeping strict egress client");
+        Transport::Egress(egress.clone())
+      },
+    };
     let server = if resolved.server_configured {
       match resolved.provider {
         Provider::Anthropic => resolved
           .api_key
-          .map(|key| Client::new(http.clone(), &resolved.url, key)),
-        Provider::OpenAi => Some(Client::openai(http.clone(), &resolved.url, resolved.api_key)),
+          .map(|key| Client::new_with_transport(operator_transport.clone(), &resolved.url, key)),
+        Provider::OpenAi => Some(Client::openai_with_transport(
+          operator_transport.clone(),
+          &resolved.url,
+          resolved.api_key,
+        )),
         Provider::Bedrock => resolved.bedrock_auth.map(|auth| {
-          Client::bedrock(
-            http.clone(),
+          Client::bedrock_with_transport(
+            operator_transport,
             &resolved.url,
             resolved
               .bedrock_region
@@ -2253,5 +2334,108 @@ mod tests {
     assert_eq!(item["environment"], "production");
     assert_eq!(item["summary"], "Updated payment flow");
     assert!(item["createdAt"].is_string());
+  }
+
+  #[tokio::test]
+  async fn operator_ai_base_url_allows_ollama_host_docker_internal_while_blocking_imds() {
+    let config = base_config();
+    assert!(!config.allow_private_egress);
+
+    // Operator FERRICHECK_AI_BASE_URL allows local Ollama on host.docker.internal
+    // without enabling tenant-wide FERRICHECK_ALLOW_PRIVATE_EGRESS.
+    let ok = validate_operator_base_url("http://host.docker.internal:11434/v1", false).unwrap();
+    assert_eq!(ok.as_str(), "http://host.docker.internal:11434/v1");
+    assert!(validate_operator_base_url("http://127.0.0.1:11434/v1", false).is_ok());
+    assert!(validate_operator_base_url("http://10.0.0.42:8000/v1", false).is_ok());
+
+    // Operator FERRICHECK_AI_BASE_URL STILL refuses cloud metadata IPs by default.
+    for imds in [
+      "http://169.254.169.254/latest/meta-data",
+      "http://169.254.170.2/v2/credentials",
+      "http://169.254.170.23/v1/credentials",
+      "http://100.100.100.200/latest",
+      "http://[fd00:ec2::254]/latest",
+      "http://[fd00:ec2::23]/v1/credentials",
+      "http://[::169.254.169.254]/latest",
+      "http://[::ffff:0:169.254.169.254]/latest",
+    ] {
+      assert!(
+        validate_operator_base_url(imds, false).is_err(),
+        "operator AI base URL must still block IMDS {imds}"
+      );
+    }
+
+    // resolve_provider accepts host.docker.internal Ollama and rejects IMDS.
+    let ollama = resolve_provider(
+      &config,
+      env_from(&[
+        ("FERRICHECK_AI_PROVIDER", "openai"),
+        ("FERRICHECK_AI_BASE_URL", "http://host.docker.internal:11434/v1"),
+        ("FERRICHECK_AI_MODEL", "llama3.1"),
+      ]),
+    );
+    assert!(ollama.server_configured);
+    assert_eq!(ollama.url.as_str(), "http://host.docker.internal:11434/v1");
+
+    let blocked_imds = resolve_provider(
+      &config,
+      env_from(&[
+        ("FERRICHECK_AI_PROVIDER", "openai"),
+        ("FERRICHECK_AI_BASE_URL", "http://169.254.169.254/v1"),
+      ]),
+    );
+    assert!(
+      !blocked_imds.server_configured,
+      "IMDS FERRICHECK_AI_BASE_URL must be rejected"
+    );
+
+    // Server AI client routes through operator egress transport (allowing private/loopback
+    // while blocking IMDS) even when tenant egress has allow_private=false.
+    let pool = PgPool::connect_lazy("postgres://unused/unused").unwrap();
+    let crypto = crate::crypto::Crypto::new(&config.secret_key, "").unwrap();
+    let tenant_egress = crate::egress::Egress::new(false).unwrap();
+    let ai = Ai::with_env(
+      reqwest::Client::new(),
+      tenant_egress,
+      pool.clone(),
+      OrgKeys::new(pool, crypto),
+      &config,
+      env_from(&[
+        ("FERRICHECK_AI_PROVIDER", "openai"),
+        ("FERRICHECK_AI_BASE_URL", "http://host.docker.internal:11434/v1"),
+        ("FERRICHECK_AI_MODEL", "llama3.1"),
+      ]),
+    );
+    assert!(ai.has_server_key());
+    let server_client = ai.server.as_ref().unwrap();
+    assert!(server_client.uses_egress());
+    assert_eq!(
+      server_client.endpoint(),
+      "http://host.docker.internal:11434/v1/chat/completions"
+    );
+
+    // Server AI client preserves runtime `deny_cidrs` from tenant egress policy.
+    let denied_egress = crate::egress::Egress::with_policy(crate::egress::EgressPolicy {
+      deny_cidrs: vec!["10.99.0.0/16".parse().unwrap()],
+      ..crate::egress::EgressPolicy::default()
+    })
+    .unwrap();
+    let pool2 = PgPool::connect_lazy("postgres://unused/unused").unwrap();
+    let crypto2 = crate::crypto::Crypto::new(&config.secret_key, "").unwrap();
+    let denied_ai = Ai::with_env(
+      reqwest::Client::new(),
+      denied_egress,
+      pool2.clone(),
+      OrgKeys::new(pool2, crypto2),
+      &config,
+      env_from(&[
+        ("FERRICHECK_AI_PROVIDER", "openai"),
+        ("FERRICHECK_AI_BASE_URL", "http://10.99.1.5:11434/v1"),
+      ]),
+    );
+    assert!(
+      !denied_ai.has_server_key(),
+      "operator AI must honor deny_cidrs from runtime egress policy"
+    );
   }
 }

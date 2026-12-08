@@ -69,6 +69,8 @@ pub const RESERVED_ORG_SLUGS: &[&str] = &[
   "product",
   "reset-password",
   "respond",
+  "runner",
+  "scim",
   "self-hosting",
   "shared",
   "signup",
@@ -76,6 +78,7 @@ pub const RESERVED_ORG_SLUGS: &[&str] = &[
   "sockets",
   "status",
   "trace",
+  "tunnel",
   "verify-email",
 ];
 

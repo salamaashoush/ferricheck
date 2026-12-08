@@ -54,6 +54,8 @@ enum Command {
   Gateway {
     #[command(flatten)]
     server: Box<ServerConfig>,
+    #[command(flatten)]
+    egress: ferricheck_server::config::EgressConfig,
   },
   /// Apply database migrations, then the data migrations that need the
   /// encryption key, and exit.
@@ -98,6 +100,8 @@ enum Command {
 struct ServeArgs {
   #[command(flatten)]
   server: ServerConfig,
+  #[command(flatten)]
+  egress: ferricheck_server::config::EgressConfig,
   /// Also run a runner in this process, registered as the public location
   /// `local`: one binary for a small self-hosted install.
   #[arg(long, env = "FERRICHECK_EMBEDDED_RUNNER", default_value_t = false)]
@@ -140,6 +144,7 @@ async fn main() -> ExitCode {
 async fn serve(args: ServeArgs) -> anyhow::Result<Value> {
   let ServeArgs {
     mut server,
+    egress,
     embedded_runner,
     ferridriver,
     runner_concurrency,
@@ -150,6 +155,7 @@ async fn serve(args: ServeArgs) -> anyhow::Result<Value> {
   } = args;
   server.sandbox_image.clone_from(&sandbox.image);
   server.runs_jobs = embedded_runner && sandbox.runtime.is_none();
+  ferricheck_server::egress::set_runtime_policy(egress.policy(server.allow_private_egress));
   let metrics = ferricheck_server::api::health::recorder()
     .context("configuring the metrics recorder")?
     .install_recorder()
@@ -202,7 +208,8 @@ async fn serve(args: ServeArgs) -> anyhow::Result<Value> {
 async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
   match command {
     Command::Serve(args) => serve(*args).await,
-    Command::Gateway { server } => {
+    Command::Gateway { server, egress } => {
+      ferricheck_server::egress::set_runtime_policy(egress.policy(server.allow_private_egress));
       ferricheck_server::gateway(*server, None).await?;
       Ok(Value::Null)
     },
@@ -277,5 +284,34 @@ mod tests {
     assert_eq!(custom.runner_concurrency, 32);
     assert_eq!(custom.runner_browsers, 4);
     assert!(!custom.allow_private_targets);
+  }
+
+  #[test]
+  fn serve_egress_policy_flags_parse_and_build_policy() {
+    let cli = Cli::try_parse_from([
+      "ferricheck-server",
+      "serve",
+      "--database-url",
+      "postgres://unused/unused",
+      "--secret-key",
+      "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+      "--egress-allow-cidrs",
+      "10.0.0.0/8,172.16.0.0/12",
+      "--egress-allow-hosts",
+      "host.docker.internal,*.corp.internal",
+      "--egress-deny-cidrs",
+      "10.0.1.0/24",
+      "--egress-allow-metadata",
+    ])
+    .unwrap();
+    let Command::Serve(args) = cli.command else {
+      panic!("expected serve command");
+    };
+    let policy = args.egress.policy(args.server.allow_private_egress);
+    assert!(!policy.allow_private);
+    assert!(policy.allow_metadata);
+    assert_eq!(policy.allow_cidrs.len(), 2);
+    assert_eq!(policy.allow_hosts, vec!["host.docker.internal", "*.corp.internal"]);
+    assert_eq!(policy.deny_cidrs.len(), 1);
   }
 }

@@ -13,20 +13,27 @@ import { docs } from "./src/docs/plugin";
 const api = process.env.FERRICHECK_API_URL ?? "http://localhost:8080";
 
 // What this server proxies to the control plane: the API, the event stream,
-// heartbeat pings, MCP, the CLI's installer and the OAuth metadata MCP
-// clients discover at this origin. Registered as nitro handlers rather than in the dev server's
-// proxy, which never sees these paths: nitro answers them first.
+// heartbeat pings, MCP, SCIM 2.0 provisioning, runner & tunnel agent endpoints,
+// the CLI's installer, OIDC issuer discovery/JWKS and OAuth metadata clients
+// discover at this origin. Registered as nitro handlers rather than in the dev
+// server's proxy, which never sees these paths: nitro answers them first.
 const proxied = [
   "/api/**",
   "/ping/**",
   "/trace/**",
   "/mcp",
   "/mcp/**",
+  "/scim/v2",
+  "/scim/v2/**",
+  "/runner/**",
+  "/tunnel/**",
   "/install.sh",
   "/.well-known/oauth-protected-resource",
   "/.well-known/oauth-protected-resource/**",
   "/.well-known/oauth-authorization-server",
   "/.well-known/oauth-authorization-server/**",
+  "/.well-known/openid-configuration",
+  "/.well-known/jwks.json",
   "/orgs/:org/projects/:project/.well-known/http-message-signatures-directory",
 ];
 
@@ -53,6 +60,15 @@ export default defineConfig(({ command }) => ({
             },
           ),
       },
+      // Runner & tunnel agent WebSocket upgrades in dev (`ws: true`).
+      "/tunnel": {
+        target: api,
+        ws: true,
+      },
+      "/runner": {
+        target: api,
+        ws: true,
+      },
     },
   },
   plugins: [
@@ -74,12 +90,20 @@ export default defineConfig(({ command }) => ({
         "./src/server/security-headers.ts",
       ],
       handlers: [
-        ...proxied.map((route) => ({
-          route,
-          handler: "./src/server/api-proxy.ts",
-        })),
         ...(command === "build"
           ? [
+              {
+                route: "/tunnel/v1/socket",
+                handler: "./src/server/control-socket.ts",
+              },
+              {
+                route: "/runner/v1/jobs/:job/tunnel",
+                handler: "./src/server/control-socket.ts",
+              },
+              {
+                route: "/runner/v1/sessions/:job/socket",
+                handler: "./src/server/control-socket.ts",
+              },
               {
                 route: "/sockets/sessions/:org/:project/:id",
                 handler: "./src/server/session-socket.ts",
@@ -94,6 +118,10 @@ export default defineConfig(({ command }) => ({
               },
             ]
           : []),
+        ...proxied.map((route) => ({
+          route,
+          handler: "./src/server/api-proxy.ts",
+        })),
       ],
     }),
     tailwindcss(),

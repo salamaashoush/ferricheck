@@ -209,11 +209,13 @@ enum Command {
   ferricheck bot-auth revoke 0192a3b4-0000-7000-8000-000000000000 --project storefront"
   )]
   BotAuth(bot_auth::BotAuthArgs),
-  /// Zero-config self-hosting setup helpers: generate `.env` with cryptographic
-  /// secrets and check Docker Compose readiness.
+  /// Self-hosting setup and Day-2 lifecycle helpers: `init` (writes
+  /// `selfhost.yaml` and `.env`), `doctor`, `backup`, `restore`, and `upgrade`.
   #[command(after_help = "Examples:
-  ferricheck selfhost init
-  ferricheck selfhost init --dir ./ferricheck-stack --url https://monitor.example.com")]
+  ferricheck selfhost init --up
+  ferricheck selfhost doctor
+  ferricheck selfhost backup
+  ferricheck selfhost upgrade --version v0.9.0")]
   Selfhost(selfhost::SelfhostArgs),
   /// List and inspect check runs, their root-cause context diffs and
   /// captured network logs.
@@ -379,7 +381,7 @@ async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
     Command::Slos(args) => slos::run(args, out).await,
     Command::ChangeEvents(args) => change_events::run(args, out).await,
     Command::BotAuth(args) => bot_auth::run(args, out).await,
-    Command::Selfhost(args) => selfhost::run(args, out),
+    Command::Selfhost(args) => selfhost::run(args, out).await,
     Command::Runs(args) => runs::run(args, out).await,
     Command::Projects(args) => projects::run(args, out).await,
     Command::Routes(args) => alerting::routes(args, out).await,

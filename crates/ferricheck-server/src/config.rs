@@ -257,7 +257,8 @@ pub struct ServerConfig {
   pub trust_proxy: bool,
 
   /// Let webhooks reach private and loopback addresses. For development and
-  /// self-hosting inside a trusted network only.
+  /// self-hosting inside a trusted network only. Cloud metadata endpoints
+  /// remain denied unless `FERRICHECK_EGRESS_ALLOW_METADATA=true`.
   #[arg(long, env = "FERRICHECK_ALLOW_PRIVATE_EGRESS", default_value_t = false)]
   pub allow_private_egress: bool,
 
@@ -373,6 +374,69 @@ pub struct ServerConfig {
   pub sandbox_image: Option<String>,
 }
 
+/// Granular SSRF egress CLI/env overrides flattened into `ferricheck-server serve`
+/// and `ferricheck-server gateway`.
+#[derive(Debug, Clone, Default, clap::Args)]
+pub struct EgressConfig {
+  /// Specific private/internal CIDRs (or bare IPs) outbound egress may reach
+  /// even when `FERRICHECK_ALLOW_PRIVATE_EGRESS` is `false` (comma-separated,
+  /// e.g. `10.0.0.0/8,172.16.0.0/12`).
+  #[arg(
+    long = "egress-allow-cidrs",
+    env = "FERRICHECK_EGRESS_ALLOW_CIDRS",
+    value_delimiter = ',',
+    value_parser = parse_egress_cidr
+  )]
+  pub allow_cidrs: Vec<crate::egress::IpNet>,
+
+  /// Hostnames or `*.suffix` patterns outbound egress may resolve to private
+  /// addresses (comma-separated, case-insensitive, e.g.
+  /// `host.docker.internal,*.corp.internal`).
+  #[arg(
+    long = "egress-allow-hosts",
+    env = "FERRICHECK_EGRESS_ALLOW_HOSTS",
+    value_delimiter = ',',
+    value_parser = parse_egress_host
+  )]
+  pub allow_hosts: Vec<String>,
+
+  /// CIDRs (or bare IPs) always refused for outbound egress, overriding
+  /// `FERRICHECK_ALLOW_PRIVATE_EGRESS`, `FERRICHECK_EGRESS_ALLOW_CIDRS`, and
+  /// `FERRICHECK_EGRESS_ALLOW_HOSTS` (comma-separated).
+  #[arg(
+    long = "egress-deny-cidrs",
+    env = "FERRICHECK_EGRESS_DENY_CIDRS",
+    value_delimiter = ',',
+    value_parser = parse_egress_cidr
+  )]
+  pub deny_cidrs: Vec<crate::egress::IpNet>,
+
+  /// Allow outbound egress to cloud instance metadata endpoints (IMDS:
+  /// `169.254.169.254`, `169.254.170.2`, `100.100.100.200`, `fd00:ec2::254`).
+  /// Defaults to `false`.
+  #[arg(
+    long = "egress-allow-metadata",
+    env = "FERRICHECK_EGRESS_ALLOW_METADATA",
+    default_value_t = false
+  )]
+  pub allow_metadata: bool,
+}
+
+impl EgressConfig {
+  /// Builds an [`crate::egress::EgressPolicy`] combining these granular rules
+  /// with `ServerConfig::allow_private_egress`.
+  #[must_use]
+  pub fn policy(&self, allow_private: bool) -> crate::egress::EgressPolicy {
+    crate::egress::EgressPolicy {
+      allow_private,
+      allow_metadata: self.allow_metadata,
+      allow_cidrs: self.allow_cidrs.clone(),
+      allow_hosts: self.allow_hosts.clone(),
+      deny_cidrs: self.deny_cidrs.clone(),
+    }
+  }
+}
+
 /// Twilio, for paging people by SMS and voice call. Without the account,
 /// its auth token and a number to send from, nobody is offered either.
 #[derive(Clone, Default, clap::Args)]
@@ -471,6 +535,24 @@ fn parse_toggle(text: &str) -> Result<bool, String> {
     "off" | "false" | "0" | "no" => Ok(false),
     other => Err(format!("{other:?} is not a valid toggle: expected on or off")),
   }
+}
+
+fn parse_egress_cidr(text: &str) -> Result<crate::egress::IpNet, String> {
+  text.parse()
+}
+
+fn parse_egress_host(text: &str) -> Result<String, String> {
+  let normalized = crate::egress::normalize_host_pattern(text);
+  if normalized.is_empty()
+    || normalized
+      .chars()
+      .any(|c| c.is_whitespace() || c.is_control() || c == '/')
+    || normalized == "*."
+    || normalized == "*"
+  {
+    return Err(format!("{text:?} is not a valid hostname or *.suffix pattern"));
+  }
+  Ok(normalized)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
