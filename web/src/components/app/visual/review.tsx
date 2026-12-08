@@ -620,14 +620,14 @@ export function VisualReview({
                     </div>
                   </div>
                   {canReview && decidable(current) && (
-                    <div className="flex items-center gap-2 border-b bg-sunken/50 px-4 py-2">
+                    <div className="flex items-center gap-2.5 border-b bg-sunken/40 px-4 py-1.5 transition-colors focus-within:bg-background">
                       <MessageSquare className="size-3.5 shrink-0 text-faint" aria-hidden />
                       <Input
                         value={comment}
                         onChange={(event) => setComment(event.target.value)}
                         placeholder="Optional comment for approve or reject…"
                         aria-label="Review comment"
-                        className="h-8 bg-background text-sm"
+                        className="h-7 border-0 bg-transparent px-0 text-sm shadow-none placeholder:text-faint focus-visible:ring-0 dark:bg-transparent"
                         maxLength={500}
                       />
                     </div>

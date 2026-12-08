@@ -933,7 +933,7 @@ function Pane({
 
   return (
     <div className={cn("flex min-w-0 flex-1 flex-col", fullscreen && "min-h-0", className)}>
-      <span className="shrink-0 px-3 py-1.5 type-label text-faint">{label}</span>
+      <span className="shrink-0 px-4 py-1.5 type-label text-faint">{label}</span>
       <div
         ref={ref}
         role="group"
@@ -1035,13 +1035,10 @@ function ZoomControls({
   masksDisabled,
   maskCount,
   masksDirty,
-  savingMasks,
   fullscreen,
   onToggleGrid,
   onToggleLoupe,
   onToggleMask,
-  onDiscardMasks,
-  onSaveMasks,
   onToggleFullscreen,
 }: {
   controls: ViewControls;
@@ -1052,13 +1049,10 @@ function ZoomControls({
   masksDisabled: boolean;
   maskCount: number;
   masksDirty: boolean;
-  savingMasks: boolean;
   fullscreen: boolean;
   onToggleGrid: () => void;
   onToggleLoupe: () => void;
   onToggleMask: () => void;
-  onDiscardMasks: () => void;
-  onSaveMasks: () => void;
   onToggleFullscreen: () => void;
 }) {
   const percentLabel = formatZoomPercent(controls.view.scale);
@@ -1067,12 +1061,22 @@ function ZoomControls({
   const gridActive = gridEnabled && gridEligible;
 
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      <div className="flex items-center gap-1" role="group" aria-label="Zoom">
+    <div className="flex flex-wrap items-center gap-2">
+      <div
+        className="inline-flex h-8 items-center divide-x divide-border rounded-md border border-border bg-background"
+        role="group"
+        aria-label="Zoom"
+      >
         <Tooltip>
           <TooltipTrigger asChild>
-            <Button variant="outline" size="icon-sm" aria-label="Zoom out" onClick={controls.zoomOut}>
-              <Minus aria-hidden="true" />
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="h-full w-7 rounded-none rounded-l-[5px] text-muted-foreground hover:text-foreground focus-visible:z-10"
+              aria-label="Zoom out"
+              onClick={controls.zoomOut}
+            >
+              <Minus className="size-3.5" aria-hidden="true" />
             </Button>
           </TooltipTrigger>
           <TooltipContent>Zoom out (-)</TooltipContent>
@@ -1081,13 +1085,20 @@ function ZoomControls({
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
-              variant="outline"
+              variant="ghost"
               size="sm"
-              className="h-8 gap-1 px-2.5 font-mono type-meta tabular-nums"
+              className="h-full gap-1 rounded-none px-2 font-mono type-meta text-foreground tabular-nums focus-visible:z-10"
               aria-label={`Zoom level ${percentLabel}. Choose zoom preset.`}
             >
-              <span>{controls.fit ? `Fit (${percentLabel})` : percentLabel}</span>
-              <ChevronDown className="size-3.5 text-muted-foreground" aria-hidden="true" />
+              {controls.fit ? (
+                <span className="inline-flex items-baseline gap-1">
+                  <span className="font-sans text-muted-foreground">Fit</span>
+                  <span>{percentLabel}</span>
+                </span>
+              ) : (
+                <span>{percentLabel}</span>
+              )}
+              <ChevronDown className="size-3 text-faint" aria-hidden="true" />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-44">
@@ -1120,8 +1131,14 @@ function ZoomControls({
 
         <Tooltip>
           <TooltipTrigger asChild>
-            <Button variant="outline" size="icon-sm" aria-label="Zoom in" onClick={controls.zoomIn}>
-              <Plus aria-hidden="true" />
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="h-full w-7 rounded-none text-muted-foreground hover:text-foreground focus-visible:z-10"
+              aria-label="Zoom in"
+              onClick={controls.zoomIn}
+            >
+              <Plus className="size-3.5" aria-hidden="true" />
             </Button>
           </TooltipTrigger>
           <TooltipContent>Zoom in (+)</TooltipContent>
@@ -1130,11 +1147,11 @@ function ZoomControls({
         <Tooltip>
           <TooltipTrigger asChild>
             <Button
-              variant={isNative ? "secondary" : "outline"}
+              variant="ghost"
               size="sm"
               className={cn(
-                "h-8 px-2 font-mono type-meta tabular-nums",
-                isNative && "border border-foreground/20 text-foreground",
+                "h-full rounded-none rounded-r-[5px] px-2 font-mono type-meta tabular-nums focus-visible:z-10",
+                isNative ? "bg-accent font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
               )}
               aria-label="1:1 native pixels"
               aria-pressed={isNative}
@@ -1147,18 +1164,27 @@ function ZoomControls({
         </Tooltip>
       </div>
 
-      <div className="flex items-center gap-1" role="group" aria-label="Pixel inspection tools">
+      <div
+        className="inline-flex h-8 items-center gap-0.5 rounded-md border border-border bg-sunken/80 p-0.5"
+        role="group"
+        aria-label="Pixel inspection tools"
+      >
         <Tooltip>
           <TooltipTrigger asChild>
             <Button
-              variant={gridActive ? "secondary" : "outline"}
+              variant="ghost"
               size="icon-sm"
-              className={cn(gridActive && "border border-foreground/20 text-foreground")}
+              className={cn(
+                "size-7 rounded-[4px] p-0",
+                gridActive
+                  ? "bg-background text-foreground shadow-xs ring-1 ring-border/80 hover:bg-background"
+                  : "text-muted-foreground hover:bg-background/60 hover:text-foreground",
+              )}
               aria-label="Toggle 1px pixel grid"
               aria-pressed={gridActive}
               onClick={onToggleGrid}
             >
-              <Grid3X3 aria-hidden="true" />
+              <Grid3X3 className="size-3.5" aria-hidden="true" />
             </Button>
           </TooltipTrigger>
           <TooltipContent>
@@ -1171,14 +1197,19 @@ function ZoomControls({
         <Tooltip>
           <TooltipTrigger asChild>
             <Button
-              variant={loupeEnabled ? "secondary" : "outline"}
+              variant="ghost"
               size="icon-sm"
-              className={cn(loupeEnabled && "border border-foreground/20 text-foreground")}
+              className={cn(
+                "size-7 rounded-[4px] p-0",
+                loupeEnabled
+                  ? "bg-background text-foreground shadow-xs ring-1 ring-border/80 hover:bg-background"
+                  : "text-muted-foreground hover:bg-background/60 hover:text-foreground",
+              )}
               aria-label="Toggle pixel loupe"
               aria-pressed={loupeEnabled}
               onClick={onToggleLoupe}
             >
-              <Crosshair aria-hidden="true" />
+              <Crosshair className="size-3.5" aria-hidden="true" />
             </Button>
           </TooltipTrigger>
           <TooltipContent>Pixel loupe {loupeEnabled ? "on" : "off"} (L)</TooltipContent>
@@ -1188,11 +1219,15 @@ function ZoomControls({
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
-                variant={maskMode ? "secondary" : "outline"}
+                variant="ghost"
                 size="sm"
                 className={cn(
-                  "h-8 gap-1 px-2 type-meta",
-                  maskMode && "border border-amber-500/60 bg-amber-500/15 text-foreground",
+                  "h-7 gap-1.5 rounded-[4px] px-2 type-meta",
+                  maskMode
+                    ? "bg-warn-subtle text-warn-foreground ring-1 ring-warn/35 hover:bg-warn-subtle hover:text-warn-foreground"
+                    : masksDirty
+                      ? "text-warn-foreground hover:bg-warn-subtle/60 hover:text-warn-foreground"
+                      : "text-muted-foreground hover:bg-background/60 hover:text-foreground",
                 )}
                 aria-label="Toggle ignore mask mode"
                 aria-pressed={maskMode}
@@ -1200,7 +1235,20 @@ function ZoomControls({
                 onClick={onToggleMask}
               >
                 <SquareDashed className="size-3.5" aria-hidden="true" />
-                Mask
+                <span>Mask</span>
+                {maskCount > 0 && (
+                  <span
+                    className={cn(
+                      "inline-flex min-w-4 items-center justify-center rounded px-1 font-mono text-[11px] leading-4 tabular-nums",
+                      maskMode || masksDirty
+                        ? "bg-warn/20 text-warn-foreground"
+                        : "bg-foreground/10 text-muted-foreground",
+                    )}
+                  >
+                    {maskCount}
+                  </span>
+                )}
+                {masksDirty && <span aria-hidden="true" className="size-1.5 rounded-full bg-warn" />}
               </Button>
             </TooltipTrigger>
             <TooltipContent>
@@ -1208,55 +1256,29 @@ function ZoomControls({
             </TooltipContent>
           </Tooltip>
         )}
-
-        {canEditMasks && masksDirty && (
-          <>
-            <span
-              data-masks-unsaved
-              className="inline-flex h-8 items-center rounded-md border border-warn/40 bg-warn-subtle px-2 type-meta font-medium text-warn-foreground"
-            >
-              Unsaved masks
-            </span>
-            <Button
-              size="sm"
-              variant="ghost"
-              className="h-8 px-2 type-meta"
-              disabled={savingMasks}
-              onClick={onDiscardMasks}
-            >
-              Discard
-            </Button>
-          </>
-        )}
-
-        {canEditMasks && (masksDirty || maskCount > 0) && (
-          <Button
-            size="sm"
-            variant={masksDirty ? "default" : "outline"}
-            className="h-8 gap-1.5 px-2.5 type-meta tabular-nums"
-            disabled={!masksDirty || savingMasks || masksDisabled}
-            onClick={onSaveMasks}
-          >
-            <Save className="size-3.5" aria-hidden="true" />
-            {savingMasks ? "Saving…" : `Save masks (${maskCount})`}
-          </Button>
-        )}
-
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              variant="outline"
-              size="icon-sm"
-              aria-label={fullscreen ? "Exit fullscreen lightbox" : "Open fullscreen lightbox"}
-              aria-pressed={fullscreen}
-              onClick={onToggleFullscreen}
-            >
-              {fullscreen ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>{fullscreen ? "Exit fullscreen (Esc)" : "Fullscreen lightbox (F)"}</TooltipContent>
-        </Tooltip>
       </div>
+
+      <div aria-hidden="true" className="hidden h-4 w-px bg-border sm:block" />
+
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="size-8 text-muted-foreground hover:text-foreground"
+            aria-label={fullscreen ? "Exit fullscreen lightbox" : "Open fullscreen lightbox"}
+            aria-pressed={fullscreen}
+            onClick={onToggleFullscreen}
+          >
+            {fullscreen ? (
+              <Minimize2 className="size-3.5" aria-hidden="true" />
+            ) : (
+              <Maximize2 className="size-3.5" aria-hidden="true" />
+            )}
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>{fullscreen ? "Exit fullscreen (Esc)" : "Fullscreen lightbox (F)"}</TooltipContent>
+      </Tooltip>
     </div>
   );
 }
@@ -1553,7 +1575,7 @@ export function DiffViewer({
 
     return (
       <div className={cn("flex flex-col", isFullscreen && "min-h-0 flex-1")}>
-        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b bg-background px-4 py-2">
           {compared ? (
             <SegmentedControl label="View" size="sm" items={modes} value={shown} onChange={onMode} />
           ) : (
@@ -1563,43 +1585,123 @@ export function DiffViewer({
                 : `Compared with the baseline on ${comparison.baselineBranch ?? defaultBranch}.`}
             </span>
           )}
-          {compared && shown === "overlay" && (
-            <div className="flex w-44 items-center gap-2">
-              <span aria-hidden className="shrink-0 type-meta text-muted-foreground">
+          <ZoomControls
+            controls={activeViewControls}
+            gridEnabled={gridEnabled}
+            loupeEnabled={loupeEnabled}
+            maskMode={activeMaskMode}
+            canEditMasks={canEditMasks}
+            masksDisabled={masksDisabled}
+            maskCount={draftMasks.length}
+            masksDirty={masksDirty}
+            fullscreen={isFullscreen}
+            onToggleGrid={toggleGrid}
+            onToggleLoupe={toggleLoupe}
+            onToggleMask={toggleMask}
+            onToggleFullscreen={() => setFullscreen((prev) => !prev)}
+          />
+        </div>
+
+        {compared && shown === "overlay" && (
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b bg-sunken/40 px-4 py-1.5">
+            <span className="type-meta text-muted-foreground">Overlay blend</span>
+            <div className="flex items-center gap-2.5">
+              <span aria-hidden="true" className="type-meta text-faint">
+                Baseline
+              </span>
+              <div className="w-40">
+                <Slider
+                  aria-label="Opacity of the actual screenshot"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={[opacity]}
+                  onValueChange={([next]) => setOpacity(next ?? 50)}
+                />
+              </div>
+              <span aria-hidden="true" className="type-meta text-faint">
                 Actual
               </span>
-              <Slider
-                aria-label="Opacity of the actual screenshot"
-                min={0}
-                max={100}
-                step={5}
-                value={[opacity]}
-                onValueChange={([next]) => setOpacity(next ?? 50)}
-              />
-              <span className="w-9 shrink-0 text-right type-meta text-faint tabular-nums">{opacity}%</span>
+              <span className="w-9 text-right font-mono type-meta text-muted-foreground tabular-nums">{opacity}%</span>
             </div>
-          )}
-          <div className="ml-auto">
-            <ZoomControls
-              controls={activeViewControls}
-              gridEnabled={gridEnabled}
-              loupeEnabled={loupeEnabled}
-              maskMode={activeMaskMode}
-              canEditMasks={canEditMasks}
-              masksDisabled={masksDisabled}
-              maskCount={draftMasks.length}
-              masksDirty={masksDirty}
-              savingMasks={savingMasks}
-              fullscreen={isFullscreen}
-              onToggleGrid={toggleGrid}
-              onToggleLoupe={toggleLoupe}
-              onToggleMask={toggleMask}
-              onDiscardMasks={discardMasks}
-              onSaveMasks={handleSaveMasks}
-              onToggleFullscreen={() => setFullscreen((prev) => !prev)}
-            />
           </div>
-        </div>
+        )}
+
+        {canEditMasks && (activeMaskMode || masksDirty) && (
+          <div
+            className={cn(
+              "flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b px-4 py-1.5",
+              masksDirty ? "border-warn/25 bg-warn-subtle/60" : "bg-sunken/50",
+            )}
+          >
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span
+                aria-hidden="true"
+                className={cn("size-2 shrink-0 rounded-full", masksDirty ? "bg-warn" : "bg-warn/70")}
+              />
+              {masksDirty ? (
+                <>
+                  <span data-masks-unsaved className="type-meta font-medium text-warn-foreground tabular-nums">
+                    {draftMasks.length === 0
+                      ? "Unsaved changes — all masks removed"
+                      : `${draftMasks.length} unsaved ignore ${draftMasks.length === 1 ? "mask" : "masks"}`}
+                  </span>
+                  <span aria-hidden="true" className="hidden text-faint sm:inline">
+                    ·
+                  </span>
+                  <span className="hidden type-meta text-muted-foreground sm:inline">
+                    Drag to add, click × on a region to remove
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="type-meta font-medium text-foreground">Ignore mask mode</span>
+                  <span aria-hidden="true" className="hidden text-faint sm:inline">
+                    ·
+                  </span>
+                  <span className="type-meta text-muted-foreground">
+                    {draftMasks.length > 0
+                      ? `${draftMasks.length} saved — drag on any screenshot to add another`
+                      : "Drag on any screenshot to mask dynamic regions"}
+                  </span>
+                </>
+              )}
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {masksDirty ? (
+                <>
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    className="h-7 px-2.5 type-meta text-muted-foreground hover:text-foreground"
+                    disabled={savingMasks}
+                    onClick={discardMasks}
+                  >
+                    Discard
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="default"
+                    className="h-7 gap-1.5 px-2.5 type-meta tabular-nums"
+                    disabled={savingMasks || masksDisabled}
+                    onClick={handleSaveMasks}
+                  >
+                    <Save className="size-3.5" aria-hidden="true" />
+                    {savingMasks
+                      ? "Saving…"
+                      : draftMasks.length === 0
+                        ? "Clear masks"
+                        : `Save masks (${draftMasks.length})`}
+                  </Button>
+                </>
+              ) : (
+                <Button size="xs" variant="outline" className="h-7 px-2.5 type-meta" onClick={toggleMask}>
+                  Done
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
 
         <div
           className={cn(
@@ -1727,7 +1829,7 @@ export function DiffViewer({
         </div>
 
         {(natural.width > 0 || hover) && (
-          <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t bg-sunken/60 px-3 py-1.5 font-mono type-meta text-muted-foreground tabular-nums">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t bg-sunken/60 px-4 py-1.5 font-mono type-meta text-muted-foreground tabular-nums">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               {natural.width > 0 && natural.height > 0 && (
                 <span>
@@ -1754,7 +1856,7 @@ export function DiffViewer({
               ) : (
                 <span className="font-sans text-faint">
                   {activeMaskMode
-                    ? "Drag on any screenshot to draw an ignore region · click × on a mask to remove"
+                    ? "Press M to exit mask mode · F fullscreen"
                     : loupeEnabled
                       ? "Hover image to inspect pixels"
                       : effectiveCanEditMasks
