@@ -15,6 +15,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use axum::extract::State;
+use ferricheck_core::slo::{BurnRateRule, SliKind, SloDefinition};
 use ferricheck_core::{CheckConfig, RunPolicy, Severity};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -28,6 +29,7 @@ use crate::api::checks::{
   CheckFilter, CheckInput, Declared, FirstRun, Scheduled, Validated, fetch_all, hold_schedules, store, validate_with,
 };
 use crate::api::deploy_alerts::{self, Changes, DeployAlerts, DeployWindow};
+use crate::api::types::required;
 use crate::api::variables::{self, Scope};
 use crate::api::{audit, confirm};
 use crate::auth::{ProjectAccess, Within};
@@ -88,6 +90,53 @@ const fn yes() -> bool {
   true
 }
 
+const SLO_MAX_NAME_LEN: usize = 128;
+const SLO_MAX_DESCRIPTION_LEN: usize = 1_000;
+const SLO_MAX_WINDOW_DAYS: i32 = 90;
+const DEFAULT_SLO_WINDOW_DAYS: i32 = 30;
+const DEFAULT_SLO_MIN_RUNS_FOR_ALERT: i32 = 10;
+
+fn default_slo_sli_kind() -> String {
+  "availability".to_owned()
+}
+
+const fn default_slo_window_days() -> i32 {
+  DEFAULT_SLO_WINDOW_DAYS
+}
+
+const fn default_slo_min_runs_for_alert() -> i32 {
+  DEFAULT_SLO_MIN_RUNS_FOR_ALERT
+}
+
+/// A Service Level Objective of the project: `[[slo]]`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DeclaredSlo {
+  /// Name of the SLO, unique within the declaration.
+  pub name: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub description: Option<String>,
+  /// `"availability"` or `"latency_budget"`.
+  #[serde(default = "default_slo_sli_kind")]
+  pub sli_kind: String,
+  /// Required when `sliKind` is `"latency_budget"`; omitted for `"availability"`.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub latency_threshold_ms: Option<i32>,
+  /// Target attainment percentage strictly between `0` and `100` (e.g. `99.9`).
+  pub target_pct: f64,
+  /// Rolling compliance window in days (`1` to `90`, default `30`).
+  #[serde(default = "default_slo_window_days")]
+  pub window_days: i32,
+  /// Minimum judged runs before burn-rate alerts fire (default `10`).
+  #[serde(default = "default_slo_min_runs_for_alert")]
+  pub min_runs_for_alert: i32,
+  #[serde(default = "yes")]
+  pub enabled: bool,
+  /// Deploy keys of checks declared in the same file; empty covers all project checks.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub checks: Vec<String>,
+}
+
 /// An environment's values in a declaration, over the project's.
 #[derive(Debug, Default, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct EnvironmentOverlay {
@@ -108,7 +157,7 @@ pub struct SecretReference {
   pub reference: String,
 }
 
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DeployRequest {
   /// The environment the declared checks run in, by name. The deploy
@@ -135,6 +184,9 @@ pub struct DeployRequest {
   /// The project's maintenance windows, by key as `alerts` are.
   #[serde(default)]
   pub maintenance: Vec<DeployWindow>,
+  /// The project's Service Level Objectives, created or updated by name.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub slos: Vec<DeclaredSlo>,
   /// Report what would change without changing it.
   #[serde(default)]
   pub dry_run: bool,
@@ -163,6 +215,8 @@ pub struct DeployResult {
   pub routes: Changes,
   /// The project's maintenance windows, by key.
   pub maintenance: Changes,
+  /// The project's Service Level Objectives, by name.
+  pub slos: Changes,
   pub dry_run: bool,
 }
 
@@ -546,6 +600,7 @@ async fn deploy(
     "checks": serde_json::to_value(&request.checks).map_err(anyhow::Error::from)?,
     "alerts": serde_json::to_value(&request.alerts).map_err(anyhow::Error::from)?,
     "maintenance": serde_json::to_value(&request.maintenance).map_err(anyhow::Error::from)?,
+    "slos": serde_json::to_value(&request.slos).map_err(anyhow::Error::from)?,
     "prune": request.prune,
   });
   access.allow(ProjectAction::ChecksEdit)?;
@@ -559,6 +614,11 @@ async fn deploy(
     validated,
   } = prepare(&state, access.org_id, project, &configuration, request.checks).await?;
   let alerting = deploy_alerts::prepare(&state, &access, &request.alerts, &request.maintenance).await?;
+  let mut available_check_keys = keys.clone();
+  if !request.prune {
+    available_check_keys.extend(existing.keys().cloned());
+  }
+  let validated_slos = validate_declared_slos(&request.slos, &available_check_keys)?;
 
   let mut result = DeployResult {
     dry_run: request.dry_run,
@@ -568,13 +628,20 @@ async fn deploy(
   let current: Vec<Uuid> = existing.values().copied().collect();
   hold_schedules(&mut tx, Scheduled::Checks(&current)).await?;
   configuration.apply(&mut tx, &access, &mut result).await?;
-  let changed = store_all(&mut tx, &access, &validated, &mut result).await?;
+  let (changed, mut check_ids_by_key) = store_all(&mut tx, &access, &validated, &mut result).await?;
+  if !request.prune {
+    for (key, id) in &existing {
+      check_ids_by_key.entry(key.clone()).or_insert(*id);
+    }
+  }
   let pruned = if request.prune {
     prune(&mut tx, &access, &existing, &keys, &mut result.deleted).await?
   } else {
     Vec::new()
   };
   (result.routes, result.maintenance) = deploy_alerts::apply(&mut tx, &access, &alerting, request.prune).await?;
+  let (slo_changes, changed_slos) = apply_slos(&mut tx, &access, &validated_slos, &check_ids_by_key).await?;
+  result.slos = slo_changes;
 
   within_plan(&state, &mut tx, access.org_id).await?;
 
@@ -602,24 +669,14 @@ async fn deploy(
     tx.rollback().await?;
     return Ok(Json(result));
   }
-  for id in changed.iter().chain(&pruned) {
-    publish(
-      &mut *tx,
-      access.org_id,
-      Some(project),
-      EventKind::CheckUpdated,
-      json!({ "checkId": id }),
-    )
-    .await?;
-  }
-  audit::record(
-    &mut *tx,
+  publish_deploy_events(
+    &mut tx,
     &access,
-    "checks.deployed",
-    &access.project_slug,
-    json!({ "environment": request.environment, "created": result.created, "updated": result.updated,
-            "deleted": result.deleted, "environments": result.environments, "variables": result.variables,
-            "routes": result.routes, "maintenance": result.maintenance }),
+    request.environment.as_deref(),
+    &changed,
+    &pruned,
+    &changed_slos,
+    &result,
   )
   .await?;
   tx.commit().await?;
@@ -635,19 +692,64 @@ async fn deploy(
   Ok(Json(result))
 }
 
+async fn publish_deploy_events(
+  tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+  access: &ProjectAccess,
+  environment: Option<&str>,
+  changed: &[Uuid],
+  pruned: &[Uuid],
+  changed_slos: &[Uuid],
+  result: &DeployResult,
+) -> ApiResult<()> {
+  let project = access.project_id;
+  for id in changed.iter().chain(pruned) {
+    publish(
+      &mut **tx,
+      access.org_id,
+      Some(project),
+      EventKind::CheckUpdated,
+      json!({ "checkId": id }),
+    )
+    .await?;
+  }
+  for slo_id in changed_slos {
+    publish(
+      &mut **tx,
+      access.org_id,
+      Some(project),
+      EventKind::AlertingUpdated,
+      json!({ "sloId": slo_id }),
+    )
+    .await?;
+  }
+  audit::record(
+    &mut **tx,
+    access,
+    "checks.deployed",
+    &access.project_slug,
+    json!({ "environment": environment, "created": result.created, "updated": result.updated,
+            "deleted": result.deleted, "environments": result.environments, "variables": result.variables,
+            "routes": result.routes, "maintenance": result.maintenance, "slos": result.slos }),
+  )
+  .await?;
+  Ok(())
+}
+
 /// Stores each validated check, sorting its key into the result, and
-/// returns the ids of those that changed.
+/// returns the ids of those that changed alongside the full key-to-id map.
 async fn store_all(
   tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
   access: &ProjectAccess,
   validated: &[(String, Option<Uuid>, Validated)],
   result: &mut DeployResult,
-) -> ApiResult<Vec<Uuid>> {
+) -> ApiResult<(Vec<Uuid>, BTreeMap<String, Uuid>)> {
   let mut changed = Vec::new();
+  let mut ids_by_key = BTreeMap::new();
   for (key, current, valid) in validated {
     let (id, did_change) = store(tx, access, *current, Some(key), valid, FirstRun::Spread)
       .await
       .map_err(|error| ApiError::Unprocessable(format!("{key}: {error}")))?;
+    ids_by_key.insert(key.clone(), id);
     match (current, did_change) {
       (None, _) => result.created.push(key.clone()),
       (Some(_), true) => result.updated.push(key.clone()),
@@ -669,7 +771,309 @@ async fn store_all(
       changed.push(id);
     }
   }
-  Ok(changed)
+  Ok((changed, ids_by_key))
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct ValidDeclaredSlo {
+  name: String,
+  description: String,
+  sli_kind: String,
+  latency_threshold_ms: Option<i32>,
+  target_pct: f64,
+  window_days: i32,
+  min_runs_for_alert: i32,
+  enabled: bool,
+  check_keys: Vec<String>,
+}
+
+/// Validates every declared SLO against SLO bounds and the available check keys.
+fn validate_declared_slos(
+  slos: &[DeclaredSlo],
+  available_check_keys: &BTreeSet<String>,
+) -> ApiResult<Vec<ValidDeclaredSlo>> {
+  let mut seen_names = BTreeSet::new();
+  let mut valid = Vec::with_capacity(slos.len());
+  for slo in slos {
+    let name = required("name", &slo.name, SLO_MAX_NAME_LEN)?;
+    if !seen_names.insert(name.clone()) {
+      return Err(ApiError::Unprocessable(format!("slo {name} is declared twice")));
+    }
+    let description = slo.description.as_deref().unwrap_or("").trim().to_owned();
+    if description.chars().count() > SLO_MAX_DESCRIPTION_LEN {
+      return Err(ApiError::Unprocessable(format!(
+        "slo {name}: description must be at most {SLO_MAX_DESCRIPTION_LEN} characters"
+      )));
+    }
+    if !slo.target_pct.is_finite() || slo.target_pct <= 0.0 || slo.target_pct >= 100.0 {
+      return Err(ApiError::Unprocessable(format!(
+        "slo {name}: targetPct must be strictly between 0 and 100"
+      )));
+    }
+    if !(1..=SLO_MAX_WINDOW_DAYS).contains(&slo.window_days) {
+      return Err(ApiError::Unprocessable(format!(
+        "slo {name}: windowDays must be between 1 and {SLO_MAX_WINDOW_DAYS}"
+      )));
+    }
+    if slo.min_runs_for_alert < 1 {
+      return Err(ApiError::Unprocessable(format!(
+        "slo {name}: minRunsForAlert must be at least 1"
+      )));
+    }
+    let (sli_kind, core_sli_kind, latency_threshold_ms) = match slo.sli_kind.trim() {
+      "availability" => {
+        if slo.latency_threshold_ms.is_some() {
+          return Err(ApiError::Unprocessable(format!(
+            "slo {name}: latencyThresholdMs is only valid when sliKind is latency_budget"
+          )));
+        }
+        ("availability".to_owned(), SliKind::Availability, None)
+      },
+      "latency_budget" => match slo.latency_threshold_ms {
+        Some(ms) if ms > 0 => {
+          let threshold_ms = u32::try_from(ms)
+            .map_err(|_| ApiError::Unprocessable(format!("slo {name}: latencyThresholdMs is out of range")))?;
+          (
+            "latency_budget".to_owned(),
+            SliKind::LatencyBudget { threshold_ms },
+            Some(ms),
+          )
+        },
+        _ => {
+          return Err(ApiError::Unprocessable(format!(
+            "slo {name}: latencyThresholdMs must be a positive integer for latency_budget SLOs"
+          )));
+        },
+      },
+      other => {
+        return Err(ApiError::Unprocessable(format!(
+          "slo {name}: unknown sliKind {other:?}; expected availability or latency_budget"
+        )));
+      },
+    };
+    let window_days_u16 = u16::try_from(slo.window_days)
+      .map_err(|_| ApiError::Unprocessable(format!("slo {name}: windowDays is out of range")))?;
+    let min_runs_u64 = u64::try_from(slo.min_runs_for_alert)
+      .map_err(|_| ApiError::Unprocessable(format!("slo {name}: minRunsForAlert is out of range")))?;
+    let definition = SloDefinition {
+      name: name.clone(),
+      target_pct: slo.target_pct,
+      window_days: window_days_u16,
+      sli_kind: core_sli_kind,
+      burn_rate_rules: BurnRateRule::sre_defaults(),
+      min_runs_for_alert: min_runs_u64,
+    };
+    if let Err(err) = definition.validate() {
+      return Err(ApiError::Unprocessable(format!("slo {name}: {}", err.message)));
+    }
+
+    let mut check_keys = Vec::with_capacity(slo.checks.len());
+    let mut seen_keys = BTreeSet::new();
+    for key in &slo.checks {
+      if !available_check_keys.contains(key) {
+        return Err(ApiError::Unprocessable(format!("slo {name}: unknown check key {key}")));
+      }
+      if seen_keys.insert(key.clone()) {
+        check_keys.push(key.clone());
+      }
+    }
+
+    valid.push(ValidDeclaredSlo {
+      name,
+      description,
+      sli_kind,
+      latency_threshold_ms,
+      target_pct: slo.target_pct,
+      window_days: slo.window_days,
+      min_runs_for_alert: slo.min_runs_for_alert,
+      enabled: slo.enabled,
+      check_keys,
+    });
+  }
+  Ok(valid)
+}
+
+#[derive(sqlx::FromRow)]
+struct ExistingSloRow {
+  id: Uuid,
+  name: String,
+  description: String,
+  check_ids: Vec<Uuid>,
+  sli_kind: String,
+  latency_threshold_ms: Option<i32>,
+  target_pct: f64,
+  window_days: i32,
+  min_runs_for_alert: i32,
+  enabled: bool,
+}
+
+impl ExistingSloRow {
+  fn matches(&self, slo: &ValidDeclaredSlo, check_ids: &[Uuid]) -> bool {
+    self.description == slo.description
+      && self.check_ids == check_ids
+      && self.sli_kind == slo.sli_kind
+      && self.latency_threshold_ms == slo.latency_threshold_ms
+      && (self.target_pct - slo.target_pct).abs() <= f64::EPSILON
+      && self.window_days == slo.window_days
+      && self.min_runs_for_alert == slo.min_runs_for_alert
+      && self.enabled == slo.enabled
+  }
+}
+
+/// Upserts each declared SLO by `(project_id, name)` and returns the change
+/// summary alongside the ids of SLOs created or updated.
+async fn apply_slos(
+  tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+  access: &ProjectAccess,
+  declared: &[ValidDeclaredSlo],
+  check_ids_by_key: &BTreeMap<String, Uuid>,
+) -> ApiResult<(Changes, Vec<Uuid>)> {
+  if declared.is_empty() {
+    return Ok((Changes::default(), Vec::new()));
+  }
+
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE.
+  let rows = sqlx::query_as::<_, ExistingSloRow>(
+    "SELECT id, name, description, check_ids, sli_kind, latency_threshold_ms,
+            target_pct, window_days, min_runs_for_alert, enabled
+     FROM slos
+     WHERE project_id = $1 AND org_id = $2
+     ORDER BY created_at ASC, id ASC
+     FOR UPDATE",
+  )
+  .bind(access.project_id)
+  .bind(access.org_id)
+  .fetch_all(&mut **tx)
+  .await?;
+
+  let mut existing = BTreeMap::new();
+  for row in rows {
+    existing.entry(row.name.clone()).or_insert(row);
+  }
+
+  let default_rules = serde_json::to_value(BurnRateRule::sre_defaults())
+    .map_err(|err| ApiError::Internal(anyhow::anyhow!("serialize burn_rate_rules: {err}")))?;
+  let mut changes = Changes::default();
+  let mut changed_ids = Vec::new();
+
+  for slo in declared {
+    let mut check_ids = Vec::with_capacity(slo.check_keys.len());
+    for key in &slo.check_keys {
+      let id = check_ids_by_key
+        .get(key)
+        .copied()
+        .ok_or_else(|| ApiError::Unprocessable(format!("slo {}: unknown check key {key}", slo.name)))?;
+      check_ids.push(id);
+    }
+    if let Some(id) = upsert_slo(
+      tx,
+      access,
+      slo,
+      &check_ids,
+      existing.get(&slo.name),
+      &default_rules,
+      &mut changes,
+    )
+    .await?
+    {
+      changed_ids.push(id);
+    }
+  }
+
+  Ok((changes, changed_ids))
+}
+
+async fn upsert_slo(
+  tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+  access: &ProjectAccess,
+  slo: &ValidDeclaredSlo,
+  check_ids: &[Uuid],
+  current: Option<&ExistingSloRow>,
+  default_rules: &serde_json::Value,
+  changes: &mut Changes,
+) -> ApiResult<Option<Uuid>> {
+  match current {
+    Some(row) if row.matches(slo, check_ids) => {
+      changes.unchanged.push(slo.name.clone());
+      Ok(None)
+    },
+    Some(row) => {
+      // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE.
+      sqlx::query(
+        "UPDATE slos
+         SET description = $4,
+             check_ids = $5,
+             sli_kind = $6,
+             latency_threshold_ms = $7,
+             target_pct = $8,
+             window_days = $9,
+             min_runs_for_alert = $10,
+             enabled = $11,
+             updated_at = now()
+         WHERE id = $1 AND project_id = $2 AND org_id = $3",
+      )
+      .bind(row.id)
+      .bind(access.project_id)
+      .bind(access.org_id)
+      .bind(&slo.description)
+      .bind(check_ids)
+      .bind(&slo.sli_kind)
+      .bind(slo.latency_threshold_ms)
+      .bind(slo.target_pct)
+      .bind(slo.window_days)
+      .bind(slo.min_runs_for_alert)
+      .bind(slo.enabled)
+      .execute(&mut **tx)
+      .await?;
+
+      audit::record(
+        &mut **tx,
+        access,
+        "slo.updated",
+        &slo.name,
+        json!({ "sloId": row.id, "projectId": access.project_id, "deploy": true }),
+      )
+      .await?;
+      changes.updated.push(slo.name.clone());
+      Ok(Some(row.id))
+    },
+    None => {
+      // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE.
+      let id = sqlx::query_scalar::<_, Uuid>(
+        "INSERT INTO slos (
+           org_id, project_id, name, description, check_ids, sli_kind, latency_threshold_ms,
+           target_pct, window_days, burn_rate_rules, min_runs_for_alert, enabled
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+         RETURNING id",
+      )
+      .bind(access.org_id)
+      .bind(access.project_id)
+      .bind(&slo.name)
+      .bind(&slo.description)
+      .bind(check_ids)
+      .bind(&slo.sli_kind)
+      .bind(slo.latency_threshold_ms)
+      .bind(slo.target_pct)
+      .bind(slo.window_days)
+      .bind(default_rules)
+      .bind(slo.min_runs_for_alert)
+      .bind(slo.enabled)
+      .fetch_one(&mut **tx)
+      .await?;
+
+      audit::record(
+        &mut **tx,
+        access,
+        "slo.created",
+        &slo.name,
+        json!({ "sloId": id, "projectId": access.project_id, "deploy": true }),
+      )
+      .await?;
+      changes.created.push(slo.name.clone());
+      Ok(Some(id))
+    },
+  }
 }
 
 /// Deletes the project's checks the declaration no longer names, with their
@@ -732,6 +1136,8 @@ pub struct Declaration {
   pub alerts: DeployAlerts,
   #[serde(skip_serializing_if = "Vec::is_empty")]
   pub maintenance: Vec<DeployWindow>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub slos: Vec<DeclaredSlo>,
 }
 
 /// `Checkout API` becomes `checkout-api`, numbered when that is taken.
@@ -845,6 +1251,11 @@ async fn export(
     .into_iter()
     .filter(|check| check.environment_id == environment)
     .collect();
+  let check_keys_by_id: BTreeMap<Uuid, String> = checks
+    .iter()
+    .filter_map(|check| check.deploy_key.clone().map(|key| (check.id, key)))
+    .collect();
+  let slos = export_slos(&state, access.org_id, project, &check_keys_by_id).await?;
   let checks = declarations(&state, project, checks).await?;
   Ok(Json(Declaration {
     project: access.project_slug.clone(),
@@ -855,7 +1266,72 @@ async fn export(
     checks,
     alerts,
     maintenance,
+    slos,
   }))
+}
+
+#[derive(sqlx::FromRow)]
+struct ExportSloRow {
+  name: String,
+  description: String,
+  check_ids: Vec<Uuid>,
+  sli_kind: String,
+  latency_threshold_ms: Option<i32>,
+  target_pct: f64,
+  window_days: i32,
+  min_runs_for_alert: i32,
+  enabled: bool,
+}
+
+/// Maps project SLOs to `DeclaredSlo` entries whose check references resolve to
+/// exported check keys.
+async fn export_slos(
+  state: &AppState,
+  org_id: Uuid,
+  project_id: Uuid,
+  check_keys_by_id: &BTreeMap<Uuid, String>,
+) -> ApiResult<Vec<DeclaredSlo>> {
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE.
+  let rows = sqlx::query_as::<_, ExportSloRow>(
+    "SELECT name, description, check_ids, sli_kind, latency_threshold_ms,
+            target_pct, window_days, min_runs_for_alert, enabled
+     FROM slos
+     WHERE project_id = $1 AND org_id = $2
+     ORDER BY created_at ASC, id ASC",
+  )
+  .bind(project_id)
+  .bind(org_id)
+  .fetch_all(&state.db)
+  .await?;
+
+  let mut slos = Vec::with_capacity(rows.len());
+  for row in rows {
+    let mut checks = Vec::with_capacity(row.check_ids.len());
+    let mut all_resolved = true;
+    for check_id in &row.check_ids {
+      if let Some(key) = check_keys_by_id.get(check_id) {
+        checks.push(key.clone());
+      } else {
+        all_resolved = false;
+        break;
+      }
+    }
+    if !all_resolved {
+      continue;
+    }
+    slos.push(DeclaredSlo {
+      name: row.name,
+      description: (!row.description.is_empty()).then_some(row.description),
+      sli_kind: row.sli_kind,
+      latency_threshold_ms: row.latency_threshold_ms,
+      target_pct: row.target_pct,
+      window_days: row.window_days,
+      min_runs_for_alert: row.min_runs_for_alert,
+      enabled: row.enabled,
+      checks,
+    });
+  }
+  Ok(slos)
 }
 
 /// Checks as a declaration writes them: locations by slug and the tunnel by
@@ -963,7 +1439,7 @@ async fn configuration_of(
 mod tests {
   use std::collections::BTreeSet;
 
-  use super::{key_from_name, valid_key};
+  use super::{DeclaredSlo, DeployRequest, key_from_name, valid_key, validate_declared_slos};
 
   #[test]
   fn names_become_free_keys() {
@@ -985,5 +1461,130 @@ mod tests {
     assert!(!valid_key("-x"));
     assert!(!valid_key("Upper"));
     assert!(!valid_key(""));
+  }
+
+  #[test]
+  fn declared_slo_defaults_and_round_trip() {
+    let raw = serde_json::json!({
+      "name": "API Availability",
+      "targetPct": 99.9
+    });
+    let slo: DeclaredSlo = serde_json::from_value(raw).unwrap();
+    assert_eq!(slo.name, "API Availability");
+    assert_eq!(slo.description, None);
+    assert_eq!(slo.sli_kind, "availability");
+    assert_eq!(slo.latency_threshold_ms, None);
+    assert!((slo.target_pct - 99.9).abs() <= f64::EPSILON);
+    assert_eq!(slo.window_days, 30);
+    assert_eq!(slo.min_runs_for_alert, 10);
+    assert!(slo.enabled);
+    assert_eq!(slo.checks, Vec::<String>::new());
+
+    let encoded = serde_json::to_value(&slo).unwrap();
+    assert!(encoded.get("description").is_none());
+    assert!(encoded.get("latencyThresholdMs").is_none());
+    assert!(encoded.get("checks").is_none());
+
+    let request: DeployRequest = serde_json::from_value(serde_json::json!({
+      "checks": [],
+      "slos": [
+        {
+          "name": "Checkout Latency",
+          "description": "Fast checkout",
+          "sliKind": "latency_budget",
+          "latencyThresholdMs": 500,
+          "targetPct": 99.5,
+          "windowDays": 14,
+          "minRunsForAlert": 5,
+          "enabled": false,
+          "checks": ["checkout"]
+        }
+      ]
+    }))
+    .unwrap();
+    assert_eq!(request.slos.len(), 1);
+    assert_eq!(request.slos[0].sli_kind, "latency_budget");
+    assert_eq!(request.slos[0].latency_threshold_ms, Some(500));
+    assert_eq!(request.slos[0].checks, vec!["checkout"]);
+  }
+
+  #[test]
+  fn validate_declared_slos_checks_bounds_and_keys() {
+    let keys: BTreeSet<String> = ["api".to_owned(), "web".to_owned()].into_iter().collect();
+
+    let ok = vec![
+      DeclaredSlo {
+        name: "API Availability".to_owned(),
+        description: Some("Core API".to_owned()),
+        sli_kind: "availability".to_owned(),
+        latency_threshold_ms: None,
+        target_pct: 99.9,
+        window_days: 30,
+        min_runs_for_alert: 10,
+        enabled: true,
+        checks: vec!["api".to_owned(), "api".to_owned()],
+      },
+      DeclaredSlo {
+        name: "Global Latency".to_owned(),
+        description: None,
+        sli_kind: "latency_budget".to_owned(),
+        latency_threshold_ms: Some(400),
+        target_pct: 99.0,
+        window_days: 7,
+        min_runs_for_alert: 5,
+        enabled: false,
+        checks: Vec::new(),
+      },
+    ];
+    let validated = validate_declared_slos(&ok, &keys).unwrap();
+    assert_eq!(validated.len(), 2);
+    assert_eq!(validated[0].check_keys, vec!["api"]);
+    assert_eq!(validated[1].check_keys, Vec::<String>::new());
+
+    // Unknown check key rejected.
+    let bad_key = vec![DeclaredSlo {
+      checks: vec!["missing".to_owned()],
+      ..ok[0].clone()
+    }];
+    assert!(validate_declared_slos(&bad_key, &keys).is_err());
+
+    // Duplicate SLO names rejected.
+    let dup = vec![ok[0].clone(), ok[0].clone()];
+    assert!(validate_declared_slos(&dup, &keys).is_err());
+
+    // Target bounds rejected.
+    let bad_target = vec![DeclaredSlo {
+      target_pct: 100.0,
+      ..ok[0].clone()
+    }];
+    assert!(validate_declared_slos(&bad_target, &keys).is_err());
+
+    // Window days bounds rejected.
+    let bad_window = vec![DeclaredSlo {
+      window_days: 91,
+      ..ok[0].clone()
+    }];
+    assert!(validate_declared_slos(&bad_window, &keys).is_err());
+
+    // Latency budget requires positive latency threshold.
+    let missing_latency = vec![DeclaredSlo {
+      latency_threshold_ms: None,
+      ..ok[1].clone()
+    }];
+    assert!(validate_declared_slos(&missing_latency, &keys).is_err());
+
+    // Availability forbids latency threshold.
+    let extra_latency = vec![DeclaredSlo {
+      latency_threshold_ms: Some(250),
+      ..ok[0].clone()
+    }];
+    assert!(validate_declared_slos(&extra_latency, &keys).is_err());
+
+    // Unknown sli_kind rejected.
+    let bad_kind = vec![DeclaredSlo {
+      sli_kind: "uptime".to_owned(),
+      ..ok[0].clone()
+    }];
+    assert!(validate_declared_slos(&bad_kind, &keys).is_err());
   }
 }

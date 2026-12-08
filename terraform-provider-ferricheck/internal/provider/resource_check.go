@@ -7,6 +7,7 @@ import (
 	"net/url"
 
 	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
+	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
@@ -17,6 +18,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/mapdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
@@ -99,8 +101,12 @@ func (r *checkResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 			"kind": schema.StringAttribute{
 				Required:      true,
 				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
-				Description: "`http`, `tcp`, `dns`, `ssl`, `browser`, `multistep`, `heartbeat`, `performance` or " +
-					"`accessibility`.",
+				Description: "`http`, `tcp`, `dns`, `ssl`, `browser`, `multistep`, `heartbeat`, `performance`, " +
+					"`accessibility`, `audit`, `heap`, `mcp`, `llm` or `webmcp`.",
+				Validators: []validator.String{stringvalidator.OneOf(
+					"http", "tcp", "dns", "ssl", "browser", "multistep", "heartbeat",
+					"performance", "accessibility", "audit", "heap", "mcp", "llm", "webmcp",
+				)},
 			},
 			"config": schema.StringAttribute{
 				CustomType: jsontypes.NormalizedType{},

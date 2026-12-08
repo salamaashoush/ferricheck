@@ -117,6 +117,8 @@ func (p *ferricheckProvider) Resources(_ context.Context) []func() resource.Reso
 		newChannelResource,
 		newAlertRouteResource,
 		newMaintenanceWindowResource,
+		newSloResource,
+		newChangeEventSourceResource,
 		newStatusPageResource,
 		newStatusPageComponentResource,
 		newEnvironmentResource,
