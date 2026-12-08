@@ -1008,6 +1008,10 @@ pub const MAX_STEPS: usize = 20;
 const HTTP_SOURCES: &[Source] = &[
   Source::StatusCode,
   Source::ResponseTime,
+  Source::TimingDns,
+  Source::TimingConnect,
+  Source::TimingTls,
+  Source::TimingTtfb,
   Source::Header,
   Source::Body,
   Source::JsonBody,

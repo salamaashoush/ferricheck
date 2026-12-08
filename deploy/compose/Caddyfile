@@ -58,8 +58,8 @@
 	handle @bot_auth_directory {
 		import to-control-plane
 	}
-	@agents path /runner/* /tunnel/*
-	handle @agents {
+	@control_plane path /runner/* /tunnel/* /scim/v2 /scim/v2/* /.well-known/openid-configuration /.well-known/jwks.json
+	handle @control_plane {
 		import to-control-plane
 	}
 	handle {

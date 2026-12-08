@@ -95,6 +95,7 @@ pub struct Response {
   pub headers: Vec<(String, String)>,
   pub body: Bytes,
   pub elapsed_ms: u32,
+  pub timings: Timings,
 }
 
 pub async fn run(
@@ -161,7 +162,8 @@ pub async fn run_raw(
     &last.headers,
     &body_text,
     cert_days,
-  );
+  )
+  .with_timings(&last.timings);
   let assertions: Vec<_> = secrets
     .render_assertions(&config.assertions)
     .iter()
@@ -199,6 +201,7 @@ pub async fn run_raw(
     headers: last.headers,
     body: last.body,
     elapsed_ms: total,
+    timings: last.timings,
   };
   let outcome = match error {
     Some(error) => Outcome::failed(total, error, detail),
@@ -276,6 +279,18 @@ fn assertion_verdict(failed: &ferricheck_core::AssertionResult, secrets: &Secret
         )
       },
       _ => format!("Expected {}, got {got} ms.", failed.assertion),
+    },
+    Source::TimingDns | Source::TimingConnect | Source::TimingTls | Source::TimingTtfb => {
+      match (got.parse::<u64>(), failed.assertion.target.parse::<u64>()) {
+        (Ok(actual), Ok(limit)) if actual > limit => {
+          format!(
+            "{} {actual} ms, over the {limit} ms limit by {} ms.",
+            failed.assertion.source,
+            actual - limit
+          )
+        },
+        _ => format!("Expected {}, got {got} ms.", failed.assertion),
+      }
     },
     _ => format!("Expected {}, got {got}.", failed.assertion),
   };
@@ -1306,5 +1321,56 @@ mod tests {
     assert!(header_value(&hop2, HEADER_SIGNATURE_AGENT).is_none(), "{hop2}");
     assert!(header_value(&hop2, HEADER_SIGNATURE_INPUT).is_none(), "{hop2}");
     assert!(header_value(&hop2, HEADER_SIGNATURE).is_none(), "{hop2}");
+  }
+
+  #[tokio::test]
+  async fn http_run_evaluates_timing_phases_and_json_schema_assertions() {
+    use ferricheck_core::assertion::{Assertion, Comparison};
+    use tokio::io::AsyncWriteExt as _;
+    use tokio::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+      while let Ok((mut stream, _)) = listener.accept().await {
+        let _ = read_http_head(&mut stream).await;
+        let body = r#"{"status":"ok","latencyBudget":120}"#;
+        let resp = format!(
+          "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+          body.len()
+        );
+        let _ = stream.write_all(resp.as_bytes()).await;
+      }
+    });
+
+    let ctx = ctx(true, Proxies::none());
+    let mut cfg = check(&format!("http://127.0.0.1:{port}/health"), TlsOptions::default());
+    cfg.assertions = vec![
+      Assertion {
+        source: Source::TimingConnect,
+        property: None,
+        comparison: Comparison::LessThan,
+        target: "5000".to_owned(),
+      },
+      Assertion {
+        source: Source::TimingTtfb,
+        property: None,
+        comparison: Comparison::LessThan,
+        target: "5000".to_owned(),
+      },
+      Assertion {
+        source: Source::Body,
+        property: None,
+        comparison: Comparison::MatchesSchema,
+        target: r#"{"type":"object","required":["status","latencyBudget"],"properties":{"status":{"const":"ok"},"latencyBudget":{"type":"integer"}}}"#.to_owned(),
+      },
+    ];
+
+    let outcome = run(&cfg, &Secrets::default(), Duration::from_secs(5), &ctx, None).await;
+    assert_eq!(outcome.status, RunStatus::Passed, "{:?}", outcome.error);
+    assert_eq!(outcome.detail.assertions.len(), 3);
+    assert!(outcome.detail.assertions.iter().all(|a| a.passed));
+    assert!(outcome.detail.assertions[0].actual.is_some());
+    assert!(outcome.detail.assertions[1].actual.is_some());
   }
 }

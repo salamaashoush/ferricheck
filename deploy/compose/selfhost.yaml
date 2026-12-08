@@ -22,6 +22,11 @@ services:
       - postgres:/var/lib/postgresql
     shm_size: 256m
     stop_grace_period: 60s
+    oom_score_adj: -900
+    deploy:
+      resources:
+        limits:
+          memory: ${FERRICHECK_PG_MEM_LIMIT:-2g}
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ferricheck"]
       interval: 2s
@@ -47,6 +52,10 @@ services:
       FERRICHECK_ADMIN_EMAIL:
       FERRICHECK_ADMIN_PASSWORD:
       FERRICHECK_ALLOW_PRIVATE_EGRESS: ${FERRICHECK_ALLOW_PRIVATE_EGRESS:-false}
+      FERRICHECK_EGRESS_ALLOW_CIDRS:
+      FERRICHECK_EGRESS_ALLOW_HOSTS:
+      FERRICHECK_EGRESS_DENY_CIDRS:
+      FERRICHECK_EGRESS_ALLOW_METADATA: ${FERRICHECK_EGRESS_ALLOW_METADATA:-false}
       FERRICHECK_RUNNER_CONCURRENCY: ${FERRICHECK_RUNNER_CONCURRENCY:-16}
       FERRICHECK_RUNNER_BROWSERS: ${FERRICHECK_RUNNER_BROWSERS:-2}
       FERRICHECK_ALLOW_PRIVATE_TARGETS: ${FERRICHECK_ALLOW_PRIVATE_TARGETS:-true}
@@ -72,7 +81,13 @@ services:
       OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-ferricheck}
     volumes:
       - artifacts:/home/ferricheck/artifacts
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     shm_size: 1g
+    deploy:
+      resources:
+        limits:
+          memory: ${FERRICHECK_SERVER_MEM_LIMIT:-4g}
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/readyz"]
       interval: 10s
@@ -91,6 +106,10 @@ services:
     environment:
       FERRICHECK_API_URL: http://server:8080
       FERRICHECK_PUBLIC_URL: ${FERRICHECK_PUBLIC_URL:-http://localhost:3000}
+    deploy:
+      resources:
+        limits:
+          memory: ${FERRICHECK_WEB_MEM_LIMIT:-1g}
 
   caddy:
     image: caddy:${CADDY_VERSION:-2.11.9}
@@ -135,8 +154,8 @@ configs:
             header_up X-Forwarded-For {client_ip}
           }
         }
-        @agents path /runner/* /tunnel/*
-        handle @agents {
+        @control_plane path /runner/* /tunnel/* /scim/v2 /scim/v2/* /.well-known/openid-configuration /.well-known/jwks.json
+        handle @control_plane {
           reverse_proxy server:8080 {
             header_up X-Forwarded-For {client_ip}
           }

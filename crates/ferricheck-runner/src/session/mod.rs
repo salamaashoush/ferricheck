@@ -747,8 +747,13 @@ pub(crate) fn local_client() -> anyhow::Result<reqwest::Client> {
   )
 }
 
-/// Where a session keeps its bookkeeping: outside its job's directory, so
-/// it outlives it.
+/// Where a session keeps its host-side bookkeeping (`runner.pid`, `children.pid`,
+/// and on non-sandboxed runs `ferridriver`'s session registry): under
+/// `<work_dir>/sessions/<job>`, outside [`crate::exec::browser::job_dir`] and
+/// never bind-mounted into sandbox containers so untrusted scripts cannot read
+/// or tamper with host PIDs. Inside sandboxes `ferridriver` uses
+/// `/tmp/ferridriver-sessions` on the container's scratch filesystem, so
+/// sessions need no extra bind mount and can claim warm standby containers.
 #[must_use]
 pub fn registry_dir(ctx: &Context, job: Uuid) -> PathBuf {
   ctx.work_dir.join("sessions").join(job.to_string())
@@ -763,36 +768,38 @@ async fn registry(ctx: &Context, job: Uuid) -> anyhow::Result<PathBuf> {
   Ok(registry)
 }
 
+async fn sweep_registry(ctx: &Context, registry: &std::path::Path) {
+  let owner = tokio::fs::read_to_string(registry.join(OWNER))
+    .await
+    .ok()
+    .and_then(|pid| pid.trim().parse::<u32>().ok());
+  if let Some(owner) = owner
+    && alive(owner).await
+  {
+    return;
+  }
+  let children = tokio::fs::read_to_string(registry.join(CHILDREN))
+    .await
+    .unwrap_or_default();
+  for pid in children.split_whitespace().filter_map(|pid| pid.parse::<u32>().ok()) {
+    if is_ferridriver(pid).await {
+      terminate(pid);
+    }
+  }
+  if ferridriver::close_left(ctx, registry).await {
+    tracing::info!(registry = %registry.display(), "closed the sessions a previous runner left");
+    let _ = tokio::fs::remove_dir_all(registry).await;
+  }
+}
+
 /// Closes what sessions of a runner that is no longer running left behind.
 /// A session's browser outlives the runner that opened it, so one that was
 /// killed leaves its browsers open until a runner sharing its work
 /// directory starts. Sessions of a runner still running are left alone.
 pub async fn sweep(ctx: &Context) {
-  let Ok(mut registries) = tokio::fs::read_dir(ctx.work_dir.join("sessions")).await else {
-    return;
-  };
-  while let Ok(Some(entry)) = registries.next_entry().await {
-    let registry = entry.path();
-    let owner = tokio::fs::read_to_string(registry.join(OWNER))
-      .await
-      .ok()
-      .and_then(|pid| pid.trim().parse::<u32>().ok());
-    if let Some(owner) = owner
-      && alive(owner).await
-    {
-      continue;
-    }
-    let children = tokio::fs::read_to_string(registry.join(CHILDREN))
-      .await
-      .unwrap_or_default();
-    for pid in children.split_whitespace().filter_map(|pid| pid.parse::<u32>().ok()) {
-      if is_ferridriver(pid).await {
-        terminate(pid);
-      }
-    }
-    if ferridriver::close_left(ctx, &registry).await {
-      tracing::info!(registry = %registry.display(), "closed the sessions a previous runner left");
-      let _ = tokio::fs::remove_dir_all(&registry).await;
+  if let Ok(mut registries) = tokio::fs::read_dir(ctx.work_dir.join("sessions")).await {
+    while let Ok(Some(entry)) = registries.next_entry().await {
+      sweep_registry(ctx, &entry.path()).await;
     }
   }
 }

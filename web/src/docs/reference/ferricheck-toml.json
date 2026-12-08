@@ -862,6 +862,7 @@
         "less_than",
         "greater_than",
         "matches",
+        "matches_schema",
         "is_empty",
         "not_empty"
       ],
@@ -2059,7 +2060,11 @@
         "tls_protocol",
         "response",
         "response_bytes",
-        "connect_time"
+        "connect_time",
+        "timing_dns",
+        "timing_connect",
+        "timing_tls",
+        "timing_ttfb"
       ],
       "type": "string"
     },

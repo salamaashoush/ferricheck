@@ -56,7 +56,8 @@ pub async fn run(
         &response.headers,
         &body,
         None,
-      );
+      )
+      .with_timings(&response.timings);
       for extract in &step.extract {
         let Some(value) = observed.value(extract.source, extract.property.as_deref()) else {
           status = RunStatus::Failed;
@@ -236,5 +237,57 @@ mod tests {
       "{step2_head}"
     );
     assert!(header_value(&step2_head, HEADER_SIGNATURE).is_none(), "{step2_head}");
+  }
+
+  #[tokio::test]
+  async fn multistep_evaluates_timing_and_json_schema_assertions() {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    use tokio::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+      while let Ok((mut stream, _)) = listener.accept().await {
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 1024];
+        while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+          let n = stream.read(&mut chunk).await.unwrap_or(0);
+          if n == 0 {
+            break;
+          }
+          buf.extend_from_slice(&chunk[..n]);
+        }
+        let body = r#"{"token":"tok_123","ok":true}"#;
+        let resp = format!(
+          "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+          body.len()
+        );
+        let _ = stream.write_all(resp.as_bytes()).await;
+      }
+    });
+
+    let ctx = crate::exec::testing::ctx(true, crate::exec::net::Proxies::none());
+    let config: MultistepConfig = serde_json::from_value(serde_json::json!({
+      "steps": [
+        {
+          "name": "login",
+          "url": format!("http://127.0.0.1:{port}/login"),
+          "assertions": [
+            { "source": "timing_ttfb", "comparison": "less_than", "target": "5000" },
+            { "source": "body", "comparison": "matches_schema", "target": r#"{"type":"object","required":["token","ok"],"properties":{"token":{"type":"string"},"ok":{"const":true}}}"# }
+          ],
+          "extract": [
+            { "name": "TOKEN", "source": "json_body", "property": "$.token" }
+          ]
+        }
+      ]
+    }))
+    .unwrap();
+
+    let outcome = run(&config, &Secrets::default(), Duration::from_secs(5), &ctx, None).await;
+    assert_eq!(outcome.status, RunStatus::Passed, "{:?}", outcome.error);
+    assert_eq!(outcome.detail.api_steps.len(), 1);
+    assert_eq!(outcome.detail.api_steps[0].assertions.len(), 2);
+    assert!(outcome.detail.api_steps[0].assertions.iter().all(|a| a.passed));
   }
 }

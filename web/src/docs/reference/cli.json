@@ -6629,11 +6629,13 @@
       "usage": "ferricheck bot-auth [OPTIONS] <COMMAND>"
     },
     {
-      "about": "Zero-config self-hosting setup helpers: generate `.env` with cryptographic secrets and check Docker Compose readiness.",
+      "about": "Self-hosting setup and Day-2 lifecycle helpers: `init` (writes `selfhost.yaml` and `.env`), `doctor`, `backup`, `restore`, and `upgrade`.",
       "args": [],
       "examples": [
-        "ferricheck selfhost init",
-        "ferricheck selfhost init --dir ./ferricheck-stack --url https://monitor.example.com"
+        "ferricheck selfhost init --up",
+        "ferricheck selfhost doctor",
+        "ferricheck selfhost backup",
+        "ferricheck selfhost upgrade --version v0.9.0"
       ],
       "longAbout": null,
       "operating": false,
@@ -6642,12 +6644,12 @@
       ],
       "subcommands": [
         {
-          "about": "Generate `.env` with cryptographic secrets and check Docker Compose readiness.",
+          "about": "Write `selfhost.yaml` and `.env` (mode 0600) with cryptographic secrets and check Docker Compose readiness.",
           "args": [
             {
               "default": ".",
               "env": null,
-              "help": "Directory in which to write `.env`.",
+              "help": "Directory in which to write `selfhost.yaml` and `.env`.",
               "long": "dir",
               "name": "--dir",
               "positional": false,
@@ -6668,6 +6670,19 @@
               "required": false,
               "short": null,
               "value": "URL",
+              "values": []
+            },
+            {
+              "default": "main",
+              "env": null,
+              "help": "Container image release tag written to `FERRICHECK_VERSION`.",
+              "long": "tag",
+              "name": "--tag",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "TAG",
               "values": []
             },
             {
@@ -6695,7 +6710,7 @@
             {
               "default": null,
               "env": null,
-              "help": "Overwrite an existing `.env` file.",
+              "help": "Overwrite existing `.env` and `selfhost.yaml` files.",
               "long": "force",
               "name": "--force",
               "positional": false,
@@ -6708,7 +6723,7 @@
             {
               "default": null,
               "env": null,
-              "help": "Run `docker compose up -d` immediately after writing `.env`.",
+              "help": "Run `docker compose up -d` immediately after writing `selfhost.yaml` and `.env`.",
               "long": "up",
               "name": "--up",
               "positional": false,
@@ -6722,7 +6737,7 @@
           "examples": [
             "ferricheck selfhost init",
             "ferricheck selfhost init --dir ./ferricheck-stack --url https://monitor.example.com",
-            "ferricheck selfhost init --email-off=false --force",
+            "ferricheck selfhost init --tag v0.9.0 --email-off=false --force",
             "ferricheck selfhost init --up"
           ],
           "longAbout": null,
@@ -6733,6 +6748,245 @@
           ],
           "subcommands": [],
           "usage": "ferricheck selfhost init [OPTIONS]"
+        },
+        {
+          "about": "Check Docker, Compose >= 2.23, `.env` permissions, `selfhost.yaml`, and live stack health.",
+          "args": [
+            {
+              "default": ".",
+              "env": null,
+              "help": "Directory containing `selfhost.yaml` and `.env`.",
+              "long": "dir",
+              "name": "--dir",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "DIR",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": null,
+              "help": "Base URL to probe for readiness and public proxy health (defaults to `FERRICHECK_PUBLIC_URL` in `.env` or `http://localhost:3000`).",
+              "long": "url",
+              "name": "--url",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "URL",
+              "values": []
+            }
+          ],
+          "examples": [
+            "ferricheck selfhost doctor",
+            "ferricheck selfhost doctor --dir ./ferricheck-stack --url https://monitor.example.com",
+            "ferricheck selfhost doctor --output json"
+          ],
+          "longAbout": null,
+          "operating": false,
+          "path": [
+            "selfhost",
+            "doctor"
+          ],
+          "subcommands": [],
+          "usage": "ferricheck selfhost doctor [OPTIONS]"
+        },
+        {
+          "about": "Create a timestamped Postgres backup (`database.dump` + SHA-256 `manifest.json`).",
+          "args": [
+            {
+              "default": ".",
+              "env": null,
+              "help": "Directory containing `selfhost.yaml` and `.env`.",
+              "long": "dir",
+              "name": "--dir",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "DIR",
+              "values": []
+            },
+            {
+              "default": "./backups",
+              "env": null,
+              "help": "Parent directory where timestamped backup folders are written.",
+              "long": "out",
+              "name": "--out",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "DIR",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": null,
+              "help": "Print the backup plan without executing `pg_dump` or writing files.",
+              "long": "dry-run",
+              "name": "--dry-run",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": null,
+              "values": []
+            }
+          ],
+          "examples": [
+            "ferricheck selfhost backup",
+            "ferricheck selfhost backup --dir ./ferricheck-stack --out /var/backups/ferricheck",
+            "ferricheck selfhost backup --dry-run"
+          ],
+          "longAbout": null,
+          "operating": false,
+          "path": [
+            "selfhost",
+            "backup"
+          ],
+          "subcommands": [],
+          "usage": "ferricheck selfhost backup [OPTIONS]"
+        },
+        {
+          "about": "Verify a backup's SHA-256 checksum and restore Postgres from `database.dump`.",
+          "args": [
+            {
+              "default": null,
+              "env": null,
+              "help": "Path to a backup directory (containing `manifest.json` and `database.dump`) or a `database.dump` file.",
+              "long": null,
+              "name": "<BACKUP_PATH>",
+              "positional": true,
+              "repeated": false,
+              "required": true,
+              "short": null,
+              "value": "BACKUP_PATH",
+              "values": []
+            },
+            {
+              "default": ".",
+              "env": null,
+              "help": "Directory containing `selfhost.yaml` and `.env`.",
+              "long": "dir",
+              "name": "--dir",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "DIR",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": null,
+              "help": "Confirm overwriting the running Postgres database without prompting.",
+              "long": "yes",
+              "name": "--yes",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": null,
+              "values": []
+            }
+          ],
+          "examples": [
+            "ferricheck selfhost restore ./backups/ferricheck-backup-20261208-080000Z --yes"
+          ],
+          "longAbout": null,
+          "operating": false,
+          "path": [
+            "selfhost",
+            "restore"
+          ],
+          "subcommands": [],
+          "usage": "ferricheck selfhost restore [OPTIONS] <BACKUP_PATH>"
+        },
+        {
+          "about": "Back up Postgres, update `FERRICHECK_VERSION`, pull & restart images, and verify readiness.",
+          "args": [
+            {
+              "default": ".",
+              "env": null,
+              "help": "Directory containing `selfhost.yaml` and `.env`.",
+              "long": "dir",
+              "name": "--dir",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "DIR",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": null,
+              "help": "Target `FERRICHECK_VERSION` image tag (defaults to keeping the current tag in `.env`).",
+              "long": "tag",
+              "name": "--tag",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "TAG",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": null,
+              "help": "Skip the pre-upgrade Postgres backup.",
+              "long": "skip-backup",
+              "name": "--skip-backup",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": null,
+              "values": []
+            },
+            {
+              "default": "./backups",
+              "env": null,
+              "help": "Parent directory for the pre-upgrade backup.",
+              "long": "out",
+              "name": "--out",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "DIR",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": null,
+              "help": "Base URL to probe for readiness after restart (defaults to `FERRICHECK_PUBLIC_URL` in `.env`).",
+              "long": "url",
+              "name": "--url",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "URL",
+              "values": []
+            }
+          ],
+          "examples": [
+            "ferricheck selfhost upgrade",
+            "ferricheck selfhost upgrade --tag v0.9.0",
+            "ferricheck selfhost upgrade --tag v0.9.0 --skip-backup"
+          ],
+          "longAbout": null,
+          "operating": false,
+          "path": [
+            "selfhost",
+            "upgrade"
+          ],
+          "subcommands": [],
+          "usage": "ferricheck selfhost upgrade [OPTIONS]"
         }
       ],
       "usage": "ferricheck selfhost [OPTIONS] <COMMAND>"

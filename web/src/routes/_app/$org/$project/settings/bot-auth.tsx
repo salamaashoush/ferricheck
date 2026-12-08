@@ -1,7 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
-import { KeyRound, RefreshCw, ShieldOff } from "lucide-react";
-import { useState } from "react";
+import { CheckCircle2, KeyRound, RefreshCw, ShieldCheck, ShieldOff } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { botAuthKeysQuery, keys } from "#/api/queries";
@@ -9,6 +10,7 @@ import { CodeBlock, CopyButton } from "#/components/app/code-block";
 import { ConfirmDialog, DialogField, FormDialog } from "#/components/app/dialog";
 import { Disclosure } from "#/components/app/disclosure";
 import { EmptyState } from "#/components/app/empty-state";
+import { InlineAlert } from "#/components/app/inline-alert";
 import { PageHeader } from "#/components/app/page";
 import { SettingsCard } from "#/components/app/settings";
 import { PageSkeleton } from "#/components/app/skeletons";
@@ -17,10 +19,12 @@ import type { Tone } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
-import { Field, FieldDescription, FieldError, FieldLabel } from "#/components/ui/field";
+import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
+import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
 import { useAction } from "#/hooks/use-action";
 import { useRights } from "#/hooks/use-rights";
+import { count } from "#/lib/format";
 
 export const Route = createFileRoute("/_app/$org/$project/settings/bot-auth")({
   staticData: { crumb: "Web Bot Auth" },
@@ -52,7 +56,6 @@ function RotateKeyDialog({
   hasActiveKey: boolean;
 }) {
   const [gracePeriodHours, setGracePeriodHours] = useState("24");
-  const [validationError, setValidationError] = useState<string>();
 
   const rotate = useAction(
     (body: Schemas["RotateSigningKeyRequest"]) =>
@@ -72,17 +75,15 @@ function RotateKeyDialog({
   const handleOpenChange = (next: boolean) => {
     if (!next) {
       setGracePeriodHours("24");
-      setValidationError(undefined);
     }
     onOpenChange(next);
   };
 
   const submit = async () => {
-    setValidationError(undefined);
-    const hours = Number.parseInt(gracePeriodHours, 10);
-    if (!Number.isFinite(hours) || hours < 1 || hours > 720) {
-      setValidationError("Grace period must be between 1 and 720 hours.");
-      throw new Error("Grace period must be between 1 and 720 hours.");
+    const trimmed = gracePeriodHours.trim();
+    const hours = trimmed ? Number(trimmed) : Number.NaN;
+    if (!Number.isInteger(hours) || hours < 1 || hours > 720) {
+      throw new Error("Grace period must be a whole number between 1 and 720 hours.");
     }
     await rotate.mutateAsync({ gracePeriodHours: hours });
   };
@@ -101,7 +102,6 @@ function RotateKeyDialog({
       errorTitle="Key rotation failed"
       onSubmit={submit}
     >
-      {validationError && <FieldError>{validationError}</FieldError>}
       <Field>
         <FieldLabel htmlFor="bot-auth-grace-hours">Overlap grace period (hours)</FieldLabel>
         <DialogField name="gracePeriodHours">
@@ -198,9 +198,89 @@ function BotAuthSettings() {
   const can = useRights(org);
   const mayEdit = can.project(project, "project.edit");
   const [rotateOpen, setRotateOpen] = useState(false);
+  const [verifying, setVerifying] = useState(false);
+  const [verifiedKeys, setVerifiedKeys] = useState<number | null>(null);
+  const [verifyError, setVerifyError] = useState<string | null>(null);
+  const verifyAbortRef = useRef<AbortController | null>(null);
 
   const { data } = useSuspenseQuery(botAuthKeysQuery(org, project));
   const hasActiveKey = data.items.some((item) => item.state === "active");
+  const keysSignature = data.items.map((item) => `${item.id}:${item.state}`).join(",");
+
+  useEffect(() => {
+    verifyAbortRef.current?.abort();
+    verifyAbortRef.current = null;
+    setVerifying(false);
+    setVerifiedKeys(null);
+    setVerifyError(null);
+    return () => {
+      verifyAbortRef.current?.abort();
+      verifyAbortRef.current = null;
+    };
+  }, [org, project, keysSignature]);
+
+  const verifyDirectory = async () => {
+    if (!hasActiveKey) return;
+    verifyAbortRef.current?.abort();
+    const controller = new AbortController();
+    verifyAbortRef.current = controller;
+    setVerifying(true);
+    setVerifyError(null);
+    try {
+      const path = `/orgs/${encodeURIComponent(org)}/projects/${encodeURIComponent(project)}/.well-known/http-message-signatures-directory`;
+      const response = await fetch(path, {
+        cache: "no-store",
+        signal: controller.signal,
+        headers: {
+          Accept: "application/http-message-signatures-directory+json, application/json",
+        },
+      });
+      if (!response.ok) {
+        const message = `Directory returned HTTP ${response.status}`;
+        setVerifiedKeys(null);
+        setVerifyError(message);
+        toast.error(message);
+        return;
+      }
+      let payload: unknown;
+      try {
+        payload = await response.json();
+      } catch {
+        const message =
+          "Directory returned a non-JSON response — verify proxy routing for /.well-known/http-message-signatures-directory.";
+        setVerifiedKeys(null);
+        setVerifyError(message);
+        toast.error(message);
+        return;
+      }
+      const keyList =
+        typeof payload === "object" && payload !== null && "keys" in payload && Array.isArray(payload.keys)
+          ? payload.keys
+          : null;
+      if (!keyList) {
+        const message = "Directory response is missing a valid keys array";
+        setVerifiedKeys(null);
+        setVerifyError(message);
+        toast.error(message);
+        return;
+      }
+      setVerifiedKeys(keyList.length);
+      toast.success(`Directory verified: ${count(keyList.length)} published ${keyList.length === 1 ? "key" : "keys"}`);
+    } catch (error) {
+      if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) {
+        return;
+      }
+      const message = error instanceof Error ? error.message : "Could not reach directory endpoint";
+      setVerifiedKeys(null);
+      setVerifyError(message);
+      toast.error(message);
+    } finally {
+      if (verifyAbortRef.current === controller) {
+        verifyAbortRef.current = null;
+        setVerifying(false);
+      }
+    }
+  };
 
   const revoke = useAction(
     (signingKey: SigningKey) =>
@@ -223,6 +303,12 @@ function BotAuthSettings() {
         description="Authenticate synthetic checks to WAFs and bot-protection rules using RFC 9421 Ed25519 HTTP message signatures."
       />
 
+      <InlineAlert tone="info" title="Signing scope" className="mb-6">
+        RFC 9421 signing currently signs <strong>HTTP and multi-step</strong> synthetic checks directly. Browser-level
+        request signing is staged via <code className="font-mono type-meta">ferridriver</code>&apos;s{" "}
+        <code className="font-mono type-meta">[webBotAuth]</code> config.
+      </InlineAlert>
+
       <SettingsCard
         title="Key directory"
         description={
@@ -231,8 +317,48 @@ function BotAuthSettings() {
             <code className="font-mono type-meta">/.well-known/http-message-signatures-directory</code> endpoint.
           </>
         }
+        headerActions={
+          hasActiveKey ? (
+            <Button variant="outline" size="sm" disabled={verifying} onClick={() => void verifyDirectory()}>
+              <ShieldCheck aria-hidden />
+              {verifying ? "Verifying…" : "Verify directory"}
+            </Button>
+          ) : (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span tabIndex={0} className="inline-flex">
+                  <Button variant="outline" size="sm" disabled>
+                    <ShieldCheck aria-hidden />
+                    Verify directory
+                  </Button>
+                </span>
+              </TooltipTrigger>
+              <TooltipContent>Generate an active signing key first to publish and verify the directory.</TooltipContent>
+            </Tooltip>
+          )
+        }
       >
-        <CodeBlock code={data.directoryUrl} label="Copy directory URL" wrap />
+        <div className="flex flex-col gap-3">
+          <CodeBlock code={data.directoryUrl} label="Copy directory URL" wrap />
+          {!hasActiveKey && (
+            <p className="type-meta text-muted-foreground">
+              Generate an active signing key below before verifying the published directory.
+            </p>
+          )}
+          {verifiedKeys !== null && (
+            <div className="flex items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-ok/40 bg-ok-subtle px-2.5 py-0.5 type-meta font-medium text-ok-foreground tabular-nums">
+                <CheckCircle2 className="size-3.5 shrink-0" aria-hidden />
+                Directory verified · {count(verifiedKeys)} published {verifiedKeys === 1 ? "key" : "keys"}
+              </span>
+            </div>
+          )}
+          {verifyError && (
+            <InlineAlert tone="bad" title="Directory check failed">
+              {verifyError}
+            </InlineAlert>
+          )}
+        </div>
       </SettingsCard>
 
       <SettingsCard

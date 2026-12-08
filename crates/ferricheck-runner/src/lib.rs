@@ -1387,11 +1387,17 @@ impl JobSandbox {
 }
 
 /// Returns `true` when `task` uses the default single-mount, single-worker
-/// sandbox configuration compatible with a pre-booted empty standby container.
-/// Sessions require an extra registry mount, suites manage multi-worker mounts,
-/// and non-browser checks never start a sandbox.
+/// sandbox configuration compatible with a pre-booted empty standby container
+/// AND its maximum job duration fits within [`sandbox::STANDBY_MAX_JOB_DURATION`].
+/// Browser checks and short browser sessions qualify (sandboxed `ferridriver`
+/// sessions use `/tmp/ferridriver-sessions`, requiring no extra bind mount),
+/// while longer sessions (>5 minutes) cold-start with their full `max_seconds`
+/// deadline; suites manage multi-worker mounts, and non-browser checks never
+/// start a sandbox.
 fn can_use_standby(task: &Task) -> bool {
-  matches!(task, Task::Check { .. }) && needs_browser(task)
+  matches!(task, Task::Check { .. } | Task::Session(_))
+    && needs_browser(task)
+    && sandbox::job_limit(task) <= sandbox::STANDBY_MAX_JOB_DURATION
 }
 
 /// Claims a pre-booted single-use standby sandbox in O(1) when eligible and
@@ -1448,8 +1454,10 @@ async fn session_wlandr_available(
   available
 }
 
-/// A job's sandbox, sharing its directory and, for a session, the
-/// session's bookkeeping.
+/// A job's sandbox, sharing its directory and, for a check, its read-only
+/// secrets mount. Host-side session PID bookkeeping stays outside `job_dir`
+/// under `<work_dir>/sessions/<job>` and is never bind-mounted into the
+/// container.
 async fn start_sandbox(runner: &Runner, ctx: &Context, job: &Job) -> anyhow::Result<Arc<sandbox::Container>> {
   let dir = exec::browser::job_dir(ctx, job.id);
   tokio::fs::create_dir_all(&dir).await?;
@@ -1463,14 +1471,6 @@ async fn start_sandbox(runner: &Runner, ctx: &Context, job: &Job) -> anyhow::Res
     mounts.push(Mount {
       path: secrets,
       writable: false,
-    });
-  }
-  if matches!(job.task, Task::Session(_)) {
-    let registry = session::registry_dir(ctx, job.id);
-    tokio::fs::create_dir_all(&registry).await?;
-    mounts.push(Mount {
-      path: registry,
-      writable: true,
     });
   }
   plan(runner, ctx, job, 1)
@@ -2011,16 +2011,10 @@ esac
     }
   }
 
-  #[tokio::test]
-  async fn standby_or_cold_dispatch_claims_single_use_and_falls_back_when_empty_or_ineligible() {
-    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+  #[test]
+  fn standby_eligibility_includes_browser_checks_and_sessions() {
+    use super::can_use_standby;
 
-    use parking_lot::Mutex;
-
-    use super::{AcquiredSandbox, acquire_sandbox_or_cold, can_use_standby};
-    use crate::sandbox::standby::{StandbyPool, StandbyPoolOptions};
-
-    // Eligibility checks: browser checks qualify; sessions, suites, and HTTP checks do not.
     let browser_check: ferricheck_core::protocol::Task = serde_json::from_value(serde_json::json!({
       "type": "check", "checkId": null, "kind": "browser", "config": { "script": "x" },
       "timeoutMs": 30000, "degradedMs": null,
@@ -2031,14 +2025,55 @@ esac
       "timeoutMs": 10000, "degradedMs": null,
     }))
     .unwrap();
-    let session_task: ferricheck_core::protocol::Task = serde_json::from_value(serde_json::json!({
+    let short_session_task: ferricheck_core::protocol::Task = serde_json::from_value(serde_json::json!({
       "type": "session", "sessionId": uuid::Uuid::nil(), "kind": "ferridriver",
+      "url": "https://example.com", "maxSeconds": 120, "idleSeconds": 60,
+    }))
+    .unwrap();
+    let long_session_task: ferricheck_core::protocol::Task = serde_json::from_value(serde_json::json!({
+      "type": "session", "sessionId": uuid::Uuid::nil(), "kind": "ferridriver",
+      "url": "https://example.com", "maxSeconds": 900, "idleSeconds": 300,
+    }))
+    .unwrap();
+    let extendable_session_task: ferricheck_core::protocol::Task = serde_json::from_value(serde_json::json!({
+      "type": "session", "sessionId": uuid::Uuid::nil(), "kind": "cdp",
+      "url": "https://example.com", "maxSeconds": 120, "idleSeconds": 60, "extendableTo": 900,
+    }))
+    .unwrap();
+    let mcp_session_task: ferricheck_core::protocol::Task = serde_json::from_value(serde_json::json!({
+      "type": "session", "sessionId": uuid::Uuid::nil(), "kind": "mcp",
       "url": "https://example.com", "maxSeconds": 60, "idleSeconds": 30,
     }))
     .unwrap();
+    let suite_task: ferricheck_core::protocol::Task = serde_json::from_value(serde_json::json!({
+      "type": "suite", "runId": uuid::Uuid::nil(), "unitId": uuid::Uuid::nil(), "delivery": 1,
+      "manifest": "abc", "workdir": "", "mode": "test", "tests": [], "workers": 2,
+      "browser": "chromium", "timeoutMs": 120_000,
+    }))
+    .unwrap();
     assert!(can_use_standby(&browser_check));
+    assert!(can_use_standby(&short_session_task));
+    assert!(can_use_standby(&mcp_session_task));
+    assert!(
+      !can_use_standby(&long_session_task),
+      "900s session exceeds standby max job duration and must cold-start"
+    );
+    assert!(
+      !can_use_standby(&extendable_session_task),
+      "session extendable past standby max job duration must cold-start"
+    );
     assert!(!can_use_standby(&http_check));
-    assert!(!can_use_standby(&session_task));
+    assert!(!can_use_standby(&suite_task));
+  }
+
+  #[tokio::test]
+  async fn standby_or_cold_dispatch_claims_single_use_and_falls_back_when_empty_or_ineligible() {
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
+    use parking_lot::Mutex;
+
+    use super::{AcquiredSandbox, acquire_sandbox_or_cold};
+    use crate::sandbox::standby::{StandbyPool, StandbyPoolOptions};
 
     let destroyed_log = Arc::new(Mutex::new(Vec::new()));
     let spawner = Arc::new(FakeStandbySpawner {
@@ -2113,6 +2148,33 @@ esac
       .await
       .unwrap();
     assert!(matches!(disabled, AcquiredSandbox::Cold("cold-none")));
+  }
+
+  #[test]
+  fn session_registry_lives_outside_job_dir() {
+    let work = std::env::temp_dir().join(format!("ferricheck-standby-reg-{}", uuid::Uuid::now_v7()));
+    let job_id = uuid::Uuid::now_v7();
+    let ctx = crate::exec::Context {
+      policy: crate::exec::Policy { allow_private: false },
+      tls: crate::exec::http::TlsConfigs::new(&[]).unwrap(),
+      proxies: Arc::new(crate::exec::net::Proxies::none()),
+      ferridriver: "ferridriver".into(),
+      wlandr: "wlandr".into(),
+      work_dir: work.clone(),
+      egress: None,
+      sandbox: None,
+      session_switches: Arc::from([]),
+      worker_pool: None,
+      bot_auth: None,
+    };
+    let job_dir = crate::exec::browser::job_dir(&ctx, job_id);
+    let registry_dir = crate::session::registry_dir(&ctx, job_id);
+    assert_eq!(registry_dir, work.join("sessions").join(job_id.to_string()));
+    assert!(
+      !registry_dir.starts_with(&job_dir),
+      "host PID registry must never live inside job_dir"
+    );
+    assert!(!job_dir.starts_with(&registry_dir));
   }
 
   #[tokio::test]

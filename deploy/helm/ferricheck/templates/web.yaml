@@ -126,11 +126,11 @@ spec:
     - host: {{ .Values.ingress.host | quote }}
       http:
         paths:
-          # Runners and tunnel agents outside the cluster, such as a private
-          # location's, speak to the control plane itself. Public RFC 9421 Web
-          # Bot Auth key directories (`/orgs/{org}/projects/{project}/.well-known/
+          # Runners, tunnel agents, SCIM 2.0 provisioning, and OIDC issuer
+          # discovery/JWKS speak directly to the control plane. Public RFC 9421
+          # Web Bot Auth key directories (`/orgs/{org}/projects/{project}/.well-known/
           # http-message-signatures-directory`) are proxied by the web server.
-          {{- range list "/runner/" "/tunnel/" }}
+          {{- range list "/runner/" "/tunnel/" "/scim/v2" "/.well-known/openid-configuration" "/.well-known/jwks.json" }}
           - path: {{ . }}
             pathType: Prefix
             backend:

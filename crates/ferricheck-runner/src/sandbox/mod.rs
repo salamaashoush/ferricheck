@@ -278,9 +278,10 @@ const NO_PROXY_PORT: u16 = 9;
 /// on inside their isolated network namespace; outbound connections are refused
 /// until a job binds its egress proxy via [`Container::attach_egress`].
 const STANDBY_PROXY_PORT: u16 = 18_080;
-/// Maximum check execution lifetime reserved beyond a standby container's idle
-/// TTL so a container claimed right before idle expiry still completes its job.
-const STANDBY_MAX_JOB_DURATION: Duration = Duration::from_secs(300);
+/// Maximum check or session execution lifetime reserved beyond a standby
+/// container's idle TTL so a container claimed right before idle expiry still
+/// completes its job.
+pub const STANDBY_MAX_JOB_DURATION: Duration = Duration::from_secs(300);
 const JOB_LABEL: &str = "ferricheck.job";
 const STANDBY_LABEL: &str = "ferricheck.standby";
 

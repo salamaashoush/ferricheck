@@ -4,7 +4,9 @@ summary: Authenticate outbound synthetic checks to WAFs and CDNs with RFC 9421 E
 
 **Web Bot Auth** cryptographically signs outbound synthetic check requests using **RFC 9421 HTTP Message Signatures** with per-project **Ed25519** keys. Instead of maintaining brittle IP allowlists or shared bypass headers, your CDN or WAF verifies each request signature directly against your project's public key directory.
 
-HTTP and multi-step check requests are signed directly using RFC 9421 HTTP Message Signatures. For browser checks and test suites, ferricheck passes the project's active signing configuration into `ferridriver`'s `[webBotAuth]` config section.
+{% callout tone="note" %}
+RFC 9421 signing currently signs **HTTP and multi-step** synthetic checks directly. Browser-level request signing is staged via `ferridriver`'s `[webBotAuth]` configuration.
+{% /callout %}
 
 Manage signing keys under {% app path="/[org]/[project]/settings/bot-auth" %}Web Bot Auth{% /app %} in project settings.
 

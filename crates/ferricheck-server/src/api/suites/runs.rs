@@ -63,6 +63,7 @@ pub fn router() -> OpenApiRouter<AppState> {
     .routes(routes!(export_suite_run))
     .routes(routes!(suite_result))
     .routes(routes!(result_artifact))
+    .routes(routes!(result_heal_hints))
     .routes(routes!(unit_events))
 }
 
@@ -2486,6 +2487,367 @@ async fn result_artifact(
   crate::api::runs::serve_artifact(&state, artifact, &headers).await
 }
 
+/// Maximum trace archive size fetched for deterministic locator healing (64 MiB).
+const MAX_TRACE_ZIP_BYTES: usize = 64 * 1024 * 1024;
+/// Maximum `.trace` stream entries extracted from a single trace archive.
+const MAX_TRACE_ENTRIES: usize = 64;
+/// Maximum combined decompressed `.trace` bytes parsed per request (32 MiB).
+const MAX_TOTAL_TRACE_BYTES: usize = 32 * 1024 * 1024;
+/// Maximum healing hints returned per test attempt.
+const MAX_HEAL_HINTS: usize = 50;
+/// Zip central directory entry signature (`PK\x01\x02`).
+const ZIP_DIRECTORY_ENTRY: u32 = 0x0201_4b50;
+
+/// One deterministic, zero-LLM locator healing suggestion for a failed
+/// interaction recorded in a test attempt's trace archive.
+#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HealHint {
+  pub action: String,
+  pub failed_selector: String,
+  pub suggested: String,
+  pub strategy: String,
+  pub confidence: f64,
+  pub reason: String,
+}
+
+/// Ranked deterministic locator healing hints for a test attempt.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HealHintsResponse {
+  pub hints: Vec<HealHint>,
+}
+
+/// Maximum concurrent `heal-hints` trace archive extractions across requests.
+const MAX_CONCURRENT_HEAL_EXTRACTIONS: usize = 8;
+
+static HEAL_HINTS_SEMAPHORE: std::sync::LazyLock<tokio::sync::Semaphore> =
+  std::sync::LazyLock::new(|| tokio::sync::Semaphore::new(MAX_CONCURRENT_HEAL_EXTRACTIONS));
+
+fn create_heal_temp_dir() -> std::io::Result<std::path::PathBuf> {
+  let tmp_dir = std::env::temp_dir().join(format!("ferricheck-heal-{}", Uuid::now_v7()));
+  let mut builder = std::fs::DirBuilder::new();
+  #[cfg(unix)]
+  {
+    use std::os::unix::fs::DirBuilderExt as _;
+    builder.mode(0o700);
+  }
+  builder.create(&tmp_dir)?;
+  #[cfg(unix)]
+  {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::set_permissions(&tmp_dir, std::fs::Permissions::from_mode(0o700))?;
+  }
+  Ok(tmp_dir)
+}
+
+struct TempDirGuard(std::path::PathBuf);
+
+impl Drop for TempDirGuard {
+  fn drop(&mut self) {
+    let _ = std::fs::remove_dir_all(&self.0);
+  }
+}
+
+fn strategy_name(strategy: ferridriver_trace::heal::LocatorStrategy) -> &'static str {
+  use ferridriver_trace::heal::LocatorStrategy;
+  match strategy {
+    LocatorStrategy::TestId => "test_id",
+    LocatorStrategy::RoleAndName => "role_and_name",
+    LocatorStrategy::Label => "label",
+    LocatorStrategy::Placeholder => "placeholder",
+    LocatorStrategy::AltText => "alt_text",
+    LocatorStrategy::Text => "text",
+    LocatorStrategy::CssStable => "css_stable",
+  }
+}
+
+fn zip_u16_at(bytes: &[u8], at: usize) -> Option<u16> {
+  let slice = bytes.get(at..at.checked_add(2)?)?;
+  Some(u16::from_le_bytes([slice[0], slice[1]]))
+}
+
+fn zip_u32_at(bytes: &[u8], at: usize) -> Option<u32> {
+  let slice = bytes.get(at..at.checked_add(4)?)?;
+  Some(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
+}
+
+/// Extracts bounded `.trace` streams from an in-memory Playwright/ferridriver
+/// trace zip archive using `crate::zip_index` size and decompression guards.
+fn extract_trace_streams(trace_zip: &[u8]) -> anyhow::Result<Vec<bytes::Bytes>> {
+  if trace_zip.len() < 22 || trace_zip.len() > MAX_TRACE_ZIP_BYTES {
+    return Ok(Vec::new());
+  }
+  let tail_start = trace_zip.len().saturating_sub(64 * 1024 + 22);
+  let (dir_offset, dir_len) = crate::zip_index::end_of_directory(&trace_zip[tail_start..])?;
+  if dir_len > crate::zip_index::MAX_DIRECTORY_BYTES {
+    anyhow::bail!("trace zip central directory exceeds limit");
+  }
+  let dir_start = usize::try_from(dir_offset)?;
+  let dir_size = usize::try_from(dir_len)?;
+  let dir_end = dir_start
+    .checked_add(dir_size)
+    .filter(|&end| end <= trace_zip.len())
+    .ok_or_else(|| anyhow::anyhow!("trace zip central directory out of bounds"))?;
+  let directory = &trace_zip[dir_start..dir_end];
+
+  let mut streams = Vec::new();
+  let mut total_bytes: usize = 0;
+  let mut at: usize = 0;
+  while at.checked_add(46).is_some_and(|end| end <= directory.len()) {
+    if zip_u32_at(directory, at) != Some(ZIP_DIRECTORY_ENTRY) {
+      anyhow::bail!("corrupt trace zip central directory");
+    }
+    let method = zip_u16_at(directory, at + 10).ok_or_else(|| anyhow::anyhow!("truncated zip entry"))?;
+    let compressed_size =
+      u64::from(zip_u32_at(directory, at + 20).ok_or_else(|| anyhow::anyhow!("truncated zip entry"))?);
+    let size = u64::from(zip_u32_at(directory, at + 24).ok_or_else(|| anyhow::anyhow!("truncated zip entry"))?);
+    let name_len = usize::from(zip_u16_at(directory, at + 28).ok_or_else(|| anyhow::anyhow!("truncated zip entry"))?);
+    let extra_len = usize::from(zip_u16_at(directory, at + 30).ok_or_else(|| anyhow::anyhow!("truncated zip entry"))?);
+    let comment_len =
+      usize::from(zip_u16_at(directory, at + 32).ok_or_else(|| anyhow::anyhow!("truncated zip entry"))?);
+    let header_offset =
+      u64::from(zip_u32_at(directory, at + 42).ok_or_else(|| anyhow::anyhow!("truncated zip entry"))?);
+
+    let name_start = at + 46;
+    let name_end = name_start
+      .checked_add(name_len)
+      .filter(|&end| end <= directory.len())
+      .ok_or_else(|| anyhow::anyhow!("truncated zip entry name"))?;
+    let next = name_end
+      .checked_add(extra_len)
+      .and_then(|pos| pos.checked_add(comment_len))
+      .filter(|&end| end <= directory.len())
+      .ok_or_else(|| anyhow::anyhow!("truncated zip entry trailer"))?;
+
+    let is_trace_stream = std::str::from_utf8(&directory[name_start..name_end]).is_ok_and(|name| {
+      std::path::Path::new(name)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("trace"))
+    });
+    at = next;
+    if !is_trace_stream {
+      continue;
+    }
+    if streams.len() >= MAX_TRACE_ENTRIES {
+      break;
+    }
+    if compressed_size > crate::zip_index::MAX_ENTRY_COMPRESSED_BYTES {
+      anyhow::bail!("trace stream compressed size exceeds limit");
+    }
+    let declared_size = usize::try_from(size).unwrap_or(usize::MAX);
+    if total_bytes.saturating_add(declared_size) > MAX_TOTAL_TRACE_BYTES {
+      anyhow::bail!("trace streams exceed total decompressed size limit");
+    }
+    let header_start = usize::try_from(header_offset)?;
+    let header_end = header_start
+      .checked_add(30)
+      .filter(|&end| end <= trace_zip.len())
+      .ok_or_else(|| anyhow::anyhow!("trace zip local header out of bounds"))?;
+    let local_len = usize::try_from(crate::zip_index::local_header_len(
+      &trace_zip[header_start..header_end],
+    )?)?;
+    let data_start = header_start
+      .checked_add(local_len)
+      .ok_or_else(|| anyhow::anyhow!("trace zip data offset overflow"))?;
+    let data_end = data_start
+      .checked_add(usize::try_from(compressed_size)?)
+      .filter(|&end| end <= trace_zip.len())
+      .ok_or_else(|| anyhow::anyhow!("trace zip entry data out of bounds"))?;
+    let entry = crate::zip_index::Entry {
+      method,
+      compressed_size,
+      size,
+      header_offset,
+    };
+    let decompressed =
+      crate::zip_index::decompress(entry, bytes::Bytes::copy_from_slice(&trace_zip[data_start..data_end]))?;
+    total_bytes = total_bytes.saturating_add(decompressed.len());
+    if total_bytes > MAX_TOTAL_TRACE_BYTES {
+      anyhow::bail!("trace streams exceed total decompressed size limit");
+    }
+    streams.push(decompressed);
+  }
+
+  Ok(streams)
+}
+
+/// Parses a Playwright/ferridriver trace archive safely and returns ranked,
+/// zero-LLM deterministic locator healing hints for failed interactions.
+/// Corrupt, oversized, or non-matching archives return an empty `Vec`.
+fn extract_heal_hints_from_trace(trace_zip: &[u8]) -> Vec<HealHint> {
+  let streams = match extract_trace_streams(trace_zip) {
+    Ok(streams) if !streams.is_empty() => streams,
+    Ok(_) => return Vec::new(),
+    Err(error) => {
+      tracing::debug!(error = %format!("{error:#}"), "could not read trace streams for heal hints");
+      return Vec::new();
+    },
+  };
+
+  let tmp_dir = match create_heal_temp_dir() {
+    Ok(dir) => dir,
+    Err(error) => {
+      tracing::debug!(error = %error, "could not create temp dir for trace heal hints");
+      return Vec::new();
+    },
+  };
+  let _guard = TempDirGuard(tmp_dir.clone());
+  let mut staged_bytes: usize = 0;
+  for (idx, stream) in streams.iter().enumerate() {
+    let next_total = staged_bytes.saturating_add(stream.len());
+    if next_total > MAX_TOTAL_TRACE_BYTES {
+      tracing::debug!(next_total, "staged trace streams exceed decompressed byte budget");
+      return Vec::new();
+    }
+    staged_bytes = next_total;
+    if let Err(error) = std::fs::write(tmp_dir.join(format!("ctx-{idx}.trace")), stream) {
+      tracing::debug!(error = %error, "could not stage trace stream for heal hints");
+      return Vec::new();
+    }
+  }
+
+  let model = match ferridriver_trace::model::TraceModel::load(&ferridriver_trace::model::TraceSource::Dir(tmp_dir)) {
+    Ok(model) => model,
+    Err(error) => {
+      tracing::debug!(%error, "could not parse trace model for heal hints");
+      return Vec::new();
+    },
+  };
+
+  let mut hints = Vec::new();
+  for ctx in &model.contexts {
+    let mut elements = ctx.page_elements.clone();
+    for action in &ctx.actions {
+      if action.error.is_none()
+        && let Some(fp) = action.dom_fingerprint.as_ref()
+      {
+        elements.push(fp.clone());
+      }
+    }
+    if elements.is_empty() {
+      continue;
+    }
+    for action in &ctx.actions {
+      if action.error.is_none() || (action.locator_bundle.is_none() && action.dom_fingerprint.is_none()) {
+        continue;
+      }
+      let api_name = action.api_name();
+      if ferridriver_trace::heal::is_assertion_action(&api_name)
+        || ferridriver_trace::heal::is_assertion_action(&action.title)
+      {
+        continue;
+      }
+      let failed_selector = action
+        .params
+        .get("selector")
+        .and_then(Value::as_str)
+        .or_else(|| action.locator_bundle.as_ref().and_then(|b| b.css.as_deref()))
+        .unwrap_or_default()
+        .to_owned();
+      let action_name = if api_name.is_empty() {
+        action.display_title().to_owned()
+      } else {
+        api_name
+      };
+      for candidate in ferridriver_trace::heal::rank_heal_candidates(action, &elements) {
+        hints.push(HealHint {
+          action: action_name.clone(),
+          failed_selector: failed_selector.clone(),
+          suggested: candidate.locator,
+          strategy: strategy_name(candidate.strategy).to_owned(),
+          confidence: candidate.confidence,
+          reason: candidate.reason,
+        });
+        if hints.len() >= MAX_HEAL_HINTS {
+          return hints;
+        }
+      }
+    }
+  }
+  hints
+}
+
+/// Get locator healing hints
+///
+/// Lazily inspects the attempt's recorded trace archive (when present) using
+/// `ferridriver-trace`'s zero-LLM multi-locator scorer and returns ranked
+/// Playwright locator suggestions. Returns an empty list when no trace
+/// artifact is attached or no failed interactions have matching candidates.
+#[utoipa::path(
+  get,
+  path = "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/results/{result}/heal-hints",
+  tag = "suites",
+  params(
+    ("org" = String, Path),
+    ("project" = String, Path),
+    ("id" = Uuid, Path),
+    ("result" = Uuid, Path)
+  ),
+  responses((status = 200, body = HealHintsResponse))
+)]
+async fn result_heal_hints(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid, Uuid)>,
+) -> ApiResult<Json<HealHintsResponse>> {
+  let (_, _, id, result) = path;
+  visible_run(&state, &access, id).await?;
+  let artifacts = sqlx::query_scalar!(
+    "SELECT artifacts FROM test_results WHERE id = $1 AND suite_run_id = $2",
+    result,
+    id
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .ok_or(ApiError::NotFound("result"))?;
+  let Some(trace) = artifacts
+    .as_array()
+    .into_iter()
+    .flatten()
+    .filter_map(|artifact| <Artifact as serde::Deserialize>::deserialize(artifact).ok())
+    .find(|artifact| artifact.kind() == ArtifactKind::Trace)
+  else {
+    return Ok(Json(HealHintsResponse { hints: Vec::new() }));
+  };
+  let max_bytes = u64::try_from(MAX_TRACE_ZIP_BYTES).unwrap_or(u64::MAX);
+  let size = match state.storage.size(&trace.key).await {
+    Ok(size) if size <= max_bytes => size,
+    Ok(size) => {
+      tracing::debug!(%result, size, "trace artifact exceeds heal-hints size cap");
+      return Ok(Json(HealHintsResponse { hints: Vec::new() }));
+    },
+    Err(error) => {
+      tracing::debug!(%result, error = %format!("{error:#}"), "trace artifact unavailable for heal-hints");
+      return Ok(Json(HealHintsResponse { hints: Vec::new() }));
+    },
+  };
+  if size == 0 {
+    return Ok(Json(HealHintsResponse { hints: Vec::new() }));
+  }
+  let _permit = HEAL_HINTS_SEMAPHORE
+    .acquire()
+    .await
+    .map_err(|error| anyhow::anyhow!("heal-hints semaphore closed: {error}"))?;
+  let bytes = match state.storage.get(&trace.key).await {
+    Ok(object) => match object.bytes().await {
+      Ok(bytes) => bytes,
+      Err(error) => {
+        tracing::debug!(%result, error = %format!("{error:#}"), "failed reading trace artifact bytes");
+        return Ok(Json(HealHintsResponse { hints: Vec::new() }));
+      },
+    },
+    Err(error) => {
+      tracing::debug!(%result, error = %format!("{error:#}"), "failed loading trace artifact for heal-hints");
+      return Ok(Json(HealHintsResponse { hints: Vec::new() }));
+    },
+  };
+  let hints = tokio::task::spawn_blocking(move || extract_heal_hints_from_trace(&bytes))
+    .await
+    .unwrap_or_default();
+  Ok(Json(HealHintsResponse { hints }))
+}
+
 /// Get a unit's events.
 ///
 /// A unit's ferridriver events as JSON Lines in the blob schema, step
@@ -3450,5 +3812,90 @@ mod tests {
 
     let too_long = format!("https://example.com/{}", "a".repeat(2000));
     assert!(validate_issue_url(Some(too_long)).is_err());
+  }
+
+  fn build_synthetic_trace_zip(entries: &[(&str, &str)]) -> Vec<u8> {
+    use std::io::Write as _;
+    let mut buffer = std::io::Cursor::new(Vec::new());
+    {
+      let mut zip = zip::ZipWriter::new(&mut buffer);
+      let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+      for &(name, contents) in entries {
+        zip.start_file(name, opts).unwrap();
+        zip.write_all(contents.as_bytes()).unwrap();
+      }
+      zip.finish().unwrap();
+    }
+    buffer.into_inner()
+  }
+
+  #[test]
+  fn extract_heal_hints_from_trace_ranks_candidates_and_skips_assertions() {
+    let stream = concat!(
+      r#"{"version":8,"type":"context-options","origin":"library","browserName":"chromium","platform":"linux","wallTime":1000,"monotonicTime":0,"title":"checkout","options":{}}"#,
+      "\n",
+      r##"{"type":"before","callId":"call@1","startTime":10,"class":"Locator","method":"click","title":"locator.click","params":{"selector":"#old-checkout-btn"},"locatorBundle":{"role":"button","name":"Complete Purchase","testId":"checkout-submit","css":"#old-checkout-btn","tag":"button","landmark":"main"}}"##,
+      "\n",
+      r#"{"type":"after","callId":"call@1","endTime":50,"error":{"name":"TimeoutError","message":"locator not found"},"pageElements":[{"ariaRole":"button","accessibleName":"Cancel","tag":"button","attributes":{"id":"cancel-btn"},"ancestorRoles":["main"],"siblingIndex":0},{"ariaRole":"button","accessibleName":"Complete Purchase","tag":"button","attributes":{"id":"new-checkout-btn-v2","data-testid":"checkout-submit"},"ancestorRoles":["main","form"],"siblingIndex":1}]}"#,
+      "\n",
+      r##"{"type":"before","callId":"call@2","startTime":60,"class":"LocatorAssertions","method":"toBeVisible","title":"expect(locator).toBeVisible","params":{"selector":"#old-checkout-btn"},"locatorBundle":{"role":"button","name":"Complete Purchase","testId":"checkout-submit"}}"##,
+      "\n",
+      r#"{"type":"after","callId":"call@2","endTime":90,"error":{"name":"AssertionError","message":"not visible"}}"#,
+      "\n",
+    );
+    let archive = build_synthetic_trace_zip(&[("trace.trace", stream)]);
+
+    let hints = extract_heal_hints_from_trace(&archive);
+    assert!(hints.len() >= 2, "expected ranked test_id + role hints, got {hints:?}");
+    assert_eq!(hints[0].action, "Locator.click");
+    assert_eq!(hints[0].failed_selector, "#old-checkout-btn");
+    assert_eq!(hints[0].suggested, "getByTestId('checkout-submit')");
+    assert_eq!(hints[0].strategy, "test_id");
+    assert!(hints[0].confidence >= 0.95, "got {}", hints[0].confidence);
+    assert_eq!(hints[1].suggested, "getByRole('button', { name: 'Complete Purchase' })");
+    assert_eq!(hints[1].strategy, "role_and_name");
+    assert!(hints[0].confidence >= hints[1].confidence);
+    // Assertion calls must never be healed.
+    assert!(
+      hints
+        .iter()
+        .all(|h| !h.action.contains("Assertions") && !h.action.contains("toBeVisible")),
+      "assertions must never emit heal hints: {hints:?}"
+    );
+  }
+
+  #[test]
+  fn extract_heal_hints_from_trace_handles_corrupt_empty_and_unmatched_archives() {
+    assert_eq!(extract_heal_hints_from_trace(&[]), Vec::new());
+    assert_eq!(extract_heal_hints_from_trace(b"not a zip archive at all"), Vec::new());
+
+    // Valid zip without any `.trace` streams.
+    let no_trace = build_synthetic_trace_zip(&[("readme.txt", "hello")]);
+    assert_eq!(extract_heal_hints_from_trace(&no_trace), Vec::new());
+
+    // Trace with only passing actions / no matching candidates returns empty cleanly.
+    let passing_stream = concat!(
+      r#"{"version":8,"type":"context-options","origin":"library","browserName":"chromium","platform":"linux","wallTime":1000,"monotonicTime":0,"title":"ok","options":{}}"#,
+      "\n",
+      r##"{"type":"before","callId":"call@1","startTime":10,"class":"Locator","method":"click","title":"locator.click","params":{"selector":"#ok"}}"##,
+      "\n",
+      r#"{"type":"after","callId":"call@1","endTime":20}"#,
+      "\n",
+    );
+    let passing_zip = build_synthetic_trace_zip(&[("trace.trace", passing_stream)]);
+    assert_eq!(extract_heal_hints_from_trace(&passing_zip), Vec::new());
+  }
+
+  #[test]
+  fn heal_temp_dir_uses_0700_permissions_and_concurrency_cap_is_bounded() {
+    let dir = create_heal_temp_dir().unwrap();
+    let _guard = TempDirGuard(dir.clone());
+    #[cfg(unix)]
+    {
+      use std::os::unix::fs::PermissionsExt as _;
+      let mode = std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+      assert_eq!(mode, 0o700, "heal-hints temp dir must be mode 0700");
+    }
+    assert_eq!(MAX_CONCURRENT_HEAL_EXTRACTIONS, 8);
   }
 }

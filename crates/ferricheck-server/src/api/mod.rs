@@ -44,6 +44,7 @@ pub mod lifecycle;
 pub mod locations;
 pub mod maintenance;
 pub mod meta;
+pub mod metrics;
 pub mod mfa;
 pub mod network;
 pub mod oauth;
@@ -221,6 +222,7 @@ fn request_router(include_billing: bool) -> OpenApiRouter<AppState> {
     .merge(environments::router())
     .merge(locations::router())
     .merge(signals::router())
+    .merge(metrics::router())
     .merge(observability::router())
     .merge(ai_provider::router())
     .merge(anthropic_key::router())

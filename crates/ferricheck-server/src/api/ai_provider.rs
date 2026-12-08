@@ -17,7 +17,7 @@ use crate::access::OrgAction;
 use crate::ai::messages::Provider;
 use crate::ai::{
   AiAuthMode, DEFAULT_BEDROCK_REGION, OrgAiCredentials, canonicalize_base_url, credential_hint, default_models_for,
-  validate_aws_region, validate_base_url, validate_model,
+  validate_aws_region, validate_base_url_with_policy, validate_model,
 };
 use crate::api::audit;
 use crate::auth::OrgAccess;
@@ -416,7 +416,7 @@ fn validate_provider_fields(
   auth_mode: AiAuthMode,
   base_url: Option<&str>,
   aws_region: Option<&str>,
-  allow_private_egress: bool,
+  egress_policy: &crate::egress::EgressPolicy,
 ) -> ApiResult<(Option<String>, Option<String>)> {
   if !auth_mode.valid_for(provider) {
     return Err(ApiError::invalid(
@@ -439,7 +439,8 @@ fn validate_provider_fields(
 
   let validated_base_url = match non_empty_opt(base_url) {
     Some(raw) => {
-      let parsed = validate_base_url(raw, allow_private_egress).map_err(|err| ApiError::invalid("baseUrl", err))?;
+      let parsed =
+        validate_base_url_with_policy(raw, egress_policy).map_err(|err| ApiError::invalid("baseUrl", err))?;
       canonicalize_base_url(provider, &parsed, validated_region.as_deref())
     },
     None => None,
@@ -693,7 +694,7 @@ async fn put_ai_provider(
     auth_mode,
     input.base_url.as_deref(),
     input.aws_region.as_deref(),
-    state.config.allow_private_egress,
+    state.egress.policy(),
   )?;
   let cfg = ValidatedPut {
     provider: input.provider,
@@ -830,7 +831,7 @@ fn resolve_test_target(
   input: &OrgAiProviderTestInput,
   stored: Option<&StoredRow>,
   legacy: Option<&LegacyRow>,
-  allow_private_egress: bool,
+  egress_policy: &crate::egress::EgressPolicy,
 ) -> ApiResult<ProbeTarget> {
   if let Some(provider) = input.provider {
     let auth_mode = input.auth_mode.unwrap_or_else(|| AiAuthMode::default_for(provider));
@@ -839,7 +840,7 @@ fn resolve_test_target(
       auth_mode,
       input.base_url.as_deref(),
       input.aws_region.as_deref(),
-      allow_private_egress,
+      egress_policy,
     )?;
     let model = validate_optional_model("model", input.model.as_deref())?;
     return Ok(ProbeTarget {
@@ -859,13 +860,8 @@ fn resolve_test_target(
       .ok_or_else(|| anyhow::anyhow!("unknown org_ai_config auth_mode: {}", row.auth_mode))?;
     let base_url_input = input.base_url.as_deref().or(row.base_url.as_deref());
     let aws_region_input = input.aws_region.as_deref().or(row.aws_region.as_deref());
-    let (base_url, aws_region) = validate_provider_fields(
-      provider,
-      auth_mode,
-      base_url_input,
-      aws_region_input,
-      allow_private_egress,
-    )?;
+    let (base_url, aws_region) =
+      validate_provider_fields(provider, auth_mode, base_url_input, aws_region_input, egress_policy)?;
     let model = match input.model.as_deref() {
       Some(raw) => validate_optional_model("model", Some(raw))?,
       None => row.model.clone(),
@@ -886,7 +882,7 @@ fn resolve_test_target(
       auth_mode,
       input.base_url.as_deref(),
       input.aws_region.as_deref(),
-      allow_private_egress,
+      egress_policy,
     )?;
     let model = validate_optional_model("model", input.model.as_deref())?;
     return Ok(ProbeTarget {
@@ -1002,12 +998,7 @@ async fn test_ai_provider(
     None
   };
 
-  let target = resolve_test_target(
-    &input,
-    stored.as_ref(),
-    legacy.as_ref(),
-    state.config.allow_private_egress,
-  )?;
+  let target = resolve_test_target(&input, stored.as_ref(), legacy.as_ref(), state.egress.policy())?;
   let creds =
     resolve_test_credentials(&state, access.org_id, &target, &input, stored.as_ref(), legacy.as_ref()).await?;
 
@@ -1248,10 +1239,13 @@ mod tests {
 
   #[test]
   fn validates_provider_and_auth_mode_combinations_and_keyless_base_url() {
-    assert!(validate_provider_fields(Provider::Anthropic, AiAuthMode::None, None, None, false).is_err());
-    assert!(validate_provider_fields(Provider::Bedrock, AiAuthMode::ApiKey, None, None, false).is_err());
+    let strict = crate::egress::EgressPolicy::from_allow_private(false);
+    let allow_private = crate::egress::EgressPolicy::from_allow_private(true);
+
+    assert!(validate_provider_fields(Provider::Anthropic, AiAuthMode::None, None, None, &strict).is_err());
+    assert!(validate_provider_fields(Provider::Bedrock, AiAuthMode::ApiKey, None, None, &strict).is_err());
     // Keyless OpenAI without custom base URL is rejected.
-    assert!(validate_provider_fields(Provider::OpenAi, AiAuthMode::None, None, None, true).is_err());
+    assert!(validate_provider_fields(Provider::OpenAi, AiAuthMode::None, None, None, &allow_private).is_err());
     // Keyless OpenAI pointing at official default URL (canonicalized to None) is rejected.
     assert!(
       validate_provider_fields(
@@ -1259,7 +1253,7 @@ mod tests {
         AiAuthMode::None,
         Some("https://api.openai.com/v1"),
         None,
-        true
+        &allow_private
       )
       .is_err()
     );
@@ -1269,7 +1263,7 @@ mod tests {
       AiAuthMode::None,
       Some("http://127.0.0.1:11434/v1"),
       None,
-      true,
+      &allow_private,
     )
     .unwrap();
     assert_eq!(base.as_deref(), Some("http://127.0.0.1:11434/v1"));
@@ -1281,7 +1275,56 @@ mod tests {
         AiAuthMode::None,
         Some("http://127.0.0.1:11434/v1"),
         None,
-        false
+        &strict
+      )
+      .is_err()
+    );
+
+    // Granular allow_hosts and allow_cidrs work for tenant BYOK URLs even with allow_private=false.
+    let granular = crate::egress::EgressPolicy {
+      allow_private: false,
+      allow_metadata: false,
+      allow_cidrs: vec!["10.20.0.0/16".parse().unwrap()],
+      allow_hosts: vec!["ollama.internal".to_owned()],
+      deny_cidrs: vec!["10.20.99.0/24".parse().unwrap()],
+    };
+    assert!(
+      validate_provider_fields(
+        Provider::OpenAi,
+        AiAuthMode::None,
+        Some("http://ollama.internal:11434/v1"),
+        None,
+        &granular
+      )
+      .is_ok()
+    );
+    assert!(
+      validate_provider_fields(
+        Provider::OpenAi,
+        AiAuthMode::None,
+        Some("http://10.20.1.5:11434/v1"),
+        None,
+        &granular
+      )
+      .is_ok()
+    );
+    assert!(
+      validate_provider_fields(
+        Provider::OpenAi,
+        AiAuthMode::None,
+        Some("http://10.20.99.5:11434/v1"),
+        None,
+        &granular
+      )
+      .is_err()
+    );
+    assert!(
+      validate_provider_fields(
+        Provider::OpenAi,
+        AiAuthMode::None,
+        Some("http://169.254.170.23/v1"),
+        None,
+        &allow_private
       )
       .is_err()
     );

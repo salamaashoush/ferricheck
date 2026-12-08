@@ -21,8 +21,16 @@ const SCOPES: Scope[] = [
   // h3 drops Accept unless told to forward it, and an MCP server refuses a
   // request that does not accept both JSON and event streams.
   { path: "/mcp", forwardAccept: true },
+  // SCIM 2.0 provisioning (Okta, Entra ID) negotiates application/scim+json.
+  { path: "/scim/v2", forwardAccept: true },
+  // Private-location runners and tunnel agents connecting through the web edge.
+  { path: "/runner" },
+  { path: "/tunnel" },
   { path: "/.well-known/oauth-protected-resource" },
   { path: "/.well-known/oauth-authorization-server" },
+  // OIDC issuer discovery and JWKS for secret-store workload identity federation.
+  { path: "/.well-known/openid-configuration" },
+  { path: "/.well-known/jwks.json" },
 ];
 
 // Public RFC 9421 Web Bot Auth key directory served directly by the control

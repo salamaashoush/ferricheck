@@ -7,7 +7,7 @@
 //! within a minute of an outage and clear immediately upon recovery without
 //! double-counting the current hour.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::{self, Write as _};
 
 use chrono::{DateTime, Duration, TimeZone as _, Utc};
@@ -635,31 +635,93 @@ where
   .await
 }
 
+/// Which checks an SLO covers: either an explicit list or every check in a project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SloCheckScope<'a> {
+  Explicit(&'a [Uuid]),
+  AllProjectChecks(Uuid),
+}
+
+impl<'a> SloCheckScope<'a> {
+  /// Classifies a configured `check_ids` slice: empty means all checks in `project_id`.
+  #[must_use]
+  pub const fn from_configured(project_id: Uuid, check_ids: &'a [Uuid]) -> Self {
+    if check_ids.is_empty() {
+      Self::AllProjectChecks(project_id)
+    } else {
+      Self::Explicit(check_ids)
+    }
+  }
+}
+
+/// Resolves which check IDs an SLO covers, calling `load_project_checks` only
+/// when `configured` is empty ("All project checks").
+pub fn resolve_slo_check_ids<E>(
+  project_id: Uuid,
+  configured: &[Uuid],
+  load_project_checks: impl FnOnce(Uuid) -> Result<Vec<Uuid>, E>,
+) -> Result<Vec<Uuid>, E> {
+  match SloCheckScope::from_configured(project_id, configured) {
+    SloCheckScope::Explicit(ids) => Ok(ids.to_vec()),
+    SloCheckScope::AllProjectChecks(pid) => load_project_checks(pid),
+  }
+}
+
+/// Resolves the effective check IDs for an SLO against `conn`.
+///
+/// When `configured` is empty ("All project checks"), loads every check in
+/// `project_id` belonging to a non-deleted project.
+async fn resolve_check_ids_on(
+  conn: &mut sqlx::PgConnection,
+  project_id: Uuid,
+  configured: &[Uuid],
+) -> Result<Vec<Uuid>, sqlx::Error> {
+  match SloCheckScope::from_configured(project_id, configured) {
+    SloCheckScope::Explicit(ids) => Ok(ids.to_vec()),
+    SloCheckScope::AllProjectChecks(pid) => {
+      // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
+      sqlx::query_scalar(
+        "SELECT c.id
+         FROM checks c
+         JOIN projects p ON p.id = c.project_id
+         WHERE c.project_id = $1
+           AND p.deleted_at IS NULL
+         ORDER BY c.id",
+      )
+      .bind(pid)
+      .fetch_all(conn)
+      .await
+    },
+  }
+}
+
 /// Loads historical hourly rollups (`check_stats_hourly`) and recent minute
-/// buckets (from `runs`) for `check_ids` over the full window required by `def`,
-/// aligned on a UTC hour boundary so the current hour is never double-counted.
+/// buckets (from `runs`) for `check_ids` (or all checks in `project_id` when
+/// `check_ids` is empty) over the full window required by `def`, aligned on a
+/// UTC hour boundary so the current hour is never double-counted.
 pub async fn load_slo_history(
   pool: &PgPool,
+  project_id: Uuid,
   check_ids: &[Uuid],
   def: &SloDefinition,
   now: DateTime<Utc>,
 ) -> Result<BucketedHistory, sqlx::Error> {
-  if check_ids.is_empty() {
-    return Ok(BucketedHistory::default());
-  }
   let mut conn = pool.acquire().await?;
-  load_slo_history_on(&mut conn, check_ids, def, now).await
+  load_slo_history_on(&mut conn, project_id, check_ids, def, now).await
 }
 
 async fn load_slo_history_on(
   conn: &mut sqlx::PgConnection,
+  project_id: Uuid,
   check_ids: &[Uuid],
   def: &SloDefinition,
   now: DateTime<Utc>,
 ) -> Result<BucketedHistory, sqlx::Error> {
-  if check_ids.is_empty() {
+  let resolved_check_ids = resolve_check_ids_on(conn, project_id, check_ids).await?;
+  if resolved_check_ids.is_empty() {
     return Ok(BucketedHistory::default());
   }
+  let check_ids = resolved_check_ids.as_slice();
 
   let max_rule_minutes = def
     .burn_rate_rules
@@ -756,7 +818,7 @@ pub async fn evaluate_slo_from_db(
   let def = slo.to_definition();
   let states = load_slo_alert_states(pool, slo.id).await?;
   let previous_firing = previous_firing_severity(&def.burn_rate_rules, &states);
-  let history = load_slo_history(pool, &slo.check_ids, &def, now).await?;
+  let history = load_slo_history(pool, slo.project_id, &slo.check_ids, &def, now).await?;
   Ok(evaluate_slo(&def, &history, now, previous_firing))
 }
 
@@ -858,7 +920,7 @@ pub async fn evaluate_project_slo(
   let def = row.to_definition();
   let states = load_slo_alert_states(pool, row.id).await?;
   let previous_firing = previous_firing_severity(&def.burn_rate_rules, &states);
-  let history = load_slo_history(pool, &row.check_ids, &def, now).await?;
+  let history = load_slo_history(pool, row.project_id, &row.check_ids, &def, now).await?;
   let evaluation = evaluate_slo(&def, &history, now, previous_firing);
   Ok(Some((row, evaluation, states)))
 }
@@ -906,91 +968,328 @@ impl EnabledSloClaim {
   }
 }
 
-async fn fallback_slo_targets(
-  tx: &mut sqlx::Transaction<'_, Postgres>,
-  org_id: Uuid,
-  route_event: &str,
-) -> Result<(Vec<Uuid>, bool), sqlx::Error> {
-  // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
-  let channels: Vec<Uuid> = sqlx::query_scalar(
-    "SELECT DISTINCT ch.id
-     FROM alert_routes r
-     LEFT JOIN escalation_targets t ON t.policy_id = r.policy_id AND t.position = 0
-     JOIN alert_channels ch
-       ON ch.id = COALESCE(r.channel_id, t.channel_id)
-      AND ch.enabled
-      AND ch.deleted_at IS NULL
-     WHERE r.org_id = $1
-       AND r.fallback
-       AND $2 = ANY(r.events)",
-  )
-  .bind(org_id)
-  .bind(route_event)
-  .fetch_all(&mut **tx)
-  .await?;
-  if !channels.is_empty() {
-    return Ok((channels, false));
-  }
-  // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
-  let notify_admins: bool = sqlx::query_scalar(
-    "SELECT EXISTS (
-       SELECT 1
-       FROM alert_routes r
-       WHERE r.org_id = $1
-         AND r.fallback
-         AND r.channel_id IS NULL
-         AND r.policy_id IS NULL
-         AND $2 = ANY(r.events)
-     )",
-  )
-  .bind(org_id)
-  .bind(route_event)
-  .fetch_one(&mut **tx)
-  .await?;
-  Ok((channels, notify_admins))
+/// A matched `alert_routes` entry (explicit or fallback).
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct MatchedAlertRoute {
+  pub channel_id: Option<Uuid>,
+  pub policy_id: Option<Uuid>,
+  pub fallback: bool,
+  pub events: Vec<String>,
 }
 
-/// Enqueues `notifications` outbox rows for an SLO burn-rate transition,
-/// matching the project's and organization's `alert_routes` (falling back to
-/// the organization's fallback route — including admin-email fallback — when
-/// no explicit route matches) plus any channel explicitly subscribed to the SLO
-/// event.
-async fn enqueue_slo_notifications(
+/// One target row from `escalation_targets` across any step of a policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::FromRow)]
+pub struct PolicyTarget {
+  pub policy_id: Uuid,
+  pub position: i16,
+  pub channel_id: Option<Uuid>,
+  pub schedule_id: Option<Uuid>,
+  pub user_id: Option<Uuid>,
+}
+
+/// Resolved notification recipients for an SLO burn-rate transition.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ResolvedSloRecipients {
+  pub channels: Vec<Uuid>,
+  pub users: Vec<Uuid>,
+  pub notify_admins: bool,
+}
+
+impl ResolvedSloRecipients {
+  fn is_empty(&self) -> bool {
+    self.channels.is_empty() && self.users.is_empty() && !self.notify_admins
+  }
+}
+
+/// Expands a single escalation policy to ONLY the lowest `position` step that
+/// resolves to at least one active recipient (channel, on-call responder, or
+/// direct member) so higher escalation tiers are not paged simultaneously.
+fn expand_policy_first_active_step(
+  policy_id: Uuid,
+  policy_targets: &[PolicyTarget],
+  on_call_by_schedule: &BTreeMap<Uuid, Option<Uuid>>,
+  active_channels: &BTreeSet<Uuid>,
+  active_members: &BTreeSet<Uuid>,
+  out: &mut ResolvedSloRecipients,
+) {
+  let mut steps: BTreeMap<i16, Vec<&PolicyTarget>> = BTreeMap::new();
+  for target in policy_targets.iter().filter(|target| target.policy_id == policy_id) {
+    steps.entry(target.position).or_default().push(target);
+  }
+  for step_targets in steps.into_values() {
+    let mut step_channels = Vec::new();
+    let mut step_users = Vec::new();
+    for target in step_targets {
+      if let Some(channel_id) = target.channel_id
+        && active_channels.contains(&channel_id)
+      {
+        step_channels.push(channel_id);
+      }
+      if let Some(user_id) = target.user_id
+        && active_members.contains(&user_id)
+      {
+        step_users.push(user_id);
+      }
+      if let Some(schedule_id) = target.schedule_id
+        && let Some(Some(user_id)) = on_call_by_schedule.get(&schedule_id)
+        && active_members.contains(user_id)
+      {
+        step_users.push(*user_id);
+      }
+    }
+    if !step_channels.is_empty() || !step_users.is_empty() {
+      out.channels.extend(step_channels);
+      out.users.extend(step_users);
+      break;
+    }
+  }
+}
+
+fn expand_route_targets(
+  routes: &[MatchedAlertRoute],
+  policy_targets: &[PolicyTarget],
+  on_call_by_schedule: &BTreeMap<Uuid, Option<Uuid>>,
+  active_channels: &BTreeSet<Uuid>,
+  active_members: &BTreeSet<Uuid>,
+) -> ResolvedSloRecipients {
+  let mut out = ResolvedSloRecipients::default();
+  for route in routes {
+    if let Some(channel_id) = route.channel_id {
+      if active_channels.contains(&channel_id) {
+        out.channels.push(channel_id);
+      }
+      continue;
+    }
+    if let Some(policy_id) = route.policy_id {
+      expand_policy_first_active_step(
+        policy_id,
+        policy_targets,
+        on_call_by_schedule,
+        active_channels,
+        active_members,
+        &mut out,
+      );
+      continue;
+    }
+    if route.fallback {
+      out.notify_admins = true;
+    }
+  }
+  out.channels.sort_unstable();
+  out.channels.dedup();
+  out.users.sort_unstable();
+  out.users.dedup();
+  out
+}
+
+/// Resolves matched alert routes for `route_event`, falling back to
+/// `fallback_routes` ONLY when no explicit route matches the SLO's scope and
+/// severity at all. Matched routes are then filtered by `route_event` (so an
+/// explicit route subscribed only to `opened` produces zero route recipients on
+/// `resolved` rather than triggering admin fallback), escalation policies
+/// notify only the lowest `position` step that resolves to at least one active
+/// recipient, and channels explicitly subscribed to the SLO event are merged.
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn resolve_slo_recipients(
+  explicit_routes: &[MatchedAlertRoute],
+  fallback_routes: &[MatchedAlertRoute],
+  route_event: &str,
+  policy_targets: &[PolicyTarget],
+  on_call_by_schedule: &BTreeMap<Uuid, Option<Uuid>>,
+  active_channels: &BTreeSet<Uuid>,
+  active_members: &BTreeSet<Uuid>,
+  subscribed_channels: &[Uuid],
+) -> ResolvedSloRecipients {
+  let scope_routes = if explicit_routes.is_empty() {
+    fallback_routes
+  } else {
+    explicit_routes
+  };
+  let event_routes: Vec<MatchedAlertRoute> = scope_routes
+    .iter()
+    .filter(|route| route.events.iter().any(|event| event == route_event))
+    .cloned()
+    .collect();
+  let mut resolved = expand_route_targets(
+    &event_routes,
+    policy_targets,
+    on_call_by_schedule,
+    active_channels,
+    active_members,
+  );
+  resolved.channels.extend(subscribed_channels.iter().copied());
+  resolved.channels.sort_unstable();
+  resolved.channels.dedup();
+  resolved
+}
+
+async fn load_policy_targets_and_schedules(
+  tx: &mut sqlx::Transaction<'_, Postgres>,
+  org_id: Uuid,
+  policy_ids: &[Uuid],
+) -> Result<(Vec<PolicyTarget>, BTreeMap<Uuid, Option<Uuid>>), sqlx::Error> {
+  if policy_ids.is_empty() {
+    return Ok((Vec::new(), BTreeMap::new()));
+  }
+  // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
+  let policy_targets: Vec<PolicyTarget> = sqlx::query_as(
+    "SELECT t.policy_id, t.position, t.channel_id, t.schedule_id, t.user_id
+     FROM escalation_targets t
+     WHERE t.org_id = $1
+       AND t.policy_id = ANY($2)
+     ORDER BY t.policy_id, t.position, t.ordinal",
+  )
+  .bind(org_id)
+  .bind(policy_ids)
+  .fetch_all(&mut **tx)
+  .await?;
+
+  let mut schedule_ids: Vec<Uuid> = policy_targets.iter().filter_map(|target| target.schedule_id).collect();
+  schedule_ids.sort_unstable();
+  schedule_ids.dedup();
+
+  let mut on_call_by_schedule = BTreeMap::new();
+  if !schedule_ids.is_empty() {
+    let db_now = crate::oncall::now(tx).await?;
+    for schedule_id in schedule_ids {
+      let responder = crate::oncall::on_call_at(tx, schedule_id, db_now).await?;
+      on_call_by_schedule.insert(schedule_id, responder);
+    }
+  }
+  Ok((policy_targets, on_call_by_schedule))
+}
+
+async fn load_active_channels_and_members(
+  tx: &mut sqlx::Transaction<'_, Postgres>,
+  org_id: Uuid,
+  candidate_channels: &[Uuid],
+  candidate_users: &[Uuid],
+) -> Result<(BTreeSet<Uuid>, BTreeSet<Uuid>), sqlx::Error> {
+  let active_channels: BTreeSet<Uuid> = if candidate_channels.is_empty() {
+    BTreeSet::new()
+  } else {
+    // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
+    let rows: Vec<Uuid> = sqlx::query_scalar(
+      "SELECT ch.id
+       FROM alert_channels ch
+       WHERE ch.org_id = $1
+         AND ch.id = ANY($2)
+         AND ch.enabled
+         AND ch.deleted_at IS NULL",
+    )
+    .bind(org_id)
+    .bind(candidate_channels)
+    .fetch_all(&mut **tx)
+    .await?;
+    rows.into_iter().collect()
+  };
+
+  let active_members: BTreeSet<Uuid> = if candidate_users.is_empty() {
+    BTreeSet::new()
+  } else {
+    // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
+    let rows: Vec<Uuid> = sqlx::query_scalar(
+      "SELECT m.user_id
+       FROM memberships m
+       WHERE m.org_id = $1
+         AND m.user_id = ANY($2)",
+    )
+    .bind(org_id)
+    .bind(candidate_users)
+    .fetch_all(&mut **tx)
+    .await?;
+    rows.into_iter().collect()
+  };
+
+  Ok((active_channels, active_members))
+}
+
+async fn load_slo_recipients(
   tx: &mut sqlx::Transaction<'_, Postgres>,
   slo: &SloRow,
-  payload: &SloAlertPayload,
-  previous_firing: Option<Severity>,
-) -> Result<usize, sqlx::Error> {
-  let (route_event, route_severity) = route_filter_for_transition(payload.event, payload.severity, previous_firing);
+  route_event: &str,
+  route_severity: &str,
+  slo_event: &str,
+) -> Result<ResolvedSloRecipients, sqlx::Error> {
+  let effective_check_ids = resolve_check_ids_on(tx, slo.project_id, &slo.check_ids).await?;
+
+  // Match explicit routes by scope/severity WITHOUT filtering `r.events` in SQL
+  // so a route subscribed only to `opened` does not fall back to admin emails
+  // when `resolved` fires.
   // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
-  let mut channels: Vec<Uuid> = sqlx::query_scalar(
-    "SELECT DISTINCT ch.id
+  let explicit_routes: Vec<MatchedAlertRoute> = sqlx::query_as(
+    "SELECT r.channel_id, r.policy_id, r.fallback, r.events
      FROM alert_routes r
-     LEFT JOIN escalation_targets t ON t.policy_id = r.policy_id AND t.position = 0
-     JOIN alert_channels ch
-       ON ch.id = COALESCE(r.channel_id, t.channel_id)
-      AND ch.enabled
-      AND ch.deleted_at IS NULL
      WHERE r.org_id = $1
        AND r.subject = 'incidents'
        AND NOT r.fallback
        AND (r.project_id IS NULL OR r.project_id = $2)
        AND (r.check_id IS NULL OR r.check_id = ANY($3))
-       AND $4 = ANY(r.events)
-       AND $5 = ANY(r.severities)",
+       AND (
+         cardinality(r.tags) = 0
+         OR EXISTS (SELECT 1 FROM checks c WHERE c.id = ANY($3) AND r.tags && c.tags)
+       )
+       AND $4 = ANY(r.severities)
+     ORDER BY r.created_at, r.id",
   )
   .bind(slo.org_id)
   .bind(slo.project_id)
-  .bind(&slo.check_ids)
-  .bind(route_event)
+  .bind(&effective_check_ids)
   .bind(route_severity)
   .fetch_all(&mut **tx)
   .await?;
 
-  let mut notify_admins = false;
-  if channels.is_empty() {
-    (channels, notify_admins) = fallback_slo_targets(tx, slo.org_id, route_event).await?;
+  // Only load fallback routes when NO explicit route matched the SLO scope/severity.
+  let fallback_routes: Vec<MatchedAlertRoute> = if explicit_routes.is_empty() {
+    // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
+    sqlx::query_as(
+      "SELECT r.channel_id, r.policy_id, r.fallback, r.events
+       FROM alert_routes r
+       WHERE r.org_id = $1
+         AND r.fallback
+       ORDER BY r.id",
+    )
+    .bind(slo.org_id)
+    .fetch_all(&mut **tx)
+    .await?
+  } else {
+    Vec::new()
+  };
+
+  let active_routes: Vec<&MatchedAlertRoute> = if explicit_routes.is_empty() {
+    &fallback_routes
+  } else {
+    &explicit_routes
   }
+  .iter()
+  .filter(|route| route.events.iter().any(|event| event == route_event))
+  .collect();
+
+  let mut policy_ids: Vec<Uuid> = active_routes.iter().filter_map(|route| route.policy_id).collect();
+  policy_ids.sort_unstable();
+  policy_ids.dedup();
+
+  let (policy_targets, on_call_by_schedule) = load_policy_targets_and_schedules(tx, slo.org_id, &policy_ids).await?;
+
+  let mut candidate_channels: Vec<Uuid> = active_routes
+    .iter()
+    .filter_map(|route| route.channel_id)
+    .chain(policy_targets.iter().filter_map(|target| target.channel_id))
+    .collect();
+  candidate_channels.sort_unstable();
+  candidate_channels.dedup();
+
+  let mut candidate_users: Vec<Uuid> = policy_targets
+    .iter()
+    .filter_map(|target| target.user_id)
+    .chain(on_call_by_schedule.values().flatten().copied())
+    .collect();
+  candidate_users.sort_unstable();
+  candidate_users.dedup();
+
+  let (active_channels, active_members) =
+    load_active_channels_and_members(tx, slo.org_id, &candidate_channels, &candidate_users).await?;
 
   // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
   let subscribed: Vec<Uuid> = sqlx::query_scalar(
@@ -1002,19 +1301,78 @@ async fn enqueue_slo_notifications(
        AND $2 = ANY(ch.events)",
   )
   .bind(slo.org_id)
-  .bind(payload.event.as_str())
+  .bind(slo_event)
   .fetch_all(&mut **tx)
   .await?;
 
-  channels.extend(subscribed);
-  channels.sort_unstable();
-  channels.dedup();
-  if channels.is_empty() && !notify_admins {
+  Ok(resolve_slo_recipients(
+    &explicit_routes,
+    &fallback_routes,
+    route_event,
+    &policy_targets,
+    &on_call_by_schedule,
+    &active_channels,
+    &active_members,
+    &subscribed,
+  ))
+}
+
+const WITHDRAW_PENDING_SLO_FIRING_SQL: &str = "UPDATE notifications
+   SET status = 'not_sent',
+       response_excerpt = 'resolved before it went out'
+   WHERE org_id = $1
+     AND event = 'slo.burn_rate.firing'
+     AND status = 'pending'
+     AND attempts = 0
+     AND next_attempt_at > now()
+     AND payload->'data'->>'sloId' = $2";
+
+const fn should_withdraw_pending_firing(event: SloAlertEvent) -> bool {
+  matches!(event, SloAlertEvent::BurnRateResolved)
+}
+
+/// Cancels any still-pending delayed `slo.burn_rate.firing` notifications for
+/// `slo_id` so a burn-rate alert that recovered before a user's delay elapsed
+/// is never sent after recovery.
+async fn withdraw_pending_slo_firing(
+  tx: &mut sqlx::Transaction<'_, Postgres>,
+  org_id: Uuid,
+  slo_id: Uuid,
+) -> Result<u64, sqlx::Error> {
+  // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
+  let result = sqlx::query(WITHDRAW_PENDING_SLO_FIRING_SQL)
+    .bind(org_id)
+    .bind(slo_id.to_string())
+    .execute(&mut **tx)
+    .await?;
+  Ok(result.rows_affected())
+}
+
+/// Enqueues `notifications` outbox rows for an SLO burn-rate transition,
+/// matching the project's and organization's `alert_routes` — expanding only
+/// the lowest active step of matched escalation policies and falling back to
+/// the organization's fallback route only when no explicit route matches scope
+/// and severity — plus any channel explicitly subscribed to the SLO event.
+/// On recovery, withdraws any still-pending delayed firing notifications first.
+async fn enqueue_slo_notifications(
+  tx: &mut sqlx::Transaction<'_, Postgres>,
+  slo: &SloRow,
+  payload: &SloAlertPayload,
+  previous_firing: Option<Severity>,
+) -> Result<usize, sqlx::Error> {
+  if should_withdraw_pending_firing(payload.event) {
+    withdraw_pending_slo_firing(tx, slo.org_id, slo.id).await?;
+  }
+  let (route_event, route_severity) = route_filter_for_transition(payload.event, payload.severity, previous_firing);
+  let resolved = load_slo_recipients(tx, slo, route_event, route_severity, payload.event.as_str()).await?;
+  if resolved.is_empty() {
     return Ok(0);
   }
 
   let body = payload.notification_body();
-  if notify_admins {
+  let mut enqueued = 0_usize;
+
+  if resolved.notify_admins {
     // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
     sqlx::query("INSERT INTO notifications (org_id, event, payload) VALUES ($1, $2, $3)")
       .bind(slo.org_id)
@@ -1022,10 +1380,12 @@ async fn enqueue_slo_notifications(
       .bind(&body)
       .execute(&mut **tx)
       .await?;
+    enqueued += 1;
   }
-  if !channels.is_empty() {
+
+  if !resolved.channels.is_empty() {
     // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
-    sqlx::query(
+    let result = sqlx::query(
       "INSERT INTO notifications (org_id, channel_id, event, payload)
        SELECT $1, channel_id, $2, $3
        FROM unnest($4::uuid[]) AS channel_id",
@@ -1033,12 +1393,69 @@ async fn enqueue_slo_notifications(
     .bind(slo.org_id)
     .bind(payload.event.as_str())
     .bind(&body)
-    .bind(&channels)
+    .bind(&resolved.channels)
     .execute(&mut **tx)
     .await?;
+    enqueued += usize::try_from(result.rows_affected()).unwrap_or(resolved.channels.len());
   }
 
-  Ok(channels.len() + usize::from(notify_admins))
+  if !resolved.users.is_empty() {
+    let result = match payload.event {
+      SloAlertEvent::BurnRateFiring => {
+        let urgency = if route_severity == "minor" {
+          "not_urgent"
+        } else {
+          "urgent"
+        };
+        // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
+        sqlx::query(
+          "INSERT INTO notifications (org_id, user_id, method, event, payload, next_attempt_at)
+           SELECT $1, person, r.method, $2, $3, now() + make_interval(mins => r.after_minutes)
+           FROM unnest($4::uuid[]) AS person
+           CROSS JOIN LATERAL (
+             SELECT method, min(after_minutes) AS after_minutes
+             FROM (
+               SELECT CASE WHEN n.method = 'push' THEN 'push' ELSE 'email' END AS method,
+                      n.after_minutes
+               FROM notification_rules n
+               WHERE n.user_id = person AND n.urgency = $5
+               UNION ALL
+               SELECT 'email', 0
+               WHERE NOT EXISTS (
+                 SELECT 1 FROM notification_rules n
+                 WHERE n.user_id = person AND n.urgency = $5
+               )
+             ) rules
+             GROUP BY method
+           ) r",
+        )
+        .bind(slo.org_id)
+        .bind(payload.event.as_str())
+        .bind(&body)
+        .bind(&resolved.users)
+        .bind(urgency)
+        .execute(&mut **tx)
+        .await?
+      },
+      SloAlertEvent::BurnRateResolved => {
+        // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
+        sqlx::query(
+          "INSERT INTO notifications (org_id, user_id, method, event, payload)
+           SELECT $1, person, 'email', $2, $3
+           FROM unnest($4::uuid[]) AS person",
+        )
+        .bind(slo.org_id)
+        .bind(payload.event.as_str())
+        .bind(&body)
+        .bind(&resolved.users)
+        .execute(&mut **tx)
+        .await?
+      },
+    };
+    enqueued += usize::try_from(result.rows_affected()).unwrap_or(resolved.users.len());
+  }
+
+  Ok(enqueued)
 }
 
 async fn evaluate_one_slo(
@@ -1064,7 +1481,7 @@ async fn evaluate_one_slo(
     return Ok(None);
   };
   let pre_def = pre_row.to_definition();
-  let mut history = load_slo_history(pool, &pre_row.check_ids, &pre_def, now).await?;
+  let mut history = load_slo_history(pool, pre_row.project_id, &pre_row.check_ids, &pre_def, now).await?;
 
   let mut tx = pool.begin().await?;
   let claimed = sqlx::query_as!(
@@ -1092,7 +1509,7 @@ async fn evaluate_one_slo(
     || def.sli_kind != pre_def.sli_kind
     || def.burn_rate_rules != pre_def.burn_rate_rules
   {
-    history = load_slo_history_on(&mut tx, &row.check_ids, &def, now).await?;
+    history = load_slo_history_on(&mut tx, row.project_id, &row.check_ids, &def, now).await?;
   }
   let states = load_slo_alert_states(&mut *tx, row.id).await?;
   let previous_firing = previous_firing_severity(&def.burn_rate_rules, &states);
@@ -1534,5 +1951,218 @@ mod tests {
       route_filter_for_transition(resolved_payload.event, resolved_payload.severity, None),
       ("resolved", "major")
     );
+  }
+
+  #[test]
+  fn empty_check_ids_triggers_project_wide_resolution() {
+    let project_id = Uuid::now_v7();
+    let check_a = Uuid::now_v7();
+    let check_b = Uuid::now_v7();
+
+    assert_eq!(
+      SloCheckScope::from_configured(project_id, &[]),
+      SloCheckScope::AllProjectChecks(project_id)
+    );
+    assert_eq!(
+      SloCheckScope::from_configured(project_id, &[check_a]),
+      SloCheckScope::Explicit(&[check_a])
+    );
+
+    // Empty check_ids must invoke project-wide lookup rather than short-circuiting to [].
+    let mut called_with = None;
+    let resolved: Vec<Uuid> = resolve_slo_check_ids::<()>(project_id, &[], |pid| {
+      called_with = Some(pid);
+      Ok(vec![check_a, check_b])
+    })
+    .unwrap();
+    assert_eq!(called_with, Some(project_id));
+    assert_eq!(resolved, vec![check_a, check_b]);
+
+    // A project with genuinely zero checks resolves to empty after querying.
+    let mut zero_called = false;
+    let empty_project: Vec<Uuid> = resolve_slo_check_ids::<()>(project_id, &[], |_| {
+      zero_called = true;
+      Ok(Vec::new())
+    })
+    .unwrap();
+    assert!(zero_called);
+    assert_eq!(empty_project, Vec::<Uuid>::new());
+
+    // Explicit check_ids bypasses project-wide lookup.
+    let explicit: Vec<Uuid> = resolve_slo_check_ids::<()>(project_id, &[check_a], |_| {
+      panic!("explicit check_ids must not trigger project-wide lookup");
+    })
+    .unwrap();
+    assert_eq!(explicit, vec![check_a]);
+  }
+
+  fn policy_target(
+    policy_id: Uuid,
+    position: i16,
+    channel_id: Option<Uuid>,
+    schedule_id: Option<Uuid>,
+    user_id: Option<Uuid>,
+  ) -> PolicyTarget {
+    PolicyTarget {
+      policy_id,
+      position,
+      channel_id,
+      schedule_id,
+      user_id,
+    }
+  }
+
+  fn route(channel_id: Option<Uuid>, policy_id: Option<Uuid>, fallback: bool, events: &[&str]) -> MatchedAlertRoute {
+    MatchedAlertRoute {
+      channel_id,
+      policy_id,
+      fallback,
+      events: events.iter().map(|&e| e.to_owned()).collect(),
+    }
+  }
+
+  #[test]
+  fn slo_policy_target_resolution_notifies_only_lowest_active_step_and_avoids_recovery_fallback_spam() {
+    let (policy_id, ch_step0, ch_step2, ch_disabled, ch_subscribed) = (
+      Uuid::now_v7(),
+      Uuid::now_v7(),
+      Uuid::now_v7(),
+      Uuid::now_v7(),
+      Uuid::now_v7(),
+    );
+    let (schedule_active, schedule_empty) = (Uuid::now_v7(), Uuid::now_v7());
+    let (user_oncall, user_member, user_former) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+
+    let active_channels: BTreeSet<Uuid> = [ch_step0, ch_step2, ch_subscribed].into_iter().collect();
+    let active_members: BTreeSet<Uuid> = [user_oncall, user_member].into_iter().collect();
+    let on_call: BTreeMap<Uuid, Option<Uuid>> = [(schedule_active, Some(user_oncall)), (schedule_empty, None)]
+      .into_iter()
+      .collect();
+
+    // Unsorted positions to verify BTreeMap orders by ascending `position`.
+    let targets = vec![
+      policy_target(policy_id, 2, Some(ch_step2), None, None),
+      policy_target(policy_id, 2, Some(ch_disabled), None, None),
+      policy_target(policy_id, 2, None, None, Some(user_former)),
+      policy_target(policy_id, 1, None, Some(schedule_empty), None),
+      policy_target(policy_id, 1, None, None, Some(user_member)),
+      policy_target(policy_id, 0, Some(ch_step0), None, None),
+      policy_target(policy_id, 0, None, Some(schedule_active), None),
+    ];
+    let explicit_opened_only = [route(None, Some(policy_id), false, &["opened"])];
+    let admin_fallback = [route(None, None, true, &["opened", "resolved"])];
+
+    // 1. Escalation ladder preservation: on firing, ONLY step 0 (lowest active
+    //    position) is notified — step 1 (`user_member`) and step 2 (`ch_step2`)
+    //    are NOT paged simultaneously.
+    let resolved = resolve_slo_recipients(
+      &explicit_opened_only,
+      &admin_fallback,
+      "opened",
+      &targets,
+      &on_call,
+      &active_channels,
+      &active_members,
+      &[ch_subscribed, ch_step0],
+    );
+    let mut expected_channels = vec![ch_step0, ch_subscribed];
+    expected_channels.sort_unstable();
+    assert_eq!(resolved.channels, expected_channels);
+    assert_eq!(resolved.users, vec![user_oncall]);
+    assert!(!resolved.notify_admins);
+
+    // 2. When step 0 has no active recipients (disabled channel + empty schedule),
+    //    expansion advances to step 1 (`user_member`) and stops before step 2 (`ch_step2`).
+    let step0_empty_targets = vec![
+      policy_target(policy_id, 0, Some(ch_disabled), None, None),
+      policy_target(policy_id, 0, None, Some(schedule_empty), None),
+      policy_target(policy_id, 1, None, None, Some(user_member)),
+      policy_target(policy_id, 2, Some(ch_step2), None, None),
+    ];
+    let step1_resolved = resolve_slo_recipients(
+      &explicit_opened_only,
+      &admin_fallback,
+      "opened",
+      &step0_empty_targets,
+      &on_call,
+      &active_channels,
+      &active_members,
+      &[],
+    );
+    assert_eq!(step1_resolved.channels, Vec::<Uuid>::new());
+    assert_eq!(step1_resolved.users, vec![user_member]);
+    assert!(!step1_resolved.notify_admins);
+
+    // 3. No fallback spam on recovery: explicit route matched scope/severity but
+    //    is only subscribed to `opened`; on `resolved`, produces 0 recipients
+    //    and MUST NOT fall back to admin emails.
+    let recovery = resolve_slo_recipients(
+      &explicit_opened_only,
+      &admin_fallback,
+      "resolved",
+      &targets,
+      &on_call,
+      &active_channels,
+      &active_members,
+      &[],
+    );
+    assert!(recovery.is_empty(), "must not fall back to admins: {recovery:?}");
+    assert!(!recovery.notify_admins);
+
+    // 4. When NO explicit route matches scope/severity at all, fallback activates.
+    let fallback_admins = resolve_slo_recipients(
+      &[],
+      &admin_fallback,
+      "opened",
+      &targets,
+      &on_call,
+      &active_channels,
+      &active_members,
+      &[ch_subscribed],
+    );
+    assert_eq!(fallback_admins.channels, vec![ch_subscribed]);
+    assert_eq!(fallback_admins.users, Vec::<Uuid>::new());
+    assert!(fallback_admins.notify_admins);
+
+    // 5. Fallback route pointing to a policy expands only its lowest active step.
+    let policy_fallback = [route(None, Some(policy_id), true, &["opened", "resolved"])];
+    let fallback_via_policy = resolve_slo_recipients(
+      &[],
+      &policy_fallback,
+      "opened",
+      &targets,
+      &on_call,
+      &active_channels,
+      &active_members,
+      &[],
+    );
+    assert_eq!(fallback_via_policy.channels, vec![ch_step0]);
+    assert_eq!(fallback_via_policy.users, vec![user_oncall]);
+    assert!(!fallback_via_policy.notify_admins);
+  }
+
+  #[test]
+  fn recovery_withdraws_pending_delayed_firing_notifications() {
+    assert!(!should_withdraw_pending_firing(SloAlertEvent::BurnRateFiring));
+    assert!(should_withdraw_pending_firing(SloAlertEvent::BurnRateResolved));
+
+    // Verify SQL targets `status = 'not_sent'` on still-pending delayed
+    // `slo.burn_rate.firing` rows matching `payload->'data'->>'sloId'`.
+    assert!(WITHDRAW_PENDING_SLO_FIRING_SQL.contains("status = 'not_sent'"));
+    assert!(WITHDRAW_PENDING_SLO_FIRING_SQL.contains("event = 'slo.burn_rate.firing'"));
+    assert!(WITHDRAW_PENDING_SLO_FIRING_SQL.contains("status = 'pending'"));
+    assert!(WITHDRAW_PENDING_SLO_FIRING_SQL.contains("payload->'data'->>'sloId' = $2"));
+
+    // Verify firing payload encodes `data.sloId` as the UUID string matched by `$2`.
+    let now = hour_ts();
+    let slo = SloDefinition::new("Checkout API", 99.9, SliKind::Availability);
+    let slo_id = Uuid::now_v7();
+    let project_id = Uuid::now_v7();
+    let outage = build_history(now, 1, 24 * 60, |age_min| u64::from(age_min <= 10));
+    let firing_eval = evaluate_slo(&slo, &outage, now, None);
+    let firing_payload = format_alert_payload(slo_id, project_id, "checkout", &slo, &firing_eval, now).unwrap();
+    let body = firing_payload.notification_body();
+    assert_eq!(body["type"], "slo.burn_rate.firing");
+    assert_eq!(body["data"]["sloId"].as_str(), Some(slo_id.to_string().as_str()));
   }
 }

@@ -88,6 +88,7 @@ pub struct Slo {
   pub project_id: Uuid,
   pub name: String,
   pub description: String,
+  /// Checks covered by this SLO; an empty list covers all checks in the project.
   pub check_ids: Vec<Uuid>,
   pub sli_kind: SloSliKind,
   /// Required when `sliKind` is `latency_budget`; `null` for `availability`.
@@ -146,6 +147,7 @@ pub struct CreateSloInput {
   #[serde(default)]
   pub description: String,
   #[serde(default)]
+  /// Checks covered by this SLO; an empty list covers all checks in the project.
   pub check_ids: Vec<Uuid>,
   #[serde(default = "default_sli_kind")]
   pub sli_kind: SloSliKind,

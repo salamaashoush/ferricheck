@@ -40,6 +40,7 @@ import { DetailTabs } from "#/components/app/detail-tabs";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { Page, PageHeader, Panel, Section } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
+import { CoveringSloPills } from "#/components/app/slos";
 import { StatStrip } from "#/components/app/stat";
 import { FLAKY_PERCENT, KindIcon, StatusBadge, StatusDot, kindLabel } from "#/components/app/status";
 import { SegmentedControl } from "#/components/app/toolbar";
@@ -57,7 +58,10 @@ export const Route = createFileRoute("/_app/$org/$project/checks/$checkId/_detai
     location: z.string().optional(),
   }),
   search: { middlewares: [stripSearchParams({ window: "24h" })] },
-  loaderDeps: ({ search }) => ({ window: search.window, location: search.location }),
+  loaderDeps: ({ search }) => ({
+    window: search.window,
+    location: search.location,
+  }),
   // ensureQueryData answers from the cache, so the loader re-running on every
   // tab switch never refetches what the header and summary already show.
   loader: async ({ context, params, deps }) => {
@@ -106,7 +110,10 @@ function CheckDetail() {
   const { data: locationNames } = useSuspenseQuery(locationNamesQuery(org));
   const stats = useQuery(checkStatsQuery(org, project, checkId, window, location));
   const history = useQuery(checkStatsQuery(org, project, checkId, "90d", location));
-  const vitals = useQuery({ ...vitalsQuery(org, project, checkId, window), enabled: check.kind === "performance" });
+  const vitals = useQuery({
+    ...vitalsQuery(org, project, checkId, window),
+    enabled: check.kind === "performance",
+  });
   const a11yTrends = useQuery({
     ...checkAccessibilityTrendsQuery(org, project, checkId, window, location),
     enabled: check.kind === "accessibility",
@@ -122,7 +129,10 @@ function CheckDetail() {
   const metricBudgets = check.kind === "browser" ? (check.config.metricBudgets ?? []) : [];
   const showCustomMetrics =
     check.kind === "browser" && ((customMetrics.data?.length ?? 0) > 0 || metricBudgets.length > 0);
-  const tests = useQuery({ ...checkTestsQuery(org, project, checkId), enabled: check.kind === "browser" });
+  const tests = useQuery({
+    ...checkTestsQuery(org, project, checkId),
+    enabled: check.kind === "browser",
+  });
   const visual = useQuery({
     ...visualComparisonsQuery(org, project, { check: checkId }),
     enabled: check.kind === "browser",
@@ -228,14 +238,24 @@ function CheckDetail() {
             <CheckMenu
               org={org}
               check={check}
-              onDeleted={() => void navigate({ to: "/$org/$project/checks", params: { org, project } })}
+              onDeleted={() =>
+                void navigate({
+                  to: "/$org/$project/checks",
+                  params: { org, project },
+                })
+              }
               onMoved={(to) =>
-                void navigate({ to: "/$org/$project/checks/$checkId", params: { org, project: to, checkId } })
+                void navigate({
+                  to: "/$org/$project/checks/$checkId",
+                  params: { org, project: to, checkId },
+                })
               }
             />
           </>
         }
       />
+
+      <CoveringSloPills org={org} project={project} checkId={checkId} className="mb-4" />
 
       {(check.openIncident || muted || unreviewed > 0) && (
         <div className="mb-6 flex flex-col gap-2">
@@ -292,7 +312,10 @@ function CheckDetail() {
                 value={location ?? "all"}
                 onValueChange={(value) =>
                   void navigate({
-                    search: (prev) => ({ ...prev, location: value === "all" ? undefined : value }),
+                    search: (prev) => ({
+                      ...prev,
+                      location: value === "all" ? undefined : value,
+                    }),
                     replace: true,
                   })
                 }
@@ -315,7 +338,12 @@ function CheckDetail() {
               label="Time range"
               size="sm"
               value={window}
-              onChange={(value) => navigate({ search: (prev) => ({ ...prev, window: value }), replace: true })}
+              onChange={(value) =>
+                navigate({
+                  search: (prev) => ({ ...prev, window: value }),
+                  replace: true,
+                })
+              }
               items={WINDOWS.map((w) => ({ value: w, label: w }))}
             />
           </div>
@@ -330,7 +358,11 @@ function CheckDetail() {
               tone: total?.uptime != null && total.uptime < 99 ? "bad" : undefined,
               sub: total ? `${count(total.failures)} failed runs` : undefined,
             },
-            { label: "p50", value: ms(total?.p50Ms), sub: `average ${ms(total?.avgMs)}` },
+            {
+              label: "p50",
+              value: ms(total?.p50Ms),
+              sub: `average ${ms(total?.avgMs)}`,
+            },
             {
               label: "p95",
               value: ms(total?.p95Ms),
@@ -466,7 +498,11 @@ function CheckDetail() {
         label="Check"
         shared={SHARED}
         tabs={[
-          { label: "Runs", to: "/$org/$project/checks/$checkId", params: { org, project, checkId } },
+          {
+            label: "Runs",
+            to: "/$org/$project/checks/$checkId",
+            params: { org, project, checkId },
+          },
           {
             label: "Locations",
             to: "/$org/$project/checks/$checkId/locations",
@@ -474,7 +510,11 @@ function CheckDetail() {
             count: check.locations.length,
             hidden: check.kind === "heartbeat",
           },
-          { label: "Definition", to: "/$org/$project/checks/$checkId/definition", params: { org, project, checkId } },
+          {
+            label: "Definition",
+            to: "/$org/$project/checks/$checkId/definition",
+            params: { org, project, checkId },
+          },
           {
             label: "Values",
             to: "/$org/$project/checks/$checkId/values",
@@ -489,8 +529,16 @@ function CheckDetail() {
             count: tests.data?.length,
             hidden: check.kind !== "browser",
           },
-          { label: "History", to: "/$org/$project/checks/$checkId/history", params: { org, project, checkId } },
-          { label: "Alerts", to: "/$org/$project/checks/$checkId/alerts", params: { org, project, checkId } },
+          {
+            label: "History",
+            to: "/$org/$project/checks/$checkId/history",
+            params: { org, project, checkId },
+          },
+          {
+            label: "Alerts",
+            to: "/$org/$project/checks/$checkId/alerts",
+            params: { org, project, checkId },
+          },
         ]}
       >
         <Outlet />

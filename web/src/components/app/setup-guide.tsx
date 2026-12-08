@@ -16,6 +16,7 @@ import { Button } from "#/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "#/components/ui/tabs";
 import { useAction } from "#/hooks/use-action";
 import { ms } from "#/lib/format";
+import { useServerMeta } from "#/lib/meta";
 
 type Step = Schemas["SetupStep"];
 
@@ -133,7 +134,10 @@ function WatchItRun({ org, project }: { org: string; project: string }) {
   const oldest = [...checks.items].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const followed = oldest.find((check) => check.states[0]?.status !== "passed") ?? oldest[0];
   const state = followed?.states[0];
-  const run = useQuery({ ...runQuery(org, project, state?.lastRunId ?? ""), enabled: Boolean(state) });
+  const run = useQuery({
+    ...runQuery(org, project, state?.lastRunId ?? ""),
+    enabled: Boolean(state),
+  });
   if (!followed) return <p className="type-prose text-faint">Waiting for step 1.</p>;
   const check = (
     <Link
@@ -213,11 +217,19 @@ function WatchItRun({ org, project }: { org: string; project: string }) {
 function HearWhenItFails({ org }: { org: string }) {
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: organization } = useSuspenseQuery(orgQuery(org));
+  const meta = useServerMeta();
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
       <p className="max-w-[72ch] type-prose text-muted-foreground">
-        Until you route them elsewhere, incidents email {organization.name}&rsquo;s owners and admins, you (
-        {me.user.email}) among them. Send them to Slack, Teams, PagerDuty or a webhook instead.
+        {meta.email === false ? (
+          "Email delivery is disabled on this server — route incidents to Slack, Teams, PagerDuty, or a webhook so they reach your team."
+        ) : (
+          <>
+            Until you route them elsewhere, incidents email {organization.name}
+            &rsquo;s owners and admins, you ({me.user.email}) among them. Send them to Slack, Teams, PagerDuty, or a
+            webhook instead.
+          </>
+        )}
       </p>
       <Button variant="outline" size="sm" asChild>
         <Link to="/$org/alerts/channels" params={{ org }} search={{ create: true }}>
@@ -304,8 +316,15 @@ function StepBody({ step, org, project }: { step: Step; org: string; project: st
 function useDismiss(org: string, project: string) {
   return useAction(
     () =>
-      unwrap(api.PUT("/api/v1/orgs/{org}/projects/{project}/setup/dismissal", { params: { path: { org, project } } })),
-    { success: "Setup guide hidden. Reopen it from Find.", invalidates: [[...keys.org(org), "setup"]] },
+      unwrap(
+        api.PUT("/api/v1/orgs/{org}/projects/{project}/setup/dismissal", {
+          params: { path: { org, project } },
+        }),
+      ),
+    {
+      success: "Setup guide hidden. Reopen it from Find.",
+      invalidates: [[...keys.org(org), "setup"]],
+    },
   );
 }
 

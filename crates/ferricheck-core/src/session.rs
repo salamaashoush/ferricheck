@@ -106,6 +106,28 @@ pub struct SessionTask {
   /// or `screencast`). Defaults to `auto` when omitted by older control planes.
   #[serde(default)]
   pub display: SessionDisplay,
+  /// Optional browser navigation egress policy enforced by `ferridriver mcp`
+  /// (`[mcp.browser.policy]`).
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub navigation_policy: Option<SessionNavigationPolicy>,
+  /// Whether Chromium launches with `--enable-features=WebMCP` so page-registered
+  /// `WebMCP` tools can be discovered and invoked.
+  #[serde(default)]
+  pub enable_webmcp: bool,
+}
+
+/// Optional browser navigation egress policy enforced by `ferridriver mcp`
+/// (`[mcp.browser.policy]`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct SessionNavigationPolicy {
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub allow_hosts: Vec<String>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub deny_hosts: Vec<String>,
+  #[serde(default)]
+  pub block_private_networks: bool,
 }
 
 /// Which live-view display transport a browser session asks for.
@@ -736,7 +758,7 @@ mod tests {
     }
     assert!("auto".parse::<ActiveDisplay>().is_err());
 
-    // Older control planes omit `display`; it must deserialize as `Auto`.
+    // Older control planes omit `display`, `navigationPolicy`, and `enableWebmcp`.
     let task: SessionTask = serde_json::from_value(serde_json::json!({
       "sessionId": Uuid::nil(),
       "kind": "ferridriver",
@@ -745,5 +767,30 @@ mod tests {
     }))
     .unwrap();
     assert_eq!(task.display, SessionDisplay::Auto);
+    assert_eq!(task.navigation_policy, None);
+    assert!(!task.enable_webmcp);
+
+    let configured: SessionTask = serde_json::from_value(serde_json::json!({
+      "sessionId": Uuid::nil(),
+      "kind": "mcp",
+      "maxSeconds": 300,
+      "idleSeconds": 60,
+      "enableWebmcp": true,
+      "navigationPolicy": {
+        "allowHosts": ["example.com", "*.example.com"],
+        "denyHosts": ["admin.example.com"],
+        "blockPrivateNetworks": true,
+      },
+    }))
+    .unwrap();
+    assert!(configured.enable_webmcp);
+    assert_eq!(
+      configured.navigation_policy,
+      Some(SessionNavigationPolicy {
+        allow_hosts: vec!["example.com".into(), "*.example.com".into()],
+        deny_hosts: vec!["admin.example.com".into()],
+        block_private_networks: true,
+      })
+    );
   }
 }

@@ -57,6 +57,10 @@ export const TCP_SOURCES: SourceOption[] = [
 export const HTTP_SOURCES: SourceOption[] = [
   { value: "status_code", label: "Status code", comparisons: ["equals", "not_equals", "less_than", "greater_than"] },
   { value: "response_time", label: "Response time (ms)", comparisons: ["less_than", "greater_than"] },
+  { value: "timing_dns", label: "DNS lookup (ms)", comparisons: ["less_than", "greater_than"] },
+  { value: "timing_connect", label: "TCP connect (ms)", comparisons: ["less_than", "greater_than"] },
+  { value: "timing_tls", label: "TLS handshake (ms)", comparisons: ["less_than", "greater_than"] },
+  { value: "timing_ttfb", label: "Time to first byte (ms)", comparisons: ["less_than", "greater_than"] },
   {
     value: "header",
     label: "Header",
@@ -75,6 +79,7 @@ export const HTTP_SOURCES: SourceOption[] = [
       "contains",
       "not_contains",
       "matches",
+      "matches_schema",
       "is_empty",
       "not_empty",
     ],
@@ -82,7 +87,7 @@ export const HTTP_SOURCES: SourceOption[] = [
   {
     value: "body",
     label: "Body text",
-    comparisons: ["contains", "not_contains", "matches", "equals", "is_empty", "not_empty"],
+    comparisons: ["contains", "not_contains", "matches", "matches_schema", "equals", "is_empty", "not_empty"],
   },
   { value: "cert_expiry_days", label: "Certificate expires in (days)", comparisons: ["greater_than", "less_than"] },
 ];
@@ -120,6 +125,7 @@ const COMPARISON_LABEL: Record<Comparison, string> = {
   contains: "contains",
   not_contains: "does not contain",
   matches: "matches regex",
+  matches_schema: "matches JSON schema",
   is_empty: "is empty",
   not_empty: "is not empty",
 };
