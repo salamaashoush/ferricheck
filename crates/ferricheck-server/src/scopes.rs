@@ -300,7 +300,7 @@ pub fn for_route(method: &Method, template: &str) -> Option<Need> {
     // Each project section's list across the projects the caller reaches.
     [
       "checks" | "runs" | "suites" | "suite-runs" | "sessions" | "agent-runs" | "tunnels" | "environments"
-      | "browser-files" | "browser-profiles",
+      | "browser-files" | "browser-profiles" | "metrics",
     ] if read => Need::Scope(ChecksRead),
     ["projects"] => pick(ChecksRead, ProjectsWrite),
     ["locations" | "runners" | "billing" | "roles", ..] => pick(ChecksRead, Admin),
@@ -506,6 +506,11 @@ mod tests {
       ),
       Some(Need::Scope(Scope::ChecksRead))
     );
+    assert_eq!(
+      need(Method::GET, "/api/v1/orgs/{org}/metrics"),
+      Some(Need::Scope(Scope::ChecksRead))
+    );
+    assert_eq!(need(Method::POST, "/api/v1/orgs/{org}/metrics"), None);
     assert_eq!(need(Method::GET, "/api/v1/orgs/{org}/something-new"), None);
     assert_eq!(
       need(Method::GET, "/api/v1/orgs/{org}/projects/{project}/visual/comparisons"),

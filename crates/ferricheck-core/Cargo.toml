@@ -11,6 +11,7 @@ bytes.workspace = true
 chrono.workspace = true
 ed25519-dalek = { version = "3.0.0", default-features = false, features = ["fast", "zeroize"] }
 hex.workspace = true
+jsonschema.workspace = true
 parking_lot.workspace = true
 rand.workspace = true
 regex.workspace = true

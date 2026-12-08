@@ -31,6 +31,9 @@ pub fn is_public(ip: IpAddr) -> bool {
       let o = v6.octets();
       let v4 = |a: u8, b: u8, c: u8, d: u8| is_public(IpAddr::V4(Ipv4Addr::new(a, b, c, d)));
       match v6.segments() {
+        // Deprecated IPv4-compatible IPv6 (`::/96`, RFC 4291) and RFC 2765 SIIT
+        // (`::ffff:0:0/96`) are non-globally-routable translation ranges.
+        [0, 0, 0, 0, 0 | 0xffff, 0, ..] => return false,
         [0x64, 0xff9b, 0, 0, 0, 0, ..] => return v4(o[12], o[13], o[14], o[15]),
         // The local-use NAT64 prefix may be any length from /48 to /96, so
         // the IPv4 address may sit in any of the places RFC 6052 allows for
@@ -107,6 +110,11 @@ mod tests {
       "fec0::1",
       "ff02::1",
       "::ffff:10.0.0.1",
+      "::169.254.169.254",
+      "::127.0.0.1",
+      "::8.8.8.8",
+      "::ffff:0:169.254.169.254",
+      "::ffff:0:8.8.8.8",
       "64:ff9b::a9fe:a9fe",
       "64:ff9b::7f00:1",
       "64:ff9b:1::a00:1",
