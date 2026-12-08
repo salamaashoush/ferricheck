@@ -1,8 +1,22 @@
-import { Check, ChevronDown, Crosshair, Grid3X3, ImageOff, Maximize2, Minimize2, Minus, Plus, X } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  Crosshair,
+  Grid3X3,
+  ImageOff,
+  Maximize2,
+  Minimize2,
+  Minus,
+  Plus,
+  Save,
+  SquareDashed,
+  X,
+} from "lucide-react";
 import { useTheme } from "next-themes";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { toast } from "sonner";
 import { cn } from "cn";
 import type { VisualComparison } from "#/api/queries";
 import { EmptyState } from "#/components/app/empty-state";
@@ -46,6 +60,54 @@ import { DIFF_MODES } from "#/lib/search";
 import type { DiffMode } from "#/lib/search";
 
 export type { View } from "#/components/app/visual/pixel-inspect";
+
+/** Rectangular pixel ignore region in native image pixel coordinates. */
+export type IgnoreRegion = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  reason?: string;
+};
+
+const MAX_IGNORE_REGIONS = 32;
+
+function regionsEqual(a: IgnoreRegion[], b: IgnoreRegion[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const left = a[i];
+    const right = b[i];
+    if (!left || !right) return false;
+    if (
+      left.x !== right.x ||
+      left.y !== right.y ||
+      left.width !== right.width ||
+      left.height !== right.height ||
+      (left.reason ?? "") !== (right.reason ?? "")
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function clampPaneToImagePixel(panePoint: Point2D, view: View, image: Size): Point2D | null {
+  if (image.width <= 0 || image.height <= 0 || view.scale <= 0) return null;
+  const x = clamp(Math.floor((panePoint.x - view.x) / view.scale), 0, image.width - 1);
+  const y = clamp(Math.floor((panePoint.y - view.y) / view.scale), 0, image.height - 1);
+  return { x, y };
+}
+
+function rectFromPixels(start: Point2D, end: Point2D): IgnoreRegion {
+  const x = Math.min(start.x, end.x);
+  const y = Math.min(start.y, end.y);
+  return {
+    x,
+    y,
+    width: Math.abs(end.x - start.x) + 1,
+    height: Math.abs(end.y - start.y) + 1,
+  };
+}
 
 export const MODE_LABEL: Record<DiffMode, string> = {
   side: "Side by side",
@@ -606,16 +668,94 @@ function PixelLoupe({
   );
 }
 
+/** Renders saved/draft pixel ignore regions aligned to native image coordinates. */
+function IgnoreRegionsOverlay({
+  regions,
+  draft,
+  view,
+  canEdit,
+  maskMode,
+  onRemove,
+}: {
+  regions: IgnoreRegion[];
+  draft: IgnoreRegion | null;
+  view: View;
+  canEdit: boolean;
+  maskMode: boolean;
+  onRemove: (index: number) => void;
+}) {
+  if (regions.length === 0 && !draft) return null;
+  return (
+    <div className="pointer-events-none absolute inset-0 z-[5]" data-ignore-regions>
+      {regions.map((region, index) => {
+        const left = view.x + region.x * view.scale;
+        const top = view.y + region.y * view.scale;
+        const width = Math.max(4, region.width * view.scale);
+        const height = Math.max(4, region.height * view.scale);
+        return (
+          <div
+            key={`${region.x}-${region.y}-${region.width}-${region.height}-${index}`}
+            data-ignore-region
+            className="group pointer-events-auto absolute border-2 border-amber-500/90 bg-amber-500/20 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.25)] transition-colors hover:border-amber-400 hover:bg-amber-500/30"
+            style={{ left, top, width, height }}
+            title={`Ignore region (${region.x}, ${region.y}) ${region.width}×${region.height}px`}
+          >
+            {canEdit && (
+              <button
+                type="button"
+                data-mask-delete
+                aria-label={`Remove ignore region ${index + 1}`}
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onRemove(index);
+                }}
+                className={cn(
+                  "absolute top-1 right-1 flex size-6 items-center justify-center rounded-full border border-amber-600 bg-background text-foreground shadow-sm transition-opacity hover:bg-destructive hover:text-white focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [@media(hover:none)]:opacity-100",
+                  maskMode ? "opacity-100" : "opacity-0 group-hover:opacity-100",
+                )}
+              >
+                <X className="size-3.5" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        );
+      })}
+      {draft && (
+        <div
+          data-ignore-region-draft
+          className="pointer-events-none absolute border-2 border-dashed border-violet-500 bg-violet-500/20"
+          style={{
+            left: view.x + draft.x * view.scale,
+            top: view.y + draft.y * view.scale,
+            width: Math.max(2, draft.width * view.scale),
+            height: Math.max(2, draft.height * view.scale),
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
 /**
- * One pane of the canvas: drag pans, Ctrl or Cmd with the wheel zooms about
- * the pointer, and with focus the arrow keys pan.
+ * One pane of the canvas: drag pans (or draws an ignore mask when mask mode is
+ * active), Ctrl or Cmd with the wheel zooms about the pointer, and with focus
+ * the arrow keys pan.
  */
 function Pane({
   label,
+  comparisonKey,
   controls,
   image,
   gridVisible,
   loupeEnabled,
+  maskMode,
+  masks,
+  draftMask,
+  canEditMasks,
+  onDraftMask,
+  onAddMask,
+  onRemoveMask,
   fullscreen,
   onHover,
   children,
@@ -623,10 +763,18 @@ function Pane({
   className,
 }: {
   label: string;
+  comparisonKey: string;
   controls: ViewControls;
   image: Size;
   gridVisible: boolean;
   loupeEnabled: boolean;
+  maskMode: boolean;
+  masks: IgnoreRegion[];
+  draftMask: IgnoreRegion | null;
+  canEditMasks: boolean;
+  onDraftMask: (rect: IgnoreRegion | null) => void;
+  onAddMask: (rect: IgnoreRegion) => void;
+  onRemoveMask: (index: number) => void;
   fullscreen?: boolean;
   onHover: (hover: HoverState | null) => void;
   children: ReactNode;
@@ -635,8 +783,22 @@ function Pane({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; y: number } | null>(null);
+  const maskDragStart = useRef<Point2D | null>(null);
   const [paneSize, setPaneSize] = useState<Size>({ width: 0, height: 0 });
   const { setPane, zoomAt, panBy, view } = controls;
+
+  useEffect(() => {
+    if (!maskMode || !canEditMasks) {
+      maskDragStart.current = null;
+      onDraftMask(null);
+    }
+  }, [maskMode, canEditMasks, onDraftMask]);
+
+  useEffect(() => {
+    maskDragStart.current = null;
+    drag.current = null;
+    onDraftMask(null);
+  }, [comparisonKey, onDraftMask]);
 
   useLayoutEffect(() => {
     const element = ref.current;
@@ -669,7 +831,7 @@ function Pane({
   }, [zoomAt]);
 
   const updateHover = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (drag.current) {
+    if (drag.current || maskDragStart.current) {
       onHover(null);
       return;
     }
@@ -685,13 +847,40 @@ function Pane({
   };
 
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0 || (event.target as HTMLElement).closest("[data-divider]")) return;
+    if (event.button !== 0 || (event.target as HTMLElement).closest("[data-divider], [data-mask-delete]")) return;
+    if (maskMode && canEditMasks) {
+      const element = ref.current;
+      if (!element) return;
+      const box = element.getBoundingClientRect();
+      const start = paneToImagePixel({ x: event.clientX - box.left, y: event.clientY - box.top }, view, image);
+      if (!start) return;
+      maskDragStart.current = start;
+      onDraftMask(rectFromPixels(start, start));
+      onHover(null);
+      event.currentTarget.setPointerCapture(event.pointerId);
+      return;
+    }
     drag.current = { x: event.clientX, y: event.clientY };
     onHover(null);
     event.currentTarget.setPointerCapture(event.pointerId);
   };
 
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (maskDragStart.current) {
+      if (!maskMode || !canEditMasks) {
+        maskDragStart.current = null;
+        onDraftMask(null);
+        return;
+      }
+      const element = ref.current;
+      if (!element) return;
+      const box = element.getBoundingClientRect();
+      const current = clampPaneToImagePixel({ x: event.clientX - box.left, y: event.clientY - box.top }, view, image);
+      if (current) {
+        onDraftMask(rectFromPixels(maskDragStart.current, current));
+      }
+      return;
+    }
     if (drag.current) {
       panBy(event.clientX - drag.current.x, event.clientY - drag.current.y);
       drag.current = { x: event.clientX, y: event.clientY };
@@ -700,7 +889,31 @@ function Pane({
     updateHover(event);
   };
 
-  const onPointerUp = () => {
+  const onPointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (maskDragStart.current) {
+      const start = maskDragStart.current;
+      maskDragStart.current = null;
+      if (maskMode && canEditMasks) {
+        const element = ref.current;
+        if (element) {
+          const box = element.getBoundingClientRect();
+          const end = clampPaneToImagePixel({ x: event.clientX - box.left, y: event.clientY - box.top }, view, image);
+          if (end) {
+            const rect = rectFromPixels(start, end);
+            if (rect.width >= 2 && rect.height >= 2) {
+              onAddMask(rect);
+            }
+          }
+        }
+      }
+      onDraftMask(null);
+    }
+    drag.current = null;
+  };
+
+  const onPointerCancel = () => {
+    maskDragStart.current = null;
+    onDraftMask(null);
     drag.current = null;
   };
 
@@ -725,22 +938,32 @@ function Pane({
         ref={ref}
         role="group"
         tabIndex={0}
-        aria-label={`${label}. Drag or use the arrow keys to pan.`}
+        aria-label={
+          maskMode ? `${label}. Drag to draw an ignore mask region.` : `${label}. Drag or use the arrow keys to pan.`
+        }
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
-        onPointerCancel={onPointerUp}
+        onPointerCancel={onPointerCancel}
         onPointerLeave={() => onHover(null)}
         onKeyDown={onKeyDown}
         className={cn(
-          "relative touch-none overflow-hidden bg-sunken focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset active:cursor-grabbing",
-          loupeEnabled ? "cursor-crosshair" : "cursor-grab",
+          "relative touch-none overflow-hidden bg-sunken focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset",
+          maskMode || loupeEnabled ? "cursor-crosshair" : "cursor-grab active:cursor-grabbing",
           fullscreen ? "min-h-0 flex-1" : "h-[360px] max-h-[360px] min-h-[200px] lg:h-[480px] lg:max-h-[480px]",
         )}
         style={!fullscreen && controls.height ? { height: controls.height } : undefined}
       >
         {children}
         <PixelGridOverlay pane={paneSize} view={view} image={image} visible={gridVisible} />
+        <IgnoreRegionsOverlay
+          regions={masks}
+          draft={draftMask}
+          view={view}
+          canEdit={canEditMasks}
+          maskMode={maskMode}
+          onRemove={onRemoveMask}
+        />
       </div>
     </div>
   );
@@ -807,17 +1030,35 @@ function ZoomControls({
   controls,
   gridEnabled,
   loupeEnabled,
+  maskMode,
+  canEditMasks,
+  masksDisabled,
+  maskCount,
+  masksDirty,
+  savingMasks,
   fullscreen,
   onToggleGrid,
   onToggleLoupe,
+  onToggleMask,
+  onDiscardMasks,
+  onSaveMasks,
   onToggleFullscreen,
 }: {
   controls: ViewControls;
   gridEnabled: boolean;
   loupeEnabled: boolean;
+  maskMode: boolean;
+  canEditMasks: boolean;
+  masksDisabled: boolean;
+  maskCount: number;
+  masksDirty: boolean;
+  savingMasks: boolean;
   fullscreen: boolean;
   onToggleGrid: () => void;
   onToggleLoupe: () => void;
+  onToggleMask: () => void;
+  onDiscardMasks: () => void;
+  onSaveMasks: () => void;
   onToggleFullscreen: () => void;
 }) {
   const percentLabel = formatZoomPercent(controls.view.scale);
@@ -831,7 +1072,7 @@ function ZoomControls({
         <Tooltip>
           <TooltipTrigger asChild>
             <Button variant="outline" size="icon-sm" aria-label="Zoom out" onClick={controls.zoomOut}>
-              <Minus />
+              <Minus aria-hidden="true" />
             </Button>
           </TooltipTrigger>
           <TooltipContent>Zoom out (-)</TooltipContent>
@@ -846,13 +1087,13 @@ function ZoomControls({
               aria-label={`Zoom level ${percentLabel}. Choose zoom preset.`}
             >
               <span>{controls.fit ? `Fit (${percentLabel})` : percentLabel}</span>
-              <ChevronDown className="size-3.5 text-muted-foreground" aria-hidden />
+              <ChevronDown className="size-3.5 text-muted-foreground" aria-hidden="true" />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-44">
             <DropdownMenuItem onSelect={controls.toFit} className="justify-between">
               <span className="flex items-center gap-2">
-                <Check className={cn("size-3.5", controls.fit ? "opacity-100" : "opacity-0")} aria-hidden />
+                <Check className={cn("size-3.5", controls.fit ? "opacity-100" : "opacity-0")} aria-hidden="true" />
                 {fullscreen ? "Fit to view" : "Fit to width"}
               </span>
               <span className="font-mono text-xs text-faint">0</span>
@@ -867,7 +1108,7 @@ function ZoomControls({
                   className="justify-between tabular-nums"
                 >
                   <span className="flex items-center gap-2">
-                    <Check className={cn("size-3.5", selected ? "opacity-100" : "opacity-0")} aria-hidden />
+                    <Check className={cn("size-3.5", selected ? "opacity-100" : "opacity-0")} aria-hidden="true" />
                     {preset === 1 ? "100% (1:1)" : `${preset * 100}%`}
                   </span>
                   {preset === 1 && <span className="font-mono text-xs text-faint">1</span>}
@@ -880,7 +1121,7 @@ function ZoomControls({
         <Tooltip>
           <TooltipTrigger asChild>
             <Button variant="outline" size="icon-sm" aria-label="Zoom in" onClick={controls.zoomIn}>
-              <Plus />
+              <Plus aria-hidden="true" />
             </Button>
           </TooltipTrigger>
           <TooltipContent>Zoom in (+)</TooltipContent>
@@ -917,7 +1158,7 @@ function ZoomControls({
               aria-pressed={gridActive}
               onClick={onToggleGrid}
             >
-              <Grid3X3 />
+              <Grid3X3 aria-hidden="true" />
             </Button>
           </TooltipTrigger>
           <TooltipContent>
@@ -937,11 +1178,69 @@ function ZoomControls({
               aria-pressed={loupeEnabled}
               onClick={onToggleLoupe}
             >
-              <Crosshair />
+              <Crosshair aria-hidden="true" />
             </Button>
           </TooltipTrigger>
           <TooltipContent>Pixel loupe {loupeEnabled ? "on" : "off"} (L)</TooltipContent>
         </Tooltip>
+
+        {canEditMasks && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant={maskMode ? "secondary" : "outline"}
+                size="sm"
+                className={cn(
+                  "h-8 gap-1 px-2 type-meta",
+                  maskMode && "border border-amber-500/60 bg-amber-500/15 text-foreground",
+                )}
+                aria-label="Toggle ignore mask mode"
+                aria-pressed={maskMode}
+                disabled={masksDisabled}
+                onClick={onToggleMask}
+              >
+                <SquareDashed className="size-3.5" aria-hidden="true" />
+                Mask
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>
+              {masksDisabled ? "Masks unavailable until loaded" : `Draw ignore masks ${maskMode ? "on" : "off"} (M)`}
+            </TooltipContent>
+          </Tooltip>
+        )}
+
+        {canEditMasks && masksDirty && (
+          <>
+            <span
+              data-masks-unsaved
+              className="inline-flex h-8 items-center rounded-md border border-warn/40 bg-warn-subtle px-2 type-meta font-medium text-warn-foreground"
+            >
+              Unsaved masks
+            </span>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-8 px-2 type-meta"
+              disabled={savingMasks}
+              onClick={onDiscardMasks}
+            >
+              Discard
+            </Button>
+          </>
+        )}
+
+        {canEditMasks && (masksDirty || maskCount > 0) && (
+          <Button
+            size="sm"
+            variant={masksDirty ? "default" : "outline"}
+            className="h-8 gap-1.5 px-2.5 type-meta tabular-nums"
+            disabled={!masksDirty || savingMasks || masksDisabled}
+            onClick={onSaveMasks}
+          >
+            <Save className="size-3.5" aria-hidden="true" />
+            {savingMasks ? "Saving…" : `Save masks (${maskCount})`}
+          </Button>
+        )}
 
         <Tooltip>
           <TooltipTrigger asChild>
@@ -952,7 +1251,7 @@ function ZoomControls({
               aria-pressed={fullscreen}
               onClick={onToggleFullscreen}
             >
-              {fullscreen ? <Minimize2 /> : <Maximize2 />}
+              {fullscreen ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
             </Button>
           </TooltipTrigger>
           <TooltipContent>{fullscreen ? "Exit fullscreen (Esc)" : "Fullscreen lightbox (F)"}</TooltipContent>
@@ -1002,6 +1301,11 @@ export function DiffViewer({
   controls,
   defaultBranch,
   imageSize,
+  masks,
+  canEditMasks = false,
+  masksDisabled = false,
+  savingMasks = false,
+  onSaveMasks,
 }: {
   comparison: VisualComparison;
   imageUrl: (kind: "actual" | "expected" | "diff") => string;
@@ -1011,13 +1315,82 @@ export function DiffViewer({
   defaultBranch: string;
   /** Pre-resolved natural image dimensions to avoid duplicate Image loads. */
   imageSize?: Size;
+  /** Saved pixel ignore regions for this snapshot and browser. */
+  masks?: IgnoreRegion[];
+  /** Whether the user can draw/delete/save ignore regions. */
+  canEditMasks?: boolean;
+  /** Temporarily disables mask editing & saving while masks are loading or failed to load. */
+  masksDisabled?: boolean;
+  savingMasks?: boolean;
+  onSaveMasks?: (regions: IgnoreRegion[]) => void | Promise<void>;
 }) {
   const [opacity, setOpacity] = useState(50);
   const [divider, setDivider] = useState(50);
   const [gridEnabled, setGridEnabled] = useState(true);
   const [loupeEnabled, setLoupeEnabled] = useState(false);
+  const [maskMode, setMaskMode] = useState(false);
+  const [localEdit, setLocalEdit] = useState<{ comparisonId: string; regions: IgnoreRegion[] } | null>(null);
+  const [activeDraftRect, setActiveDraftRect] = useState<IgnoreRegion | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
   const [hover, setHover] = useState<HoverState | null>(null);
+
+  const effectiveCanEditMasks = canEditMasks && !masksDisabled;
+  const activeMaskMode = effectiveCanEditMasks && maskMode;
+
+  const savedMasks = useMemo(() => masks ?? [], [masks]);
+  const hasLocalEdit = localEdit !== null && localEdit.comparisonId === comparison.id;
+  const draftMasks = hasLocalEdit ? localEdit.regions : savedMasks;
+  const masksDirty = hasLocalEdit && !regionsEqual(localEdit.regions, savedMasks);
+
+  useEffect(() => {
+    setLocalEdit(null);
+    setActiveDraftRect(null);
+  }, [comparison.id]);
+
+  useEffect(() => {
+    if (!activeMaskMode) setActiveDraftRect(null);
+  }, [activeMaskMode]);
+
+  const addMask = useCallback(
+    (rect: IgnoreRegion) => {
+      if (!effectiveCanEditMasks) return;
+      if (draftMasks.length >= MAX_IGNORE_REGIONS) {
+        toast.error(`You can add up to ${MAX_IGNORE_REGIONS} ignore masks per screenshot.`);
+        return;
+      }
+      setLocalEdit({ comparisonId: comparison.id, regions: [...draftMasks, rect] });
+    },
+    [effectiveCanEditMasks, draftMasks, comparison.id],
+  );
+
+  const removeMask = useCallback(
+    (index: number) => {
+      if (!effectiveCanEditMasks) return;
+      const next = draftMasks.filter((_, idx) => idx !== index);
+      setLocalEdit(regionsEqual(next, savedMasks) ? null : { comparisonId: comparison.id, regions: next });
+    },
+    [effectiveCanEditMasks, draftMasks, savedMasks, comparison.id],
+  );
+
+  const discardMasks = useCallback(() => {
+    setLocalEdit(null);
+    setActiveDraftRect(null);
+  }, []);
+
+  const handleSaveMasks = useCallback(() => {
+    if (!onSaveMasks || savingMasks || masksDisabled || !masksDirty) return;
+    const submittedComparisonId = comparison.id;
+    const submittedRegions = draftMasks;
+    void Promise.resolve(onSaveMasks(submittedRegions))
+      .then(() => {
+        setLocalEdit((prev) =>
+          prev && prev.comparisonId === submittedComparisonId && prev.regions === submittedRegions ? null : prev,
+        );
+      })
+      .catch(() => {
+        // Error toast is already surfaced by useAction; keep local edits so the user can retry.
+      });
+  }, [onSaveMasks, savingMasks, masksDisabled, masksDirty, comparison.id, draftMasks]);
 
   const { images } = comparison;
   const actual = images.actual ? imageUrl("actual") : undefined;
@@ -1067,11 +1440,27 @@ export function DiffViewer({
   }, [activeControls]);
 
   const toggleLoupe = useCallback(() => {
-    setLoupeEnabled((prev) => {
-      if (prev) setHover(null);
-      return !prev;
-    });
-  }, []);
+    const next = !loupeEnabled;
+    setLoupeEnabled(next);
+    if (next) {
+      setMaskMode(false);
+      setActiveDraftRect(null);
+    } else {
+      setHover(null);
+    }
+  }, [loupeEnabled]);
+
+  const toggleMask = useCallback(() => {
+    if (!effectiveCanEditMasks) return;
+    const next = !maskMode;
+    setMaskMode(next);
+    if (next) {
+      setLoupeEnabled(false);
+      setHover(null);
+    } else {
+      setActiveDraftRect(null);
+    }
+  }, [effectiveCanEditMasks, maskMode]);
 
   const cycleMode = useCallback(
     (step: 1 | -1) => {
@@ -1083,8 +1472,8 @@ export function DiffViewer({
     [compared, modes, shown, onMode],
   );
 
-  const shortcutsRef = useRef({ activeControls, toggleGrid, toggleLoupe, cycleMode });
-  shortcutsRef.current = { activeControls, toggleGrid, toggleLoupe, cycleMode };
+  const shortcutsRef = useRef({ activeControls, toggleGrid, toggleLoupe, toggleMask, cycleMode });
+  shortcutsRef.current = { activeControls, toggleGrid, toggleLoupe, toggleMask, cycleMode };
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -1093,6 +1482,7 @@ export function DiffViewer({
         activeControls: currentControls,
         toggleGrid: onGrid,
         toggleLoupe: onLoupe,
+        toggleMask: onMask,
         cycleMode: onCycle,
       } = shortcutsRef.current;
       const key = event.key;
@@ -1114,6 +1504,9 @@ export function DiffViewer({
       } else if (key === "l" || key === "L") {
         event.preventDefault();
         onLoupe();
+      } else if (key === "m" || key === "M") {
+        event.preventDefault();
+        onMask();
       } else if (key === "f" || key === "F") {
         event.preventDefault();
         setFullscreen((prev) => !prev);
@@ -1142,6 +1535,8 @@ export function DiffViewer({
       />
     );
   }
+
+  const comparisonKey = `${comparison.id}:${actual ?? ""}:${expected ?? ""}:${diff ?? ""}`;
 
   const renderSurface = (activeViewControls: ViewControls, isFullscreen: boolean) => {
     const view = activeViewControls.view;
@@ -1189,9 +1584,18 @@ export function DiffViewer({
               controls={activeViewControls}
               gridEnabled={gridEnabled}
               loupeEnabled={loupeEnabled}
+              maskMode={activeMaskMode}
+              canEditMasks={canEditMasks}
+              masksDisabled={masksDisabled}
+              maskCount={draftMasks.length}
+              masksDirty={masksDirty}
+              savingMasks={savingMasks}
               fullscreen={isFullscreen}
               onToggleGrid={toggleGrid}
               onToggleLoupe={toggleLoupe}
+              onToggleMask={toggleMask}
+              onDiscardMasks={discardMasks}
+              onSaveMasks={handleSaveMasks}
               onToggleFullscreen={() => setFullscreen((prev) => !prev)}
             />
           </div>
@@ -1206,10 +1610,18 @@ export function DiffViewer({
           {shown === "side" && expected && (
             <Pane
               label="Baseline"
+              comparisonKey={comparisonKey}
               controls={activeViewControls}
               image={naturalMemo}
               gridVisible={gridVisible}
               loupeEnabled={loupeEnabled}
+              maskMode={activeMaskMode}
+              masks={draftMasks}
+              draftMask={activeDraftRect}
+              canEditMasks={effectiveCanEditMasks}
+              onDraftMask={setActiveDraftRect}
+              onAddMask={addMask}
+              onRemoveMask={removeMask}
               fullscreen={isFullscreen}
               onHover={setHover}
               measure
@@ -1220,10 +1632,18 @@ export function DiffViewer({
           {shown === "side" && actual && (
             <Pane
               label="Actual"
+              comparisonKey={comparisonKey}
               controls={activeViewControls}
               image={naturalMemo}
               gridVisible={gridVisible}
               loupeEnabled={loupeEnabled}
+              maskMode={activeMaskMode}
+              masks={draftMasks}
+              draftMask={activeDraftRect}
+              canEditMasks={effectiveCanEditMasks}
+              onDraftMask={setActiveDraftRect}
+              onAddMask={addMask}
+              onRemoveMask={removeMask}
               fullscreen={isFullscreen}
               onHover={setHover}
               measure={!expected}
@@ -1234,10 +1654,18 @@ export function DiffViewer({
           {shown === "overlay" && expected && actual && (
             <Pane
               label="Actual over baseline"
+              comparisonKey={comparisonKey}
               controls={activeViewControls}
               image={naturalMemo}
               gridVisible={gridVisible}
               loupeEnabled={loupeEnabled}
+              maskMode={activeMaskMode}
+              masks={draftMasks}
+              draftMask={activeDraftRect}
+              canEditMasks={effectiveCanEditMasks}
+              onDraftMask={setActiveDraftRect}
+              onAddMask={addMask}
+              onRemoveMask={removeMask}
               fullscreen={isFullscreen}
               onHover={setHover}
               measure
@@ -1251,10 +1679,18 @@ export function DiffViewer({
           {shown === "slider" && expected && actual && (
             <Pane
               label="Baseline, then actual past the divider"
+              comparisonKey={comparisonKey}
               controls={activeViewControls}
               image={naturalMemo}
               gridVisible={gridVisible}
               loupeEnabled={loupeEnabled}
+              maskMode={activeMaskMode}
+              masks={draftMasks}
+              draftMask={activeDraftRect}
+              canEditMasks={effectiveCanEditMasks}
+              onDraftMask={setActiveDraftRect}
+              onAddMask={addMask}
+              onRemoveMask={removeMask}
               fullscreen={isFullscreen}
               onHover={setHover}
               measure
@@ -1269,10 +1705,18 @@ export function DiffViewer({
           {shown === "diff" && diff && (
             <Pane
               label="Differences in red"
+              comparisonKey={comparisonKey}
               controls={activeViewControls}
               image={naturalMemo}
               gridVisible={gridVisible}
               loupeEnabled={loupeEnabled}
+              maskMode={activeMaskMode}
+              masks={draftMasks}
+              draftMask={activeDraftRect}
+              canEditMasks={effectiveCanEditMasks}
+              onDraftMask={setActiveDraftRect}
+              onAddMask={addMask}
+              onRemoveMask={removeMask}
               fullscreen={isFullscreen}
               onHover={setHover}
               measure
@@ -1309,9 +1753,13 @@ export function DiffViewer({
                 </>
               ) : (
                 <span className="font-sans text-faint">
-                  {loupeEnabled
-                    ? "Hover image to inspect pixels"
-                    : "Press L for pixel loupe · G for grid · F fullscreen"}
+                  {activeMaskMode
+                    ? "Drag on any screenshot to draw an ignore region · click × on a mask to remove"
+                    : loupeEnabled
+                      ? "Hover image to inspect pixels"
+                      : effectiveCanEditMasks
+                        ? "Press M to mask · L for loupe · G for grid · F fullscreen"
+                        : "Press L for pixel loupe · G for grid · F fullscreen"}
                 </span>
               )}
             </div>
@@ -1344,7 +1792,7 @@ export function DiffViewer({
               aria-label="Close fullscreen lightbox"
               onClick={() => setFullscreen(false)}
             >
-              <X />
+              <X aria-hidden="true" />
             </Button>
           </div>
           {fullscreen && renderSurface(fullscreenControls, true)}

@@ -1052,6 +1052,29 @@ pub struct McpToolCallResult {
   pub assertions: Vec<AssertionResult>,
 }
 
+/// Structured diff between expected/baseline MCP tool schemas and discovered tools.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct McpSchemaDiff {
+  /// Tool names advertised by the server that were not in the baseline.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub added: Vec<String>,
+  /// Tool names in the baseline that are no longer advertised by the server.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub removed: Vec<String>,
+  /// Tool names present in both baseline and server whose canonical schema changed.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub changed: Vec<String>,
+}
+
+impl McpSchemaDiff {
+  #[must_use]
+  pub fn is_empty(&self) -> bool {
+    self.added.is_empty() && self.removed.is_empty() && self.changed.is_empty()
+  }
+}
+
 /// Bounded summary stored in [`RunDetail::mcp`] for Streamable-HTTP MCP checks.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -1068,6 +1091,8 @@ pub struct McpCheckSummary {
   pub schema_sha256: String,
   #[serde(default)]
   pub schema_drifted: bool,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub schema_diff: Option<McpSchemaDiff>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub missing_tools: Vec<String>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1088,6 +1113,12 @@ pub struct LlmCheckSummary {
   pub ttft_ms: Option<u32>,
   pub total_ms: u32,
   pub output_tokens: u32,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub input_tokens: Option<u64>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub cached_tokens: Option<u64>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub resolved_model: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub tokens_per_sec: Option<f64>,
   #[serde(default)]
@@ -1461,6 +1492,7 @@ mod tests {
         tool_count: 2,
         schema_sha256: "a".repeat(64),
         schema_drifted: false,
+        schema_diff: None,
         missing_tools: vec![],
         unexpected_tools: vec![],
         call_results: vec![],
@@ -1471,6 +1503,9 @@ mod tests {
         ttft_ms: Some(180),
         total_ms: 920,
         output_tokens: 32,
+        input_tokens: Some(120),
+        cached_tokens: Some(40),
+        resolved_model: Some("gpt-4o-mini-2024-07-18".into()),
         tokens_per_sec: Some(43.2),
         stalled: false,
         schema_valid: Some(true),

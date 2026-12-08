@@ -29,6 +29,7 @@ use crate::state::AppState;
 pub(super) fn router() -> OpenApiRouter<AppState> {
   OpenApiRouter::new()
     .routes(routes!(suite_tests))
+    .routes(routes!(suite_clusters))
     .routes(routes!(mute_tests_bulk))
     .routes(routes!(get_test))
     .routes(routes!(mute_test, unmute_test))
@@ -947,6 +948,158 @@ async fn suite_tests(
   Ok(Json(SuiteTests { branch, days, items }))
 }
 
+const DEFAULT_CLUSTER_DAYS: u32 = 14;
+const MAX_CLUSTER_DAYS: u32 = 90;
+const MAX_CLUSTER_SAMPLE_ERROR_CHARS: usize = 500;
+
+fn clamp_cluster_days(days: Option<u32>) -> u32 {
+  days.unwrap_or(DEFAULT_CLUSTER_DAYS).clamp(1, MAX_CLUSTER_DAYS)
+}
+
+#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+#[serde(rename_all = "camelCase")]
+#[into_params(parameter_in = Query)]
+pub struct SuiteClustersQuery {
+  /// How many days back to aggregate, 1 to 90; 14 by default.
+  pub days: Option<u32>,
+  /// Only runs on this branch; every branch when omitted or empty.
+  pub branch: Option<String>,
+}
+
+/// Cross-run cluster of test failures sharing a normalized error fingerprint.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FailureCluster {
+  pub fingerprint: String,
+  pub sample_error: String,
+  pub occurrences: i64,
+  pub affected_tests: i64,
+  pub last_seen_at: DateTime<Utc>,
+  pub first_seen_at: DateTime<Utc>,
+  pub triage_category: Option<TriageCategory>,
+  pub issue_url: Option<String>,
+}
+
+/// Aggregated failure clusters for a suite over a lookback window.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SuiteClusters {
+  pub clusters: Vec<FailureCluster>,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct ClusterRow {
+  fingerprint: String,
+  sample_error: String,
+  occurrences: i64,
+  affected_tests: i64,
+  last_seen_at: DateTime<Utc>,
+  first_seen_at: DateTime<Utc>,
+  triage_category: Option<String>,
+  issue_url: Option<String>,
+}
+
+fn shape_clusters(rows: Vec<ClusterRow>) -> SuiteClusters {
+  let clusters = rows
+    .into_iter()
+    .map(|row| {
+      let trimmed = row.sample_error.trim();
+      let sample_error = if trimmed.chars().count() <= MAX_CLUSTER_SAMPLE_ERROR_CHARS {
+        trimmed.to_owned()
+      } else {
+        let mut cut: String = trimmed.chars().take(MAX_CLUSTER_SAMPLE_ERROR_CHARS).collect();
+        cut.push('…');
+        cut
+      };
+      FailureCluster {
+        fingerprint: row.fingerprint,
+        sample_error,
+        occurrences: row.occurrences,
+        affected_tests: row.affected_tests,
+        last_seen_at: row.last_seen_at,
+        first_seen_at: row.first_seen_at,
+        triage_category: row.triage_category.as_deref().and_then(TriageCategory::from_db),
+        issue_url: row.issue_url,
+      }
+    })
+    .collect();
+  SuiteClusters { clusters }
+}
+
+/// List suite failure clusters
+///
+/// Aggregates failed and timed-out test results across runs of the suite over
+/// the lookback window (default 14 days, max 90) grouped by normalized
+/// server-side error fingerprint, ordered by occurrence count descending.
+#[utoipa::path(
+  get,
+  path = "/api/v1/orgs/{org}/projects/{project}/suites/{id}/clusters",
+  tag = "suites",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), SuiteClustersQuery),
+  responses((status = 200, body = SuiteClusters))
+)]
+async fn suite_clusters(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
+  Query(query): Query<SuiteClustersQuery>,
+) -> ApiResult<Json<SuiteClusters>> {
+  let (_, _, suite_id) = path;
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  let exists = sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM suites WHERE id = $1 AND project_id = $2)")
+    .bind(suite_id)
+    .bind(access.project_id)
+    .fetch_one(&state.db)
+    .await?;
+  if !exists {
+    return Err(ApiError::NotFound("suite"));
+  }
+  let days = i32::try_from(clamp_cluster_days(query.days)).unwrap_or(14);
+  let branch = query
+    .branch
+    .as_deref()
+    .map(str::trim)
+    .filter(|branch| !branch.is_empty());
+
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  let rows = sqlx::query_as::<_, ClusterRow>(
+    "SELECT tr.error_fingerprint AS fingerprint,
+            coalesce(
+              (array_agg(tr.error ORDER BY tr.created_at DESC, tr.id DESC) FILTER (WHERE tr.error IS NOT NULL))[1],
+              ''
+            ) AS sample_error,
+            count(*) AS occurrences,
+            count(DISTINCT tr.test_id) AS affected_tests,
+            max(tr.created_at) AS last_seen_at,
+            min(tr.created_at) AS first_seen_at,
+            (array_agg(st.category ORDER BY st.updated_at DESC) FILTER (WHERE st.category IS NOT NULL))[1]
+              AS triage_category,
+            (array_agg(st.issue_url ORDER BY st.updated_at DESC) FILTER (WHERE st.issue_url IS NOT NULL))[1]
+              AS issue_url
+     FROM test_results tr
+     JOIN suite_runs sr ON sr.id = tr.suite_run_id
+     LEFT JOIN suite_test_triage st
+       ON st.suite_run_id = tr.suite_run_id AND st.test_id = tr.test_id
+     WHERE sr.suite_id = $1
+       AND tr.org_id = $2
+       AND tr.status IN ('failed', 'timed_out')
+       AND tr.error_fingerprint IS NOT NULL
+       AND tr.created_at >= now() - make_interval(days => $3)
+       AND ($4::text IS NULL OR sr.branch = $4)
+     GROUP BY tr.error_fingerprint
+     ORDER BY occurrences DESC, last_seen_at DESC, tr.error_fingerprint ASC
+     LIMIT 200",
+  )
+  .bind(suite_id)
+  .bind(access.org_id)
+  .bind(days)
+  .bind(branch)
+  .fetch_all(&state.db)
+  .await?;
+
+  Ok(Json(shape_clusters(rows)))
+}
+
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MuteInput {
@@ -1406,5 +1559,60 @@ mod unit_tests {
     assert!(resolve_mute_until(now, Some(now), None).is_err());
     assert!(resolve_mute_until(now, Some(now + chrono::Duration::days(91)), None).is_err());
     assert!(resolve_mute_until(now, Some(good_until), Some(7)).is_err());
+  }
+
+  #[test]
+  fn cluster_days_and_response_shaping_handle_bounds_and_triage() {
+    assert_eq!(clamp_cluster_days(None), 14);
+    assert_eq!(clamp_cluster_days(Some(0)), 1);
+    assert_eq!(clamp_cluster_days(Some(30)), 30);
+    assert_eq!(clamp_cluster_days(Some(365)), 90);
+
+    let first = DateTime::parse_from_rfc3339("2026-12-01T10:00:00Z")
+      .unwrap()
+      .with_timezone(&Utc);
+    let last = DateTime::parse_from_rfc3339("2026-12-08T10:00:00Z")
+      .unwrap()
+      .with_timezone(&Utc);
+    let shaped = shape_clusters(vec![
+      ClusterRow {
+        fingerprint: "a".repeat(32),
+        sample_error: "  Timeout 30000ms exceeded  ".to_owned(),
+        occurrences: 12,
+        affected_tests: 4,
+        last_seen_at: last,
+        first_seen_at: first,
+        triage_category: Some("product_bug".to_owned()),
+        issue_url: Some("https://github.com/acme/web/issues/99".to_owned()),
+      },
+      ClusterRow {
+        fingerprint: "b".repeat(32),
+        sample_error: "x".repeat(600),
+        occurrences: 3,
+        affected_tests: 1,
+        last_seen_at: last,
+        first_seen_at: first,
+        triage_category: Some("unknown_category".to_owned()),
+        issue_url: None,
+      },
+    ]);
+    assert_eq!(shaped.clusters.len(), 2);
+    assert_eq!(shaped.clusters[0].sample_error, "Timeout 30000ms exceeded");
+    assert_eq!(shaped.clusters[0].triage_category, Some(TriageCategory::ProductBug));
+    assert_eq!(
+      shaped.clusters[0].issue_url.as_deref(),
+      Some("https://github.com/acme/web/issues/99")
+    );
+    assert_eq!(shaped.clusters[1].triage_category, None);
+    assert!(shaped.clusters[1].sample_error.ends_with('…'));
+    assert_eq!(shaped.clusters[1].sample_error.chars().count(), 501);
+
+    let json = serde_json::to_value(&shaped).unwrap();
+    assert!(json["clusters"][0].get("sampleError").is_some());
+    assert!(json["clusters"][0].get("affectedTests").is_some());
+    assert!(json["clusters"][0].get("lastSeenAt").is_some());
+    assert!(json["clusters"][0].get("firstSeenAt").is_some());
+    assert!(json["clusters"][0].get("triageCategory").is_some());
+    assert!(json["clusters"][0].get("issueUrl").is_some());
   }
 }

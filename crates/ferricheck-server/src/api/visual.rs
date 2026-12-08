@@ -7,6 +7,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::Response;
 use chrono::{DateTime, Utc};
+use ferricheck_core::visual::{IgnoreRegion, validate_ignore_regions};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use utoipa_axum::router::OpenApiRouter;
@@ -43,6 +44,7 @@ pub fn router() -> OpenApiRouter<AppState> {
     .routes(routes!(review))
     .routes(routes!(list_baselines))
     .routes(routes!(merge_baselines))
+    .routes(routes!(get_masks, put_masks))
     .routes(routes!(get_settings, put_settings))
 }
 
@@ -942,6 +944,176 @@ async fn put_settings(
   }))
 }
 
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+#[serde(rename_all = "camelCase")]
+#[into_params(parameter_in = Query)]
+pub struct VisualMaskQuery {
+  pub test_id: Uuid,
+  pub name: String,
+  pub browser: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveVisualMasksRequest {
+  pub test_id: Uuid,
+  pub name: String,
+  pub browser: String,
+  pub regions: Vec<IgnoreRegion>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct VisualMasks {
+  pub test_id: Uuid,
+  pub name: String,
+  pub browser: String,
+  pub regions: Vec<IgnoreRegion>,
+  pub updated_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct VisualMasksRow {
+  regions: serde_json::Value,
+  updated_at: DateTime<Utc>,
+}
+
+fn validate_mask_key(name: &str, browser: &str) -> ApiResult<(String, String)> {
+  let name = name.trim().to_owned();
+  if name.is_empty() || name.len() > 255 {
+    return Err(ApiError::invalid("name", "snapshot name must be 1 to 255 characters"));
+  }
+  let browser = browser.trim().to_owned();
+  if browser.is_empty() || browser.len() > 64 {
+    return Err(ApiError::invalid("browser", "browser name must be 1 to 64 characters"));
+  }
+  Ok((name, browser))
+}
+
+fn validate_save_masks(mut request: SaveVisualMasksRequest) -> ApiResult<SaveVisualMasksRequest> {
+  let (name, browser) = validate_mask_key(&request.name, &request.browser)?;
+  request.name = name;
+  request.browser = browser;
+  validate_ignore_regions(&mut request.regions).map_err(|(field, message)| ApiError::invalid(field, message))?;
+  Ok(request)
+}
+
+/// Get visual ignore masks
+///
+/// Returns saved pixel ignore regions for one test screenshot and browser.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/visual/masks", tag = "visual",
+  params(("org" = String, Path), ("project" = String, Path), VisualMaskQuery),
+  responses((status = 200, body = VisualMasks)))]
+async fn get_masks(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Query(query): Query<VisualMaskQuery>,
+) -> ApiResult<Json<VisualMasks>> {
+  let (name, browser) = validate_mask_key(&query.name, &query.browser)?;
+  // Runtime query with bind parameters for the newly migrated `visual_masks` table so SQLX_OFFLINE stays valid.
+  let row: Option<VisualMasksRow> = sqlx::query_as(
+    "SELECT regions, updated_at FROM visual_masks
+     WHERE project_id = $1 AND test_id = $2 AND name = $3 AND browser = $4",
+  )
+  .bind(access.project_id)
+  .bind(query.test_id)
+  .bind(&name)
+  .bind(&browser)
+  .fetch_optional(&state.db)
+  .await?;
+  let (regions, updated_at) = match row {
+    Some(row) => (
+      serde_json::from_value::<Vec<IgnoreRegion>>(row.regions).unwrap_or_default(),
+      Some(row.updated_at),
+    ),
+    None => (Vec::new(), None),
+  };
+  Ok(Json(VisualMasks {
+    test_id: query.test_id,
+    name,
+    browser,
+    regions,
+    updated_at,
+  }))
+}
+
+/// Save visual ignore masks
+///
+/// Replaces the saved pixel ignore regions for one test screenshot and browser.
+#[utoipa::path(put, path = "/api/v1/orgs/{org}/projects/{project}/visual/masks", tag = "visual",
+  params(("org" = String, Path), ("project" = String, Path)),
+  request_body = SaveVisualMasksRequest,
+  responses((status = 200, body = VisualMasks)))]
+async fn put_masks(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Json(request): Json<SaveVisualMasksRequest>,
+) -> ApiResult<Json<VisualMasks>> {
+  access.allow(ProjectAction::VisualReview)?;
+  let request = validate_save_masks(request)?;
+  let mut tx = state.db.begin().await?;
+  // Runtime query with bind parameters checking test membership in the project.
+  let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM tests WHERE id = $1 AND project_id = $2)")
+    .bind(request.test_id)
+    .bind(access.project_id)
+    .fetch_one(&mut *tx)
+    .await?;
+  if !exists {
+    return Err(ApiError::NotFound("test"));
+  }
+  let regions_json = serde_json::to_value(&request.regions).map_err(anyhow::Error::from)?;
+  // Runtime query with bind parameters for the newly migrated `visual_masks` table so SQLX_OFFLINE stays valid.
+  let updated_at: DateTime<Utc> = sqlx::query_scalar(
+    "INSERT INTO visual_masks (org_id, project_id, test_id, name, browser, regions, updated_by, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, now())
+     ON CONFLICT (project_id, test_id, name, browser)
+     DO UPDATE SET regions = EXCLUDED.regions, updated_by = EXCLUDED.updated_by, updated_at = now()
+     RETURNING updated_at",
+  )
+  .bind(access.org_id)
+  .bind(access.project_id)
+  .bind(request.test_id)
+  .bind(&request.name)
+  .bind(&request.browser)
+  .bind(regions_json)
+  .bind(access.actor.user_id())
+  .fetch_one(&mut *tx)
+  .await?;
+  audit::record(
+    &mut *tx,
+    &access,
+    "visual.masks_updated",
+    request.test_id,
+    json!({
+      "testId": request.test_id,
+      "name": request.name,
+      "browser": request.browser,
+      "count": request.regions.len(),
+    }),
+  )
+  .await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    Some(access.project_id),
+    EventKind::VisualUpdated,
+    json!({
+      "testId": request.test_id,
+      "name": request.name,
+      "browser": request.browser,
+    }),
+  )
+  .await?;
+  tx.commit().await?;
+  Ok(Json(VisualMasks {
+    test_id: request.test_id,
+    name: request.name,
+    browser: request.browser,
+    regions: request.regions,
+    updated_at: Some(updated_at),
+  }))
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -972,5 +1144,64 @@ mod tests {
       serde_json::from_value(json!({ "baselines": "managed", "branch": "main", "missing": "fail" })).unwrap();
     assert_eq!(settings.baselines, BaselineStore::Managed);
     assert_eq!(settings.missing, MissingBaseline::Fail);
+  }
+
+  #[test]
+  fn save_masks_validates_key_and_regions() {
+    let valid = SaveVisualMasksRequest {
+      test_id: Uuid::nil(),
+      name: "  hero.png  ".to_owned(),
+      browser: " chromium ".to_owned(),
+      regions: vec![IgnoreRegion {
+        x: 5,
+        y: 10,
+        width: 120,
+        height: 40,
+        reason: Some("  clock  ".to_owned()),
+      }],
+    };
+    let checked = validate_save_masks(valid).unwrap();
+    assert_eq!(checked.name, "hero.png");
+    assert_eq!(checked.browser, "chromium");
+    assert_eq!(checked.regions[0].reason.as_deref(), Some("clock"));
+
+    let empty_name = SaveVisualMasksRequest {
+      test_id: Uuid::nil(),
+      name: "   ".to_owned(),
+      browser: "chromium".to_owned(),
+      regions: vec![],
+    };
+    assert!(validate_save_masks(empty_name).is_err());
+
+    let bad_region = SaveVisualMasksRequest {
+      test_id: Uuid::nil(),
+      name: "hero.png".to_owned(),
+      browser: "chromium".to_owned(),
+      regions: vec![IgnoreRegion {
+        x: 0,
+        y: 0,
+        width: 0,
+        height: 20,
+        reason: None,
+      }],
+    };
+    assert!(validate_save_masks(bad_region).is_err());
+
+    let too_many = SaveVisualMasksRequest {
+      test_id: Uuid::nil(),
+      name: "hero.png".to_owned(),
+      browser: "chromium".to_owned(),
+      regions: vec![
+        IgnoreRegion {
+          x: 1,
+          y: 1,
+          width: 10,
+          height: 10,
+          reason: None,
+        };
+        ferricheck_core::visual::MAX_IGNORE_REGIONS + 1
+      ],
+    };
+    assert!(validate_save_masks(too_many).is_err());
   }
 }

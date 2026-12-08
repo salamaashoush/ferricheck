@@ -1226,7 +1226,7 @@ export function fromCheck(check: Schemas["Check"]): CheckValues {
       url: check.config.url,
       providerFormat: check.config.providerFormat ?? "openai_chat",
       model: check.config.model ?? "",
-      prompt: check.config.prompt,
+      prompt: check.config.prompt ?? "",
       system: check.config.system ?? "",
       headers: check.config.headers ?? [],
       stream: check.config.stream ?? true,

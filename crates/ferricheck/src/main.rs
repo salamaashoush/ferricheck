@@ -17,10 +17,12 @@ mod deploy;
 mod ephemeral;
 mod files;
 mod github;
+mod gitlab;
 mod incidents;
 mod init;
 mod locations;
 mod login;
+mod migrate;
 mod network;
 mod oidc;
 mod output;
@@ -113,6 +115,13 @@ enum Command {
   ferricheck init --project storefront --url https://example.com
   ferricheck init --project storefront --file monitoring/ferricheck.toml")]
   Init(init::InitArgs),
+  /// Migrate an existing test suite (such as Playwright) to ferridriver and
+  /// ferricheck, generating `ferridriver.toml` and CI workflow YAML.
+  #[command(after_help = "Examples:
+  ferricheck migrate playwright
+  ferricheck migrate playwright --dir ./e2e --write --ci github
+  ferricheck migrate playwright --ci gitlab")]
+  Migrate(migrate::MigrateArgs),
   /// Sync the checks, values, alert routes and maintenance windows declared
   /// in a file to a project.
   #[command(after_help = "Examples:
@@ -368,6 +377,7 @@ async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
     Command::Logout(args) => login::logout(args, out).await,
     Command::Whoami(args) => login::whoami(args, out).await,
     Command::Init(args) => init::run(args, out),
+    Command::Migrate(args) => migrate::run(args, out),
     Command::Deploy(args) => deploy::run(args, out).await,
     Command::Export(args) => deploy::export(args, out).await,
     Command::Test(args) => trial::run(args, out).await,

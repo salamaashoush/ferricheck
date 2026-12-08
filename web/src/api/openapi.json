@@ -2566,6 +2566,127 @@
         "x-ferricheck-internal": true
       }
     },
+    "/api/v1/inbound/changes/{source_id}": {
+      "post": {
+        "tags": [
+          "change-events"
+        ],
+        "summary": "Receive inbound change event",
+        "description": "Receives signed deployment, release, pipeline, or feature-flag webhooks from `GitHub`, `GitLab`, Vercel, `ArgoCD`, `LaunchDarkly`, or generic producers and records normalized project change events.",
+        "operationId": "change_events_receive_change_event",
+        "parameters": [
+          {
+            "name": "source_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Provider webhook payload as signed by the sender",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeEventReceived"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "x-ferricheck-internal": true
+      }
+    },
     "/api/v1/inbound/{channel}": {
       "post": {
         "tags": [
@@ -20660,8 +20781,8 @@
         "tags": [
           "agent"
         ],
-        "summary": "Write a check with the agent",
-        "description": "Starts an author run: the agent opens a browser at the location, walks the journey, writes the check, runs it until it passes and proposes it for approval. Counts against the organization's agent credit, unless it stored its own Anthropic key.",
+        "summary": "Start an agent run",
+        "description": "Starts an author or task agent run: opens a live browser at the location and either authors a synthetic check (`author`) or completes the user's goal with optional JSON Schema-validated output (`task`). Counts against the organization's agent credit, unless it stored its own Anthropic key.",
         "operationId": "agent_start",
         "parameters": [
           {
@@ -25465,6 +25586,382 @@
               }
             }
           },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "checks:write"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/change-events/sources": {
+      "get": {
+        "tags": [
+          "change-events"
+        ],
+        "summary": "List change event sources",
+        "description": "Returns configured inbound webhook sources for the project without exposing signing secrets.",
+        "operationId": "change_events_list_change_event_sources",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_ChangeEventSource"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "checks:read"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "change-events"
+        ],
+        "summary": "Create change event source",
+        "description": "Creates an inbound webhook source with a generated 32-byte signing secret returned once in the response.",
+        "operationId": "change_events_create_change_event_source",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateChangeEventSourceInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedChangeEventSource"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "checks:write"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/change-events/sources/{source}": {
+      "delete": {
+        "tags": [
+          "change-events"
+        ],
+        "summary": "Delete change event source",
+        "description": "Permanently deletes an inbound webhook source so future deliveries to its endpoint are rejected.",
+        "operationId": "change_events_delete_change_event_source",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "source",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
           "400": {
             "description": "The request is malformed: its query or body could not be read.",
             "content": {
@@ -42589,7 +43086,7 @@
           "suites"
         ],
         "summary": "Export a suite run report",
-        "description": "Downloads a suite run's test outcomes as `JUnit` XML, JSON, GitHub-flavored Markdown, or a self-contained HTML report.",
+        "description": "Downloads a suite run's test outcomes as `JUnit` XML, JSON, GitHub-flavored Markdown, a self-contained HTML report, CTRF JSON, or SARIF v2.1.0 JSON.",
         "operationId": "suites_export_suite_run",
         "parameters": [
           {
@@ -42620,7 +43117,7 @@
           {
             "name": "format",
             "in": "query",
-            "description": "Report format: `junit` (default), `json`, `markdown`, or `html`.",
+            "description": "Report format: `junit` (default), `json`, `markdown`, `html`, `ctrf`, or `sarif`.",
             "required": false,
             "schema": {
               "type": "string",
@@ -42628,7 +43125,9 @@
                 "junit",
                 "json",
                 "markdown",
-                "html"
+                "html",
+                "ctrf",
+                "sarif"
               ]
             }
           }
@@ -44476,6 +44975,144 @@
           {
             "api_key": [
               "admin"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/suites/{id}/clusters": {
+      "get": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "List suite failure clusters",
+        "description": "Aggregates failed and timed-out test results across runs of the suite over the lookback window (default 14 days, max 90) grouped by normalized server-side error fingerprint, ordered by occurrence count descending.",
+        "operationId": "suites_suite_clusters",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "description": "How many days back to aggregate, 1 to 90; 14 by default.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "branch",
+            "in": "query",
+            "description": "Only runs on this branch; every branch when omitted or empty.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuiteClusters"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "checks:read"
             ]
           },
           {
@@ -49698,6 +50335,277 @@
           {
             "api_key": [
               "checks:read"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/visual/masks": {
+      "get": {
+        "tags": [
+          "visual"
+        ],
+        "summary": "Get visual ignore masks",
+        "description": "Returns saved pixel ignore regions for one test screenshot and browser.",
+        "operationId": "visual_get_masks",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "testId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "browser",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VisualMasks"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "checks:read"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "visual"
+        ],
+        "summary": "Save visual ignore masks",
+        "description": "Replaces the saved pixel ignore regions for one test screenshot and browser.",
+        "operationId": "visual_put_masks",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveVisualMasksRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VisualMasks"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "visual:approve"
             ]
           },
           {
@@ -63841,7 +64749,8 @@
         "type": "string",
         "enum": [
           "author",
-          "incident"
+          "incident",
+          "task"
         ]
       },
       "AgentMeter": {
@@ -64058,6 +64967,9 @@
             "$ref": "#/components/schemas/AgentSessionOptions",
             "description": "Browser and emulation options the run's session opens with, if any."
           },
+          "outputSchema": {
+            "description": "Optional JSON Schema validating the structured `data` output of a `task` run."
+          },
           "incidentId": {
             "type": [
               "string",
@@ -64256,6 +65168,43 @@
             "items": {
               "$ref": "#/components/schemas/Header"
             }
+          },
+          "profile": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Persistent browser profile name (slug) for the session to start from and write back to."
+          },
+          "profileReadOnly": {
+            "type": "boolean",
+            "description": "Start from `profile` without writing state back when the session ends."
+          },
+          "proxy": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProxyInput",
+                "description": "Outbound HTTP/SOCKS5 proxy the session's browser leaves through."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "navigationPolicy": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SessionNavigationPolicy",
+                "description": "Optional browser navigation egress policy enforced by `ferridriver mcp`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enableWebmcp": {
+            "type": "boolean",
+            "description": "Whether Chromium launches with `--enable-features=WebMCP`."
           }
         }
       },
@@ -64322,6 +65271,10 @@
           "locationId"
         ],
         "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/AgentKind",
+            "description": "Run kind (`author` by default, or `task` for autonomous goal-driven browser workflows)."
+          },
           "goal": {
             "type": "string",
             "description": "What a user should be able to do, in plain words."
@@ -64334,6 +65287,9 @@
             "type": "string",
             "format": "uuid",
             "description": "Where the browser opens and the check is tried."
+          },
+          "outputSchema": {
+            "description": "Optional JSON Schema (max 64 KiB) that `task` run structured `data` must satisfy on `finish`."
           },
           "credentials": {
             "type": "array",
@@ -64421,6 +65377,43 @@
               "$ref": "#/components/schemas/Header"
             },
             "description": "Extra HTTP headers added to every request of the agent's browser session (max 32).\nValues may reference project variables or secrets as `{{NAME}}`."
+          },
+          "profile": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Persistent browser profile name (slug) for the agent's session."
+          },
+          "profileReadOnly": {
+            "type": "boolean",
+            "description": "Start from `profile` without writing state back when the session ends."
+          },
+          "proxy": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProxyInput",
+                "description": "Outbound HTTP/SOCKS5 proxy the agent's browser leaves through."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "navigationPolicy": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SessionNavigationPolicy",
+                "description": "Optional browser navigation egress policy enforced by `ferridriver mcp`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enableWebmcp": {
+            "type": "boolean",
+            "description": "Whether Chromium launches with `--enable-features=WebMCP`."
           }
         }
       },
@@ -67117,6 +68110,21 @@
             },
             "description": "Extra HTTP headers added to every browser request (values may contain `{{SECRET}}` references)."
           },
+          "navigationPolicy": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SessionNavigationPolicy",
+                "description": "Optional browser navigation egress policy enforced by `ferridriver mcp`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enableWebmcp": {
+            "type": "boolean",
+            "description": "Whether Chromium launches with `--enable-features=WebMCP`."
+          },
           "status": {
             "$ref": "#/components/schemas/SessionStatus"
           },
@@ -67855,6 +68863,91 @@
           "feature_flag",
           "incident",
           "other"
+        ]
+      },
+      "ChangeEventReceived": {
+        "type": "object",
+        "description": "Outcome of an inbound change-event webhook delivery.",
+        "required": [
+          "outcome"
+        ],
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "description": "`recorded` when a change event was stored, or `ignored` when the event\nwas valid and signed but not a recordable state transition."
+          },
+          "changeEventId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "ChangeEventSource": {
+        "type": "object",
+        "description": "Configured inbound webhook source that records change events for a project.",
+        "required": [
+          "id",
+          "projectId",
+          "name",
+          "provider",
+          "enabled",
+          "webhookUrl",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/ChangeEventSourceProvider"
+          },
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "webhookUrl": {
+            "type": "string",
+            "description": "Public signed webhook endpoint URL to configure in the provider."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lastReceivedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "ChangeEventSourceProvider": {
+        "type": "string",
+        "description": "Inbound webhook provider supported for zero-config change-event ingestion.",
+        "enum": [
+          "github",
+          "gitlab",
+          "vercel",
+          "argocd",
+          "launchdarkly",
+          "generic"
         ]
       },
       "ChangePassword": {
@@ -70761,6 +71854,28 @@
           }
         }
       },
+      "CreateChangeEventSourceInput": {
+        "type": "object",
+        "description": "Input payload for creating an inbound change-event webhook source.",
+        "required": [
+          "name",
+          "provider"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/ChangeEventSourceProvider"
+          },
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "CreateOrg": {
         "type": "object",
         "required": [
@@ -70857,6 +71972,64 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          }
+        }
+      },
+      "CreatedChangeEventSource": {
+        "type": "object",
+        "description": "Newly created inbound webhook source, including its one-time signing secret.",
+        "required": [
+          "id",
+          "projectId",
+          "name",
+          "provider",
+          "enabled",
+          "webhookUrl",
+          "signingSecret",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/ChangeEventSourceProvider"
+          },
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "webhookUrl": {
+            "type": "string",
+            "description": "Public signed webhook endpoint URL to configure in the provider."
+          },
+          "signingSecret": {
+            "type": "string",
+            "description": "One-time webhook signing secret; never returned again after creation."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lastReceivedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
           }
         }
       },
@@ -73201,6 +74374,58 @@
           }
         }
       },
+      "FailureCluster": {
+        "type": "object",
+        "description": "Cross-run cluster of test failures sharing a normalized error fingerprint.",
+        "required": [
+          "fingerprint",
+          "sampleError",
+          "occurrences",
+          "affectedTests",
+          "lastSeenAt",
+          "firstSeenAt"
+        ],
+        "properties": {
+          "fingerprint": {
+            "type": "string"
+          },
+          "sampleError": {
+            "type": "string"
+          },
+          "occurrences": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "affectedTests": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "lastSeenAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "firstSeenAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "triageCategory": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TriageCategory"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "issueUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "FailureKind": {
         "type": "string",
         "enum": [
@@ -74524,6 +75749,44 @@
             "format": "date-time"
           },
           "requestedBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "IgnoreRegion": {
+        "type": "object",
+        "description": "A rectangular pixel region ignored during visual diff comparisons, in\nnative image pixel coordinates.",
+        "required": [
+          "x",
+          "y",
+          "width",
+          "height"
+        ],
+        "properties": {
+          "x": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "y": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "width": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "height": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "reason": {
             "type": [
               "string",
               "null"
@@ -76288,8 +77551,7 @@
         "type": "object",
         "description": "Synthetic check for streaming or non-streaming LLM/AI endpoints.",
         "required": [
-          "url",
-          "prompt"
+          "url"
         ],
         "properties": {
           "url": {
@@ -76306,7 +77568,14 @@
           },
           "prompt": {
             "type": "string",
-            "description": "User prompt (or raw JSON payload for `custom_json`); supports `{{NAME}}`."
+            "description": "User prompt (or raw JSON payload for `custom_json`); supports `{{NAME}}`.\nOptional when `messages` is non-empty."
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LlmMessage"
+            },
+            "description": "Optional multi-turn conversation messages; takes precedence over `prompt` when non-empty."
           },
           "system": {
             "type": [
@@ -76333,6 +77602,24 @@
             ],
             "format": "int32",
             "description": "Optional max output tokens hint sent to the provider.",
+            "minimum": 0
+          },
+          "maxOutputTokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Optional maximum acceptable output tokens asserted on the response.",
+            "minimum": 0
+          },
+          "maxInputTokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Optional maximum acceptable input/prompt tokens asserted on the response.",
             "minimum": 0
           },
           "temperature": {
@@ -76430,6 +77717,28 @@
             "format": "int32",
             "minimum": 0
           },
+          "inputTokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "cachedTokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "resolvedModel": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "tokensPerSec": {
             "type": [
               "number",
@@ -76454,6 +77763,24 @@
           },
           "responsePreview": {
             "type": "string"
+          }
+        }
+      },
+      "LlmMessage": {
+        "type": "object",
+        "description": "One turn in a multi-turn LLM check conversation.",
+        "required": [
+          "role",
+          "content"
+        ],
+        "properties": {
+          "role": {
+            "type": "string",
+            "description": "Message role (`system`, `user`, or `assistant`)."
+          },
+          "content": {
+            "type": "string",
+            "description": "Message text content; supports `{{NAME}}`."
           }
         }
       },
@@ -77381,6 +78708,9 @@
             ],
             "description": "Optional expected canonical SHA-256 hex digest of sorted `tools/list` descriptors."
           },
+          "expectedToolsSnapshot": {
+            "description": "Optional baseline tool snapshot (an array of [`McpToolFingerprint`] or raw `tools/list`\ntool descriptors, or a `{ toolName: sha256OrDescriptor }` object) used to compute a\nstructured [`McpSchemaDiff`] (`added`, `removed`, `changed`) when tools drift."
+          },
           "toolCalls": {
             "type": "array",
             "items": {
@@ -77439,6 +78769,16 @@
           "schemaDrifted": {
             "type": "boolean"
           },
+          "schemaDiff": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/McpSchemaDiff"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "missingTools": {
             "type": "array",
             "items": {
@@ -77462,6 +78802,33 @@
               "boolean",
               "null"
             ]
+          }
+        }
+      },
+      "McpSchemaDiff": {
+        "type": "object",
+        "description": "Structured diff between expected/baseline MCP tool schemas and discovered tools.",
+        "properties": {
+          "added": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Tool names advertised by the server that were not in the baseline."
+          },
+          "removed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Tool names in the baseline that are no longer advertised by the server."
+          },
+          "changed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Tool names present in both baseline and server whose canonical schema changed."
           }
         }
       },
@@ -79989,6 +81356,9 @@
                   "$ref": "#/components/schemas/AgentSessionOptions",
                   "description": "Browser and emulation options the run's session opens with, if any."
                 },
+                "outputSchema": {
+                  "description": "Optional JSON Schema validating the structured `data` output of a `task` run."
+                },
                 "incidentId": {
                   "type": [
                     "string",
@@ -80878,6 +82248,77 @@
                 },
                 "createdAt": {
                   "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_ChangeEventSource": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "Configured inbound webhook source that records change events for a project.",
+              "required": [
+                "id",
+                "projectId",
+                "name",
+                "provider",
+                "enabled",
+                "webhookUrl",
+                "createdAt"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "projectId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "provider": {
+                  "$ref": "#/components/schemas/ChangeEventSourceProvider"
+                },
+                "environment": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "enabled": {
+                  "type": "boolean"
+                },
+                "webhookUrl": {
+                  "type": "string",
+                  "description": "Public signed webhook endpoint URL to configure in the provider."
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "lastReceivedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
                   "format": "date-time"
                 }
               }
@@ -92040,6 +93481,33 @@
           }
         }
       },
+      "SaveVisualMasksRequest": {
+        "type": "object",
+        "required": [
+          "testId",
+          "name",
+          "browser",
+          "regions"
+        ],
+        "properties": {
+          "testId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "browser": {
+            "type": "string"
+          },
+          "regions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IgnoreRegion"
+            }
+          }
+        }
+      },
       "SavedView": {
         "type": "object",
         "required": [
@@ -93196,6 +94664,21 @@
               "$ref": "#/components/schemas/Header"
             },
             "description": "Extra HTTP headers added to every browser request (max 32, e.g. authorized\nWAF/firewall allowlist headers). Values may reference project variables or\nsecrets as `{{NAME}}`."
+          },
+          "navigationPolicy": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SessionNavigationPolicy",
+                "description": "Optional browser navigation egress policy enforced by `ferridriver mcp`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enableWebmcp": {
+            "type": "boolean",
+            "description": "Launch Chromium with `--enable-features=WebMCP` so page-registered\n`WebMCP` tools can be discovered and invoked."
           }
         }
       },
@@ -93207,6 +94690,27 @@
           "cdp",
           "mcp"
         ]
+      },
+      "SessionNavigationPolicy": {
+        "type": "object",
+        "description": "Optional browser navigation egress policy enforced by `ferridriver mcp`\n(`[mcp.browser.policy]`).",
+        "properties": {
+          "allowHosts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "denyHosts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "blockPrivateNetworks": {
+            "type": "boolean"
+          }
+        }
       },
       "SessionNetwork": {
         "type": "object",
@@ -95793,6 +97297,21 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "SuiteClusters": {
+        "type": "object",
+        "description": "Aggregated failure clusters for a suite over a lookback window.",
+        "required": [
+          "clusters"
+        ],
+        "properties": {
+          "clusters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FailureCluster"
+            }
           }
         }
       },
@@ -100336,6 +101855,40 @@
           }
         }
       },
+      "VisualMasks": {
+        "type": "object",
+        "required": [
+          "testId",
+          "name",
+          "browser",
+          "regions"
+        ],
+        "properties": {
+          "testId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "browser": {
+            "type": "string"
+          },
+          "regions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IgnoreRegion"
+            }
+          },
+          "updatedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
       "VisualOptions": {
         "type": "object",
         "description": "A browser check's defaults for every screenshot its script takes. A\ncall's own options still win over the thresholds; masks add to the\ncall's.",
@@ -100925,7 +102478,11 @@
             "items": {
               "$ref": "#/components/schemas/WebmcpCallAssertion"
             },
-            "description": "Optional read-only tool calls to execute and assert on."
+            "description": "Optional tool calls to execute and assert on."
+          },
+          "allowConsequential": {
+            "type": "boolean",
+            "description": "Allow invoking non-read-only / consequential tools in `toolCalls` (default `false`\npreserves strict read-only safety; enable explicitly for staging checks)."
           },
           "setupScript": {
             "type": [

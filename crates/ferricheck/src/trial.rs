@@ -1628,6 +1628,7 @@ url = "{{BASE_URL}}/ok"
           assertions: vec![],
         }],
         oauth_discovered: Some(true),
+        ..McpCheckSummary::default()
       }),
       ..RunDetail::default()
     };
@@ -1649,6 +1650,7 @@ url = "{{BASE_URL}}/ok"
         schema_valid: Some(true),
         finish_reason: Some("stop".into()),
         response_preview: "ok".into(),
+        ..LlmCheckSummary::default()
       }),
       ..RunDetail::default()
     };

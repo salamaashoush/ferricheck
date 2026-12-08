@@ -1,7 +1,10 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import type { Schemas } from "#/api/client";
 import { useInfiniteQuery, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
-import { Sparkles } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Sparkles, XCircle } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import type { ReactNode } from "react";
+import { cn } from "cn";
 import { z } from "zod";
 import { api, unwrap } from "#/api/client";
 import { agentRunsQuery, keys, projectLocationsQuery, projectVariablesQuery } from "#/api/queries";
@@ -23,9 +26,44 @@ import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { facetOf } from "#/lib/search";
 import type { AgentRunsSearch } from "#/lib/search";
-import { usd } from "#/lib/agent";
+import { isOver, parseTaskResult, usd } from "#/lib/agent";
+import type { TaskVerdict } from "#/lib/agent";
 
 type Run = Schemas["AgentRun"];
+
+const TASK_VERDICT_META: Record<TaskVerdict, { label: string; icon: LucideIcon; className: string }> = {
+  pass: {
+    label: "Pass",
+    icon: CheckCircle2,
+    className: "border-ok/30 bg-ok-subtle text-ok-foreground",
+  },
+  fail: {
+    label: "Fail",
+    icon: XCircle,
+    className: "border-bad/30 bg-bad-subtle text-bad-foreground",
+  },
+  needs_human: {
+    label: "Needs human",
+    icon: AlertTriangle,
+    className: "border-warn/30 bg-warn-subtle text-warn-foreground",
+  },
+};
+
+export function TaskVerdictBadge({ verdict }: { verdict: TaskVerdict }) {
+  const info = TASK_VERDICT_META[verdict];
+  const Icon = info.icon;
+  return (
+    <span
+      className={cn(
+        "inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 type-meta font-medium whitespace-nowrap",
+        info.className,
+      )}
+    >
+      <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+      {info.label}
+    </span>
+  );
+}
 
 /** The agent's runs: a project's, or with `project` null every project's the caller reaches, with a Project facet. */
 export function AgentRunsSection({
@@ -33,11 +71,13 @@ export function AgentRunsSection({
   project,
   search,
   onSearch: set,
+  extraActions,
 }: {
   org: string;
   project: string | null;
   search: AgentRunsSearch;
   onSearch: (patch: Partial<AgentRunsSearch>) => void;
+  extraActions?: ReactNode;
 }) {
   const rights = useRights(org);
   const edit = project !== null && rights.project(project, "checks.edit");
@@ -57,7 +97,7 @@ export function AgentRunsSection({
   const write = project ? (
     edit && (
       <Button onClick={() => setCreating(true)}>
-        <Sparkles /> Write a check with AI
+        <Sparkles aria-hidden="true" /> Write a check with AI
       </Button>
     )
   ) : (
@@ -66,19 +106,26 @@ export function AgentRunsSection({
       project={null}
       action="checks.edit"
       label="Write a check with AI"
-      icon={<Sparkles />}
+      icon={<Sparkles aria-hidden="true" />}
       open={(slug) =>
         void navigate({ to: "/$org/$project/agent-runs", params: { org, project: slug }, search: { create: true } })
       }
     />
   );
+  const headerActions =
+    extraActions || write ? (
+      <>
+        {extraActions}
+        {write}
+      </>
+    ) : undefined;
   const any = (rows?.length ?? 0) > 0;
   return (
     <Page>
       <PageHeader
         title="Agent runs"
         description="The ferricheck agent writes browser checks in a live browser and works incidents with the product's own tools. You watch it, take over when it asks, and approve what it proposes."
-        actions={(any || facet.length > 0) && write}
+        actions={(any || facet.length > 0) && headerActions}
       />
       {project && edit && <WriteCheckDialog org={org} project={project} open={creating} onOpenChange={setCreating} />}
       {!project && (any || facet.length > 0) && (
@@ -119,7 +166,14 @@ export function AgentRunsSection({
               icon={Sparkles}
               title="No agent runs yet"
               description="Describe a journey in words. The agent opens the site in a browser you can watch, writes the check, runs it until it passes and proposes it for you to approve."
-              action={write}
+              action={
+                headerActions && (
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    {extraActions}
+                    {write}
+                  </div>
+                )
+              }
             />
           )
         }
@@ -243,7 +297,11 @@ export function WriteCheckDialog({
   );
 }
 
-const KIND: Record<Run["kind"], string> = { author: "Writes a check", incident: "Works an incident" };
+const KIND: Record<Run["kind"], string> = {
+  author: "Writes a check",
+  incident: "Works an incident",
+  task: "Runs a browser task",
+};
 
 function columns(org: string): Column<Run>[] {
   return [
@@ -252,15 +310,22 @@ function columns(org: string): Column<Run>[] {
       id: "goal",
       header: "Task",
       grow: true,
-      cell: (run) => (
-        <Link
-          to="/$org/$project/agent-runs/$runId"
-          params={{ org, project: run.projectSlug, runId: run.id }}
-          className={`block truncate ${rowLink}`}
-        >
-          {run.goal ?? run.summary ?? KIND[run.kind]}
-        </Link>
-      ),
+      cell: (run) => {
+        const verdict = isOver(run) ? parseTaskResult(run)?.verdict : undefined;
+        const label = run.goal?.trim() || run.summary?.trim() || KIND[run.kind];
+        return (
+          <div className="flex min-w-0 items-center gap-2">
+            <Link
+              to="/$org/$project/agent-runs/$runId"
+              params={{ org, project: run.projectSlug, runId: run.id }}
+              className={`block min-w-0 truncate ${rowLink}`}
+            >
+              {label}
+            </Link>
+            {verdict && <TaskVerdictBadge verdict={verdict} />}
+          </div>
+        );
+      },
     },
     {
       id: "kind",

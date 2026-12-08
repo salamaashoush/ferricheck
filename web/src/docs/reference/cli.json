@@ -852,6 +852,98 @@
       "usage": "ferricheck init [OPTIONS]"
     },
     {
+      "about": "Migrate an existing test suite (such as Playwright) to ferridriver and ferricheck, generating `ferridriver.toml` and CI workflow YAML.",
+      "args": [],
+      "examples": [
+        "ferricheck migrate playwright",
+        "ferricheck migrate playwright --dir ./e2e --write --ci github",
+        "ferricheck migrate playwright --ci gitlab"
+      ],
+      "longAbout": null,
+      "operating": false,
+      "path": [
+        "migrate"
+      ],
+      "subcommands": [
+        {
+          "about": "Inspect a Playwright suite, generate `ferridriver.toml`, flag Playwright-only patterns, and print a CI workflow.",
+          "args": [
+            {
+              "default": ".",
+              "env": null,
+              "help": "Directory containing `playwright.config.{ts,js,mjs,cjs}` and spec files.",
+              "long": "dir",
+              "name": "--dir",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": "C",
+              "value": "DIR",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": null,
+              "help": "Write the generated `ferridriver.toml` into `--dir`.",
+              "long": "write",
+              "name": "--write",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": null,
+              "values": []
+            },
+            {
+              "default": null,
+              "env": null,
+              "help": "Overwrite an existing `ferridriver.toml` when combined with `--write`.",
+              "long": "force",
+              "name": "--force",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": null,
+              "values": []
+            },
+            {
+              "default": "github",
+              "env": null,
+              "help": "CI provider workflow YAML to print (`github` or `gitlab`).",
+              "long": "ci",
+              "name": "--ci",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "CI",
+              "values": [
+                {
+                  "help": null,
+                  "name": "github"
+                },
+                {
+                  "help": null,
+                  "name": "gitlab"
+                }
+              ]
+            }
+          ],
+          "examples": [],
+          "longAbout": null,
+          "operating": false,
+          "path": [
+            "migrate",
+            "playwright"
+          ],
+          "subcommands": [],
+          "usage": "ferricheck migrate playwright [OPTIONS]"
+        }
+      ],
+      "usage": "ferricheck migrate [OPTIONS] <COMMAND>"
+    },
+    {
       "about": "Sync the checks, values, alert routes and maintenance windows declared in a file to a project.",
       "args": [
         {
@@ -1691,6 +1783,32 @@
         {
           "default": null,
           "env": null,
+          "help": "Run only tests affected by files changed since `REF` (forwarded to `ferridriver test --list --only-changed`).",
+          "long": "only-changed",
+          "name": "--only-changed",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "REF",
+          "values": []
+        },
+        {
+          "default": null,
+          "env": null,
+          "help": "Fail if any test is marked `.only` (forwarded to `ferridriver`).",
+          "long": "forbid-only",
+          "name": "--forbid-only",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": []
+        },
+        {
+          "default": null,
+          "env": null,
           "help": "Post the run as a commit status (`ferricheck/<suite>`) on the commit it tested; the token needs `statuses: write`.",
           "long": "github-status",
           "name": "--github-status",
@@ -1704,9 +1822,48 @@
         {
           "default": null,
           "env": null,
+          "help": "Post the run as a GitHub Check Run with inline failure annotations pinned to `file:line`; the token needs `checks: write`.",
+          "long": "github-check",
+          "name": "--github-check",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": []
+        },
+        {
+          "default": null,
+          "env": null,
           "help": "Write the run's verdict, failed and flaky tests to the pull request it tested, as one comment per suite edited on each run; the token needs `pull-requests: write`.",
           "long": "pr-comment",
           "name": "--pr-comment",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": []
+        },
+        {
+          "default": null,
+          "env": null,
+          "help": "Post the run as a commit status (`ferricheck/<suite>`) on the commit it tested (`POST /api/v4/projects/{id}/statuses/{sha}`).",
+          "long": "gitlab-status",
+          "name": "--gitlab-status",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": []
+        },
+        {
+          "default": null,
+          "env": null,
+          "help": "Write/update one Merge Request note per suite (`CI_MERGE_REQUEST_IID`).",
+          "long": "mr-comment",
+          "name": "--mr-comment",
           "positional": false,
           "repeated": false,
           "required": false,

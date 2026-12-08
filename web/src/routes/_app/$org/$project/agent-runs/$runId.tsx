@@ -16,6 +16,7 @@ import { useAppForm } from "#/components/app/form";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { KeyValue } from "#/components/app/key-value";
 import { DetailLayout, DetailMain, DetailRail, Page, PageHeader, Panel, Section } from "#/components/app/page";
+import { TaskVerdictBadge } from "#/components/app/sections/agent-runs";
 import { SessionCondition } from "#/components/app/session/header";
 import { LiveSession, SessionScreen } from "#/components/app/session/live";
 import { PageSkeleton } from "#/components/app/skeletons";
@@ -25,7 +26,7 @@ import { Timestamp } from "#/components/app/time";
 import { useAction } from "#/hooks/use-action";
 import { useRights } from "#/hooks/use-rights";
 import { Button } from "#/components/ui/button";
-import { AUTONOMY, STOPPED, callTitle, isOver, usd } from "#/lib/agent";
+import { AUTONOMY, STOPPED, callTitle, isOver, isTaskRun, parseTaskResult, usd } from "#/lib/agent";
 import { isOpen } from "#/lib/browser-sessions";
 import { incidentRef } from "#/lib/incidents";
 import { inProject } from "#/lib/moved";
@@ -42,7 +43,9 @@ export const Route = createFileRoute("/_app/$org/$project/agent-runs/$runId")({
     const run = await inProject(context, location, params, { kind: "agent_run", id: params.runId }, () =>
       context.queryClient.ensureQueryData(agentRunQuery(params.org, params.project, params.runId)),
     );
-    return { crumb: run.kind === "author" ? "Write a check" : "Work an incident" };
+    return {
+      crumb: isTaskRun(run) ? "Browser task" : run.kind === "author" ? "Write a check" : "Work an incident",
+    };
   },
   pendingComponent: () => <PageSkeleton template="detail" />,
   component: AgentRunPage,
@@ -59,8 +62,11 @@ function AgentRunPage() {
     ...incidentQuery(org, project, run.incidentId ?? ""),
     enabled: !!run.incidentId,
   }).data;
-  const title =
-    run.kind === "author"
+  const taskRun = isTaskRun(run);
+  const taskResult = parseTaskResult(run);
+  const title = taskRun
+    ? (run.goal ?? "Browser task")
+    : run.kind === "author"
       ? (run.goal ?? "Write a check")
       : incident
         ? `${incidentRef(incident)}: ${incident.title}`
@@ -71,9 +77,14 @@ function AgentRunPage() {
       <PageHeader
         lead={<Sparkles className="size-4 text-muted-foreground" />}
         title={title}
-        badge={<StatusBadge status={run.status} label={run.status === "paused" ? "Taken over" : undefined} />}
+        badge={
+          <span className="inline-flex items-center gap-2">
+            <StatusBadge status={run.status} label={run.status === "paused" ? "Taken over" : undefined} />
+            {taskResult?.verdict && <TaskVerdictBadge verdict={taskResult.verdict} />}
+          </span>
+        }
         meta={[
-          run.kind === "author" ? "Writes a check" : "Works an incident",
+          taskRun ? "Runs a browser task" : run.kind === "author" ? "Writes a check" : "Works an incident",
           run.createdBy
             ? `Started by ${run.createdBy}`
             : run.createdVia === "system"
@@ -87,6 +98,33 @@ function AgentRunPage() {
         <DetailMain>
           <div className="flex flex-col gap-6">
             <Outcome org={org} project={project} run={run} />
+            {taskResult && (
+              <Section
+                id="task-result"
+                title="Task output"
+                description="Structured verdict and extracted JSON data returned by the autonomous browser task."
+              >
+                <Panel className="flex flex-col gap-3 p-4">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="type-label text-muted-foreground">Verdict</span>
+                    {taskResult.verdict ? (
+                      <TaskVerdictBadge verdict={taskResult.verdict} />
+                    ) : (
+                      <span className="type-meta text-faint">—</span>
+                    )}
+                  </div>
+                  {taskResult.summary && (!isOver(run) || taskResult.summary.trim() !== (run.summary ?? "").trim()) && (
+                    <p className="type-prose text-foreground">{taskResult.summary}</p>
+                  )}
+                  {taskResult.data !== undefined && (
+                    <div className="flex flex-col gap-1.5">
+                      <span className="type-label text-muted-foreground">Structured data</span>
+                      <CodeBlock code={JSON.stringify(taskResult.data, null, 2)} language="json" />
+                    </div>
+                  )}
+                </Panel>
+              </Section>
+            )}
             <StatStrip
               items={[
                 { label: "Turns", value: run.used.turns, sub: `of ${run.budget.turns}` },
@@ -136,8 +174,9 @@ const minutes = (seconds: number) =>
 
 function RunActions({ org, project, run }: { org: string; project: string; run: Run }) {
   const rights = useRights(org);
-  const may = rights.project(project, "checks.edit") || rights.project(project, "incidents.respond");
+  const canCancel = rights.project(project, "checks.edit") || rights.project(project, "incidents.respond");
   const drive = rights.project(project, "sessions.run");
+  const may = canCancel || (isTaskRun(run) && drive);
   const path = { params: { path: { org, project, id: run.id } } };
   const invalidates = [keys.agentRuns(org), keys.sessions(org)];
   const session = run.sessionId ? { params: { path: { org, project, id: run.sessionId } } } : undefined;
@@ -159,26 +198,28 @@ function RunActions({ org, project, run }: { org: string; project: string; run: 
     <>
       {!drive ? null : run.status === "paused" ? (
         <Button onClick={() => setHanding(true)}>
-          <Bot /> Hand back
+          <Bot aria-hidden="true" /> Hand back
         </Button>
       ) : (
         run.sessionId && (
           <Button variant="outline" onClick={() => take.mutate(undefined)} disabled={take.isPending}>
-            <Hand /> Take over
+            <Hand aria-hidden="true" /> Take over
           </Button>
         )
       )}
-      <ConfirmDialog
-        title="Cancel this run?"
-        description="The agent stops where it is and its browser closes. What it already did stays done; its proposals are rejected."
-        action="Cancel run"
-        cancelLabel="Keep running"
-        onConfirm={() => cancel.mutateAsync(undefined)}
-      >
-        <Button variant="outline" disabled={run.cancelRequested}>
-          Cancel
-        </Button>
-      </ConfirmDialog>
+      {canCancel && (
+        <ConfirmDialog
+          title="Cancel this run?"
+          description="The agent stops where it is and its browser closes. What it already did stays done; its proposals are rejected."
+          action="Cancel run"
+          cancelLabel="Keep running"
+          onConfirm={() => cancel.mutateAsync(undefined)}
+        >
+          <Button variant="outline" disabled={run.cancelRequested}>
+            Cancel
+          </Button>
+        </ConfirmDialog>
+      )}
       <HandBack org={org} project={project} run={run} open={handing} onOpenChange={setHanding} />
     </>
   );
@@ -251,7 +292,15 @@ function Outcome({ org, project, run }: { org: string; project: string; run: Run
   const created = check?.result as { id?: string } | null | undefined;
   return (
     <InlineAlert
-      tone={run.status === "succeeded" ? "ok" : run.status === "cancelled" ? "neutral" : "warn"}
+      tone={
+        run.status === "succeeded"
+          ? "ok"
+          : run.status === "failed"
+            ? "bad"
+            : run.status === "cancelled"
+              ? "neutral"
+              : "warn"
+      }
       title={why ?? "Over"}
       action={
         created?.id && (
@@ -482,11 +531,15 @@ function Step({ icon: Icon, warn }: { icon: LucideIcon; warn?: boolean }) {
 
 function Facts({ org, project, run }: { org: string; project: string; run: Run }) {
   const findings = (run.result as { findings?: { category?: string; confidence?: number } } | null)?.findings;
+  const taskResult = parseTaskResult(run);
   return (
     <Panel className="p-4">
       <KeyValue
         items={[
           { label: "Status", value: <StatusBadge status={run.status} /> },
+          ...(taskResult?.verdict
+            ? [{ label: "Verdict", value: <TaskVerdictBadge verdict={taskResult.verdict} /> }]
+            : []),
           ...(run.url ? [{ label: "Start URL", value: <span className="break-all">{run.url}</span> }] : []),
           ...(run.incidentId
             ? [

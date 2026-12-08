@@ -6,12 +6,13 @@
 //! the contract deterministically.
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use ferricheck_core::assertion::Observed;
-use ferricheck_core::capture::CaptureDirective;
+use ferricheck_core::capture::{CaptureDirective, Keep};
 use ferricheck_core::mcp_check::{MAX_TOOL_NAME_CHARS, canonical_sha256};
-use ferricheck_core::protocol::RunDetail;
+use ferricheck_core::protocol::{ArtifactKind, RunDetail};
 use ferricheck_core::text::clip;
 use ferricheck_core::webmcp_check::{
   DiscoveredWebmcpTool, MAX_DESCRIPTION_CHARS, MAX_DISCOVERED_TOOLS, MAX_ERROR_CHARS, MAX_OUTPUT_PREVIEW_BYTES,
@@ -28,7 +29,7 @@ use crate::exec::browser::{
 use crate::exec::files::JobFiles;
 use crate::exec::http::elapsed_ms;
 use crate::exec::mcp::{extract_tool_result_body, render_json_value};
-use crate::exec::{Context, Outcome};
+use crate::exec::{Context, LocalFile, Outcome};
 use crate::secrets::Secrets;
 
 /// Structured JSON returned by the `QuickJS` `WebMCP` driver script.
@@ -54,16 +55,40 @@ const browser = await chromium().launch({
   headless: true,
   args: ['--enable-features=WebMCP'],
 });
+let context = null;
+let page = null;
+const consoleErrors = [];
+const pageErrors = [];
 try {
   const use = {};
   if (options.proxy) use.proxy = options.proxy;
-  const context = await browser.newContext(use);
-  const page = await context.newPage();
+  context = await browser.newContext(use);
+  if (options.trace) {
+    await context.tracing.start({ screenshots: true, snapshots: true }).catch(() => {});
+  }
+  page = await context.newPage();
+  if (typeof page.on === 'function') {
+    page.on('console', (msg) => {
+      if (consoleErrors.length < 50 && msg && typeof msg.type === 'function' && msg.type() === 'error') {
+        consoleErrors.push(String(typeof msg.text === 'function' ? msg.text() : msg));
+      }
+    });
+    page.on('pageerror', (err) => {
+      if (pageErrors.length < 50) {
+        pageErrors.push(String(err && err.message ? err.message : err));
+      }
+    });
+  }
 
   try {
     await page.goto(url, { waitUntil: 'load', timeout: options.timeout });
   } catch (error) {
-    return { loadError: String(error && error.message ? error.message : error) };
+    return {
+      loadError: String(error && error.message ? error.message : error),
+      url: page.url(),
+      consoleErrors,
+      pageErrors,
+    };
   }
   await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
 
@@ -71,19 +96,34 @@ try {
     try {
       await runSetup(page, context, browser);
     } catch (error) {
-      return { scriptError: 'setupScript failed: ' + String(error && error.message ? error.message : error) };
+      return {
+        scriptError: 'setupScript failed: ' + String(error && error.message ? error.message : error),
+        url: page.url(),
+        consoleErrors,
+        pageErrors,
+      };
     }
   }
 
   if (!page.webmcp || typeof page.webmcp.tools !== 'function') {
-    return { scriptError: 'page.webmcp.tools() is unavailable in this ferridriver build' };
+    return {
+      scriptError: 'page.webmcp.tools() is unavailable in this ferridriver build',
+      url: page.url(),
+      consoleErrors,
+      pageErrors,
+    };
   }
 
   let rawTools;
   try {
     rawTools = await page.webmcp.tools({ allFrames: Boolean(options.allFrames) });
   } catch (error) {
-    return { scriptError: 'page.webmcp.tools() failed: ' + String(error && error.message ? error.message : error) };
+    return {
+      scriptError: 'page.webmcp.tools() failed: ' + String(error && error.message ? error.message : error),
+      url: page.url(),
+      consoleErrors,
+      pageErrors,
+    };
   }
 
   const tools = Array.isArray(rawTools)
@@ -135,7 +175,7 @@ try {
       });
       continue;
     }
-    if (discovered.consequential === true || discovered.readOnly === false) {
+    if (!options.allowConsequential && !(discovered.readOnly === true && discovered.consequential !== true)) {
       callResults.push({
         name: call.name,
         durationMs: 0,
@@ -188,8 +228,16 @@ try {
     url: page.url(),
     tools,
     callResults,
+    consoleErrors,
+    pageErrors,
   };
 } finally {
+  if (options.screenshot && page) {
+    await page.screenshot({ path: 'screenshot.jpeg', type: 'jpeg', quality: 70 }).catch(() => {});
+  }
+  if (options.trace && context) {
+    await context.tracing.stop({ path: 'trace.zip' }).catch(() => {});
+  }
   await browser.close().catch(() => {});
 }
 ";
@@ -218,6 +266,10 @@ struct RawWebmcpResult {
   tools: Vec<RawWebmcpTool>,
   #[serde(default)]
   call_results: Vec<RawWebmcpCall>,
+  #[serde(default)]
+  console_errors: Vec<String>,
+  #[serde(default)]
+  page_errors: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -258,7 +310,7 @@ pub async fn run(
   timeout: Duration,
   ctx: &Context,
   job: Uuid,
-  _capture: CaptureDirective,
+  capture: CaptureDirective,
 ) -> Outcome {
   let started = Instant::now();
   let secrets = redact_bot_auth(secrets, ctx.bot_auth.as_ref());
@@ -271,7 +323,7 @@ pub async fn run(
   let dir = job_dir(ctx, job);
   let secrets_path = secrets_dir(ctx, job);
   let _secrets_guard = SecretsDirGuard::new(secrets_path.clone());
-  let _files = match async {
+  let files = match async {
     let files = JobFiles::new(&ctx.work_dir, job, &dir).await?;
     tokio::fs::write(dir.join("webmcp.js"), SCRIPT).await?;
     Ok::<_, std::io::Error>(files)
@@ -296,7 +348,7 @@ pub async fn run(
     false
   };
 
-  let options = script_options(config, secrets, timeout, ctx.egress.as_ref()).to_string();
+  let options = script_options(config, secrets, timeout, ctx.egress.as_ref(), capture).to_string();
   let mut child = command(ctx, &dir, secrets);
   child.args(["run", "--no-inherit"]);
   if has_bot_auth_cfg {
@@ -318,15 +370,20 @@ pub async fn run(
   if let Some(error) = loaded.compile_error {
     return Outcome::error(duration, secrets.redact(&format!("Invalid WebMCP script: {error}")));
   }
+  let diagnostics = build_diagnostics(&loaded, &url, secrets);
   if let Some(error) = loaded.load_error {
-    return Outcome::failed(
+    let mut outcome = Outcome::failed(
       duration,
       secrets.redact(&format!("Could not load the page: {error}")),
       RunDetail::default(),
     );
+    outcome.files = evidence(&files, &dir, capture, true, diagnostics.as_ref()).await;
+    return outcome;
   }
   if let Some(error) = loaded.script_error {
-    return Outcome::failed(duration, secrets.redact(&error), RunDetail::default());
+    let mut outcome = Outcome::failed(duration, secrets.redact(&error), RunDetail::default());
+    outcome.files = evidence(&files, &dir, capture, true, diagnostics.as_ref()).await;
+    return outcome;
   }
 
   let summary = summarize(config, loaded, &url, secrets);
@@ -336,10 +393,12 @@ pub async fn run(
     ..RunDetail::default()
   };
 
-  match judged {
+  let mut outcome = match judged {
     Ok(()) => Outcome::passed(duration, detail),
     Err(reason) => Outcome::failed(duration, secrets.redact(&reason), detail),
-  }
+  };
+  outcome.files = evidence(&files, &dir, capture, outcome.status.is_failure(), diagnostics.as_ref()).await;
+  outcome
 }
 
 pub(crate) fn script_options(
@@ -347,6 +406,7 @@ pub(crate) fn script_options(
   secrets: &Secrets,
   timeout: Duration,
   egress: Option<&crate::egress::Settings>,
+  capture: CaptureDirective,
 ) -> Value {
   let rendered_calls: Vec<Value> = config
     .tool_calls
@@ -360,11 +420,94 @@ pub(crate) fn script_options(
     .collect();
   json!({
     "allFrames": config.all_frames,
+    "allowConsequential": config.allow_consequential,
     "setupScript": config.setup_script,
     "toolCalls": rendered_calls,
+    "trace": capture.trace != Keep::Never,
+    "screenshot": capture.screenshot != Keep::Never,
     "timeout": u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
     "proxy": egress.map(crate::egress::Settings::context_proxy),
   })
+}
+
+fn build_diagnostics(raw: &RawWebmcpResult, fallback_url: &str, secrets: &Secrets) -> Option<Value> {
+  if raw.console_errors.is_empty()
+    && raw.page_errors.is_empty()
+    && raw.load_error.is_none()
+    && raw.script_error.is_none()
+  {
+    return None;
+  }
+  let landed = if raw.url.is_empty() { fallback_url } else { &raw.url };
+  let console_errors: Vec<String> = raw
+    .console_errors
+    .iter()
+    .take(50)
+    .map(|e| clip(&secrets.redact(e), 500))
+    .collect();
+  let page_errors: Vec<String> = raw
+    .page_errors
+    .iter()
+    .take(50)
+    .map(|e| clip(&secrets.redact(e), 500))
+    .collect();
+  Some(json!({
+    "url": secrets.redact(landed),
+    "loadError": raw.load_error.as_deref().map(|e| clip(&secrets.redact(e), 500)),
+    "scriptError": raw.script_error.as_deref().map(|e| clip(&secrets.redact(e), 500)),
+    "consoleErrors": console_errors,
+    "pageErrors": page_errors,
+  }))
+}
+
+async fn evidence(
+  files: &JobFiles,
+  dir: &Path,
+  capture: CaptureDirective,
+  failed: bool,
+  diagnostics: Option<&Value>,
+) -> Vec<LocalFile> {
+  let mut attached = Vec::new();
+  if capture.trace.keeps(failed)
+    && let Ok(trace) = files.take(&dir.join("trace.zip"), None, "trace.zip").await
+  {
+    attached.push(LocalFile {
+      name: "trace.zip".to_owned(),
+      path: trace,
+      content_type: "application/zip",
+      kind: ArtifactKind::Trace,
+      owner: None,
+    });
+  }
+  if capture.screenshot.keeps(failed)
+    && let Ok(screenshot) = files.take(&dir.join("screenshot.jpeg"), None, "screenshot.jpeg").await
+  {
+    attached.push(LocalFile {
+      name: "screenshot.jpeg".to_owned(),
+      path: screenshot,
+      content_type: "image/jpeg",
+      kind: ArtifactKind::Screenshot,
+      owner: None,
+    });
+  }
+  if failed
+    && let Some(diag) = diagnostics
+    && let Ok(bytes) = serde_json::to_vec_pretty(diag)
+  {
+    let diag_path = dir.join("webmcp-diagnostics.json");
+    if tokio::fs::write(&diag_path, bytes).await.is_ok()
+      && let Ok(taken) = files.take(&diag_path, None, "webmcp-diagnostics.json").await
+    {
+      attached.push(LocalFile {
+        name: "webmcp-diagnostics.json".to_owned(),
+        path: taken,
+        content_type: "application/json",
+        kind: ArtifactKind::Log,
+        owner: None,
+      });
+    }
+  }
+  attached
 }
 
 #[derive(Debug)]
@@ -569,6 +712,7 @@ mod tests {
           target: "0".into(),
         }],
       }],
+      allow_consequential: false,
       setup_script: Some("await page.waitForSelector('main');".into()),
       capture: CapturePolicy::default(),
     }
@@ -579,18 +723,75 @@ mod tests {
     assert!(SCRIPT.contains("--enable-features=WebMCP"));
     assert!(SCRIPT.contains("page.webmcp.tools"));
     assert!(SCRIPT.contains("allFrames"));
+    assert!(SCRIPT.contains("options.allowConsequential"));
+    assert!(SCRIPT.contains("!(discovered.readOnly === true && discovered.consequential !== true)"));
+    assert!(SCRIPT.contains("if (options.screenshot && page)"));
+    assert!(SCRIPT.contains("screenshot.jpeg"));
 
     let secrets = Secrets::new(vec![EnvVar {
       name: "API_TOKEN".into(),
       value: "s3cr3t-token-99".into(),
       secret: true,
     }]);
-    let cfg = sample_config("a".repeat(64));
-    let opts = script_options(&cfg, &secrets, Duration::from_secs(20), None);
+    let mut cfg = sample_config("a".repeat(64));
+    let capture = CaptureDirective {
+      trace: Keep::OnFailure,
+      screenshot: Keep::OnFailure,
+      ..CaptureDirective::default()
+    };
+    let opts = script_options(&cfg, &secrets, Duration::from_secs(20), None, capture);
     assert_eq!(opts["allFrames"], true);
+    assert_eq!(opts["allowConsequential"], false);
+    assert_eq!(opts["trace"], true);
+    assert_eq!(opts["screenshot"], true);
     assert_eq!(opts["timeout"], 20_000);
     assert_eq!(opts["toolCalls"][0]["name"], "search_products");
     assert_eq!(opts["toolCalls"][0]["arguments"]["token"], "s3cr3t-token-99");
+
+    cfg.allow_consequential = true;
+    let staging_opts = script_options(
+      &cfg,
+      &secrets,
+      Duration::from_secs(20),
+      None,
+      CaptureDirective {
+        trace: Keep::Never,
+        screenshot: Keep::Never,
+        ..CaptureDirective::default()
+      },
+    );
+    assert_eq!(staging_opts["allowConsequential"], true);
+    assert_eq!(staging_opts["trace"], false);
+    assert_eq!(staging_opts["screenshot"], false);
+  }
+
+  #[tokio::test]
+  async fn evidence_respects_keep_never_screenshot_even_on_failure() {
+    let work = std::env::temp_dir().join(format!("ferricheck-webmcp-ev-{}", Uuid::now_v7()));
+    let dir = work.join("job");
+    let files = JobFiles::new(&work, Uuid::nil(), &dir).await.unwrap();
+    std::fs::write(dir.join("screenshot.jpeg"), b"\xff\xd8\xffdemo").unwrap();
+
+    let never = CaptureDirective {
+      screenshot: Keep::Never,
+      trace: Keep::Never,
+      ..CaptureDirective::default()
+    };
+    let attached = evidence(&files, &dir, never, true, None).await;
+    assert!(
+      attached.iter().all(|f| f.kind != ArtifactKind::Screenshot),
+      "Keep::Never must suppress screenshot upload even on failure"
+    );
+
+    let on_fail = CaptureDirective {
+      screenshot: Keep::OnFailure,
+      trace: Keep::Never,
+      ..CaptureDirective::default()
+    };
+    let attached_on_fail = evidence(&files, &dir, on_fail, true, None).await;
+    assert!(attached_on_fail.iter().any(|f| f.kind == ArtifactKind::Screenshot));
+
+    std::fs::remove_dir_all(&work).unwrap();
   }
 
   #[test]
@@ -644,6 +845,8 @@ mod tests {
           "structuredContent": { "count": 3, "echo": "s3cr3t-token-99" }
         })),
       }],
+      console_errors: vec![],
+      page_errors: vec![],
     };
 
     let summary = summarize(&cfg, raw, "https://shop.example.com/", &secrets);
@@ -734,5 +937,50 @@ mod tests {
 
     let crash = read_output("not json", "segfault").unwrap_err();
     assert!(matches!(crash, Unjudged::Platform(_)));
+  }
+
+  #[tokio::test]
+  async fn failure_capture_attaches_screenshot_trace_and_redacted_diagnostics() {
+    let work = std::env::temp_dir().join(format!("ferricheck-webmcp-test-{}", Uuid::now_v7()));
+    let job = Uuid::now_v7();
+    let dir = work.join("job");
+    let files = JobFiles::new(&work, job, &dir).await.unwrap();
+    tokio::fs::write(dir.join("screenshot.jpeg"), b"fake-jpeg")
+      .await
+      .unwrap();
+    tokio::fs::write(dir.join("trace.zip"), b"fake-zip").await.unwrap();
+
+    let secrets = Secrets::new(vec![EnvVar {
+      name: "API_TOKEN".into(),
+      value: "top-secret-42".into(),
+      secret: true,
+    }]);
+    let raw = RawWebmcpResult {
+      url: "https://shop.example.com/?t=top-secret-42".into(),
+      console_errors: vec!["TypeError with top-secret-42".into()],
+      page_errors: vec!["Uncaught ReferenceError".into()],
+      ..RawWebmcpResult::default()
+    };
+    let diag = build_diagnostics(&raw, "https://shop.example.com/", &secrets).unwrap();
+    assert!(!diag.to_string().contains("top-secret-42"), "{diag}");
+
+    let capture = CaptureDirective {
+      trace: Keep::OnFailure,
+      screenshot: Keep::OnFailure,
+      ..CaptureDirective::default()
+    };
+    let passed_files = evidence(&files, &dir, capture, false, Some(&diag)).await;
+    assert!(
+      passed_files.is_empty(),
+      "passing run should not attach failure-only artifacts"
+    );
+
+    let failed_files = evidence(&files, &dir, capture, true, Some(&diag)).await;
+    let names: Vec<&str> = failed_files.iter().map(|f| f.name.as_str()).collect();
+    assert!(names.contains(&"trace.zip"), "{names:?}");
+    assert!(names.contains(&"screenshot.jpeg"), "{names:?}");
+    assert!(names.contains(&"webmcp-diagnostics.json"), "{names:?}");
+    drop(files);
+    let _ = tokio::fs::remove_dir_all(&work).await;
   }
 }

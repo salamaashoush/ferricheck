@@ -114,7 +114,11 @@ pub struct RunArgs {
   #[command(flatten)]
   attempts: Attempts,
   #[command(flatten)]
+  selection: SelectionArgs,
+  #[command(flatten)]
   github: GitHubArgs,
+  #[command(flatten)]
+  gitlab: GitLabArgs,
   /// How long to follow the run before giving up on it (it keeps running).
   #[arg(long, value_name = "SECONDS", default_value_t = 3600)]
   timeout: u64,
@@ -156,6 +160,18 @@ struct Attempts {
   fail_on_flaky: bool,
 }
 
+/// Test selection flags forwarded to `ferridriver <mode> --list`.
+#[derive(Debug, clap::Args)]
+struct SelectionArgs {
+  /// Run only tests affected by files changed since `REF` (forwarded to
+  /// `ferridriver test --list --only-changed`).
+  #[arg(long, value_name = "REF", num_args = 0..=1, default_missing_value = "")]
+  only_changed: Option<String>,
+  /// Fail if any test is marked `.only` (forwarded to `ferridriver`).
+  #[arg(long)]
+  forbid_only: bool,
+}
+
 /// What the run tells GitHub, with the job's `GITHUB_TOKEN`.
 #[derive(Debug, clap::Args)]
 struct GitHubArgs {
@@ -163,11 +179,27 @@ struct GitHubArgs {
   /// it tested; the token needs `statuses: write`.
   #[arg(long)]
   github_status: bool,
+  /// Post the run as a GitHub Check Run with inline failure annotations
+  /// pinned to `file:line`; the token needs `checks: write`.
+  #[arg(long)]
+  github_check: bool,
   /// Write the run's verdict, failed and flaky tests to the pull request it
   /// tested, as one comment per suite edited on each run; the token needs
   /// `pull-requests: write`.
   #[arg(long)]
   pr_comment: bool,
+}
+
+/// What the run tells GitLab CI, with `GITLAB_TOKEN` or `CI_JOB_TOKEN`.
+#[derive(Debug, clap::Args)]
+struct GitLabArgs {
+  /// Post the run as a commit status (`ferricheck/<suite>`) on the commit
+  /// it tested (`POST /api/v4/projects/{id}/statuses/{sha}`).
+  #[arg(long)]
+  gitlab_status: bool,
+  /// Write/update one Merge Request note per suite (`CI_MERGE_REQUEST_IID`).
+  #[arg(long)]
+  mr_comment: bool,
 }
 
 /// What screenshots that changed, are new or could not be taken do to the
@@ -262,20 +294,42 @@ fn reports(given: &[String]) -> anyhow::Result<Vec<Report>> {
     .collect()
 }
 
+/// Builds the `ferridriver <mode> --list ...` argument vector, forwarding
+/// `--only-changed`, `--forbid-only`, config, and trailing filters.
+fn list_command_args(args: &RunArgs, mode: SuiteMode) -> Vec<String> {
+  let mut flags = vec![
+    mode.as_str().to_owned(),
+    "--list".to_owned(),
+    "--format".to_owned(),
+    "json".to_owned(),
+    "--no-inherit".to_owned(),
+  ];
+  if let Some(config) = &args.config {
+    flags.push("-c".to_owned());
+    flags.push(config.to_string_lossy().into_owned());
+  }
+  if let Some(reference) = &args.selection.only_changed {
+    flags.push("--only-changed".to_owned());
+    if !reference.trim().is_empty() {
+      flags.push(reference.trim().to_owned());
+    }
+  }
+  if args.selection.forbid_only {
+    flags.push("--forbid-only".to_owned());
+  }
+  flags.extend(args.filter.iter().cloned());
+  flags
+}
+
 /// `ferridriver <mode> --list --format json` in the suite's directory, with
 /// only its own config, as the workers will run it.
 async fn list(args: &RunArgs, dir: &Path, mode: SuiteMode) -> anyhow::Result<(Vec<u8>, Listing)> {
   let mut command = tokio::process::Command::new(&args.ferridriver);
   command
     .current_dir(dir)
-    .arg(mode.as_str())
-    .args(["--list", "--format", "json", "--no-inherit"])
+    .args(list_command_args(args, mode))
     .stdin(Stdio::null())
     .env("NO_COLOR", "1");
-  if let Some(config) = &args.config {
-    command.arg("-c").arg(config);
-  }
-  command.args(&args.filter);
   let output = command
     .output()
     .await
@@ -718,8 +772,14 @@ async fn start_and_follow(
     out.line(format!("  {url}"));
   }
   let github = github(args, out);
-  if let Some(github) = &github {
-    tell_github(github, args, &ci, &started, None, None, out).await;
+  let check_run_id = if let Some(github) = &github {
+    tell_github(github, args, &ci, &started, None, None, None, out).await
+  } else {
+    None
+  };
+  let gitlab = gitlab(args, out);
+  if let Some(gitlab) = &gitlab {
+    tell_gitlab(gitlab, args, &ci, &started, None, None, out).await;
   }
   if args.no_wait {
     return Ok(started);
@@ -740,7 +800,7 @@ async fn start_and_follow(
   if let Some(visual) = &visual {
     out.line(&visual.line);
   }
-  if let Some(github) = &github {
+  if github.is_some() || gitlab.is_some() {
     let tests = args
       .remote
       .every(&projects::path(
@@ -749,7 +809,12 @@ async fn start_and_follow(
       ))
       .await
       .ok();
-    tell_github(github, args, &ci, &run, tests.as_ref(), None, out).await;
+    if let Some(github) = &github {
+      let _ = tell_github(github, args, &ci, &run, tests.as_ref(), None, check_run_id, out).await;
+    }
+    if let Some(gitlab) = &gitlab {
+      tell_gitlab(gitlab, args, &ci, &run, tests.as_ref(), None, out).await;
+    }
   }
   verdict(run, followed, visual.as_ref(), args, out)
 }
@@ -857,6 +922,7 @@ struct StartedLeg {
   browser: String,
   id: String,
   started: Value,
+  check_run_id: Option<u64>,
 }
 
 fn started_slot_ids(slots: &[Option<(String, Value)>]) -> Vec<String> {
@@ -935,7 +1001,12 @@ async fn start_matrix_legs(
     let Some(id) = started["id"].as_str().map(str::to_owned) else {
       continue;
     };
-    legs.push(StartedLeg { browser, id, started });
+    legs.push(StartedLeg {
+      browser,
+      id,
+      started,
+      check_run_id: None,
+    });
   }
   Ok(legs)
 }
@@ -1081,15 +1152,21 @@ struct MatrixResults {
   pr_tests: Vec<Vec<Value>>,
 }
 
+struct CiFeedback<'a> {
+  github: Option<&'a crate::github::GitHub>,
+  gitlab: Option<&'a crate::gitlab::GitLab>,
+}
+
 async fn collect_matrix_results(
   args: &RunArgs,
   suite: &Suite<'_>,
   ci: &crate::ci::Identity,
   legs: &[StartedLeg],
   ended_by_leg: &[bool],
-  github: Option<&crate::github::GitHub>,
+  feedback: CiFeedback<'_>,
   out: Output,
 ) -> anyhow::Result<MatrixResults> {
+  let (github, gitlab) = (feedback.github, feedback.gitlab);
   let project = suite.project;
   let max_browser_width = legs.iter().map(|leg| leg.browser.len()).max().unwrap_or(0);
   let mut final_runs: Vec<Value> = Vec::with_capacity(legs.len());
@@ -1115,21 +1192,44 @@ async fn collect_matrix_results(
     if let Some(visual) = &visual {
       out.line(format!("{tag} {}", visual.line));
     }
+    let need_tests = (github.is_some()
+      && ((args.github.pr_comment && ci.pull_request.is_some()) || args.github.github_check))
+      || (gitlab.is_some() && args.gitlab.mr_comment && ci.pull_request.is_some());
+    let leg_tests = if need_tests {
+      args
+        .remote
+        .every(&projects::path(
+          project,
+          &format!("suite-runs/{}/tests?outcome=failed,flaky", leg.id),
+        ))
+        .await
+        .ok()
+        .and_then(|val| val.as_array().cloned())
+        .unwrap_or_default()
+    } else {
+      Vec::new()
+    };
     if let Some(github) = github {
       post_github_status(github, args, ci, &run, Some(leg.browser.as_str()), out).await;
-      if args.github.pr_comment && ci.pull_request.is_some() {
-        let tests = args
-          .remote
-          .every(&projects::path(
-            project,
-            &format!("suite-runs/{}/tests?outcome=failed,flaky", leg.id),
-          ))
-          .await
-          .ok()
-          .and_then(|val| val.as_array().cloned())
-          .unwrap_or_default();
-        pr_tests.push(tests);
-      }
+      let _ = post_github_check(
+        github,
+        args,
+        ci,
+        &run,
+        &leg_tests,
+        Some(leg.browser.as_str()),
+        leg.check_run_id,
+        out,
+      )
+      .await;
+    }
+    if let Some(gitlab) = gitlab {
+      post_gitlab_status(gitlab, args, ci, &run, Some(leg.browser.as_str()), out).await;
+    }
+    if (github.is_some() && args.github.pr_comment && ci.pull_request.is_some())
+      || (gitlab.is_some() && args.gitlab.mr_comment && ci.pull_request.is_some())
+    {
+      pr_tests.push(leg_tests);
     }
     let (outcome, display_status) = leg_outcome(&run, ended_by_leg[index], visual.as_ref(), args);
     let count = |field: &str| run["counts"][field].as_u64().unwrap_or(0);
@@ -1154,6 +1254,45 @@ async fn collect_matrix_results(
   })
 }
 
+async fn post_matrix_comments(
+  args: &RunArgs,
+  ci: &crate::ci::Identity,
+  legs: &[StartedLeg],
+  results: &MatrixResults,
+  matrix_url: &str,
+  feedback: CiFeedback<'_>,
+  out: Output,
+) {
+  let (Some(pull_request), Some(first_run)) = (ci.pull_request, results.final_runs.first()) else {
+    return;
+  };
+  let suite_name = first_run["suite"]["name"].as_str().unwrap_or("suite");
+  let marker = crate::github::marker(first_run["suite"]["id"].as_str().unwrap_or(suite_name));
+  let matrix_legs: Vec<crate::github::MatrixLeg<'_>> = legs
+    .iter()
+    .enumerate()
+    .map(|(index, leg)| crate::github::MatrixLeg {
+      browser: &leg.browser,
+      run: &results.final_runs[index],
+      tests: results.pr_tests.get(index).map_or(&[], Vec::as_slice),
+    })
+    .collect();
+  let body = crate::github::matrix_comment_body(&matrix_legs, matrix_url);
+
+  if let (Some(github), true) = (feedback.github, args.github.pr_comment) {
+    match github.comment(pull_request, &marker, &body).await {
+      Ok(()) => out.line(format!("github: commented on pull request #{pull_request}")),
+      Err(error) => out.line(format!("github: the pull request comment was not written: {error:#}")),
+    }
+  }
+  if let (Some(gitlab), true) = (feedback.gitlab, args.gitlab.mr_comment) {
+    match gitlab.upsert_mr_note(pull_request, &marker, &body).await {
+      Ok(()) => out.line(format!("gitlab: updated note on merge request !{pull_request}")),
+      Err(error) => out.line(format!("gitlab: the merge request note was not written: {error:#}")),
+    }
+  }
+}
+
 async fn start_and_follow_matrix(
   args: &RunArgs,
   suite: &Suite<'_>,
@@ -1169,7 +1308,7 @@ async fn start_and_follow_matrix(
     .unwrap_or_else(|| format!("matrix-{}", uuid::Uuid::now_v7()));
   ci.build_id = Some(build_id.clone());
 
-  let legs = start_matrix_legs(args, suite, &ci, browsers, ephemeral).await?;
+  let mut legs = start_matrix_legs(args, suite, &ci, browsers, ephemeral).await?;
   let max_browser_width = legs.iter().map(|leg| leg.browser.len()).max().unwrap_or(0);
   for leg in &legs {
     let tag = browser_prefix(&leg.browser, max_browser_width);
@@ -1197,8 +1336,24 @@ async fn start_and_follow_matrix(
 
   let github = github(args, out);
   if let Some(github) = &github {
+    for leg in &mut legs {
+      leg.check_run_id = tell_github(
+        github,
+        args,
+        &ci,
+        &leg.started,
+        None,
+        Some(leg.browser.as_str()),
+        None,
+        out,
+      )
+      .await;
+    }
+  }
+  let gitlab = gitlab(args, out);
+  if let Some(gitlab) = &gitlab {
     for leg in &legs {
-      tell_github(github, args, &ci, &leg.started, None, Some(leg.browser.as_str()), out).await;
+      tell_gitlab(gitlab, args, &ci, &leg.started, None, Some(leg.browser.as_str()), out).await;
     }
   }
 
@@ -1213,28 +1368,24 @@ async fn start_and_follow_matrix(
   }
 
   let ended_by_leg = follow_matrix_legs(args, project, &legs, max_browser_width, out).await?;
-  let results = collect_matrix_results(args, suite, &ci, &legs, &ended_by_leg, github.as_ref(), out).await?;
-
-  if let (Some(github), true, Some(pull_request)) = (&github, args.github.pr_comment, ci.pull_request)
-    && let Some(first_run) = results.final_runs.first()
-  {
-    let suite_name = first_run["suite"]["name"].as_str().unwrap_or("suite");
-    let marker = crate::github::marker(first_run["suite"]["id"].as_str().unwrap_or(suite_name));
-    let matrix_legs: Vec<crate::github::MatrixLeg<'_>> = legs
-      .iter()
-      .enumerate()
-      .map(|(index, leg)| crate::github::MatrixLeg {
-        browser: &leg.browser,
-        run: &results.final_runs[index],
-        tests: results.pr_tests.get(index).map_or(&[], Vec::as_slice),
-      })
-      .collect();
-    let body = crate::github::matrix_comment_body(&matrix_legs, &matrix_url);
-    match github.comment(pull_request, &marker, &body).await {
-      Ok(()) => out.line(format!("github: commented on pull request #{pull_request}")),
-      Err(error) => out.line(format!("github: the pull request comment was not written: {error:#}")),
-    }
-  }
+  let feedback = CiFeedback {
+    github: github.as_ref(),
+    gitlab: gitlab.as_ref(),
+  };
+  let results = collect_matrix_results(
+    args,
+    suite,
+    &ci,
+    &legs,
+    &ended_by_leg,
+    CiFeedback {
+      github: feedback.github,
+      gitlab: feedback.gitlab,
+    },
+    out,
+  )
+  .await?;
+  post_matrix_comments(args, &ci, &legs, &results, &matrix_url, feedback, out).await;
 
   finish_matrix_verdict(
     &build_id,
@@ -1291,10 +1442,10 @@ async fn cancel(args: &RunArgs, project: &str, id: &str, ci: bool, out: Output) 
   .into()
 }
 
-/// GitHub, when `--github-status` or `--pr-comment` asks for it and the job
-/// can reach it.
+/// GitHub, when `--github-status`, `--github-check` or `--pr-comment` asks for
+/// it and the job can reach it.
 fn github(args: &RunArgs, out: Output) -> Option<crate::github::GitHub> {
-  if !args.github.github_status && !args.github.pr_comment {
+  if !args.github.github_status && !args.github.github_check && !args.github.pr_comment {
     return None;
   }
   match crate::github::GitHub::from_env() {
@@ -1304,6 +1455,25 @@ fn github(args: &RunArgs, out: Output) -> Option<crate::github::GitHub> {
       None
     },
   }
+}
+
+/// GitLab, when `--gitlab-status` or `--mr-comment` asks for it and the job can
+/// reach it.
+fn gitlab(args: &RunArgs, out: Output) -> Option<crate::gitlab::GitLab> {
+  if !args.gitlab.gitlab_status && !args.gitlab.mr_comment {
+    return None;
+  }
+  match crate::gitlab::GitLab::from_env() {
+    Ok(gitlab) => Some(gitlab),
+    Err(error) => {
+      out.line(format!("gitlab: {error:#}; nothing is posted"));
+      None
+    },
+  }
+}
+
+fn short_sha(sha: &str) -> String {
+  sha.chars().take(7).collect()
 }
 
 /// Posts a commit status for a run, suffixing the context with `(<browser>)`
@@ -1345,7 +1515,7 @@ async fn post_github_status(
       if status != "running" {
         out.line(format!(
           "github: commit status {state} ({context}) on {}",
-          &sha[..sha.len().min(7)]
+          short_sha(sha)
         ));
       }
     },
@@ -1353,9 +1523,55 @@ async fn post_github_status(
   }
 }
 
-/// Posts the run to GitHub as `--github-status` and `--pr-comment` ask: a
-/// pending status when it starts, then its verdict, and the comment once it
-/// ends. What GitHub refuses is said and never fails the run.
+/// Creates or updates a GitHub Check Run with inline failure annotations pinned
+/// to `file:line`. When `check_run_id` is `Some`, updates that existing Check
+/// Run via `PATCH` instead of creating a duplicate Check Run.
+#[allow(clippy::too_many_arguments)]
+async fn post_github_check(
+  github: &crate::github::GitHub,
+  args: &RunArgs,
+  ci: &crate::ci::Identity,
+  run: &Value,
+  tests: &[Value],
+  browser_suffix: Option<&str>,
+  check_run_id: Option<u64>,
+  out: Output,
+) -> Option<u64> {
+  let sha = ci.commit.as_deref().filter(|_| args.github.github_check)?;
+  let suite = run["suite"]["name"].as_str().unwrap_or("suite");
+  let name = match browser_suffix {
+    Some(browser) => format!("ferricheck/{suite} ({browser})"),
+    None => format!("ferricheck/{suite}"),
+  };
+  if let Some(id) = check_run_id {
+    match github.update_check_run(id, run, tests).await {
+      Ok(()) => {
+        if run["status"].as_str() != Some("running") {
+          out.line(format!("github: check run {name} on {}", short_sha(sha)));
+        }
+      },
+      Err(error) => out.line(format!("github: the check run was not updated: {error:#}")),
+    }
+    return Some(id);
+  }
+  match github.create_check_run(sha, &name, run, tests).await {
+    Ok(created_id) => {
+      if run["status"].as_str() != Some("running") {
+        out.line(format!("github: check run {name} on {}", short_sha(sha)));
+      }
+      created_id
+    },
+    Err(error) => {
+      out.line(format!("github: the check run was not posted: {error:#}"));
+      None
+    },
+  }
+}
+
+/// Posts the run to GitHub as `--github-status`, `--github-check`, and
+/// `--pr-comment` ask: a pending status when it starts, then its verdict,
+/// inline check annotations, and the comment once it ends.
+#[allow(clippy::too_many_arguments)]
 async fn tell_github(
   github: &crate::github::GitHub,
   args: &RunArgs,
@@ -1363,19 +1579,87 @@ async fn tell_github(
   run: &Value,
   tests: Option<&Value>,
   browser_suffix: Option<&str>,
+  check_run_id: Option<u64>,
   out: Output,
-) {
+) -> Option<u64> {
   post_github_status(github, args, ci, run, browser_suffix, out).await;
   let suite = run["suite"]["name"].as_str().unwrap_or("suite");
-  if let (true, Some(pull_request), Some(tests)) = (args.github.pr_comment, ci.pull_request, tests) {
-    let tests = tests.as_array().cloned().unwrap_or_default();
+  let test_list = tests.and_then(Value::as_array).cloned().unwrap_or_default();
+  let check_id = if args.github.github_check && (tests.is_some() || run["status"].as_str() == Some("running")) {
+    post_github_check(github, args, ci, run, &test_list, browser_suffix, check_run_id, out).await
+  } else {
+    check_run_id
+  };
+  if let (true, Some(pull_request), Some(_)) = (args.github.pr_comment, ci.pull_request, tests) {
     let marker = crate::github::marker(run["suite"]["id"].as_str().unwrap_or(suite));
     match github
-      .comment(pull_request, &marker, &crate::github::comment_body(run, &tests))
+      .comment(pull_request, &marker, &crate::github::comment_body(run, &test_list))
       .await
     {
       Ok(()) => out.line(format!("github: commented on pull request #{pull_request}")),
       Err(error) => out.line(format!("github: the pull request comment was not written: {error:#}")),
+    }
+  }
+  check_id
+}
+
+async fn post_gitlab_status(
+  gitlab: &crate::gitlab::GitLab,
+  args: &RunArgs,
+  ci: &crate::ci::Identity,
+  run: &Value,
+  browser_suffix: Option<&str>,
+  out: Output,
+) {
+  let Some(sha) = ci.commit.as_deref().filter(|_| args.gitlab.gitlab_status) else {
+    return;
+  };
+  let status = run["status"].as_str().unwrap_or("running");
+  let url = run["url"].as_str().unwrap_or_default();
+  let suite = run["suite"]["name"].as_str().unwrap_or("suite");
+  let count = |field: &str| run["counts"][field].as_u64().unwrap_or(0);
+  let description = match status {
+    "running" => format!("{} running", plural(count("total"), "test")),
+    "passed" => format!("{} passed, {} flaky", count("passed"), count("flaky")),
+    "failed" => format!("{} failed, {} passed", count("failed"), count("passed")),
+    "cancelled" => "cancelled".to_owned(),
+    _ => "not judged: the platform could not run every test".to_owned(),
+  };
+  let state = crate::gitlab::gitlab_state(status);
+  let name = match browser_suffix {
+    Some(browser) => format!("ferricheck/{suite} ({browser})"),
+    None => format!("ferricheck/{suite}"),
+  };
+  match gitlab.commit_status(sha, &name, state, &description, url).await {
+    Ok(()) => {
+      if status != "running" {
+        out.line(format!("gitlab: commit status {state} ({name}) on {}", short_sha(sha)));
+      }
+    },
+    Err(error) => out.line(format!("gitlab: the commit status was not posted: {error:#}")),
+  }
+}
+
+async fn tell_gitlab(
+  gitlab: &crate::gitlab::GitLab,
+  args: &RunArgs,
+  ci: &crate::ci::Identity,
+  run: &Value,
+  tests: Option<&Value>,
+  browser_suffix: Option<&str>,
+  out: Output,
+) {
+  post_gitlab_status(gitlab, args, ci, run, browser_suffix, out).await;
+  let suite = run["suite"]["name"].as_str().unwrap_or("suite");
+  if let (true, Some(merge_request), Some(tests)) = (args.gitlab.mr_comment, ci.pull_request, tests) {
+    let tests = tests.as_array().cloned().unwrap_or_default();
+    let marker = crate::github::marker(run["suite"]["id"].as_str().unwrap_or(suite));
+    match gitlab
+      .upsert_mr_note(merge_request, &marker, &crate::github::comment_body(run, &tests))
+      .await
+    {
+      Ok(()) => out.line(format!("gitlab: updated note on merge request !{merge_request}")),
+      Err(error) => out.line(format!("gitlab: the merge request note was not written: {error:#}")),
     }
   }
 }
@@ -1905,5 +2189,66 @@ mod tests {
       Some(("webkit".to_owned(), json!({ "id": "run-webkit" }))),
     ];
     assert_eq!(super::started_slot_ids(&slots), vec!["run-firefox", "run-webkit"]);
+  }
+
+  #[test]
+  fn list_command_args_forwards_only_changed_and_forbid_only() {
+    use clap::Parser;
+
+    #[derive(Parser)]
+    struct Wrapper {
+      #[command(flatten)]
+      run: super::RunArgs,
+    }
+
+    let bare = Wrapper::parse_from(["run", "--project", "web", "--only-changed", "--forbid-only"]);
+    assert_eq!(bare.run.selection.only_changed.as_deref(), Some(""));
+    assert!(bare.run.selection.forbid_only);
+    let argv = super::list_command_args(&bare.run, super::SuiteMode::Test);
+    assert_eq!(
+      argv,
+      vec![
+        "test",
+        "--list",
+        "--format",
+        "json",
+        "--no-inherit",
+        "--only-changed",
+        "--forbid-only"
+      ]
+    );
+
+    let with_ref = Wrapper::parse_from([
+      "run",
+      "--project",
+      "web",
+      "--only-changed",
+      "origin/main",
+      "--github-check",
+      "--gitlab-status",
+      "--mr-comment",
+      "--",
+      "--grep",
+      "smoke",
+    ]);
+    assert_eq!(with_ref.run.selection.only_changed.as_deref(), Some("origin/main"));
+    assert!(with_ref.run.github.github_check);
+    assert!(with_ref.run.gitlab.gitlab_status);
+    assert!(with_ref.run.gitlab.mr_comment);
+    let argv = super::list_command_args(&with_ref.run, super::SuiteMode::Test);
+    assert_eq!(
+      argv,
+      vec![
+        "test",
+        "--list",
+        "--format",
+        "json",
+        "--no-inherit",
+        "--only-changed",
+        "origin/main",
+        "--grep",
+        "smoke"
+      ]
+    );
   }
 }

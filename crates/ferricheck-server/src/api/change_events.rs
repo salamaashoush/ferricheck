@@ -4,6 +4,7 @@
 use axum::extract::State;
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
+use rand::RngExt;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use utoipa_axum::router::OpenApiRouter;
@@ -14,6 +15,7 @@ use crate::access::ProjectAction;
 use crate::api::audit;
 use crate::api::types::{DEFAULT_LIMIT, MAX_LIMIT, Page, required};
 use crate::auth::ProjectAccess;
+use crate::crypto::Purpose;
 use crate::error::{ApiError, ApiResult};
 use crate::events::{EventKind, publish};
 use crate::extract::{Json, Path, Query};
@@ -25,12 +27,19 @@ const MAX_ENVIRONMENT_LEN: usize = 64;
 const MAX_COMMIT_SHA_LEN: usize = 64;
 const MAX_URL_LEN: usize = 2_048;
 const MAX_SOURCE_LEN: usize = 64;
+const MAX_SOURCE_NAME_LEN: usize = 100;
 const MAX_METADATA_BYTES: usize = 16 * 1024;
+
+/// Envelope encryption purpose binding inbound change-event webhook signing
+/// secrets under the organization's data key (`state.keys`).
+pub(crate) const CHANGE_SOURCE_SECRET_PURPOSE: Purpose = Purpose::StatusWebhookSecret;
 
 pub fn router() -> OpenApiRouter<AppState> {
   OpenApiRouter::new()
     .routes(routes!(list_change_events, create_change_event))
     .routes(routes!(delete_change_event))
+    .routes(routes!(list_change_event_sources, create_change_event_source))
+    .routes(routes!(delete_change_event_source))
 }
 
 /// Category of a project change event.
@@ -57,13 +66,134 @@ impl ChangeEventKind {
     }
   }
 
-  fn parse(text: &str) -> Self {
+  pub(crate) fn parse(text: &str) -> Self {
     match text {
       "deploy" => Self::Deploy,
       "config" => Self::Config,
       "feature_flag" => Self::FeatureFlag,
       "incident" => Self::Incident,
       _ => Self::Other,
+    }
+  }
+}
+
+/// Inbound webhook provider supported for zero-config change-event ingestion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangeEventSourceProvider {
+  Github,
+  Gitlab,
+  Vercel,
+  Argocd,
+  Launchdarkly,
+  Generic,
+}
+
+impl ChangeEventSourceProvider {
+  #[must_use]
+  pub const fn as_str(self) -> &'static str {
+    match self {
+      Self::Github => "github",
+      Self::Gitlab => "gitlab",
+      Self::Vercel => "vercel",
+      Self::Argocd => "argocd",
+      Self::Launchdarkly => "launchdarkly",
+      Self::Generic => "generic",
+    }
+  }
+
+  #[must_use]
+  pub fn parse(text: &str) -> Option<Self> {
+    match text {
+      "github" => Some(Self::Github),
+      "gitlab" => Some(Self::Gitlab),
+      "vercel" => Some(Self::Vercel),
+      "argocd" => Some(Self::Argocd),
+      "launchdarkly" => Some(Self::Launchdarkly),
+      "generic" => Some(Self::Generic),
+      _ => None,
+    }
+  }
+}
+
+/// Configured inbound webhook source that records change events for a project.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangeEventSource {
+  pub id: Uuid,
+  pub project_id: Uuid,
+  pub name: String,
+  pub provider: ChangeEventSourceProvider,
+  pub environment: Option<String>,
+  pub enabled: bool,
+  /// Public signed webhook endpoint URL to configure in the provider.
+  pub webhook_url: String,
+  pub created_at: DateTime<Utc>,
+  pub last_received_at: Option<DateTime<Utc>>,
+}
+
+/// Newly created inbound webhook source, including its one-time signing secret.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CreatedChangeEventSource {
+  pub id: Uuid,
+  pub project_id: Uuid,
+  pub name: String,
+  pub provider: ChangeEventSourceProvider,
+  pub environment: Option<String>,
+  pub enabled: bool,
+  /// Public signed webhook endpoint URL to configure in the provider.
+  pub webhook_url: String,
+  /// One-time webhook signing secret; never returned again after creation.
+  pub signing_secret: String,
+  pub created_at: DateTime<Utc>,
+  pub last_received_at: Option<DateTime<Utc>>,
+}
+
+/// Input payload for creating an inbound change-event webhook source.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateChangeEventSourceInput {
+  pub name: String,
+  pub provider: ChangeEventSourceProvider,
+  #[serde(default)]
+  pub environment: Option<String>,
+}
+
+#[derive(sqlx::FromRow)]
+struct ChangeEventSourceRow {
+  id: Uuid,
+  project_id: Uuid,
+  name: String,
+  provider: String,
+  environment: Option<String>,
+  enabled: bool,
+  created_at: DateTime<Utc>,
+  last_received_at: Option<DateTime<Utc>>,
+}
+
+fn source_webhook_url(state: &AppState, id: Uuid) -> String {
+  state.config.link(&format!("/api/v1/inbound/changes/{id}"))
+}
+
+fn generate_signing_secret() -> String {
+  let bytes: [u8; 32] = rand::rng().random();
+  hex::encode(bytes)
+}
+
+impl ChangeEventSourceRow {
+  fn into_dto(self, state: &AppState) -> ChangeEventSource {
+    let webhook_url = source_webhook_url(state, self.id);
+    ChangeEventSource {
+      id: self.id,
+      project_id: self.project_id,
+      name: self.name,
+      provider: ChangeEventSourceProvider::parse(&self.provider).unwrap_or(ChangeEventSourceProvider::Generic),
+      environment: self.environment,
+      enabled: self.enabled,
+      webhook_url,
+      created_at: self.created_at,
+      last_received_at: self.last_received_at,
     }
   }
 }
@@ -382,6 +512,172 @@ async fn delete_change_event(
   Ok(StatusCode::NO_CONTENT)
 }
 
+/// List change event sources
+///
+/// Returns configured inbound webhook sources for the project without
+/// exposing signing secrets.
+#[utoipa::path(
+  get,
+  path = "/api/v1/orgs/{org}/projects/{project}/change-events/sources",
+  tag = "change-events",
+  params(("org" = String, Path), ("project" = String, Path)),
+  responses((status = 200, body = Page<ChangeEventSource>))
+)]
+async fn list_change_event_sources(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+) -> ApiResult<Json<Page<ChangeEventSource>>> {
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  let rows = sqlx::query_as::<_, ChangeEventSourceRow>(
+    "SELECT id, project_id, name, provider, environment, enabled, created_at, last_received_at
+     FROM change_event_sources
+     WHERE project_id = $1 AND org_id = $2
+     ORDER BY created_at DESC, id DESC",
+  )
+  .bind(access.project_id)
+  .bind(access.org_id)
+  .fetch_all(&state.db)
+  .await?;
+
+  let items: Vec<ChangeEventSource> = rows.into_iter().map(|row| row.into_dto(&state)).collect();
+  Ok(Json(Page::all(items)))
+}
+
+/// Create change event source
+///
+/// Creates an inbound webhook source with a generated 32-byte signing secret
+/// returned once in the response.
+#[utoipa::path(
+  post,
+  path = "/api/v1/orgs/{org}/projects/{project}/change-events/sources",
+  tag = "change-events",
+  params(("org" = String, Path), ("project" = String, Path)),
+  request_body = CreateChangeEventSourceInput,
+  responses((status = 201, body = CreatedChangeEventSource))
+)]
+async fn create_change_event_source(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Json(input): Json<CreateChangeEventSourceInput>,
+) -> ApiResult<(StatusCode, Json<CreatedChangeEventSource>)> {
+  access.allow(ProjectAction::ChecksEdit)?;
+
+  let name = required("name", &input.name, MAX_SOURCE_NAME_LEN)?;
+  let environment = optional_trimmed("environment", input.environment, MAX_ENVIRONMENT_LEN)?;
+  let signing_secret = generate_signing_secret();
+  let secret_ciphertext = state
+    .keys
+    .seal(access.org_id, CHANGE_SOURCE_SECRET_PURPOSE, signing_secret.as_bytes())
+    .await?;
+
+  let mut tx = state.db.begin().await?;
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  let row = sqlx::query_as::<_, ChangeEventSourceRow>(
+    "INSERT INTO change_event_sources (
+       org_id, project_id, name, provider, secret_ciphertext, environment
+     )
+     VALUES ($1, $2, $3, $4, $5, $6)
+     RETURNING id, project_id, name, provider, environment, enabled, created_at, last_received_at",
+  )
+  .bind(access.org_id)
+  .bind(access.project_id)
+  .bind(&name)
+  .bind(input.provider.as_str())
+  .bind(&secret_ciphertext)
+  .bind(&environment)
+  .fetch_one(&mut *tx)
+  .await?;
+
+  audit::record(
+    &mut *tx,
+    &access,
+    "change_event_source.created",
+    &row.name,
+    json!({ "sourceId": row.id, "provider": row.provider, "projectId": access.project_id }),
+  )
+  .await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    Some(access.project_id),
+    EventKind::ConfigUpdated,
+    json!({ "changeEventSourceId": row.id }),
+  )
+  .await?;
+  tx.commit().await?;
+
+  let dto = row.into_dto(&state);
+  Ok((
+    StatusCode::CREATED,
+    Json(CreatedChangeEventSource {
+      id: dto.id,
+      project_id: dto.project_id,
+      name: dto.name,
+      provider: dto.provider,
+      environment: dto.environment,
+      enabled: dto.enabled,
+      webhook_url: dto.webhook_url,
+      signing_secret,
+      created_at: dto.created_at,
+      last_received_at: dto.last_received_at,
+    }),
+  ))
+}
+
+/// Delete change event source
+///
+/// Permanently deletes an inbound webhook source so future deliveries to its
+/// endpoint are rejected.
+#[utoipa::path(
+  delete,
+  path = "/api/v1/orgs/{org}/projects/{project}/change-events/sources/{source}",
+  tag = "change-events",
+  params(("org" = String, Path), ("project" = String, Path), ("source" = Uuid, Path)),
+  responses((status = 204))
+)]
+async fn delete_change_event_source(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
+) -> ApiResult<StatusCode> {
+  let (_, _, source_id) = path;
+  access.allow(ProjectAction::ChecksEdit)?;
+
+  let mut tx = state.db.begin().await?;
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  let name = sqlx::query_scalar::<_, String>(
+    "DELETE FROM change_event_sources
+     WHERE id = $1 AND project_id = $2 AND org_id = $3
+     RETURNING name",
+  )
+  .bind(source_id)
+  .bind(access.project_id)
+  .bind(access.org_id)
+  .fetch_optional(&mut *tx)
+  .await?
+  .ok_or(ApiError::NotFound("change event source"))?;
+
+  audit::record(
+    &mut *tx,
+    &access,
+    "change_event_source.deleted",
+    &name,
+    json!({ "sourceId": source_id, "projectId": access.project_id }),
+  )
+  .await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    Some(access.project_id),
+    EventKind::ConfigUpdated,
+    json!({ "changeEventSourceId": source_id }),
+  )
+  .await?;
+  tx.commit().await?;
+
+  Ok(StatusCode::NO_CONTENT)
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -392,6 +688,8 @@ mod tests {
     let paths = doc["paths"].as_object().unwrap();
     assert!(paths.contains_key("/api/v1/orgs/{org}/projects/{project}/change-events"));
     assert!(paths.contains_key("/api/v1/orgs/{org}/projects/{project}/change-events/{event}"));
+    assert!(paths.contains_key("/api/v1/orgs/{org}/projects/{project}/change-events/sources"));
+    assert!(paths.contains_key("/api/v1/orgs/{org}/projects/{project}/change-events/sources/{source}"));
 
     let schemas = doc["components"]["schemas"].as_object().unwrap();
     let text = doc.to_string();
@@ -411,5 +709,26 @@ mod tests {
     assert!(checked_url(Some("not-a-url".to_owned())).is_err());
     assert!(checked_metadata(Some(json!({ "pr": 42 }))).is_ok());
     assert!(checked_metadata(Some(json!(["not", "an", "object"]))).is_err());
+  }
+
+  #[test]
+  fn source_providers_round_trip_and_secrets_are_random_hex() {
+    for provider in [
+      ChangeEventSourceProvider::Github,
+      ChangeEventSourceProvider::Gitlab,
+      ChangeEventSourceProvider::Vercel,
+      ChangeEventSourceProvider::Argocd,
+      ChangeEventSourceProvider::Launchdarkly,
+      ChangeEventSourceProvider::Generic,
+    ] {
+      assert_eq!(ChangeEventSourceProvider::parse(provider.as_str()), Some(provider));
+    }
+    assert_eq!(ChangeEventSourceProvider::parse("unknown"), None);
+
+    let s1 = generate_signing_secret();
+    let s2 = generate_signing_secret();
+    assert_eq!(s1.len(), 64);
+    assert!(s1.bytes().all(|b| b.is_ascii_hexdigit()));
+    assert_ne!(s1, s2);
   }
 }

@@ -12,12 +12,65 @@ use std::fmt::Write as _;
 
 use anyhow::{Context, bail};
 use reqwest::{Method, StatusCode};
+use serde::Serialize;
 use serde_json::{Value, json};
 
 /// How many comments a page holds, GitHub's most.
 const PAGE: u32 = 100;
 /// GitHub caps a status description at 140 characters.
 const DESCRIPTION: usize = 140;
+/// GitHub Checks API allows at most 50 annotations per request.
+pub const MAX_ANNOTATIONS_PER_REQUEST: usize = 50;
+/// Safe cap on each annotation message body (GitHub limit is 64 KiB).
+const MAX_ANNOTATION_MESSAGE: usize = 4_000;
+/// Safe byte cap on a Check Run `output.summary` (GitHub limit is 65,535 chars).
+pub const MAX_CHECK_RUN_SUMMARY_BYTES: usize = 60_000;
+
+/// RFC 3986 path-segment percent-encoding (encodes `%`, `/`, `?`, `#`, spaces, etc.).
+pub(crate) fn percent_encode_segment(input: &str) -> String {
+  let mut out = String::with_capacity(input.len());
+  for byte in input.bytes() {
+    if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+      out.push(char::from(byte));
+    } else {
+      let _ = write!(out, "%{byte:02X}");
+    }
+  }
+  out
+}
+
+/// Truncates a Check Run summary on a valid UTF-8 boundary so its byte length
+/// stays at or below `max_bytes`.
+#[must_use]
+pub fn truncate_summary(summary: &str, max_bytes: usize) -> String {
+  const SUFFIX: &str = "\n\n… (summary truncated)";
+  if summary.len() <= max_bytes {
+    return summary.to_owned();
+  }
+  if max_bytes <= SUFFIX.len() {
+    let mut end = max_bytes;
+    while end > 0 && !summary.is_char_boundary(end) {
+      end -= 1;
+    }
+    return summary[..end].to_owned();
+  }
+  let mut end = max_bytes - SUFFIX.len();
+  while end > 0 && !summary.is_char_boundary(end) {
+    end -= 1;
+  }
+  format!("{}{SUFFIX}", &summary[..end])
+}
+
+/// One inline Check Run annotation pinned to a failed test's `file:line`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CheckAnnotation {
+  pub path: String,
+  pub start_line: u64,
+  pub end_line: u64,
+  pub annotation_level: &'static str,
+  pub title: String,
+  pub message: String,
+}
 
 pub struct GitHub {
   client: reqwest::Client,
@@ -104,10 +157,11 @@ impl GitHub {
     url: &str,
   ) -> anyhow::Result<()> {
     let description: String = description.chars().take(DESCRIPTION).collect();
+    let encoded_sha = percent_encode_segment(sha.trim());
     self
       .send(
         Method::POST,
-        &format!("/repos/{}/statuses/{sha}", self.repository),
+        &format!("/repos/{}/statuses/{encoded_sha}", self.repository),
         Some(&json!({ "state": state, "context": context, "description": description, "target_url": url })),
       )
       .await
@@ -161,6 +215,224 @@ impl GitHub {
         .map(|_| ()),
     }
   }
+
+  /// Creates a GitHub Check Run (`POST /repos/{repo}/check-runs`) with inline
+  /// failure annotations pinned to each failed test's `file:line` and visual
+  /// diff summary counts, chunking extra annotations via `PATCH` to respect
+  /// GitHub's 50-annotation-per-request limit. Returns the created Check Run ID
+  /// so completion can `PATCH` the same check run instead of creating a second one.
+  pub async fn create_check_run(
+    &self,
+    sha: &str,
+    name: &str,
+    run: &Value,
+    tests: &[Value],
+  ) -> anyhow::Result<Option<u64>> {
+    let annotations = failure_annotations(tests);
+    let mut chunks = annotations.chunks(MAX_ANNOTATIONS_PER_REQUEST);
+    let first = chunks.next().unwrap_or(&[]);
+    let payload = check_run_payload(sha, name, run, tests, first);
+    let created = self
+      .send(
+        Method::POST,
+        &format!("/repos/{}/check-runs", self.repository),
+        Some(&payload),
+      )
+      .await?;
+    let check_run_id = created["id"].as_u64();
+    if let Some(check_run_id) = check_run_id {
+      let (title, summary) = check_run_summary(run, tests);
+      for chunk in chunks {
+        let patch = check_run_annotation_patch(&title, &summary, chunk);
+        self
+          .send(
+            Method::PATCH,
+            &format!("/repos/{}/check-runs/{check_run_id}", self.repository),
+            Some(&patch),
+          )
+          .await?;
+      }
+    }
+    Ok(check_run_id)
+  }
+
+  /// Updates an existing GitHub Check Run (`PATCH /repos/{repo}/check-runs/{id}`)
+  /// with its final status, conclusion, summary, and inline failure annotations.
+  pub async fn update_check_run(&self, check_run_id: u64, run: &Value, tests: &[Value]) -> anyhow::Result<()> {
+    let annotations = failure_annotations(tests);
+    let mut chunks = annotations.chunks(MAX_ANNOTATIONS_PER_REQUEST);
+    let first = chunks.next().unwrap_or(&[]);
+    let payload = check_run_update_payload(run, tests, first);
+    let path = format!("/repos/{}/check-runs/{check_run_id}", self.repository);
+    self.send(Method::PATCH, &path, Some(&payload)).await?;
+    let (title, summary) = check_run_summary(run, tests);
+    for chunk in chunks {
+      let body = check_run_annotation_patch(&title, &summary, chunk);
+      self.send(Method::PATCH, &path, Some(&body)).await?;
+    }
+    Ok(())
+  }
+}
+
+/// Builds inline GitHub Check Run annotations for each failed test with a file path.
+#[must_use]
+pub fn failure_annotations(tests: &[Value]) -> Vec<CheckAnnotation> {
+  tests
+    .iter()
+    .filter(|test| test["outcome"] == "failed")
+    .filter_map(|test| {
+      let path = test["file"]
+        .as_str()
+        .map(str::trim)
+        .filter(|path| !path.is_empty())?
+        .trim_start_matches("./")
+        .to_owned();
+      let line = test["line"].as_u64().filter(|&n| n >= 1).unwrap_or(1);
+      let title = test_title(test);
+      let title = if title.is_empty() {
+        format!("Failed test in {path}")
+      } else {
+        title
+      };
+      let raw_message = test["error"]
+        .as_str()
+        .map(str::trim)
+        .filter(|msg| !msg.is_empty())
+        .unwrap_or("Test failed");
+      let message: String = raw_message.chars().take(MAX_ANNOTATION_MESSAGE).collect();
+      Some(CheckAnnotation {
+        path,
+        start_line: line,
+        end_line: line,
+        annotation_level: "failure",
+        title,
+        message,
+      })
+    })
+    .collect()
+}
+
+/// Builds the Check Run output `(title, summary)` including pass/fail/flaky
+/// counts and any visual diff summary counts.
+#[must_use]
+pub fn check_run_summary(run: &Value, tests: &[Value]) -> (String, String) {
+  let count = |field: &str| run["counts"][field].as_u64().unwrap_or(0);
+  let status = run["status"].as_str().unwrap_or("running");
+  let title = match status {
+    "running" => format!("Running {} tests", count("total")),
+    "passed" => format!("{} passed, {} flaky", count("passed"), count("flaky")),
+    "failed" => format!("{} failed, {} passed", count("failed"), count("passed")),
+    "cancelled" => "Cancelled".to_owned(),
+    _ => "Not judged".to_owned(),
+  };
+  let mut summary = comment_body(run, tests);
+  if let Some(visual) = run["visual"].as_object() {
+    let v = |field: &str| visual.get(field).and_then(Value::as_u64).unwrap_or(0);
+    let total = v("total");
+    let changed = v("changed");
+    let new = v("new");
+    let unreviewed = v("unreviewed");
+    let rejected = v("rejected");
+    let visual_url = run["visualUrl"].as_str().unwrap_or_default();
+    let _ = write!(
+      summary,
+      "\n\n### Visual diffs\n- Compared: {total}\n- Changed: {changed}\n- New: {new}\n- Unreviewed: {unreviewed}\n- Rejected: {rejected}"
+    );
+    if !visual_url.is_empty() {
+      let _ = write!(summary, "\n- [Review screenshots]({visual_url})");
+    }
+  }
+  (title, truncate_summary(&summary, MAX_CHECK_RUN_SUMMARY_BYTES))
+}
+
+/// Builds the `PATCH /repos/{repo}/check-runs/{id}` completion payload,
+/// updating status, conclusion, summary, and the first 50 inline annotations.
+#[must_use]
+pub fn check_run_update_payload(run: &Value, tests: &[Value], annotations: &[CheckAnnotation]) -> Value {
+  let status = run["status"].as_str().unwrap_or("running");
+  let (check_status, conclusion) = match status {
+    "running" => ("in_progress", None),
+    "passed" => ("completed", Some("success")),
+    "failed" => ("completed", Some("failure")),
+    "cancelled" => ("completed", Some("cancelled")),
+    _ => ("completed", Some("neutral")),
+  };
+  let (title, summary) = check_run_summary(run, tests);
+  let capped = &annotations[..annotations.len().min(MAX_ANNOTATIONS_PER_REQUEST)];
+  let mut output = json!({
+    "title": title,
+    "summary": summary,
+  });
+  if !capped.is_empty() {
+    output["annotations"] = json!(capped);
+  }
+  let mut body = json!({
+    "status": check_status,
+    "output": output,
+  });
+  if let Some(url) = run["url"].as_str().filter(|url| !url.is_empty()) {
+    body["details_url"] = json!(url);
+  }
+  if let Some(conclusion) = conclusion {
+    body["conclusion"] = json!(conclusion);
+  }
+  body
+}
+
+/// Builds the `POST /repos/{repo}/check-runs` request payload, capping inline
+/// annotations at GitHub's 50-per-request limit.
+#[must_use]
+pub fn check_run_payload(
+  sha: &str,
+  name: &str,
+  run: &Value,
+  tests: &[Value],
+  annotations: &[CheckAnnotation],
+) -> Value {
+  let status = run["status"].as_str().unwrap_or("running");
+  let (check_status, conclusion) = match status {
+    "running" => ("in_progress", None),
+    "passed" => ("completed", Some("success")),
+    "failed" => ("completed", Some("failure")),
+    "cancelled" => ("completed", Some("cancelled")),
+    _ => ("completed", Some("neutral")),
+  };
+  let (title, summary) = check_run_summary(run, tests);
+  let capped = &annotations[..annotations.len().min(MAX_ANNOTATIONS_PER_REQUEST)];
+  let mut output = json!({
+    "title": title,
+    "summary": summary,
+  });
+  if !capped.is_empty() {
+    output["annotations"] = json!(capped);
+  }
+  let mut body = json!({
+    "name": name,
+    "head_sha": sha,
+    "status": check_status,
+    "output": output,
+  });
+  if let Some(url) = run["url"].as_str().filter(|url| !url.is_empty()) {
+    body["details_url"] = json!(url);
+  }
+  if let Some(conclusion) = conclusion {
+    body["conclusion"] = json!(conclusion);
+  }
+  body
+}
+
+/// Builds a follow-up `PATCH /repos/{repo}/check-runs/{id}` payload for
+/// additional annotation chunks beyond the first 50.
+#[must_use]
+pub fn check_run_annotation_patch(title: &str, summary: &str, annotations: &[CheckAnnotation]) -> Value {
+  let capped = &annotations[..annotations.len().min(MAX_ANNOTATIONS_PER_REQUEST)];
+  json!({
+    "output": {
+      "title": title,
+      "summary": summary,
+      "annotations": capped,
+    }
+  })
 }
 
 /// The comment's first line, which finds it again: one per suite.
@@ -312,7 +584,11 @@ pub fn matrix_comment_body(legs: &[MatrixLeg<'_>], matrix_url: &str) -> String {
 mod tests {
   use serde_json::json;
 
-  use super::{MatrixLeg, comment_body, matrix_comment_body};
+  use super::{
+    MAX_ANNOTATIONS_PER_REQUEST, MAX_CHECK_RUN_SUMMARY_BYTES, MatrixLeg, check_run_annotation_patch, check_run_payload,
+    check_run_update_payload, comment_body, failure_annotations, matrix_comment_body, percent_encode_segment,
+    truncate_summary,
+  };
 
   #[test]
   fn a_comment_tells_new_failures_from_old() {
@@ -388,6 +664,152 @@ mod tests {
     assert!(
       body.contains("### firefox\n- Failed: checkout › pays (new)\n- Flaky: cart › updates\n"),
       "{body}"
+    );
+  }
+
+  #[test]
+  fn check_run_payload_includes_inline_annotations_and_visual_summary() {
+    let run = json!({
+      "status": "failed",
+      "suite": { "name": "Checkout e2e" },
+      "url": "https://example.com/runs/1",
+      "visualUrl": "https://example.com/runs/1/visual",
+      "counts": { "total": 12, "passed": 10, "failed": 2, "flaky": 0, "muted": 0 },
+      "visual": { "total": 5, "changed": 2, "new": 1, "unreviewed": 3, "rejected": 0 }
+    });
+    let tests = vec![
+      json!({
+        "outcome": "failed",
+        "file": "./tests/checkout.spec.ts",
+        "line": 42,
+        "titlePath": ["checkout", "applies coupon"],
+        "error": "Expected 200, received 500"
+      }),
+      json!({
+        "outcome": "failed",
+        "file": "tests/cart.spec.ts",
+        "titlePath": ["cart", "totals"],
+        "error": "Timeout waiting for selector"
+      }),
+      json!({
+        "outcome": "passed",
+        "file": "tests/home.spec.ts",
+        "line": 10,
+        "titlePath": ["home", "loads"]
+      }),
+    ];
+
+    let annotations = failure_annotations(&tests);
+    assert_eq!(annotations.len(), 2);
+    assert_eq!(annotations[0].path, "tests/checkout.spec.ts");
+    assert_eq!(annotations[0].start_line, 42);
+    assert_eq!(annotations[0].end_line, 42);
+    assert_eq!(annotations[0].annotation_level, "failure");
+    assert_eq!(annotations[0].title, "checkout › applies coupon");
+    assert_eq!(annotations[0].message, "Expected 200, received 500");
+    // Missing line defaults to 1.
+    assert_eq!(annotations[1].start_line, 1);
+
+    let payload = check_run_payload("deadbeef", "ferricheck/Checkout e2e", &run, &tests, &annotations);
+    assert_eq!(payload["head_sha"], "deadbeef");
+    assert_eq!(payload["status"], "completed");
+    assert_eq!(payload["conclusion"], "failure");
+    assert_eq!(payload["details_url"], "https://example.com/runs/1");
+    assert_eq!(payload["output"]["annotations"].as_array().unwrap().len(), 2);
+    let summary = payload["output"]["summary"].as_str().unwrap();
+    assert!(summary.contains("### Visual diffs"), "{summary}");
+    assert!(summary.contains("- Changed: 2"), "{summary}");
+    assert!(summary.contains("- Unreviewed: 3"), "{summary}");
+    assert!(
+      summary.contains("[Review screenshots](https://example.com/runs/1/visual)"),
+      "{summary}"
+    );
+  }
+
+  #[test]
+  fn check_run_annotations_respect_github_fifty_per_request_cap() {
+    let run = json!({
+      "status": "failed",
+      "suite": { "name": "Large suite" },
+      "url": "https://example.com/runs/2",
+      "counts": { "total": 75, "passed": 0, "failed": 75, "flaky": 0, "muted": 0 }
+    });
+    let tests: Vec<_> = (1..=75)
+      .map(|i| {
+        json!({
+          "outcome": "failed",
+          "file": format!("tests/spec_{i}.spec.ts"),
+          "line": i,
+          "titlePath": ["suite", format!("case {i}")],
+          "error": format!("boom {i}")
+        })
+      })
+      .collect();
+    let annotations = failure_annotations(&tests);
+    assert_eq!(annotations.len(), 75);
+
+    let payload = check_run_payload("abc123", "ferricheck/Large suite", &run, &tests, &annotations);
+    assert_eq!(
+      payload["output"]["annotations"].as_array().unwrap().len(),
+      MAX_ANNOTATIONS_PER_REQUEST
+    );
+
+    let remaining = &annotations[MAX_ANNOTATIONS_PER_REQUEST..];
+    assert_eq!(remaining.len(), 25);
+    let patch = check_run_annotation_patch("75 failed", "summary", remaining);
+    assert_eq!(patch["output"]["annotations"].as_array().unwrap().len(), 25);
+  }
+
+  #[test]
+  fn check_run_update_payload_patches_existing_run_and_truncates_large_summary() {
+    let run = json!({
+      "status": "failed",
+      "suite": { "name": "Huge suite" },
+      "url": "https://example.com/runs/3",
+      "counts": { "total": 500, "passed": 0, "failed": 500, "flaky": 0, "muted": 0 }
+    });
+    // Multi-byte UTF-8 characters (`é`, `🔥`) across the truncation boundary.
+    let long_title = format!("café-{}", "🔥".repeat(80));
+    let tests: Vec<_> = (0..500)
+      .map(|i| {
+        json!({
+          "outcome": "failed",
+          "file": format!("tests/spec_{i}.spec.ts"),
+          "line": 10,
+          "titlePath": ["suite", format!("{long_title}-{i}")],
+          "error": "boom"
+        })
+      })
+      .collect();
+    let annotations = failure_annotations(&tests);
+    let patch = check_run_update_payload(&run, &tests, &annotations);
+    assert!(patch.get("head_sha").is_none());
+    assert!(patch.get("name").is_none());
+    assert_eq!(patch["status"], "completed");
+    assert_eq!(patch["conclusion"], "failure");
+    assert_eq!(patch["details_url"], "https://example.com/runs/3");
+    assert_eq!(
+      patch["output"]["annotations"].as_array().unwrap().len(),
+      MAX_ANNOTATIONS_PER_REQUEST
+    );
+    let summary = patch["output"]["summary"].as_str().unwrap();
+    assert!(
+      summary.len() <= MAX_CHECK_RUN_SUMMARY_BYTES,
+      "summary exceeded cap: {} bytes",
+      summary.len()
+    );
+    assert!(summary.ends_with("… (summary truncated)"), "{summary}");
+
+    // Direct truncation boundary test with multi-byte characters.
+    let multi = "é".repeat(100);
+    let cut = truncate_summary(&multi, 40);
+    assert!(cut.len() <= 40);
+    assert!(cut.ends_with("… (summary truncated)"));
+
+    // Path segment encoding protects SHA path parameters.
+    assert_eq!(
+      percent_encode_segment("abc/123?x=1#frag%20"),
+      "abc%2F123%3Fx%3D1%23frag%2520"
     );
   }
 }

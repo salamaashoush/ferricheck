@@ -97,12 +97,22 @@ const INCIDENT_MCP: &[(&str, Class)] = &[
   ("request_human", Class::Work),
 ];
 
+/// The ferricheck tools an autonomous task run has.
+const TASK_MCP: &[(&str, Class)] = &[
+  ("list_tunnels", Class::Read),
+  ("get_tunnel", Class::Read),
+  ("list_variables", Class::Read),
+  ("get_session_evidence", Class::Read),
+  ("request_human", Class::Work),
+];
+
 /// The browser's tools, each the ferridriver tool it calls (or `"emulate"` for
 /// session command dispatch).
 pub const BROWSER: &[(&str, &str)] = &[
   ("browser_navigate", "navigate"),
   ("browser_snapshot", "snapshot"),
   ("browser_run_script", "run_script"),
+  ("browser_run_bdd", "run_bdd"),
   ("browser_search_page", "search_page"),
   ("browser_page", "page"),
   ("browser_emulate", "emulate"),
@@ -131,12 +141,13 @@ fn mcp_tools(kind: Kind) -> &'static [(&'static str, Class)] {
   match kind {
     Kind::Author => AUTHOR_MCP,
     Kind::Incident => INCIDENT_MCP,
+    Kind::Task => TASK_MCP,
   }
 }
 
 fn harness_tools(kind: Kind) -> &'static [&'static str] {
   match kind {
-    Kind::Author => &["fill_secret", "finish"],
+    Kind::Author | Kind::Task => &["fill_secret", "finish"],
     Kind::Incident => &["recent_changes", "report_findings", "fill_secret", "finish"],
   }
 }
@@ -227,6 +238,7 @@ fn browser_definitions() -> Vec<Value> {
         "args": { "type": "array", "items": { "type": "string" }, "description": "Read in the script as args[0], args[1]..." } },
         "required": ["source"] },
     }),
+    browser_run_bdd_definition(),
     json!({
       "name": "browser_search_page",
       "description": "Finds text on the page shown, a literal or a regular expression, with what surrounds each match.",
@@ -285,6 +297,51 @@ fn browser_definitions() -> Vec<Value> {
       },
     }),
   ]
+}
+
+fn browser_run_bdd_definition() -> Value {
+  json!({
+    "name": "browser_run_bdd",
+    "description": "Execute inline Gherkin/BDD feature scenarios live on the current browser session (reusing its existing page, cookies, and navigation state) using ferridriver's built-in Rust step engine. Returns per-scenario and per-step pass/fail results.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "gherkin": {
+          "type": "string",
+          "description": "Inline Gherkin feature text (Feature / Scenario / Given / When / Then steps)."
+        },
+        "tags": {
+          "type": "string",
+          "description": "Optional tag filter expression (e.g. '@smoke and not @wip')."
+        },
+        "grep": {
+          "type": "string",
+          "description": "Optional case-insensitive scenario-name substring filter."
+        },
+        "dry_run": {
+          "type": "boolean",
+          "description": "Parse and validate scenarios and steps without executing them."
+        },
+        "fail_fast": {
+          "type": "boolean",
+          "description": "Stop after the first failing scenario."
+        },
+        "strict": {
+          "type": "boolean",
+          "description": "Treat undefined or pending steps as failures."
+        },
+        "step_timeout": {
+          "type": "integer",
+          "description": "Per-step timeout in milliseconds."
+        },
+        "world_parameters": {
+          "type": "object",
+          "description": "Optional Cucumber world parameters JSON object."
+        }
+      },
+      "required": ["gherkin"]
+    },
+  })
 }
 
 fn browser_snapshot_definition() -> Value {
@@ -460,6 +517,28 @@ fn harness_definition(kind: Kind, name: &str) -> Option<Value> {
         "input_schema": { "type": "object", "properties": {
           "summary": { "type": "string" } }, "required": ["summary"] },
       }),
+      Kind::Task => json!({
+        "name": "finish",
+        "description": "Ends the autonomous task run with a verdict (`pass`, `fail`, or `needs_human`), a concise summary, and optional structured `data` conforming to the run's output schema (if provided).",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "verdict": {
+              "type": "string",
+              "enum": ["pass", "fail", "needs_human"],
+              "description": "Whether the goal succeeded (`pass`), failed (`fail`), or requires human help (`needs_human`)."
+            },
+            "summary": {
+              "type": "string",
+              "description": "Concise summary of what was accomplished or why the task stopped."
+            },
+            "data": {
+              "description": "Structured result payload; must match the run's output JSON Schema when one is provided."
+            }
+          },
+          "required": ["verdict", "summary"]
+        },
+      }),
     },
     _ => return None,
   })
@@ -525,6 +604,19 @@ pub fn browser_call(name: &str, input: &Value) -> Option<(&'static str, Value)> 
       &["format", "selector", "interactive_only", "depth", "max_chars", "track"],
     ),
     "run_script" => json!({ "source": input["source"], "args": input.get("args").cloned().unwrap_or(json!([])) }),
+    "run_bdd" => pick_fields(
+      input,
+      &[
+        "gherkin",
+        "tags",
+        "grep",
+        "dry_run",
+        "fail_fast",
+        "strict",
+        "step_timeout",
+        "world_parameters",
+      ],
+    ),
     "search_page" => {
       json!({ "pattern": input["pattern"], "regex": input.get("regex").cloned().unwrap_or(json!(false)) })
     },
@@ -614,7 +706,7 @@ mod tests {
 
   #[test]
   fn each_kind_has_a_fixed_set_and_nothing_destructive() {
-    for kind in [Kind::Author, Kind::Incident] {
+    for kind in [Kind::Author, Kind::Incident, Kind::Task] {
       let names: Vec<String> = definitions(kind)
         .iter()
         .map(|tool| tool["name"].as_str().unwrap().to_owned())
@@ -777,5 +869,62 @@ mod tests {
     assert_eq!(class(Kind::Incident, "get_run_network"), Some(Class::Read));
     assert_eq!(class(Kind::Incident, "get_run_screenshot"), Some(Class::Read));
     assert!(class(Kind::Incident, "export_session").is_none());
+  }
+
+  #[test]
+  fn kind_task_toolset_and_browser_run_bdd_wiring() {
+    let task_defs = definitions(Kind::Task);
+    let task_names: Vec<&str> = task_defs.iter().map(|t| t["name"].as_str().unwrap()).collect();
+    for expected in [
+      "browser_navigate",
+      "browser_snapshot",
+      "browser_run_script",
+      "browser_run_bdd",
+      "browser_emulate",
+      "browser_webmcp_tools",
+      "browser_webmcp_call",
+      "get_session_evidence",
+      "request_human",
+      "fill_secret",
+      "finish",
+    ] {
+      assert!(task_names.contains(&expected), "Kind::Task missing {expected}");
+    }
+    for forbidden in ["create_check", "update_check", "resolve_incident", "publish_incident"] {
+      assert!(
+        !task_names.contains(&forbidden),
+        "Kind::Task must not expose {forbidden}"
+      );
+      assert!(class(Kind::Task, forbidden).is_none());
+    }
+
+    let finish_def = task_defs.iter().find(|t| t["name"] == "finish").unwrap();
+    let finish_props = finish_def["input_schema"]["properties"].as_object().unwrap();
+    assert!(finish_props.contains_key("verdict"));
+    assert!(finish_props.contains_key("summary"));
+    assert!(finish_props.contains_key("data"));
+
+    // Author also exposes browser_run_bdd.
+    assert_eq!(class(Kind::Author, "browser_run_bdd"), Some(Class::Browser));
+    assert_eq!(class(Kind::Task, "browser_run_bdd"), Some(Class::Browser));
+    assert_eq!(
+      browser_call(
+        "browser_run_bdd",
+        &json!({
+          "gherkin": "Feature: Smoke\n  Scenario: Title\n    Then the page title should contain \"Shop\"",
+          "fail_fast": true,
+          "step_timeout": 5000,
+          "features": ["/etc/passwd"]
+        })
+      ),
+      Some((
+        "run_bdd",
+        json!({
+          "gherkin": "Feature: Smoke\n  Scenario: Title\n    Then the page title should contain \"Shop\"",
+          "fail_fast": true,
+          "step_timeout": 5000
+        })
+      ))
+    );
   }
 }

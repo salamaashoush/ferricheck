@@ -31,7 +31,7 @@ use anyhow::Context as _;
 use axum::extract::State;
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
-use ferricheck_core::session::{ActiveDisplay, SessionDisplay};
+use ferricheck_core::session::{ActiveDisplay, SessionDisplay, SessionNavigationPolicy};
 use ferricheck_core::{BrowserName, ColorScheme, Geolocation, ProjectRole, ScriptStyle, SessionKind, Viewport};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -288,6 +288,7 @@ pub struct AgentRunRef {
   pub goal: Option<String>,
 }
 
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct BrowserSession {
@@ -326,6 +327,12 @@ pub struct BrowserSession {
   /// Extra HTTP headers added to every browser request (values may contain `{{SECRET}}` references).
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub extra_headers: Vec<ferricheck_core::check::Header>,
+  /// Optional browser navigation egress policy enforced by `ferridriver mcp`.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub navigation_policy: Option<SessionNavigationPolicy>,
+  /// Whether Chromium launches with `--enable-features=WebMCP`.
+  #[serde(default)]
+  pub enable_webmcp: bool,
   pub status: SessionStatus,
   /// Why it ended: `stopped`, `time_limit`, `idle`, `error`, `cancelled`,
   /// `runner_lost` or `no_runner`.
@@ -539,6 +546,8 @@ impl Row {
       timezone: None,
       geolocation: None,
       extra_headers: Vec::new(),
+      navigation_policy: None,
+      enable_webmcp: false,
       status,
       ended_reason: self.ended_reason,
       error: self.error,
@@ -661,6 +670,8 @@ pub(super) struct RowEmulation {
   pub extra_headers: Vec<ferricheck_core::check::Header>,
   pub display: SessionDisplay,
   pub active_display: Option<ActiveDisplay>,
+  pub navigation_policy: Option<SessionNavigationPolicy>,
+  pub enable_webmcp: bool,
 }
 
 #[derive(sqlx::FromRow)]
@@ -673,6 +684,8 @@ struct EmulationRow {
   extra_headers: serde_json::Value,
   display: String,
   active_display: Option<String>,
+  navigation_policy: Option<serde_json::Value>,
+  enable_webmcp: bool,
 }
 
 fn parse_color_scheme(raw: Option<&str>) -> Option<ColorScheme> {
@@ -693,7 +706,7 @@ pub(super) async fn load_emulation(
   }
   // Static SQL with no user input (bound parameter only); keeps SQLX_OFFLINE green until `just prepare`.
   let rows: Vec<EmulationRow> = sqlx::query_as(
-    "SELECT id, color_scheme, locale, timezone, geolocation, extra_headers, display, active_display FROM browser_sessions WHERE id = ANY($1)",
+    "SELECT id, color_scheme, locale, timezone, geolocation, extra_headers, display, active_display, navigation_policy, enable_webmcp FROM browser_sessions WHERE id = ANY($1)",
   )
   .bind(ids)
   .fetch_all(db)
@@ -709,6 +722,10 @@ pub(super) async fn load_emulation(
         extra_headers: serde_json::from_value(row.extra_headers).unwrap_or_default(),
         display: row.display.parse().unwrap_or_default(),
         active_display: row.active_display.as_deref().and_then(|value| value.parse().ok()),
+        navigation_policy: row
+          .navigation_policy
+          .and_then(|value| serde_json::from_value(value).ok()),
+        enable_webmcp: row.enable_webmcp,
       },
     );
   }
@@ -723,6 +740,8 @@ fn apply_emulation(session: &mut BrowserSession, emulation: RowEmulation) {
   session.extra_headers = emulation.extra_headers;
   session.display = emulation.display;
   session.active_display = emulation.active_display;
+  session.navigation_policy = emulation.navigation_policy;
+  session.enable_webmcp = emulation.enable_webmcp;
 }
 
 pub(crate) async fn load(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<BrowserSession> {
@@ -1153,6 +1172,13 @@ pub struct SessionInput {
   /// secrets as `{{NAME}}`.
   #[serde(default)]
   pub extra_headers: Vec<ferricheck_core::check::Header>,
+  /// Optional browser navigation egress policy enforced by `ferridriver mcp`.
+  #[serde(default)]
+  pub navigation_policy: Option<SessionNavigationPolicy>,
+  /// Launch Chromium with `--enable-features=WebMCP` so page-registered
+  /// `WebMCP` tools can be discovered and invoked.
+  #[serde(default)]
+  pub enable_webmcp: bool,
 }
 
 /// A session's outbound proxy: the customer's own.
@@ -1192,6 +1218,8 @@ pub(crate) struct NewSession {
   pub profile_read_only: bool,
   pub proxy: Option<ProxyInput>,
   pub extra_headers: Vec<ferricheck_core::check::Header>,
+  pub navigation_policy: Option<SessionNavigationPolicy>,
+  pub enable_webmcp: bool,
 }
 
 /// The starting URL and the device, checked.
@@ -1526,6 +1554,7 @@ struct Checked {
   profile: Option<(String, bool)>,
   proxy: Option<ferricheck_core::session::SessionProxy>,
   extra_headers: Vec<ferricheck_core::check::Header>,
+  navigation_policy: Option<SessionNavigationPolicy>,
   max_seconds: u32,
   idle_seconds: u32,
   record: bool,
@@ -1600,6 +1629,19 @@ fn engine_allows(new: &NewSession) -> ApiResult<()> {
   Ok(())
 }
 
+async fn validate_timezone(db: &sqlx::PgPool, timezone: Option<&str>) -> ApiResult<Option<String>> {
+  let Some(zone) = timezone.map(str::trim).filter(|value| !value.is_empty()) else {
+    return Ok(None);
+  };
+  if zone.len() > 64 || zone.contains(char::is_whitespace) || !crate::api::types::known_time_zone(db, zone).await? {
+    return Err(ApiError::invalid(
+      "timezone",
+      format!("{zone} is not a known time zone such as Europe/Berlin"),
+    ));
+  }
+  Ok(Some(zone.to_owned()))
+}
+
 /// Checks a session to open against the caller's rights, the project and
 /// the plan.
 async fn check(state: &AppState, access: &ProjectAccess, new: &NewSession) -> ApiResult<Checked> {
@@ -1613,21 +1655,7 @@ async fn check(state: &AppState, access: &ProjectAccess, new: &NewSession) -> Ap
   let project = access.project_id;
   let (url, device) = validate_page(new.url.as_deref(), new.device.as_deref(), new.viewport, new.recorder)?;
   let locale = validate_locale(new.locale.as_deref())?;
-  let timezone = match new.timezone.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
-    Some(zone) => {
-      if zone.len() > 64
-        || zone.contains(char::is_whitespace)
-        || !crate::api::types::known_time_zone(&state.db, zone).await?
-      {
-        return Err(ApiError::invalid(
-          "timezone",
-          format!("{zone} is not a known time zone such as Europe/Berlin"),
-        ));
-      }
-      Some(zone.to_owned())
-    },
-    None => None,
-  };
+  let timezone = validate_timezone(&state.db, new.timezone.as_deref()).await?;
   let geolocation = validate_geolocation(new.geolocation)?;
   let name = new
     .name
@@ -1677,6 +1705,11 @@ async fn check(state: &AppState, access: &ProjectAccess, new: &NewSession) -> Ap
   };
   let extra_headers = ferricheck_core::session::validate_extra_headers(&new.extra_headers)
     .map_err(|message| ApiError::invalid("extraHeaders", message))?;
+  let navigation_policy = new
+    .navigation_policy
+    .as_ref()
+    .map(crate::api::agent_runs::validate_navigation_policy)
+    .transpose()?;
   let (max_seconds, idle_seconds) = lifetime(state, new, &limits)?;
   let record = new.record.unwrap_or(true) && limits.session_replays;
   Ok(Checked {
@@ -1693,6 +1726,7 @@ async fn check(state: &AppState, access: &ProjectAccess, new: &NewSession) -> Ap
     profile,
     proxy,
     extra_headers,
+    navigation_policy,
     max_seconds,
     idle_seconds,
     record,
@@ -1930,10 +1964,12 @@ async fn insert_row(
     || checked.geolocation.is_some()
     || !checked.extra_headers.is_empty()
     || new.display != SessionDisplay::Auto
+    || checked.navigation_policy.is_some()
+    || new.enable_webmcp
   {
     // Static SQL with no user input (bound parameters only); keeps SQLX_OFFLINE green until `just prepare`.
     sqlx::query(
-      "UPDATE browser_sessions SET color_scheme = $2, locale = $3, timezone = $4, geolocation = $5, extra_headers = $6, display = $7 WHERE id = $1",
+      "UPDATE browser_sessions SET color_scheme = $2, locale = $3, timezone = $4, geolocation = $5, extra_headers = $6, display = $7, navigation_policy = $8, enable_webmcp = $9 WHERE id = $1",
     )
     .bind(id)
     .bind(checked.color_scheme.map(ColorScheme::as_str))
@@ -1942,6 +1978,8 @@ async fn insert_row(
     .bind(checked.geolocation.map(|geo| json!(geo)))
     .bind(json!(&checked.extra_headers))
     .bind(new.display.as_str())
+    .bind(checked.navigation_policy.as_ref().map(|policy| json!(policy)))
+    .bind(new.enable_webmcp)
     .execute(&mut *tx)
     .await?;
   }
@@ -1992,6 +2030,8 @@ async fn create(
       profile_read_only: input.profile_read_only,
       proxy: input.proxy,
       extra_headers: input.extra_headers,
+      navigation_policy: input.navigation_policy,
+      enable_webmcp: input.enable_webmcp,
     },
   )
   .await?;
@@ -3858,5 +3898,38 @@ mod tests {
       command_blocked_by_driver(&admin_api_key, ProjectRole::Admin, &driver),
       "admin Actor::ApiKey must be blocked while human drives"
     );
+  }
+
+  #[test]
+  fn session_input_deserializes_and_validates_navigation_policy_and_webmcp() {
+    let loc = Uuid::now_v7();
+    let input: SessionInput = serde_json::from_value(json!({
+      "locationId": loc,
+      "kind": "mcp",
+      "navigationPolicy": {
+        "allowHosts": ["  app.example.com ", ""],
+        "denyHosts": ["169.254.169.254"],
+        "blockPrivateNetworks": true
+      },
+      "enableWebmcp": true
+    }))
+    .unwrap();
+    assert!(input.enable_webmcp);
+    let raw_policy = input.navigation_policy.as_ref().expect("navigation_policy present");
+    let validated = crate::api::agent_runs::validate_navigation_policy(raw_policy).unwrap();
+    assert_eq!(validated.allow_hosts, vec!["app.example.com"]);
+    assert_eq!(validated.deny_hosts, vec!["169.254.169.254"]);
+    assert!(validated.block_private_networks);
+
+    let bad = SessionNavigationPolicy {
+      allow_hosts: vec!["bad host with spaces".to_owned()],
+      deny_hosts: Vec::new(),
+      block_private_networks: false,
+    };
+    assert!(crate::api::agent_runs::validate_navigation_policy(&bad).is_err());
+
+    let default_input: SessionInput = serde_json::from_value(json!({ "locationId": loc })).unwrap();
+    assert!(!default_input.enable_webmcp);
+    assert!(default_input.navigation_policy.is_none());
   }
 }

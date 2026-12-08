@@ -17,17 +17,19 @@ use super::client::{
   percent_encode_path_segment, plain, query, session_settled, window_body, with_query,
 };
 use super::params::{
-  AddFollowUp, ApproveAgentAction, CheckHistory, CommentOnIncident, ConnectSession, ControlSession, CreateChangeEvent,
-  CreateCheck, CreateEnvironment, CreateOverride, CreateProject, CreateSession, CreateShareLink, CreateSlo,
-  DEFAULT_HUMAN_WAIT_SECONDS, DeleteVariable, Deploy, ExportSession, ExtendSession, FailingTests, GeolocationInput,
-  GetAgentRun, GetRunNetwork, GetRunScreenshot, GetSessionEvidence, Id, InProject, ListChangeEvents, ListChecks,
-  ListDeliveries, ListFollowUps, ListIncidents, ListLocations, ListOrgIncidents, ListRuns, ListSessions, ListSuiteRuns,
-  ListSuiteTests, ListSuites, ListVariables, MAX_HUMAN_WAIT_SECONDS, MAX_TOOL_WAIT_SECONDS, MergeVisualBaselines,
-  MoveChecks, MuteCheck, MuteTest, OpenIncident, PostStatusUpdate, ProfileByName, PublishIncident, RenameEnvironment,
-  RequestHuman, ResolveIncident, ReviewVisualChanges, RevokeBotAuthKey, RotateBotAuthKey, RouteFields, RunCheck,
-  RunSuiteFiles, SetVariable, StartAgentRun, StartSuiteRun, StatusPageRef, TestCheck, TriggerChecks, UnmuteTest,
-  UpdateCheck, UpdateIncident, UpdateRoute, UpdateWindow, ViewportInput, VisualChanges, WaitFor, WindowFields,
-  WritePostmortem,
+  AddFollowUp, AnswerSessionHumanRequest, ApproveAgentAction, CheckHistory, CommentOnIncident, ConnectSession,
+  ControlSession, CreateBrowserProfile, CreateChangeEvent, CreateCheck, CreateEnvironment, CreateOverride,
+  CreateProject, CreateSession, CreateShareLink, CreateSlo, DEFAULT_HUMAN_WAIT_SECONDS, DeleteCheck, DeleteVariable,
+  Deploy, ExportSession, ExtendSession, FailingTests, GeolocationInput, GetAgentRun, GetRunNetwork, GetRunScreenshot,
+  GetSessionEvidence, Id, InProject, ListAgentRuns, ListChangeEvents, ListChecks, ListDeliveries, ListFollowUps,
+  ListIncidents, ListLocations, ListOrgIncidents, ListRuns, ListSessions, ListSuiteRuns, ListSuiteTests, ListSuites,
+  ListVariables, MAX_HUMAN_WAIT_SECONDS, MAX_TOOL_WAIT_SECONDS, MergeVisualBaselines, MoveChecks, MuteCheck, MuteTest,
+  OpenIncident, PostStatusUpdate, ProfileByName, PublishIncident, RejectAgentAction, RenameEnvironment, RequestHuman,
+  ResolveIncident, ReviewVisualChanges, RevokeBotAuthKey, RotateBotAuthKey, RouteFields, RunCheck, RunSuiteFiles,
+  SessionDiagnostics, SessionExtract, SessionRunBdd, SessionRunScript, SessionScreenshot, SessionSearchPage,
+  SessionSnapshot, SessionWebMcpCall, SessionWebMcpTools, SetVariable, StartAgentRun, StartSuiteRun, StatusPageRef,
+  TestCheck, TriggerChecks, UnmuteTest, UpdateCheck, UpdateIncident, UpdateRoute, UpdateWindow, ViewportInput,
+  VisualChanges, WaitFor, WindowFields, WritePostmortem,
 };
 use super::schema::{
   check_overview, check_summaries, check_toggle, deleted, muted, output, output_items, output_shape, queued_test,
@@ -3324,6 +3326,776 @@ impl Mcp {
       .await,
     )
   }
+
+  #[tool(
+    description = "List a project's built-in agent runs, newest first, optionally filtered by incident_id; page back with before set to nextCursor.",
+    output_schema = output_shape(json!({
+      "type": "object",
+      "required": ["items"],
+      "properties": {
+        "items": { "type": "array", "items": { "$ref": "#/components/schemas/AgentRun" } },
+        "nextCursor": { "type": ["string", "null"], "description": "Pass as before for the next page; null at the end." },
+      },
+    })),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn list_agent_runs(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<ListAgentRuns>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        let incident = match p.incident_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+          Some(raw) => Some(require_uuid("incident_id", raw)?),
+          None => None,
+        };
+        let path = with_query(
+          format!("{base}/agent-runs"),
+          &[
+            ("incident", incident),
+            ("limit", p.limit.map(|n| n.to_string())),
+            ("before", p.before),
+          ],
+        );
+        self.call(&parts, Method::GET, &path, None).await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Cancel a queued, running, or paused built-in agent run and stop its browser session.",
+    output_schema = output("AgentRun"),
+    annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = false)
+  )]
+  async fn cancel_agent_run(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<Id>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        let id = require_uuid("id", &p.id)?;
+        self
+          .call(&parts, Method::POST, &format!("{base}/agent-runs/{id}/cancel"), None)
+          .await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Reject a pending action proposed by the built-in agent, optionally attaching a note so the agent sees why if it is still running.",
+    output_schema = output("AgentRun"),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
+  )]
+  async fn reject_agent_action(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<RejectAgentAction>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        let run_id = require_uuid("run_id", &p.run_id)?;
+        let action_id = require_uuid("action_id", &p.action_id)?;
+        self
+          .call(
+            &parts,
+            Method::POST,
+            &format!("{base}/agent-runs/{run_id}/actions/{action_id}/reject"),
+            Some(json!({ "note": p.note })),
+          )
+          .await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Start ferricheck's built-in incident agent on an incident now, whatever the project's automatic incident-agent setting. Follow progress with get_agent_run.",
+    output_schema = output("AgentRun"),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
+  )]
+  async fn start_incident_agent(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<Id>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        let id = require_uuid("id", &p.id)?;
+        self
+          .call(&parts, Method::POST, &format!("{base}/incidents/{id}/agent"), None)
+          .await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Delete a check and its runs. Refused if a status page component shows it. Changes nothing on the first call and answers with a plan and a confirmation token: show the plan to the user, and only once they approve call again with `confirmation`.",
+    output_schema = deleted(),
+    annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = false)
+  )]
+  async fn delete_check(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<DeleteCheck>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        let id = require_uuid("id", &p.id)?;
+        self
+          .call(
+            &parts,
+            Method::POST,
+            &format!("{base}/checks/bulk"),
+            Some(json!({
+              "ids": [id],
+              "action": "delete",
+              "confirmation": p.confirmation,
+            })),
+          )
+          .await?;
+        Ok(json!({ "deleted": id }))
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Create an empty named browser profile in a project; the first session opened with `profile` signs in and saves its storage state back to it.",
+    output_schema = output("BrowserProfile"),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false)
+  )]
+  async fn create_browser_profile(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<CreateBrowserProfile>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        self
+          .call(
+            &parts,
+            Method::POST,
+            &format!("{base}/browser-profiles"),
+            Some(json!({ "name": p.name })),
+          )
+          .await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Take live-view control of a running browser session (for user-backed credentials). A project admin may also take control over from another driver.",
+    output_schema = output("BrowserSession"),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
+  )]
+  async fn take_session_control(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<Id>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        let id = require_uuid("id", &p.id)?;
+        self
+          .call(&parts, Method::POST, &format!("{base}/sessions/{id}/control"), None)
+          .await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Release live-view control of a running browser session so another person or agent can drive it.",
+    output_schema = output("BrowserSession"),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
+  )]
+  async fn release_session_control(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<Id>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        let id = require_uuid("id", &p.id)?;
+        self
+          .call(&parts, Method::DELETE, &format!("{base}/sessions/{id}/control"), None)
+          .await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Answer a pending human-in-the-loop request on a browser session (`done` or `gave_up`) so the waiting agent resumes.",
+    output_schema = output("PersonRequest"),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false)
+  )]
+  async fn answer_session_human_request(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<AnswerSessionHumanRequest>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        let session_id = require_uuid("session_id", &p.session_id)?;
+        let request_id = require_uuid("request_id", &p.request_id)?;
+        let answer_val = p.answer.trim().to_ascii_lowercase();
+        if !matches!(answer_val.as_str(), "done" | "gave_up") {
+          return Err(Failure {
+            field: Some("answer".to_owned()),
+            ..Failure::new("invalid", "answer must be done or gave_up")
+          });
+        }
+        self
+          .call(
+            &parts,
+            Method::POST,
+            &format!("{base}/sessions/{session_id}/human/{request_id}/answer"),
+            Some(json!({ "answer": answer_val })),
+          )
+          .await
+      }
+      .await,
+    )
+  }
+
+  // ── In-band session browser automation tools (`?toolsets=browser`) ──
+
+  #[tool(
+    description = "Capture a compact accessibility tree (`aria`) or readable Markdown (`markdown`) snapshot of a live `mcp` browser session in-band without configuring a separate MCP server URL.",
+    output_schema = session_snapshot_output(),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn session_snapshot(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<SessionSnapshot>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        let format = match p.format.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+          None => "aria".to_owned(),
+          Some(raw) => {
+            let lower = raw.to_ascii_lowercase();
+            if !matches!(lower.as_str(), "aria" | "markdown") {
+              return Err(Failure {
+                field: Some("format".to_owned()),
+                ..Failure::new("invalid", "format must be aria or markdown")
+              });
+            }
+            lower
+          },
+        };
+        let mut args = serde_json::Map::new();
+        args.insert("format".to_owned(), json!(format));
+        if let Some(selector) = p.selector.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+          args.insert("selector".to_owned(), json!(selector));
+        }
+        if let Some(interactive_only) = p.interactive_only {
+          args.insert("interactive_only".to_owned(), json!(interactive_only));
+        }
+        if let Some(depth) = p.depth {
+          args.insert("depth".to_owned(), json!(depth));
+        }
+        if let Some(max_chars) = p.max_chars {
+          args.insert("max_chars".to_owned(), json!(max_chars));
+        }
+        if let Some(track) = p.track.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+          args.insert("track".to_owned(), json!(track));
+        }
+        let out = self
+          .call_session_mcp(&parts, &base, &p.session_id, "snapshot", Value::Object(args))
+          .await?;
+        let mut payload = json!({
+          "sessionId": p.session_id,
+          "format": format,
+          "snapshot": out.text,
+        });
+        if let Some(structured) = out.structured {
+          payload["structured"] = structured;
+        }
+        Ok(payload)
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Run JavaScript with Playwright/ferridriver APIs (`page`, `context`, `request`, `expect`, `args`, `vars`) against a live `mcp` browser session in-band. Top-level `await` and `return <value>` work.",
+    output_schema = session_script_output(),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
+  )]
+  async fn session_run_script(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<SessionRunScript>,
+  ) -> CallToolResult {
+    answer(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        if p.code.trim().is_empty() {
+          return Err(Failure {
+            field: Some("code".to_owned()),
+            ..Failure::new("invalid", "code must not be empty")
+          });
+        }
+        let mut args = serde_json::Map::new();
+        args.insert("source".to_owned(), json!(p.code));
+        if let Some(positional) = p.args {
+          args.insert("args".to_owned(), json!(positional));
+        }
+        if let Some(timeout_ms) = p.timeout_ms {
+          args.insert("timeout_ms".to_owned(), json!(timeout_ms));
+        }
+        if let Some(lang) = p.code_language.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+          let lower = lang.to_ascii_lowercase();
+          if !matches!(lower.as_str(), "ts" | "rust" | "gherkin") {
+            return Err(Failure {
+              field: Some("code_language".to_owned()),
+              ..Failure::new("invalid", "code_language must be ts, rust, or gherkin")
+            });
+          }
+          args.insert("code_language".to_owned(), json!(lower));
+        }
+        let out = self
+          .call_session_mcp(&parts, &base, &p.session_id, "run_script", Value::Object(args))
+          .await?;
+        let mut payload = json!({
+          "sessionId": p.session_id,
+          "output": out.text,
+        });
+        if let Some(structured) = out.structured {
+          payload["structured"] = structured;
+        }
+        let blocks: Vec<ContentBlock> = out
+          .images
+          .into_iter()
+          .map(|(mime, data)| ContentBlock::image(data, mime))
+          .collect();
+        Ok((payload, blocks))
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Capture a screenshot of a live `mcp` browser session (viewport, full scrollable page, or specific CSS selector) and return it inline as an image content block.",
+    output_schema = session_screenshot_output(),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn session_screenshot(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<SessionScreenshot>,
+  ) -> CallToolResult {
+    answer(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        let mut args = serde_json::Map::new();
+        if let Some(selector) = p.selector.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+          args.insert("selector".to_owned(), json!(selector));
+        }
+        if let Some(full_page) = p.full_page {
+          args.insert("full_page".to_owned(), json!(full_page));
+        }
+        if let Some(raw_fmt) = p.format.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+          let lower = raw_fmt.to_ascii_lowercase();
+          if !matches!(lower.as_str(), "png" | "jpeg" | "jpg" | "webp") {
+            return Err(Failure {
+              field: Some("format".to_owned()),
+              ..Failure::new("invalid", "format must be png, jpeg, or webp")
+            });
+          }
+          args.insert(
+            "format".to_owned(),
+            json!(if lower == "jpg" { "jpeg" } else { lower.as_str() }),
+          );
+        }
+        let out = self
+          .call_session_mcp(&parts, &base, &p.session_id, "screenshot", Value::Object(args))
+          .await?;
+        let mime_type = out
+          .images
+          .first()
+          .map_or_else(|| "image/png".to_owned(), |(mime, _)| mime.clone());
+        let image_count = out.images.len();
+        let mut payload = json!({
+          "sessionId": p.session_id,
+          "mimeType": mime_type,
+          "imageCount": image_count,
+        });
+        if !out.text.is_empty() {
+          payload["text"] = json!(out.text);
+        }
+        let blocks: Vec<ContentBlock> = out
+          .images
+          .into_iter()
+          .map(|(mime, data)| ContentBlock::image(data, mime))
+          .collect();
+        Ok((payload, blocks))
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Search the current page of a live `mcp` browser session for text or a regular expression, returning surrounding context per match.",
+    output_schema = session_search_output(),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn session_search_page(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<SessionSearchPage>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        if p.query.is_empty() {
+          return Err(Failure {
+            field: Some("query".to_owned()),
+            ..Failure::new("invalid", "query must not be empty")
+          });
+        }
+        let mut args = serde_json::Map::new();
+        args.insert("pattern".to_owned(), json!(p.query));
+        if let Some(regex) = p.regex {
+          args.insert("regex".to_owned(), json!(regex));
+        }
+        if let Some(case_sensitive) = p.case_sensitive {
+          args.insert("case_sensitive".to_owned(), json!(case_sensitive));
+        }
+        if let Some(selector) = p.selector.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+          args.insert("selector".to_owned(), json!(selector));
+        }
+        if let Some(max_results) = p.max_results {
+          args.insert("max_results".to_owned(), json!(max_results));
+        }
+        let out = self
+          .call_session_mcp(&parts, &base, &p.session_id, "search_page", Value::Object(args))
+          .await?;
+        let mut payload = json!({
+          "sessionId": p.session_id,
+          "query": p.query,
+          "matches": out.text,
+        });
+        if let Some(structured) = out.structured {
+          payload["structured"] = structured;
+        }
+        Ok(payload)
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Inspect live browser diagnostics on an `mcp` session: console errors, network summary, and current page URL/title by default, or pass `kind` for specific ferridriver diagnostics (`console`, `network`, `audit`, `accessibility`, `page_quality`, `heap_summary`, `trace_start`, `trace_stop`, `trace_insight`, `coverage_start`, `coverage_stop`).",
+    output_schema = session_diagnostics_output(),
+    annotations(read_only_hint = false, open_world_hint = false)
+  )]
+  async fn session_diagnostics(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<SessionDiagnostics>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        let session_id = require_uuid("session_id", &p.session_id)?;
+        let limit = p.limit.unwrap_or(50).clamp(1, 200);
+        let kind = p
+          .kind
+          .as_deref()
+          .map(str::trim)
+          .filter(|s| !s.is_empty())
+          .map(str::to_ascii_lowercase);
+        if matches!(kind.as_deref(), None | Some("summary")) {
+          let mut console_args = json!({
+            "type": "console",
+            "level": p.level.as_deref().unwrap_or("error"),
+            "limit": limit,
+          });
+          let mut network_args = json!({
+            "type": "network",
+            "summary": true,
+            "limit": limit,
+          });
+          if let Some(filter) = p.filter.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            console_args["filter"] = json!(filter);
+            network_args["filter"] = json!(filter);
+          }
+          let console = self
+            .call_session_mcp(&parts, &base, &session_id, "diagnostics", console_args)
+            .await?;
+          let network = self
+            .call_session_mcp(&parts, &base, &session_id, "diagnostics", network_args)
+            .await?;
+          let devtools = self
+            .call(&parts, Method::GET, &format!("{base}/sessions/{session_id}/devtools"), None)
+            .await
+            .ok();
+          let mut payload = json!({
+            "sessionId": session_id,
+            "kind": "summary",
+            "console": console.structured.unwrap_or_else(|| json!(console.text)),
+            "network": network.structured.unwrap_or_else(|| json!(network.text)),
+          });
+          if let Some(dt) = devtools {
+            if let Some(pages) = dt.get("pages").filter(|v| !v.is_null()) {
+              payload["pages"] = pages.clone();
+            }
+            if let Some(emulation) = dt.get("emulation").filter(|v| !v.is_null()) {
+              payload["emulation"] = emulation.clone();
+            }
+          }
+          return Ok(payload);
+        }
+        let kind = kind.unwrap_or_default();
+        if !matches!(
+          kind.as_str(),
+          "console"
+            | "console_detail"
+            | "network"
+            | "network_detail"
+            | "trace_start"
+            | "trace_stop"
+            | "trace_insight"
+            | "audit"
+            | "accessibility"
+            | "page_quality"
+            | "heap_summary"
+            | "heap_baseline"
+            | "heap_diff"
+            | "heap_query"
+            | "coverage_start"
+            | "coverage_stop"
+        ) {
+          return Err(Failure {
+            field: Some("kind".to_owned()),
+            ..Failure::new(
+              "invalid",
+              "unsupported diagnostics kind; use summary, console, network, audit, accessibility, page_quality, heap_summary, trace_start, trace_stop, trace_insight, coverage_start, or coverage_stop",
+            )
+          });
+        }
+        let mut args = serde_json::Map::new();
+        args.insert("type".to_owned(), json!(kind));
+        args.insert("limit".to_owned(), json!(limit));
+        if let Some(level) = p.level.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+          args.insert("level".to_owned(), json!(level));
+        }
+        if let Some(filter) = p.filter.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+          args.insert("filter".to_owned(), json!(filter));
+        }
+        if let Some(preset) = p.preset.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+          args.insert("preset".to_owned(), json!(preset));
+        }
+        if let Some(format) = p.format.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+          args.insert("format".to_owned(), json!(format));
+        }
+        let out = self
+          .call_session_mcp(&parts, &base, &session_id, "diagnostics", Value::Object(args))
+          .await?;
+        let mut payload = json!({
+          "sessionId": session_id,
+          "kind": kind,
+          "output": out.text,
+        });
+        if let Some(structured) = out.structured {
+          payload["structured"] = structured;
+        }
+        Ok(payload)
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Discover live WebMCP tools (and 3P developer tools) declared by the current page and its frames in a live `mcp` browser session.",
+    output_schema = session_webmcp_tools_output(),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn session_webmcp_tools(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<SessionWebMcpTools>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        let mut args = serde_json::Map::new();
+        if let Some(timeout) = p.timeout_ms {
+          args.insert("timeout".to_owned(), json!(timeout));
+        }
+        let out = self
+          .call_session_mcp(&parts, &base, &p.session_id, "webmcp_tools", Value::Object(args))
+          .await?;
+        let mut payload = json!({
+          "sessionId": p.session_id,
+          "output": out.text,
+        });
+        if let Some(structured) = out.structured {
+          payload["structured"] = structured;
+        }
+        Ok(payload)
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Invoke a WebMCP tool discovered by `session_webmcp_tools` on a live `mcp` browser session. Consequential tools return a confirmation challenge and require `confirmation_token` after user approval.",
+    output_schema = session_webmcp_call_output(),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
+  )]
+  async fn session_webmcp_call(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<SessionWebMcpCall>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        if p.name.trim().is_empty() {
+          return Err(Failure {
+            field: Some("name".to_owned()),
+            ..Failure::new("invalid", "name must not be empty")
+          });
+        }
+        let mut args = serde_json::Map::new();
+        args.insert("name".to_owned(), json!(p.name));
+        if let Some(input) = p.arguments {
+          args.insert("input".to_owned(), Value::Object(input));
+        }
+        if let Some(frame) = p.frame.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+          args.insert("frame".to_owned(), json!(frame));
+        }
+        if let Some(source) = p.source.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+          args.insert("source".to_owned(), json!(source));
+        }
+        if let Some(timeout) = p.timeout_ms {
+          args.insert("timeout".to_owned(), json!(timeout));
+        }
+        if let Some(token) = p.confirmation_token.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+          args.insert("confirmation_token".to_owned(), json!(token));
+        }
+        let out = self
+          .call_session_mcp(&parts, &base, &p.session_id, "webmcp_call", Value::Object(args))
+          .await?;
+        let mut payload = json!({
+          "sessionId": p.session_id,
+          "tool": p.name,
+          "output": out.text,
+        });
+        if let Some(structured) = out.structured {
+          payload["structured"] = structured;
+        }
+        Ok(payload)
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Run a Gherkin BDD feature (inline `feature` text or runner `features` globs, with built-in Rust steps and optional JS/TS `steps`) directly on a live `mcp` browser session.",
+    output_schema = session_bdd_output(),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
+  )]
+  async fn session_run_bdd(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<SessionRunBdd>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        let args = build_session_bdd_args(&p)?;
+        let out = self
+          .call_session_mcp(&parts, &base, &p.session_id, "run_bdd", args)
+          .await?;
+        let mut payload = json!({
+          "sessionId": p.session_id,
+          "output": out.text,
+        });
+        if let Some(structured) = out.structured {
+          payload["result"] = structured;
+        }
+        Ok(payload)
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Stagehand-grade structured page extraction on a live `mcp` browser session: validates the optional JSON `schema`, captures a compact Markdown snapshot (`selector`, `max_chars` default 32000), and returns the snapshot with a validated extraction specification ready for structured JSON output.",
+    output_schema = session_extract_output(),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn session_extract(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<SessionExtract>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        let instruction = p.instruction.trim();
+        if instruction.is_empty() {
+          return Err(Failure {
+            field: Some("instruction".to_owned()),
+            ..Failure::new("invalid", "instruction must not be empty")
+          });
+        }
+        if let Some(schema) = &p.schema {
+          validate_extraction_schema(schema)?;
+        }
+        let max_chars = p.max_chars.unwrap_or(32_000).clamp(500, 64_000);
+        let mut snap_args = serde_json::Map::new();
+        snap_args.insert("format".to_owned(), json!("markdown"));
+        snap_args.insert("max_chars".to_owned(), json!(max_chars));
+        if let Some(selector) = p.selector.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+          snap_args.insert("selector".to_owned(), json!(selector));
+        }
+        let out = self
+          .call_session_mcp(&parts, &base, &p.session_id, "snapshot", Value::Object(snap_args))
+          .await?;
+        let extraction_prompt = build_extraction_prompt(instruction, p.schema.as_ref());
+        let mut payload = json!({
+          "sessionId": p.session_id,
+          "instruction": instruction,
+          "format": "markdown",
+          "maxChars": max_chars,
+          "snapshot": out.text,
+          "schemaValid": p.schema.is_some(),
+          "extractionPrompt": extraction_prompt,
+        });
+        if let Some(selector) = p.selector.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+          payload["selector"] = json!(selector);
+        }
+        if let Some(schema) = p.schema {
+          payload["schema"] = schema;
+        }
+        Ok(payload)
+      }
+      .await,
+    )
+  }
 }
 
 fn viewport_json(viewport: &ViewportInput) -> Value {
@@ -3493,12 +4265,311 @@ fn pick_screenshot_artifact(run: &Value) -> Option<String> {
     .and_then(|artifact| artifact["name"].as_str().map(str::to_owned))
 }
 
+fn require_uuid(field: &str, raw: &str) -> Result<String, Failure> {
+  let trimmed = raw.trim();
+  trimmed
+    .parse::<uuid::Uuid>()
+    .map(|id| id.to_string())
+    .map_err(|_| Failure {
+      field: Some(field.to_owned()),
+      ..Failure::new("invalid", format!("{field} must be a valid UUID"))
+    })
+}
+
+pub(super) fn build_session_bdd_args(p: &SessionRunBdd) -> Result<Value, Failure> {
+  let feature = p.feature.as_deref().map(str::trim).filter(|s| !s.is_empty());
+  let has_features = p.features.as_ref().is_some_and(|f| !f.is_empty());
+  match (feature, has_features) {
+    (Some(_), true) => {
+      return Err(Failure {
+        field: Some("feature".to_owned()),
+        ..Failure::new(
+          "invalid",
+          "provide either feature (inline Gherkin) or features (file globs), not both",
+        )
+      });
+    },
+    (None, false) => {
+      return Err(Failure {
+        field: Some("feature".to_owned()),
+        ..Failure::new("invalid", "provide feature (inline Gherkin) or features (file globs)")
+      });
+    },
+    _ => {},
+  }
+  let mut args = serde_json::Map::new();
+  if let Some(gherkin) = feature {
+    args.insert("gherkin".to_owned(), json!(gherkin));
+  }
+  if let Some(features) = &p.features
+    && !features.is_empty()
+  {
+    args.insert("features".to_owned(), json!(features));
+  }
+  if let Some(steps) = &p.steps
+    && !steps.is_empty()
+  {
+    args.insert("steps".to_owned(), json!(steps));
+  }
+  if let Some(tags) = p.tags.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    args.insert("tags".to_owned(), json!(tags));
+  }
+  if let Some(grep) = p.grep.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    args.insert("grep".to_owned(), json!(grep));
+  }
+  if let Some(dry_run) = p.dry_run {
+    args.insert("dry_run".to_owned(), json!(dry_run));
+  }
+  if let Some(fail_fast) = p.fail_fast {
+    args.insert("fail_fast".to_owned(), json!(fail_fast));
+  }
+  if let Some(strict) = p.strict {
+    args.insert("strict".to_owned(), json!(strict));
+  }
+  if let Some(timeout) = p.step_timeout_ms {
+    args.insert("step_timeout".to_owned(), json!(timeout));
+  }
+  if let Some(world_parameters) = &p.world_parameters {
+    args.insert("world_parameters".to_owned(), world_parameters.clone());
+  }
+  Ok(Value::Object(args))
+}
+
+const MAX_EXTRACTION_SCHEMA_BYTES: usize = 64 * 1024;
+const MAX_EXTRACTION_SCHEMA_DEPTH: usize = 32;
+
+pub(super) fn validate_extraction_schema(schema: &Value) -> Result<(), Failure> {
+  let serialized_len = serde_json::to_string(schema).map_or(usize::MAX, |s| s.len());
+  if serialized_len > MAX_EXTRACTION_SCHEMA_BYTES {
+    return Err(Failure {
+      field: Some("schema".to_owned()),
+      ..Failure::new("invalid", "schema must be at most 64 KiB")
+    });
+  }
+  validate_schema_node(schema, 0).map_err(|msg| Failure {
+    field: Some("schema".to_owned()),
+    ..Failure::new("invalid", msg)
+  })
+}
+
+fn validate_schema_node(node: &Value, depth: usize) -> Result<(), String> {
+  if depth > MAX_EXTRACTION_SCHEMA_DEPTH {
+    return Err("schema nesting exceeds maximum depth of 32".to_owned());
+  }
+  let Some(obj) = node.as_object() else {
+    return Err("schema must be a JSON Schema object".to_owned());
+  };
+  if let Some(ty) = obj.get("type") {
+    let valid_type_name = |name: &str| {
+      matches!(
+        name,
+        "object" | "array" | "string" | "number" | "integer" | "boolean" | "null"
+      )
+    };
+    match ty {
+      Value::String(name) if valid_type_name(name) => {},
+      Value::Array(names)
+        if !names.is_empty() && names.iter().all(|item| item.as_str().is_some_and(valid_type_name)) => {},
+      _ => return Err("invalid JSON Schema `type` keyword".to_owned()),
+    }
+  }
+  if let Some(required) = obj.get("required")
+    && !required
+      .as_array()
+      .is_some_and(|items| items.iter().all(Value::is_string))
+  {
+    return Err("JSON Schema `required` must be an array of strings".to_owned());
+  }
+  if let Some(enum_vals) = obj.get("enum")
+    && enum_vals.as_array().is_none_or(Vec::is_empty)
+  {
+    return Err("JSON Schema `enum` must be a non-empty array".to_owned());
+  }
+  for map_key in ["properties", "$defs", "definitions"] {
+    if let Some(sub) = obj.get(map_key) {
+      let Some(map) = sub.as_object() else {
+        return Err(format!("JSON Schema `{map_key}` must be an object"));
+      };
+      for child in map.values() {
+        validate_schema_node(child, depth + 1)?;
+      }
+    }
+  }
+  if let Some(items) = obj.get("items") {
+    match items {
+      Value::Bool(_) => {},
+      Value::Object(_) => validate_schema_node(items, depth + 1)?,
+      Value::Array(list) => {
+        for child in list {
+          validate_schema_node(child, depth + 1)?;
+        }
+      },
+      _ => return Err("JSON Schema `items` must be a schema object, boolean, or array".to_owned()),
+    }
+  }
+  if let Some(additional) = obj.get("additionalProperties") {
+    match additional {
+      Value::Bool(_) => {},
+      Value::Object(_) => validate_schema_node(additional, depth + 1)?,
+      _ => return Err("JSON Schema `additionalProperties` must be a boolean or schema object".to_owned()),
+    }
+  }
+  for comb in ["anyOf", "oneOf", "allOf"] {
+    if let Some(list) = obj.get(comb) {
+      let Some(arr) = list.as_array().filter(|a| !a.is_empty()) else {
+        return Err(format!("JSON Schema `{comb}` must be a non-empty array"));
+      };
+      for child in arr {
+        validate_schema_node(child, depth + 1)?;
+      }
+    }
+  }
+  Ok(())
+}
+
+fn build_extraction_prompt(instruction: &str, schema: Option<&Value>) -> String {
+  match schema {
+    Some(schema) => format!(
+      "Extract the requested data from the captured page Markdown snapshot below.\n\
+       Instruction: {instruction}\n\
+       Return ONLY valid JSON conforming strictly to this JSON Schema:\n{schema}"
+    ),
+    None => format!(
+      "Extract the requested data from the captured page Markdown snapshot below as concise structured JSON.\n\
+       Instruction: {instruction}"
+    ),
+  }
+}
+
+fn session_snapshot_output() -> std::sync::Arc<rmcp::model::JsonObject> {
+  output_shape(json!({
+    "type": "object",
+    "required": ["sessionId", "format", "snapshot"],
+    "properties": {
+      "sessionId": { "type": "string" },
+      "format": { "type": "string", "enum": ["aria", "markdown"] },
+      "snapshot": { "type": "string" },
+      "structured": { "type": ["object", "null"] },
+    },
+  }))
+}
+
+fn session_script_output() -> std::sync::Arc<rmcp::model::JsonObject> {
+  output_shape(json!({
+    "type": "object",
+    "required": ["sessionId", "output"],
+    "properties": {
+      "sessionId": { "type": "string" },
+      "output": { "type": "string" },
+      "structured": { "type": ["object", "null"] },
+    },
+  }))
+}
+
+fn session_screenshot_output() -> std::sync::Arc<rmcp::model::JsonObject> {
+  output_shape(json!({
+    "type": "object",
+    "required": ["sessionId", "mimeType", "imageCount"],
+    "properties": {
+      "sessionId": { "type": "string" },
+      "mimeType": { "type": "string" },
+      "imageCount": { "type": "integer" },
+      "text": { "type": "string" },
+    },
+  }))
+}
+
+fn session_search_output() -> std::sync::Arc<rmcp::model::JsonObject> {
+  output_shape(json!({
+    "type": "object",
+    "required": ["sessionId", "query", "matches"],
+    "properties": {
+      "sessionId": { "type": "string" },
+      "query": { "type": "string" },
+      "matches": { "type": "string" },
+      "structured": { "type": ["object", "null"] },
+    },
+  }))
+}
+
+fn session_diagnostics_output() -> std::sync::Arc<rmcp::model::JsonObject> {
+  output_shape(json!({
+    "type": "object",
+    "required": ["sessionId", "kind"],
+    "properties": {
+      "sessionId": { "type": "string" },
+      "kind": { "type": "string" },
+      "console": {},
+      "network": {},
+      "pages": { "type": ["object", "null"] },
+      "emulation": { "type": ["object", "null"] },
+      "output": { "type": "string" },
+      "structured": { "type": ["object", "null"] },
+    },
+  }))
+}
+
+fn session_webmcp_tools_output() -> std::sync::Arc<rmcp::model::JsonObject> {
+  output_shape(json!({
+    "type": "object",
+    "required": ["sessionId", "output"],
+    "properties": {
+      "sessionId": { "type": "string" },
+      "output": { "type": "string" },
+      "structured": { "type": ["object", "null"] },
+    },
+  }))
+}
+
+fn session_webmcp_call_output() -> std::sync::Arc<rmcp::model::JsonObject> {
+  output_shape(json!({
+    "type": "object",
+    "required": ["sessionId", "tool", "output"],
+    "properties": {
+      "sessionId": { "type": "string" },
+      "tool": { "type": "string" },
+      "output": { "type": "string" },
+      "structured": { "type": ["object", "null"] },
+    },
+  }))
+}
+
+fn session_bdd_output() -> std::sync::Arc<rmcp::model::JsonObject> {
+  output_shape(json!({
+    "type": "object",
+    "required": ["sessionId", "output"],
+    "properties": {
+      "sessionId": { "type": "string" },
+      "output": { "type": "string" },
+      "result": { "type": ["object", "null"] },
+    },
+  }))
+}
+
+fn session_extract_output() -> std::sync::Arc<rmcp::model::JsonObject> {
+  output_shape(json!({
+    "type": "object",
+    "required": ["sessionId", "instruction", "format", "maxChars", "snapshot", "schemaValid", "extractionPrompt"],
+    "properties": {
+      "sessionId": { "type": "string" },
+      "instruction": { "type": "string" },
+      "selector": { "type": ["string", "null"] },
+      "format": { "type": "string" },
+      "maxChars": { "type": "integer" },
+      "snapshot": { "type": "string" },
+      "schema": { "type": ["object", "null"] },
+      "schemaValid": { "type": "boolean" },
+      "extractionPrompt": { "type": "string" },
+    },
+  }))
+}
+
 /// The logical toolset a tool belongs to, used by `?toolsets=` filtering.
 pub(super) fn toolset_of(name: &str) -> Option<&'static str> {
   match name {
     "list_checks" | "get_check" | "get_check_history" | "get_check_values" | "create_check" | "update_check"
-    | "pause_check" | "resume_check" | "mute_check" | "test_check" | "run_check" | "trigger_checks" | "move_checks"
-    | "deploy" => Some("checks"),
+    | "delete_check" | "pause_check" | "resume_check" | "mute_check" | "test_check" | "run_check"
+    | "trigger_checks" | "move_checks" | "deploy" => Some("checks"),
     "list_runs" | "get_run" | "get_run_context" | "get_run_network" | "get_run_screenshot" | "diagnose_run"
     | "get_job" | "wait_for_job" | "get_batch" | "wait_for_batch" | "create_share_link" | "list_share_links"
     | "revoke_share_link" => Some("runs"),
@@ -3510,6 +4581,7 @@ pub(super) fn toolset_of(name: &str) -> Option<&'static str> {
     | "acknowledge_incident"
     | "resolve_incident"
     | "comment_on_incident"
+    | "start_incident_agent"
     | "get_incident_paging"
     | "get_postmortem"
     | "write_postmortem"
@@ -3520,17 +4592,33 @@ pub(super) fn toolset_of(name: &str) -> Option<&'static str> {
     | "get_session"
     | "get_session_evidence"
     | "control_session"
+    | "take_session_control"
+    | "release_session_control"
     | "export_session"
     | "connect_session"
     | "extend_session"
     | "end_session"
     | "request_human"
+    | "answer_session_human_request"
     | "list_browser_files"
     | "list_browser_profiles"
+    | "create_browser_profile"
     | "clear_browser_profile"
+    | "list_agent_runs"
     | "start_agent_run"
     | "get_agent_run"
-    | "approve_agent_action" => Some("sessions"),
+    | "cancel_agent_run"
+    | "approve_agent_action"
+    | "reject_agent_action" => Some("sessions"),
+    "session_snapshot"
+    | "session_run_script"
+    | "session_screenshot"
+    | "session_search_page"
+    | "session_diagnostics"
+    | "session_webmcp_tools"
+    | "session_webmcp_call"
+    | "session_run_bdd"
+    | "session_extract" => Some("browser"),
     "start_suite_run" | "run_suite_files" | "list_suite_runs" | "get_suite_run" | "wait_for_suite_run"
     | "list_failing_tests" | "list_suites" | "list_suite_tests" | "mute_test" | "unmute_test" => Some("suites"),
     "list_channels"
@@ -3576,13 +4664,14 @@ pub(super) fn parse_toolsets(raw: &str) -> Option<Vec<&'static str>> {
     saw_token = true;
     match token.as_str() {
       "all" => return None,
-      "triage" => selected.extend(["checks", "runs", "incidents", "sessions"]),
-      "authoring" => selected.extend(["checks", "runs", "sessions", "secrets"]),
+      "triage" => selected.extend(["checks", "runs", "incidents", "sessions", "browser"]),
+      "authoring" => selected.extend(["checks", "runs", "sessions", "browser", "secrets"]),
       "ci" => selected.extend(["runs", "suites", "visual"]),
       "checks" => selected.push("checks"),
       "runs" => selected.push("runs"),
       "incidents" => selected.push("incidents"),
       "sessions" => selected.push("sessions"),
+      "browser" => selected.push("browser"),
       "suites" => selected.push("suites"),
       "alerting" => selected.push("alerting"),
       "status" => selected.push("status"),

@@ -17,6 +17,7 @@ use ferricheck_core::suite::{
 use ferricheck_core::text::clip_bytes;
 use ferricheck_core::{BrowserName, ErrorCause, SuiteMode};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -601,6 +602,7 @@ pub async fn ingest(state: &AppState, job: UnitJob, mut batch: EventBatch) -> Ap
       location: unit.location_id,
     };
     insert_results(&mut tx, job, &ran, &recorded.results).await?;
+    fingerprint_and_carry_over_triage(&mut tx, job.org, unit.project_id, job.run, Some(job.unit)).await?;
   }
   sqlx::query!(
     "UPDATE suite_units SET events_seq = $2 WHERE id = $1",
@@ -983,6 +985,9 @@ async fn settle(conn: &mut PgConnection, run: Uuid) -> sqlx::Result<()> {
   )
   .execute(&mut *conn)
   .await?;
+  if counts.failed > 0 || counts.flaky > 0 || counts.muted > 0 {
+    fingerprint_and_carry_over_triage(conn, row.org_id, row.project_id, run, None).await?;
+  }
   tell(conn, run, status).await?;
   publish_soon(
     &mut *conn,
@@ -1166,6 +1171,543 @@ pub async fn give_up(state: &AppState, units: &[(Uuid, String)]) -> anyhow::Resu
   Ok(())
 }
 
+const AUTO_TRIAGE_PREFIX: &str = "[Auto-carried over]";
+const MAX_TRIAGE_NOTE_LEN: usize = 1000;
+
+/// Strips ANSI CSI escape sequences so terminal color codes do not split
+/// identical failure fingerprints.
+fn strip_ansi(input: &str) -> String {
+  let mut out = String::with_capacity(input.len());
+  let mut chars = input.chars().peekable();
+  while let Some(ch) = chars.next() {
+    if ch == '\x1b' && chars.peek() == Some(&'[') {
+      chars.next();
+      for c in chars.by_ref() {
+        if c.is_ascii_alphabetic() {
+          break;
+        }
+      }
+      continue;
+    }
+    out.push(ch);
+  }
+  out
+}
+
+fn is_uuid_at(s: &str) -> bool {
+  let bytes = s.as_bytes();
+  if bytes.len() < 36 {
+    return false;
+  }
+  for (idx, &b) in bytes[..36].iter().enumerate() {
+    let hyphen = matches!(idx, 8 | 13 | 18 | 23);
+    if hyphen {
+      if b != b'-' {
+        return false;
+      }
+    } else if !b.is_ascii_hexdigit() {
+      return false;
+    }
+  }
+  bytes.get(36).is_none_or(|b| !b.is_ascii_alphanumeric() && *b != b'_')
+}
+
+fn iso_timestamp_len(s: &str) -> Option<usize> {
+  let b = s.as_bytes();
+  if b.len() < 19 {
+    return None;
+  }
+  let digit = |idx: usize| b.get(idx).is_some_and(u8::is_ascii_digit);
+  if !(digit(0)
+    && digit(1)
+    && digit(2)
+    && digit(3)
+    && b[4] == b'-'
+    && digit(5)
+    && digit(6)
+    && b[7] == b'-'
+    && matches!(b[10], b'T' | b't' | b' ')
+    && digit(8)
+    && digit(9)
+    && digit(11)
+    && digit(12)
+    && b[13] == b':'
+    && digit(14)
+    && digit(15)
+    && b[16] == b':'
+    && digit(17)
+    && digit(18))
+  {
+    return None;
+  }
+  let mut len = 19;
+  if b.get(len) == Some(&b'.') {
+    let mut frac = len + 1;
+    while b.get(frac).is_some_and(u8::is_ascii_digit) {
+      frac += 1;
+    }
+    if frac > len + 1 {
+      len = frac;
+    }
+  }
+  match b.get(len) {
+    Some(b'Z' | b'z') => len += 1,
+    Some(b'+' | b'-') if digit(len + 1) && digit(len + 2) => {
+      if b.get(len + 3) == Some(&b':') && digit(len + 4) && digit(len + 5) {
+        len += 6;
+      } else if digit(len + 3) && digit(len + 4) {
+        len += 5;
+      }
+    },
+    _ => {},
+  }
+  Some(len)
+}
+
+fn hex_address_len(s: &str) -> Option<usize> {
+  let b = s.as_bytes();
+  if b.len() < 3 || b[0] != b'0' || !matches!(b[1], b'x' | b'X') || !b[2].is_ascii_hexdigit() {
+    return None;
+  }
+  let mut len = 3;
+  while b.get(len).is_some_and(u8::is_ascii_hexdigit) {
+    len += 1;
+  }
+  if b
+    .get(len)
+    .is_some_and(|next| next.is_ascii_alphanumeric() || *next == b'_')
+  {
+    return None;
+  }
+  Some(len)
+}
+
+fn duration_len(s: &str) -> Option<usize> {
+  let b = s.as_bytes();
+  if !b.first().is_some_and(u8::is_ascii_digit) {
+    return None;
+  }
+  let mut num_end = 1;
+  while b.get(num_end).is_some_and(u8::is_ascii_digit) {
+    num_end += 1;
+  }
+  let mut has_decimal = false;
+  if b.get(num_end) == Some(&b'.') && b.get(num_end + 1).is_some_and(u8::is_ascii_digit) {
+    has_decimal = true;
+    num_end += 2;
+    while b.get(num_end).is_some_and(u8::is_ascii_digit) {
+      num_end += 1;
+    }
+  }
+  let space = usize::from(b.get(num_end) == Some(&b' '));
+  let unit_start = num_end + space;
+  let rest = s.get(unit_start..)?;
+  let lower_prefix: String = rest.chars().take(8).map(|c| c.to_ascii_lowercase()).collect();
+  let units: &[(&str, bool)] = &[
+    ("milliseconds", true),
+    ("millisecond", true),
+    ("microseconds", true),
+    ("microsecond", true),
+    ("nanoseconds", true),
+    ("nanosecond", true),
+    ("seconds", true),
+    ("second", true),
+    ("minutes", true),
+    ("minute", true),
+    ("secs", true),
+    ("sec", true),
+    ("mins", true),
+    ("min", true),
+    ("ms", true),
+    ("us", true),
+    ("ns", true),
+    ("µs", true),
+    ("s", has_decimal),
+    ("m", has_decimal),
+  ];
+  for &(unit, allow_space) in units {
+    if space > 0 && !allow_space {
+      continue;
+    }
+    if lower_prefix.starts_with(unit) {
+      let end = unit_start + unit.len();
+      let boundary_ok = s
+        .get(end..)
+        .and_then(|tail| tail.chars().next())
+        .is_none_or(|c| !c.is_ascii_alphanumeric() && c != '_');
+      if boundary_ok {
+        return Some(end);
+      }
+    }
+  }
+  None
+}
+
+fn keyword_number_len(s: &str, keyword: &str) -> Option<usize> {
+  if s.len() < keyword.len() + 2 {
+    return None;
+  }
+  let head = s.get(..keyword.len())?;
+  if !head.eq_ignore_ascii_case(keyword) {
+    return None;
+  }
+  let b = s.as_bytes();
+  let mut idx = keyword.len();
+  let mut had_sep = false;
+  while let Some(&ch) = b.get(idx) {
+    if matches!(ch, b' ' | b':' | b'=') {
+      had_sep = true;
+      idx += 1;
+    } else {
+      break;
+    }
+  }
+  if !had_sep || !b.get(idx).is_some_and(u8::is_ascii_digit) {
+    return None;
+  }
+  while b.get(idx).is_some_and(u8::is_ascii_digit) {
+    idx += 1;
+  }
+  if b.get(idx).is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_') {
+    return None;
+  }
+  Some(idx)
+}
+
+fn ends_with_source_extension(out: &str) -> bool {
+  const EXTS: &[&str] = &[
+    ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".feature", ".rs", ".py", ".go", ".java", ".rb",
+  ];
+  EXTS.iter().any(|ext| out.ends_with(ext))
+}
+
+fn push_space(out: &mut String) {
+  if !out.is_empty() && !out.ends_with(' ') {
+    out.push(' ');
+  }
+}
+
+fn normalize_text(raw: &str) -> String {
+  let clean = strip_ansi(raw);
+  let bytes = clean.as_bytes();
+  let mut out = String::with_capacity(clean.len());
+  let mut i = 0;
+
+  while i < bytes.len() {
+    let rest = &clean[i..];
+    let prev_word = i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+
+    if !prev_word && is_uuid_at(rest) {
+      out.push_str("<uuid>");
+      i += 36;
+      continue;
+    }
+    if !prev_word && let Some(len) = iso_timestamp_len(rest) {
+      out.push_str("<ts>");
+      i += len;
+      continue;
+    }
+    if !prev_word && let Some(len) = hex_address_len(rest) {
+      out.push_str("<hex>");
+      i += len;
+      continue;
+    }
+    if !prev_word && let Some(len) = keyword_number_len(rest, "port") {
+      out.push_str("port <port>");
+      i += len;
+      continue;
+    }
+    if !prev_word && let Some(len) = keyword_number_len(rest, "line") {
+      out.push_str("line <loc>");
+      i += len;
+      continue;
+    }
+    if !prev_word && let Some(len) = keyword_number_len(rest, "column").or_else(|| keyword_number_len(rest, "col")) {
+      out.push_str("col <loc>");
+      i += len;
+      continue;
+    }
+    if !prev_word && let Some(len) = duration_len(rest) {
+      out.push_str("<dur>");
+      i += len;
+      continue;
+    }
+    if bytes[i] == b':'
+      && i > 0
+      && (bytes[i - 1].is_ascii_alphanumeric() || matches!(bytes[i - 1], b']' | b'.' | b'_' | b'-' | b'/'))
+      && bytes.get(i + 1).is_some_and(u8::is_ascii_digit)
+    {
+      let mut j = i + 1;
+      while bytes.get(j).is_some_and(u8::is_ascii_digit) {
+        j += 1;
+      }
+      if bytes.get(j) == Some(&b':') && bytes.get(j + 1).is_some_and(u8::is_ascii_digit) {
+        let mut k = j + 1;
+        while bytes.get(k).is_some_and(u8::is_ascii_digit) {
+          k += 1;
+        }
+        // `:line:col` suffix stripped from file/frame locations.
+        i = k;
+        continue;
+      }
+      if ends_with_source_extension(&out) {
+        // `:line` suffix stripped from file locations.
+        i = j;
+        continue;
+      }
+      out.push_str(":<port>");
+      i = j;
+      continue;
+    }
+
+    let Some(ch) = rest.chars().next() else {
+      break;
+    };
+    if ch.is_whitespace() {
+      push_space(&mut out);
+    } else {
+      out.push(ch.to_ascii_lowercase());
+    }
+    i += ch.len_utf8();
+  }
+
+  out.trim().to_owned()
+}
+
+fn is_frame_line(line: &str) -> bool {
+  const MARKERS: &[&str] = &[
+    ".spec.",
+    ".test.",
+    ".ts:",
+    ".tsx:",
+    ".js:",
+    ".jsx:",
+    ".mjs:",
+    ".cjs:",
+    ".feature:",
+    ".rs:",
+  ];
+  if line.starts_with("at ") {
+    return true;
+  }
+  MARKERS.iter().any(|marker| line.contains(marker))
+}
+
+fn first_app_stack_frame(stack: &str) -> Option<String> {
+  let clean = strip_ansi(stack);
+  for line in clean.lines() {
+    let trimmed = line.trim();
+    if trimmed.is_empty() || !is_frame_line(trimmed) {
+      continue;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.contains("node_modules") || lower.contains("node:internal") || lower.contains("(internal/") {
+      continue;
+    }
+    let normalized = normalize_text(trimmed);
+    if !normalized.is_empty() {
+      return Some(normalized);
+    }
+  }
+  None
+}
+
+/// Computes a stable 32-character hex SHA-256 fingerprint for a test failure
+/// by normalizing volatile tokens (UUIDs, ISO timestamps, hex addresses,
+/// line/column numbers, numeric durations, ports, and whitespace) together
+/// with the first non-`node_modules` stack frame.
+#[must_use]
+pub fn compute_error_fingerprint(error: Option<&str>, stack: Option<&str>) -> Option<String> {
+  let norm_error = error.map_or_else(String::new, normalize_text);
+  let norm_frame = stack.and_then(first_app_stack_frame).unwrap_or_default();
+  if norm_error.is_empty() && norm_frame.is_empty() {
+    return None;
+  }
+  let mut hasher = Sha256::new();
+  hasher.update(norm_error.as_bytes());
+  if !norm_frame.is_empty() {
+    hasher.update(b"\n");
+    hasher.update(norm_frame.as_bytes());
+  }
+  let digest = hex::encode(hasher.finalize());
+  digest.get(..32).map(str::to_owned)
+}
+
+/// Formats an automatically carried-over triage note without stacking
+/// prefixes and within the 1000-character database limit.
+#[must_use]
+pub(crate) fn format_carried_over_note(prior_note: Option<&str>) -> String {
+  let raw = match prior_note.map(str::trim).filter(|note| !note.is_empty()) {
+    Some(note) if note.starts_with(AUTO_TRIAGE_PREFIX) => note.to_owned(),
+    Some(note) => format!("{AUTO_TRIAGE_PREFIX} {note}"),
+    None => format!("{AUTO_TRIAGE_PREFIX} from matching failure fingerprint"),
+  };
+  if raw.chars().count() <= MAX_TRIAGE_NOTE_LEN {
+    raw
+  } else {
+    raw.chars().take(MAX_TRIAGE_NOTE_LEN).collect()
+  }
+}
+
+#[derive(sqlx::FromRow)]
+struct UnfingerprintedResultRow {
+  id: Uuid,
+  test_id: Uuid,
+  error: Option<String>,
+  error_stack: Option<String>,
+}
+
+#[derive(sqlx::FromRow)]
+struct PriorTriageRow {
+  error_fingerprint: String,
+  category: Option<String>,
+  issue_url: Option<String>,
+  note: Option<String>,
+}
+
+async fn carry_over_triage(
+  conn: &mut PgConnection,
+  org_id: Uuid,
+  project_id: Uuid,
+  suite_run_id: Uuid,
+  by_test: BTreeMap<Uuid, String>,
+) -> sqlx::Result<()> {
+  if by_test.is_empty() {
+    return Ok(());
+  }
+  let mut unique_fps: Vec<String> = by_test.values().cloned().collect();
+  unique_fps.sort();
+  unique_fps.dedup();
+
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  let priors = sqlx::query_as::<_, PriorTriageRow>(
+    "SELECT DISTINCT ON (tr.error_fingerprint)
+            tr.error_fingerprint,
+            st.category,
+            st.issue_url,
+            st.note
+     FROM suite_test_triage st
+     JOIN suite_runs sr ON sr.id = st.suite_run_id
+     JOIN test_results tr ON tr.suite_run_id = st.suite_run_id AND tr.test_id = st.test_id
+     WHERE sr.project_id = $1
+       AND tr.org_id = $2
+       AND tr.error_fingerprint = ANY($3)
+       AND st.suite_run_id <> $4
+       AND tr.status IN ('failed', 'timed_out')
+     ORDER BY tr.error_fingerprint, st.updated_at DESC, st.suite_run_id DESC",
+  )
+  .bind(project_id)
+  .bind(org_id)
+  .bind(&unique_fps)
+  .bind(suite_run_id)
+  .fetch_all(&mut *conn)
+  .await?;
+
+  if priors.is_empty() {
+    return Ok(());
+  }
+
+  let prior_by_fp: std::collections::HashMap<&str, &PriorTriageRow> =
+    priors.iter().map(|row| (row.error_fingerprint.as_str(), row)).collect();
+
+  let mut test_ids: Vec<Uuid> = Vec::new();
+  let mut categories: Vec<Option<String>> = Vec::new();
+  let mut issue_urls: Vec<Option<String>> = Vec::new();
+  let mut notes: Vec<String> = Vec::new();
+
+  for (test_id, fingerprint) in &by_test {
+    let Some(prior) = prior_by_fp.get(fingerprint.as_str()) else {
+      continue;
+    };
+    test_ids.push(*test_id);
+    categories.push(prior.category.clone());
+    issue_urls.push(prior.issue_url.clone());
+    notes.push(format_carried_over_note(prior.note.as_deref()));
+  }
+
+  if test_ids.is_empty() {
+    return Ok(());
+  }
+
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  sqlx::query(
+    "INSERT INTO suite_test_triage
+       (suite_run_id, test_id, org_id, category, issue_url, note, updated_by_name, updated_at)
+     SELECT $1, v.test_id, $2, v.category, v.issue_url, v.note, 'Auto-triage', now()
+     FROM unnest($3::uuid[], $4::text[], $5::text[], $6::text[]) AS v(test_id, category, issue_url, note)
+     ON CONFLICT (suite_run_id, test_id) DO NOTHING",
+  )
+  .bind(suite_run_id)
+  .bind(org_id)
+  .bind(&test_ids)
+  .bind(&categories)
+  .bind(&issue_urls)
+  .bind(&notes)
+  .execute(&mut *conn)
+  .await?;
+  Ok(())
+}
+
+/// Persists `error_fingerprint` for `failed` / `timed_out` test results in
+/// `run` (optionally scoped to `unit`) and carries over the most recent
+/// matching project triage into `suite_test_triage` without overwriting manual
+/// triage.
+async fn fingerprint_and_carry_over_triage(
+  conn: &mut PgConnection,
+  org_id: Uuid,
+  project_id: Uuid,
+  suite_run_id: Uuid,
+  suite_unit_id: Option<Uuid>,
+) -> sqlx::Result<()> {
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  let rows = sqlx::query_as::<_, UnfingerprintedResultRow>(
+    "SELECT id, test_id, error, error_stack
+     FROM test_results
+     WHERE suite_run_id = $1
+       AND ($2::uuid IS NULL OR suite_unit_id = $2)
+       AND status IN ('failed', 'timed_out')
+       AND error_fingerprint IS NULL
+     ORDER BY seq ASC, id ASC",
+  )
+  .bind(suite_run_id)
+  .bind(suite_unit_id)
+  .fetch_all(&mut *conn)
+  .await?;
+
+  if rows.is_empty() {
+    return Ok(());
+  }
+
+  let mut result_ids = Vec::with_capacity(rows.len());
+  let mut fingerprints = Vec::with_capacity(rows.len());
+  let mut by_test: BTreeMap<Uuid, String> = BTreeMap::new();
+  for row in rows {
+    if let Some(fp) = compute_error_fingerprint(row.error.as_deref(), row.error_stack.as_deref()) {
+      result_ids.push(row.id);
+      fingerprints.push(fp.clone());
+      by_test.insert(row.test_id, fp);
+    }
+  }
+
+  if result_ids.is_empty() {
+    return Ok(());
+  }
+
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  sqlx::query(
+    "UPDATE test_results AS tr
+     SET error_fingerprint = v.fp
+     FROM unnest($1::uuid[], $2::text[]) AS v(id, fp)
+     WHERE tr.id = v.id",
+  )
+  .bind(&result_ids)
+  .bind(&fingerprints)
+  .execute(&mut *conn)
+  .await?;
+
+  carry_over_triage(conn, org_id, project_id, suite_run_id, by_test).await
+}
+
 #[cfg(test)]
 mod tests {
   use super::{Planned, plan, settle, settle_unit, unit_timeout_ms};
@@ -1317,5 +1859,53 @@ mod tests {
     };
     assert_eq!(unit_timeout_ms(&[&test, &test], None, 1), 40_000 + 120_000);
     assert_eq!(unit_timeout_ms(&[&test, &test], Some(0), 2), 10_000 + 120_000);
+  }
+
+  #[test]
+  fn error_fingerprint_normalizes_volatile_tokens_and_separates_distinct_errors() {
+    let err_a = "Timeout 30000ms exceeded waiting for http://127.0.0.1:41234/orders/550e8400-e29b-41d4-a716-446655440000 at 2026-12-08T10:15:22.123Z (ptr 0x7ffe1234abcd)";
+    let stack_a = "\
+Error: Timeout 30000ms exceeded
+    at Object.waitFor (/app/node_modules/playwright/lib/client/frame.js:120:10)
+    at checkout (/app/e2e/checkout.spec.ts:42:15)";
+
+    let err_b = "Timeout 15000 ms exceeded   waiting for http://127.0.0.1:59876/orders/11111111-2222-3333-4444-555555555555 at 2026-12-09T18:00:00Z (ptr 0xdeadbeef0001)";
+    let stack_b = "\
+Error: Timeout 15000 ms exceeded
+    at Object.waitFor (/app/node_modules/playwright/lib/client/frame.js:999:1)
+    at checkout (/app/e2e/checkout.spec.ts:88:9)";
+
+    let fp_a = super::compute_error_fingerprint(Some(err_a), Some(stack_a)).unwrap();
+    let fp_b = super::compute_error_fingerprint(Some(err_b), Some(stack_b)).unwrap();
+    assert_eq!(fp_a.len(), 32);
+    assert!(fp_a.bytes().all(|b| b.is_ascii_hexdigit()));
+    assert_eq!(fp_a, fp_b);
+
+    let fp_500 = super::compute_error_fingerprint(Some("Expected status 200, received 500"), Some(stack_a)).unwrap();
+    let fp_404 = super::compute_error_fingerprint(Some("Expected status 200, received 404"), Some(stack_a)).unwrap();
+    assert_ne!(fp_500, fp_404);
+    assert_ne!(fp_a, fp_500);
+
+    // Different non-node_modules frame separates otherwise identical error message.
+    let stack_other = "    at billing (/app/e2e/billing.spec.ts:12:3)";
+    let fp_other_frame = super::compute_error_fingerprint(Some(err_a), Some(stack_other)).unwrap();
+    assert_ne!(fp_a, fp_other_frame);
+
+    // Empty inputs yield None.
+    assert_eq!(super::compute_error_fingerprint(None, None), None);
+    assert_eq!(super::compute_error_fingerprint(Some("   "), Some("")), None);
+  }
+
+  #[test]
+  fn carried_over_note_is_idempotent_and_bounded() {
+    let first = super::format_carried_over_note(Some("Known flake in staging"));
+    assert_eq!(first, "[Auto-carried over] Known flake in staging");
+    assert_eq!(super::format_carried_over_note(Some(&first)), first);
+    assert_eq!(
+      super::format_carried_over_note(None),
+      "[Auto-carried over] from matching failure fingerprint"
+    );
+    let long = "x".repeat(1500);
+    assert_eq!(super::format_carried_over_note(Some(&long)).chars().count(), 1000);
   }
 }

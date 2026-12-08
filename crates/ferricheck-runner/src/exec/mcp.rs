@@ -15,7 +15,7 @@ use ferricheck_core::check::Header;
 use ferricheck_core::detail::{FailureKind, Verdict};
 use ferricheck_core::mcp_check::{
   MAX_ERROR_CHARS, MAX_OUTPUT_PREVIEW_BYTES, MAX_REPORTED_UNEXPECTED_TOOLS, McpCheckConfig, McpCheckSummary,
-  McpToolCallCheck, McpToolCallResult, tools_schema_sha256,
+  McpToolCallCheck, McpToolCallResult, compute_schema_diff, tools_schema_sha256,
 };
 use ferricheck_core::protocol::RunDetail;
 use ferricheck_core::text::clip;
@@ -308,6 +308,24 @@ fn populate_tool_summary(
   if let Some(expected_sha) = &config.expected_schema_sha256 {
     summary.schema_drifted = summary.schema_sha256 != *expected_sha;
   }
+
+  let mut schema_diff = compute_schema_diff(
+    &config.expected_tools,
+    config.expected_tools_snapshot.as_ref(),
+    all_tools,
+  );
+  if let Some(diff) = &mut schema_diff {
+    for name in &mut diff.added {
+      *name = secrets.redact(name);
+    }
+    for name in &mut diff.changed {
+      *name = secrets.redact(name);
+    }
+    if config.expected_tools_snapshot.is_some() && !diff.is_empty() {
+      summary.schema_drifted = true;
+    }
+  }
+  summary.schema_diff = schema_diff;
 
   let discovered_names: HashSet<&str> = all_tools
     .iter()
@@ -873,6 +891,7 @@ mod tests {
       oauth_discovery: true,
       expected_tools: vec!["ping".into()],
       expected_schema_sha256: Some(expected_sha.clone()),
+      expected_tools_snapshot: None,
       tool_calls: vec![
         McpToolCallCheck {
           name: "ping".into(),
@@ -943,6 +962,7 @@ mod tests {
       oauth_discovery: false,
       expected_tools: vec!["ping".into(), "removed_tool".into()],
       expected_schema_sha256: Some("0".repeat(64)),
+      expected_tools_snapshot: None,
       tool_calls: vec![],
       max_latency_ms: None,
       tls: TlsOptions::default(),
@@ -968,6 +988,7 @@ mod tests {
       oauth_discovery: false,
       expected_tools: vec![],
       expected_schema_sha256: None,
+      expected_tools_snapshot: None,
       tool_calls: vec![],
       max_latency_ms: None,
       tls: TlsOptions::default(),
@@ -980,5 +1001,59 @@ mod tests {
       "{:?}",
       outcome.error
     );
+  }
+
+  #[tokio::test]
+  async fn snapshot_baseline_reports_structured_schema_diff_on_drift() {
+    let url = start_mock_mcp(MockMcpState {
+      use_sse: false,
+      tools: Arc::new(sample_tools()),
+      deleted: Arc::new(AtomicBool::new(false)),
+      expected_auth: None,
+    })
+    .await;
+
+    // Baseline expects: `ping` (modified description -> changed), `gone_tool` (missing -> removed);
+    // server also exposes `fail_tool` (-> added).
+    let baseline = json!([
+      {
+        "name": "ping",
+        "description": "Old ping description",
+        "inputSchema": { "type": "object", "properties": { "secret": { "type": "string" } } }
+      },
+      {
+        "name": "gone_tool",
+        "description": "No longer present",
+        "inputSchema": { "type": "object" }
+      }
+    ]);
+
+    let config = McpCheckConfig {
+      url,
+      headers: vec![],
+      oauth_discovery: false,
+      expected_tools: vec![],
+      expected_schema_sha256: None,
+      expected_tools_snapshot: Some(baseline),
+      tool_calls: vec![],
+      max_latency_ms: None,
+      tls: TlsOptions::default(),
+    };
+    let ctx = testing::ctx(true, Proxies::none());
+    let outcome = run(&config, &Secrets::default(), Duration::from_secs(5), &ctx).await;
+
+    assert_eq!(outcome.status, RunStatus::Failed);
+    let err = outcome.error.as_deref().unwrap_or("");
+    assert!(err.contains("schema drifted"), "{err}");
+    assert!(err.contains("added=[fail_tool]"), "{err}");
+    assert!(err.contains("removed=[gone_tool]"), "{err}");
+    assert!(err.contains("changed=[ping]"), "{err}");
+
+    let summary = outcome.detail.mcp.expect("mcp summary");
+    assert!(summary.schema_drifted);
+    let diff = summary.schema_diff.expect("schema diff");
+    assert_eq!(diff.added, vec!["fail_tool"]);
+    assert_eq!(diff.removed, vec!["gone_tool"]);
+    assert_eq!(diff.changed, vec!["ping"]);
   }
 }

@@ -402,47 +402,7 @@ impl ServerHandler for Mcp {
       .get::<http::request::Parts>()
       .ok_or_else(|| ErrorData::invalid_params("missing HTTP request context", None))?;
     let target = parse_resource_uri(&request.uri)?;
-    let base = self
-      .resolve_run_base(parts, target.run_id())
-      .await
-      .map_err(|err| failure_to_mcp_error(&err))?;
-    let contents = match target {
-      RunResource::Context { run_id } => {
-        let value = self
-          .call(parts, Method::GET, &format!("{base}/runs/{run_id}/context"), None)
-          .await
-          .map_err(|err| failure_to_mcp_error(&err))?;
-        let text = serde_json::to_string_pretty(&value).map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
-        ResourceContents::text(text, request.uri).with_mime_type("application/json")
-      },
-      RunResource::Network { run_id } => {
-        let value = self
-          .call(parts, Method::GET, &format!("{base}/runs/{run_id}/network"), None)
-          .await
-          .map_err(|err| failure_to_mcp_error(&err))?;
-        let text = serde_json::to_string_pretty(&value).map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
-        ResourceContents::text(text, request.uri).with_mime_type("application/json")
-      },
-      RunResource::Artifact { run_id, name } => {
-        let encoded = percent_encode_path_segment(&name);
-        let (bytes, mime) = self
-          .fetch_bytes(parts, &format!("{base}/runs/{run_id}/artifacts/{encoded}"))
-          .await
-          .map_err(|err| failure_to_mcp_error(&err))?;
-        if is_text_mime(&mime) {
-          match String::from_utf8(bytes) {
-            Ok(text) => ResourceContents::text(text, request.uri).with_mime_type(mime),
-            Err(err) => {
-              let b64 = base64::engine::general_purpose::STANDARD.encode(err.into_bytes());
-              ResourceContents::blob(b64, request.uri).with_mime_type(mime)
-            },
-          }
-        } else {
-          let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
-          ResourceContents::blob(b64, request.uri).with_mime_type(mime)
-        }
-      },
-    };
+    let contents = self.fetch_resource_contents(parts, target, request.uri).await?;
     Ok(ReadResourceResponse::Complete(ReadResourceResult::new(vec![contents])))
   }
 
@@ -476,17 +436,187 @@ impl ServerHandler for Mcp {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum RunResource {
-  Context { run_id: String },
-  Network { run_id: String },
-  Artifact { run_id: String, name: String },
+enum McpResource {
+  RunContext { run_id: String },
+  RunNetwork { run_id: String },
+  RunArtifact { run_id: String, name: String },
+  SessionEvidence { session_id: String },
+  AgentRunTranscript { run_id: String },
+  Incident { incident_id: String },
 }
 
-impl RunResource {
-  fn run_id(&self) -> &str {
-    match self {
-      Self::Context { run_id } | Self::Network { run_id } | Self::Artifact { run_id, .. } => run_id,
+fn json_resource(uri: String, value: &Value) -> Result<ResourceContents, ErrorData> {
+  let text = serde_json::to_string_pretty(value).map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+  Ok(ResourceContents::text(text, uri).with_mime_type("application/json"))
+}
+
+impl Mcp {
+  async fn fetch_resource_contents(
+    &self,
+    parts: &http::request::Parts,
+    target: McpResource,
+    uri: String,
+  ) -> Result<ResourceContents, ErrorData> {
+    match target {
+      McpResource::RunContext { run_id } => {
+        let base = self
+          .resolve_object_base(parts, &["run"], &run_id, "run")
+          .await
+          .map_err(|err| failure_to_mcp_error(&err))?;
+        let value = self
+          .call(parts, Method::GET, &format!("{base}/runs/{run_id}/context"), None)
+          .await
+          .map_err(|err| failure_to_mcp_error(&err))?;
+        json_resource(uri, &value)
+      },
+      McpResource::RunNetwork { run_id } => {
+        let base = self
+          .resolve_object_base(parts, &["run"], &run_id, "run")
+          .await
+          .map_err(|err| failure_to_mcp_error(&err))?;
+        let value = self
+          .call(parts, Method::GET, &format!("{base}/runs/{run_id}/network"), None)
+          .await
+          .map_err(|err| failure_to_mcp_error(&err))?;
+        json_resource(uri, &value)
+      },
+      McpResource::RunArtifact { run_id, name } => self.read_run_artifact(parts, &run_id, &name, uri).await,
+      McpResource::SessionEvidence { session_id } => self.read_session_evidence(parts, &session_id, uri).await,
+      McpResource::AgentRunTranscript { run_id } => self.read_agent_run_transcript(parts, &run_id, uri).await,
+      McpResource::Incident { incident_id } => {
+        let base = self
+          .resolve_object_base(parts, &["incident"], &incident_id, "incident")
+          .await
+          .map_err(|err| failure_to_mcp_error(&err))?;
+        let incident = self
+          .call(parts, Method::GET, &format!("{base}/incidents/{incident_id}"), None)
+          .await
+          .map_err(|err| failure_to_mcp_error(&err))?;
+        json_resource(uri, &incident)
+      },
     }
+  }
+
+  async fn read_run_artifact(
+    &self,
+    parts: &http::request::Parts,
+    run_id: &str,
+    name: &str,
+    uri: String,
+  ) -> Result<ResourceContents, ErrorData> {
+    let base = self
+      .resolve_object_base(parts, &["run"], run_id, "run")
+      .await
+      .map_err(|err| failure_to_mcp_error(&err))?;
+    let encoded = percent_encode_path_segment(name);
+    let (bytes, mime) = self
+      .fetch_bytes(parts, &format!("{base}/runs/{run_id}/artifacts/{encoded}"))
+      .await
+      .map_err(|err| failure_to_mcp_error(&err))?;
+    if is_text_mime(&mime) {
+      match String::from_utf8(bytes) {
+        Ok(text) => Ok(ResourceContents::text(text, uri).with_mime_type(mime)),
+        Err(err) => {
+          let b64 = base64::engine::general_purpose::STANDARD.encode(err.into_bytes());
+          Ok(ResourceContents::blob(b64, uri).with_mime_type(mime))
+        },
+      }
+    } else {
+      let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+      Ok(ResourceContents::blob(b64, uri).with_mime_type(mime))
+    }
+  }
+
+  async fn read_session_evidence(
+    &self,
+    parts: &http::request::Parts,
+    session_id: &str,
+    uri: String,
+  ) -> Result<ResourceContents, ErrorData> {
+    let base = self
+      .resolve_object_base(parts, &["session", "recording"], session_id, "session")
+      .await
+      .map_err(|err| failure_to_mcp_error(&err))?;
+    let session = self
+      .call(parts, Method::GET, &format!("{base}/sessions/{session_id}"), None)
+      .await
+      .map_err(|err| failure_to_mcp_error(&err))?;
+    let devtools = self
+      .call(
+        parts,
+        Method::GET,
+        &format!("{base}/sessions/{session_id}/devtools"),
+        None,
+      )
+      .await
+      .ok();
+    let console = self
+      .call(
+        parts,
+        Method::GET,
+        &format!("{base}/sessions/{session_id}/console?limit=100"),
+        None,
+      )
+      .await
+      .ok();
+    let network = self
+      .call(
+        parts,
+        Method::GET,
+        &format!("{base}/sessions/{session_id}/network?limit=100"),
+        None,
+      )
+      .await
+      .ok();
+    let timeline = self
+      .call(
+        parts,
+        Method::GET,
+        &format!("{base}/sessions/{session_id}/timeline"),
+        None,
+      )
+      .await
+      .ok();
+    let bundle = json!({
+      "sessionId": session_id,
+      "status": session["status"],
+      "live": devtools.as_ref().and_then(|d| d["live"].as_bool()).unwrap_or(false),
+      "session": session,
+      "devtools": devtools,
+      "console": console,
+      "network": network,
+      "timeline": timeline,
+    });
+    json_resource(uri, &bundle)
+  }
+
+  async fn read_agent_run_transcript(
+    &self,
+    parts: &http::request::Parts,
+    run_id: &str,
+    uri: String,
+  ) -> Result<ResourceContents, ErrorData> {
+    let base = self
+      .resolve_object_base(parts, &["agent_run"], run_id, "agent run")
+      .await
+      .map_err(|err| failure_to_mcp_error(&err))?;
+    let run = self
+      .call(parts, Method::GET, &format!("{base}/agent-runs/{run_id}"), None)
+      .await
+      .map_err(|err| failure_to_mcp_error(&err))?;
+    let payload = json!({
+      "runId": run_id,
+      "kind": run["kind"],
+      "status": run["status"],
+      "stopReason": run["stopReason"],
+      "summary": run["summary"],
+      "used": run["used"],
+      "budget": run["budget"],
+      "pendingActions": run["pendingActions"],
+      "transcript": run["transcript"],
+      "actions": run["actions"],
+    });
+    json_resource(uri, &payload)
   }
 }
 
@@ -508,54 +638,125 @@ fn resource_templates() -> Vec<ResourceTemplate> {
         "Fetch a run artifact (screenshot PNG/JPEG, trace.zip, video.webm, error context, HAR) in-process; returns base64 blob for binary files and UTF-8 text for JSON/text.",
       )
       .with_mime_type("application/octet-stream"),
+    ResourceTemplate::new("ferricheck://sessions/{session_id}/evidence", "session-evidence")
+      .with_title("Session Evidence Bundle")
+      .with_description(
+        "Combined live or archived evidence bundle for a browser session: status, live DevTools state, console messages, network requests, and timeline.",
+      )
+      .with_mime_type("application/json"),
+    ResourceTemplate::new("ferricheck://agent-runs/{run_id}/transcript", "agent-run-transcript")
+      .with_title("Agent Run Transcript & Actions")
+      .with_description(
+        "Full conversation transcript, tool calls, budget usage, and proposed/executed actions for a built-in agent run.",
+      )
+      .with_mime_type("application/json"),
+    ResourceTemplate::new("ferricheck://incidents/{incident_id}", "incident-detail")
+      .with_title("Incident Detail & Timeline")
+      .with_description("Incident state, severity, linked check/runs, status reports, and full timeline events.")
+      .with_mime_type("application/json"),
   ]
 }
 
-fn parse_resource_uri(uri: &str) -> Result<RunResource, ErrorData> {
-  let Some(rest) = uri.strip_prefix("ferricheck://runs/") else {
-    return Err(ErrorData::invalid_params(
-      format!(
-        "unsupported resource URI: {uri}; expected ferricheck://runs/{{run_id}}/(context|network|artifacts/{{name}})"
-      ),
-      None,
-    ));
-  };
-  let mut segments = rest.splitn(3, '/');
-  let run_id = segments.next().unwrap_or_default();
-  let kind = segments.next().unwrap_or_default();
-  let tail = segments.next();
-  if run_id.parse::<uuid::Uuid>().is_err() {
-    return Err(ErrorData::invalid_params(
-      format!("invalid run_id in resource URI: {uri}"),
-      None,
-    ));
-  }
-  match (kind, tail) {
-    ("context", None) => Ok(RunResource::Context {
-      run_id: run_id.to_owned(),
-    }),
-    ("network", None) => Ok(RunResource::Network {
-      run_id: run_id.to_owned(),
-    }),
-    ("artifacts", Some(raw_name)) => {
-      let name = percent_decode_path_segment(raw_name)
-        .map_err(|()| ErrorData::invalid_params(format!("invalid percent-encoding in artifact name: {uri}"), None))?;
-      if !is_valid_artifact_name(&name) {
-        return Err(ErrorData::invalid_params(
-          format!("invalid artifact name in resource URI: {uri}"),
-          None,
-        ));
-      }
-      Ok(RunResource::Artifact {
+fn parse_resource_uri(uri: &str) -> Result<McpResource, ErrorData> {
+  if let Some(rest) = uri.strip_prefix("ferricheck://runs/") {
+    let mut segments = rest.splitn(3, '/');
+    let run_id = segments.next().unwrap_or_default();
+    let kind = segments.next().unwrap_or_default();
+    let tail = segments.next();
+    if run_id.parse::<uuid::Uuid>().is_err() {
+      return Err(ErrorData::invalid_params(
+        format!("invalid run_id in resource URI: {uri}"),
+        None,
+      ));
+    }
+    return match (kind, tail) {
+      ("context", None) => Ok(McpResource::RunContext {
         run_id: run_id.to_owned(),
-        name,
-      })
-    },
-    _ => Err(ErrorData::invalid_params(
-      format!("unsupported run resource path in URI: {uri}"),
-      None,
-    )),
+      }),
+      ("network", None) => Ok(McpResource::RunNetwork {
+        run_id: run_id.to_owned(),
+      }),
+      ("artifacts", Some(raw_name)) => {
+        let name = percent_decode_path_segment(raw_name)
+          .map_err(|()| ErrorData::invalid_params(format!("invalid percent-encoding in artifact name: {uri}"), None))?;
+        if !is_valid_artifact_name(&name) {
+          return Err(ErrorData::invalid_params(
+            format!("invalid artifact name in resource URI: {uri}"),
+            None,
+          ));
+        }
+        Ok(McpResource::RunArtifact {
+          run_id: run_id.to_owned(),
+          name,
+        })
+      },
+      _ => Err(ErrorData::invalid_params(
+        format!("unsupported run resource path in URI: {uri}"),
+        None,
+      )),
+    };
   }
+  if let Some(rest) = uri.strip_prefix("ferricheck://sessions/") {
+    let mut segments = rest.splitn(3, '/');
+    let session_id = segments.next().unwrap_or_default();
+    let kind = segments.next().unwrap_or_default();
+    let tail = segments.next();
+    if session_id.parse::<uuid::Uuid>().is_err() {
+      return Err(ErrorData::invalid_params(
+        format!("invalid session_id in resource URI: {uri}"),
+        None,
+      ));
+    }
+    return match (kind, tail) {
+      ("evidence", None) => Ok(McpResource::SessionEvidence {
+        session_id: session_id.to_owned(),
+      }),
+      _ => Err(ErrorData::invalid_params(
+        format!("unsupported session resource path in URI: {uri}"),
+        None,
+      )),
+    };
+  }
+  if let Some(rest) = uri.strip_prefix("ferricheck://agent-runs/") {
+    let mut segments = rest.splitn(3, '/');
+    let run_id = segments.next().unwrap_or_default();
+    let kind = segments.next().unwrap_or_default();
+    let tail = segments.next();
+    if run_id.parse::<uuid::Uuid>().is_err() {
+      return Err(ErrorData::invalid_params(
+        format!("invalid run_id in resource URI: {uri}"),
+        None,
+      ));
+    }
+    return match (kind, tail) {
+      ("transcript", None) => Ok(McpResource::AgentRunTranscript {
+        run_id: run_id.to_owned(),
+      }),
+      _ => Err(ErrorData::invalid_params(
+        format!("unsupported agent-run resource path in URI: {uri}"),
+        None,
+      )),
+    };
+  }
+  if let Some(rest) = uri.strip_prefix("ferricheck://incidents/") {
+    if rest.contains('/') || rest.parse::<uuid::Uuid>().is_err() {
+      return Err(ErrorData::invalid_params(
+        format!("invalid incident_id in resource URI: {uri}"),
+        None,
+      ));
+    }
+    return Ok(McpResource::Incident {
+      incident_id: rest.to_owned(),
+    });
+  }
+  Err(ErrorData::invalid_params(
+    format!(
+      "unsupported resource URI: {uri}; expected ferricheck://runs/{{run_id}}/(context|network|artifacts/{{name}}), \
+       ferricheck://sessions/{{session_id}}/evidence, ferricheck://agent-runs/{{run_id}}/transcript, or \
+       ferricheck://incidents/{{incident_id}}"
+    ),
+    None,
+  ))
 }
 
 fn is_text_mime(mime: &str) -> bool {
@@ -626,6 +827,39 @@ fn prompts() -> Vec<Prompt> {
       ]),
     )
     .with_title("Draft Postmortem"),
+    Prompt::new(
+      "heal-flaky-suite",
+      Some(
+        "Inspect failing or flaky suite tests, pull trace /heal-hints, reproduce live with session_snapshot and session_run_script, and produce a verified fix.",
+      ),
+      Some(vec![
+        PromptArgument::new("suite_run_id")
+          .with_description("A specific failing suite run UUID to heal (optional if suite_id is provided).")
+          .with_required(false),
+        PromptArgument::new("suite_id")
+          .with_description("A suite UUID from list_suites to inspect flaky/failing tests on its default branch.")
+          .with_required(false),
+        PromptArgument::new("project")
+          .with_description("Project slug (optional when connected to a project-scoped endpoint).")
+          .with_required(false),
+      ]),
+    )
+    .with_title("Heal Flaky Suite"),
+    Prompt::new(
+      "audit-webmcp-site",
+      Some(
+        "Open a live browser session, discover declared WebMCP tools with session_webmcp_tools, inspect schemas, and author a verified webmcp synthetic check.",
+      ),
+      Some(vec![
+        PromptArgument::new("url")
+          .with_description("The target http(s) URL of the site to audit for WebMCP tools.")
+          .with_required(true),
+        PromptArgument::new("project")
+          .with_description("Project slug (optional when connected to a project-scoped endpoint).")
+          .with_required(false),
+      ]),
+    )
+    .with_title("Audit WebMCP Site"),
   ]
 }
 
@@ -643,68 +877,120 @@ fn render_prompt(name: &str, args: Option<&JsonObject>) -> Result<GetPromptResul
   let project_hint = project
     .as_deref()
     .map_or_default(|slug| format!(" in project `{slug}`"));
-  match name {
-    "triage-incident" => {
-      let incident_id = prompt_arg(args, "incident_id");
-      let run_id = prompt_arg(args, "run_id");
-      let target = match (incident_id.as_deref(), run_id.as_deref()) {
-        (Some(inc), Some(run)) => format!("incident `{inc}` and failing run `{run}`{project_hint}"),
-        (Some(inc), None) => format!("incident `{inc}`{project_hint}"),
-        (None, Some(run)) => format!("failing run `{run}`{project_hint}"),
-        (None, None) => format!("the highest-priority open incident{project_hint}"),
-      };
-      let text = format!(
-        "Triage {target} systematically using Ferricheck's root-cause tools:\n\
-         1. If investigating an incident, call `get_incident` (or `list_incidents` with `status: \"open\"`) to get its check id, opening/latest failing run id, severity, and timeline.\n\
-         2. Call `get_run_context` on the failing run for the 1-call root-cause bundle (`consecutiveFailures`, `failingSince`, `lastPass`, `diff`, `valueChanges`, `siblings`, `attempts`). Check whether all locations fail or only one, and whether any secret/variable changed since the last pass.\n\
-         3. Call `get_run_network` with `failed_only: true` to inspect failing HTTP requests (4xx/5xx/network errors) and console errors without blowing context.\n\
-         4. If it is a browser check, call `get_run_screenshot` to visually inspect the failure state inline (or read `ferricheck://runs/{{run_id}}/artifacts/{{name}}`).\n\
-         5. Call `diagnose_run` if no AI diagnosis exists yet, and compare against `get_run` details.\n\
-         6. Classify the root cause (`app_regression`, `check_drift`, `network`, or `flaky`) with concrete evidence, then post a clear internal summary using `comment_on_incident`. Never modify a check for an `app_regression`; only propose/test a repair via `test_check` + `update_check` when confirmed `check_drift` or flaky timing."
-      );
-      Ok(
-        GetPromptResult::new(vec![PromptMessage::new_text(Role::User, text)])
-          .with_description("Guided incident triage workflow using Ferricheck root-cause tools"),
-      )
-    },
-    "author-browser-check" => {
-      let url = prompt_arg(args, "url")
-        .ok_or_else(|| ErrorData::invalid_params("missing required prompt argument: url", None))?;
-      let goal = prompt_arg(args, "goal")
-        .ok_or_else(|| ErrorData::invalid_params("missing required prompt argument: goal", None))?;
-      let text = format!(
-        "Author and verify a resilient browser check{project_hint} for `{url}`.\n\
-         Goal: {goal}\n\n\
-         Workflow:\n\
-         1. Inspect existing conventions with `list_checks`, `list_locations`, `list_tunnels` (when the target sits behind a tunnel), and `list_variables`. Reuse existing secret/variable names (`{{{{NAME}}}}` / `process.env.NAME`); never hardcode credentials.\n\
-         2. If you need to explore the live DOM and confirm resilient accessible locators (`getByRole`, `getByLabel`, `getByText`, avoiding brittle CSS/XPath), open a short browser session with `create_session` (`kind: \"mcp\"`, with optional `tunnel_id` and device/viewport/emulation options), drive navigation/tabs/emulation via `control_session`, inspect live console/network/state with `get_session_evidence`, export recorded actions via `export_session` (`ferridriver`, `playwright`, `rust`, or `gherkin`), and release it with `end_session`.\n\
-         3. Draft a Playwright/ferridriver browser check definition (or Gherkin `.feature` check with `style: \"bdd\"` when requested) with clear assertions (`expect(...).toBeVisible()`, response status checks) and test it via `test_check` (passing `tunnel_id` if needed) + `wait_for_job`.\n\
-         4. If the dry run fails, inspect `get_job`, console/network logs, or failure screenshot, refine the script, and re-run `test_check` until it passes cleanly.\n\
-         5. Once passing, save it with `create_check` (or `deploy` with `dry_run: true` first if managing checks declaratively)."
-      );
-      Ok(
-        GetPromptResult::new(vec![PromptMessage::new_text(Role::User, text)])
-          .with_description("Guided workflow to author, dry-run, and deploy a browser check"),
-      )
-    },
-    "draft-postmortem" => {
-      let incident_id = prompt_arg(args, "incident_id")
-        .ok_or_else(|| ErrorData::invalid_params("missing required prompt argument: incident_id", None))?;
-      let text = format!(
-        "Draft a structured blameless postmortem for incident `{incident_id}`{project_hint}:\n\
-         1. Call `get_incident` to gather the full timeline, severity, duration, check id, and linked runs.\n\
-         2. Call `get_postmortem` to inspect any existing template, draft, key timeline events, and follow-ups.\n\
-         3. Call `get_run_context` on the opening failing run (and `get_run_network` with `failed_only: true` if helpful) to confirm root cause, diff since last pass, value changes, and blast radius across locations (`siblings`).\n\
-         4. Write a concise, blameless Markdown postmortem covering: Summary, Customer Impact, Timeline (UTC timestamps), Root Cause, Resolution, What Went Well, and Action Items.\n\
-         5. Save it as a draft with `write_postmortem` (`state: \"draft\"`), and record concrete preventative follow-ups with `add_follow_up`."
-      );
-      Ok(
-        GetPromptResult::new(vec![PromptMessage::new_text(Role::User, text)])
-          .with_description("Guided workflow to gather incident evidence and draft a blameless postmortem"),
-      )
-    },
-    _ => Err(ErrorData::invalid_params(format!("unknown prompt: {name}"), None)),
-  }
+  let (text, description) = match name {
+    "triage-incident" => render_triage_incident(args, &project_hint),
+    "author-browser-check" => render_author_browser_check(args, &project_hint)?,
+    "draft-postmortem" => render_draft_postmortem(args, &project_hint)?,
+    "heal-flaky-suite" => render_heal_flaky_suite(args, &project_hint),
+    "audit-webmcp-site" => render_audit_webmcp_site(args, &project_hint)?,
+    _ => return Err(ErrorData::invalid_params(format!("unknown prompt: {name}"), None)),
+  };
+  Ok(GetPromptResult::new(vec![PromptMessage::new_text(Role::User, text)]).with_description(description))
+}
+
+fn render_triage_incident(args: Option<&JsonObject>, project_hint: &str) -> (String, &'static str) {
+  let incident_id = prompt_arg(args, "incident_id");
+  let run_id = prompt_arg(args, "run_id");
+  let target = match (incident_id.as_deref(), run_id.as_deref()) {
+    (Some(inc), Some(run)) => format!("incident `{inc}` and failing run `{run}`{project_hint}"),
+    (Some(inc), None) => format!("incident `{inc}`{project_hint}"),
+    (None, Some(run)) => format!("failing run `{run}`{project_hint}"),
+    (None, None) => format!("the highest-priority open incident{project_hint}"),
+  };
+  let text = format!(
+    "Triage {target} systematically using Ferricheck's root-cause tools:\n\
+     1. If investigating an incident, call `get_incident` (or `list_incidents` with `status: \"open\"`) to get its check id, opening/latest failing run id, severity, and timeline.\n\
+     2. Call `get_run_context` on the failing run for the 1-call root-cause bundle (`consecutiveFailures`, `failingSince`, `lastPass`, `diff`, `valueChanges`, `siblings`, `attempts`). Check whether all locations fail or only one, and whether any secret/variable changed since the last pass.\n\
+     3. Call `get_run_network` with `failed_only: true` to inspect failing HTTP requests (4xx/5xx/network errors) and console errors without blowing context.\n\
+     4. If it is a browser check, call `get_run_screenshot` to visually inspect the failure state inline (or read `ferricheck://runs/{{run_id}}/artifacts/{{name}}`).\n\
+     5. Call `diagnose_run` if no AI diagnosis exists yet, and compare against `get_run` details.\n\
+     6. Classify the root cause (`app_regression`, `check_drift`, `network`, or `flaky`) with concrete evidence, then post a clear internal summary using `comment_on_incident`. Never modify a check for an `app_regression`; only propose/test a repair via `test_check` + `update_check` when confirmed `check_drift` or flaky timing."
+  );
+  (
+    text,
+    "Guided incident triage workflow using Ferricheck root-cause tools",
+  )
+}
+
+fn render_author_browser_check(
+  args: Option<&JsonObject>,
+  project_hint: &str,
+) -> Result<(String, &'static str), ErrorData> {
+  let url =
+    prompt_arg(args, "url").ok_or_else(|| ErrorData::invalid_params("missing required prompt argument: url", None))?;
+  let goal = prompt_arg(args, "goal")
+    .ok_or_else(|| ErrorData::invalid_params("missing required prompt argument: goal", None))?;
+  let text = format!(
+    "Author and verify a resilient browser check{project_hint} for `{url}`.\n\
+     Goal: {goal}\n\n\
+     Workflow:\n\
+     1. Inspect existing conventions with `list_checks`, `list_locations`, `list_tunnels` (when the target sits behind a tunnel), and `list_variables`. Reuse existing secret/variable names (`{{{{NAME}}}}` / `process.env.NAME`); never hardcode credentials.\n\
+     2. If you need to explore the live DOM and confirm resilient accessible locators (`getByRole`, `getByLabel`, `getByText`, avoiding brittle CSS/XPath), open a short browser session with `create_session` (`kind: \"mcp\"`, with optional `tunnel_id` and device/viewport/emulation options), drive navigation/tabs/emulation via `control_session`, inspect live console/network/state with `get_session_evidence`, export recorded actions via `export_session` (`ferridriver`, `playwright`, `rust`, or `gherkin`), and release it with `end_session`.\n\
+     3. Draft a Playwright/ferridriver browser check definition (or Gherkin `.feature` check with `style: \"bdd\"` when requested) with clear assertions (`expect(...).toBeVisible()`, response status checks) and test it via `test_check` (passing `tunnel_id` if needed) + `wait_for_job`.\n\
+     4. If the dry run fails, inspect `get_job`, console/network logs, or failure screenshot, refine the script, and re-run `test_check` until it passes cleanly.\n\
+     5. Once passing, save it with `create_check` (or `deploy` with `dry_run: true` first if managing checks declaratively)."
+  );
+  Ok((text, "Guided workflow to author, dry-run, and deploy a browser check"))
+}
+
+fn render_draft_postmortem(args: Option<&JsonObject>, project_hint: &str) -> Result<(String, &'static str), ErrorData> {
+  let incident_id = prompt_arg(args, "incident_id")
+    .ok_or_else(|| ErrorData::invalid_params("missing required prompt argument: incident_id", None))?;
+  let text = format!(
+    "Draft a structured blameless postmortem for incident `{incident_id}`{project_hint}:\n\
+     1. Call `get_incident` to gather the full timeline, severity, duration, check id, and linked runs.\n\
+     2. Call `get_postmortem` to inspect any existing template, draft, key timeline events, and follow-ups.\n\
+     3. Call `get_run_context` on the opening failing run (and `get_run_network` with `failed_only: true` if helpful) to confirm root cause, diff since last pass, value changes, and blast radius across locations (`siblings`).\n\
+     4. Write a concise, blameless Markdown postmortem covering: Summary, Customer Impact, Timeline (UTC timestamps), Root Cause, Resolution, What Went Well, and Action Items.\n\
+     5. Save it as a draft with `write_postmortem` (`state: \"draft\"`), and record concrete preventative follow-ups with `add_follow_up`."
+  );
+  Ok((
+    text,
+    "Guided workflow to gather incident evidence and draft a blameless postmortem",
+  ))
+}
+
+fn render_heal_flaky_suite(args: Option<&JsonObject>, project_hint: &str) -> (String, &'static str) {
+  let suite_run_id = prompt_arg(args, "suite_run_id");
+  let suite_id = prompt_arg(args, "suite_id");
+  let target = match (suite_run_id.as_deref(), suite_id.as_deref()) {
+    (Some(run), Some(suite)) => format!("failing suite run `{run}` of suite `{suite}`{project_hint}"),
+    (Some(run), None) => format!("failing suite run `{run}`{project_hint}"),
+    (None, Some(suite)) => format!("flaky and failing tests in suite `{suite}`{project_hint}"),
+    (None, None) => format!("the highest-impact flaky or failing suite tests{project_hint}"),
+  };
+  let text = format!(
+    "Diagnose and heal {target}:\n\
+     1. Gather failing and flaky tests: call `list_failing_tests` (with `include_flaky: true`) on the suite run, or `list_suites` + `list_suite_tests` (`view: \"flaky\"` and `view: \"failing\"`) to pinpoint recurring failures.\n\
+     2. Inspect deterministic selector and action heal candidates by fetching `/heal-hints` (`GET /api/v1/orgs/{{org}}/projects/{{project}}/suite-runs/{{suite_run_id}}/results/{{result_id}}/heal-hints`) alongside each attempt's error stack and trace artifacts.\n\
+     3. Open a live `mcp` browser session with `create_session` (`kind: \"mcp\"`, using the project's location and `tunnel_id` if needed) at the failing page URL.\n\
+     4. Reproduce the failing step in-band using `session_snapshot` (`interactive_only: true`), `session_run_script`, `session_diagnostics`, and `session_screenshot` to confirm whether the root cause is selector drift, missing wait/state synchronization, or a real application regression.\n\
+     5. For confirmed test drift or flakiness, update the spec with resilient accessible locators (`getByRole`, `getByLabel`, `getByText`) and web-first assertions, verify with `run_suite_files` or `start_suite_run` (`only_failed: true`) + `wait_for_suite_run`, and close the session with `end_session`. Never mute or mask a real app regression (only use `mute_test` after explicit user approval)."
+  );
+  (
+    text,
+    "Guided workflow to diagnose flaky suite tests, pull /heal-hints, reproduce live, and verify a fix",
+  )
+}
+
+fn render_audit_webmcp_site(
+  args: Option<&JsonObject>,
+  project_hint: &str,
+) -> Result<(String, &'static str), ErrorData> {
+  let url =
+    prompt_arg(args, "url").ok_or_else(|| ErrorData::invalid_params("missing required prompt argument: url", None))?;
+  let text = format!(
+    "Audit `{url}` for live WebMCP tools{project_hint} and author a verified `webmcp` synthetic check:\n\
+     1. Inspect existing project conventions with `list_checks`, `list_locations`, `list_tunnels` (when the target sits behind a tunnel), and `list_variables`.\n\
+     2. Open a live `mcp` browser session with `create_session` (`kind: \"mcp\"`, `url: \"{url}\"`) and wait until it is ready.\n\
+     3. Call `session_webmcp_tools` to discover every WebMCP tool (and 3P developer tool) registered on the page and its iframes, recording tool names, descriptions, `inputSchema`, and read-only vs. consequential annotations. Also check `session_snapshot` and `session_diagnostics` for page errors.\n\
+     4. Exercise safe read-only tools with `session_webmcp_call` to verify live responses and schemas. Do NOT invoke mutating or `consequential: true` tools without explicit user confirmation.\n\
+     5. Draft a `webmcp` synthetic check asserting expected tool discovery and/or read-only tool invocation assertions, verify it with `test_check` + `wait_for_job`, save it via `create_check` once green, and release the browser session with `end_session`."
+  );
+  Ok((
+    text,
+    "Guided workflow to discover live WebMCP tools on a site and author a verified webmcp check",
+  ))
 }
 
 pub const INSTRUCTIONS: &str = "ferricheck runs synthetic checks against websites and APIs, and test suites on \
@@ -716,9 +1002,15 @@ pub const INSTRUCTIONS: &str = "ferricheck runs synthetic checks against website
   is failing; get_check, get_run, get_run_context (1-call root-cause bundle), get_run_network (failing/slow HTTP calls), \
   and get_run_screenshot (inline failure screenshot) give detail; list_runs pages through a project's or a check's runs, \
   get_check_history through a check's hours, and diagnose_run explains a failed run. MCP resources \
-  (ferricheck://runs/{run_id}/context, /network, /artifacts/{name}) read run evidence and binary artifacts in-process. \
+  (ferricheck://runs/{run_id}/context, /network, /artifacts/{name}, ferricheck://sessions/{session_id}/evidence, \
+  ferricheck://agent-runs/{run_id}/transcript, ferricheck://incidents/{incident_id}) read run, session, agent-run, and \
+  incident evidence in-process. \
   get_session_evidence reads a live or ended session's console, network, timeline, or live state (pages, emulation, \
   and error counts); control_session navigates, switches/opens tabs, or updates runtime emulation on a live session; \
+  take_session_control, release_session_control, and answer_session_human_request coordinate live takeover and human requests; \
+  in-band browser tools (?toolsets=browser: session_snapshot, session_run_script, session_screenshot, session_search_page, \
+  session_diagnostics, session_webmcp_tools, session_webmcp_call, session_run_bdd, session_extract) drive any live `mcp` \
+  session directly through `/mcp` without hot-adding a dynamic MCP URL; \
   export_session exports a live or ended recording as ferridriver, playwright, rust, or gherkin code. Everything a project \
   holds is reached through it: every such tool takes `project`, a slug from list_projects. Every tool takes `org`, \
   a slug from list_organizations, which it needs when the credentials reach more than one organization. Work an incident with \
@@ -1089,7 +1381,7 @@ mod tests {
     let triage = super::parse_list_query(Some("toolsets=triage&compact=true"));
     assert_eq!(triage.mode, super::SchemaMode::Compact);
     let sets = triage.toolsets.unwrap();
-    for expected in ["checks", "runs", "incidents", "sessions"] {
+    for expected in ["browser", "checks", "runs", "incidents", "sessions"] {
       assert!(sets.contains(&expected), "missing {expected} from triage: {sets:?}");
     }
     assert!(!sets.contains(&"alerting"));
@@ -1097,7 +1389,10 @@ mod tests {
     let authoring = super::parse_list_query(Some("toolsets=authoring"));
     assert_eq!(authoring.mode, super::SchemaMode::Slim);
     let sets = authoring.toolsets.unwrap();
-    assert_eq!(sets, vec!["checks", "runs", "secrets", "sessions"]);
+    assert_eq!(sets, vec!["browser", "checks", "runs", "secrets", "sessions"]);
+
+    let browser = super::parse_list_query(Some("toolsets=browser"));
+    assert_eq!(browser.toolsets.unwrap(), vec!["browser"]);
 
     let ci = super::parse_list_query(Some("toolsets=ci&verbose=true"));
     assert_eq!(ci.mode, super::SchemaMode::Verbose);
@@ -1188,19 +1483,41 @@ mod tests {
     let id = "01950000-0000-7000-8000-000000000001";
     assert_eq!(
       super::parse_resource_uri(&format!("ferricheck://runs/{id}/context")).unwrap(),
-      super::RunResource::Context { run_id: id.to_owned() }
+      super::McpResource::RunContext { run_id: id.to_owned() }
     );
     assert_eq!(
       super::parse_resource_uri(&format!("ferricheck://runs/{id}/network")).unwrap(),
-      super::RunResource::Network { run_id: id.to_owned() }
+      super::McpResource::RunNetwork { run_id: id.to_owned() }
     );
     assert_eq!(
       super::parse_resource_uri(&format!("ferricheck://runs/{id}/artifacts/failure.png")).unwrap(),
-      super::RunResource::Artifact {
+      super::McpResource::RunArtifact {
         run_id: id.to_owned(),
         name: "failure.png".to_owned(),
       }
     );
+    assert_eq!(
+      super::parse_resource_uri(&format!("ferricheck://sessions/{id}/evidence")).unwrap(),
+      super::McpResource::SessionEvidence {
+        session_id: id.to_owned(),
+      }
+    );
+    assert_eq!(
+      super::parse_resource_uri(&format!("ferricheck://agent-runs/{id}/transcript")).unwrap(),
+      super::McpResource::AgentRunTranscript { run_id: id.to_owned() }
+    );
+    assert_eq!(
+      super::parse_resource_uri(&format!("ferricheck://incidents/{id}")).unwrap(),
+      super::McpResource::Incident {
+        incident_id: id.to_owned(),
+      }
+    );
+    assert!(super::parse_resource_uri(&format!("ferricheck://sessions/{id}/other")).is_err());
+    assert!(super::parse_resource_uri("ferricheck://sessions/not-a-uuid/evidence").is_err());
+    assert!(super::parse_resource_uri(&format!("ferricheck://agent-runs/{id}/other")).is_err());
+    assert!(super::parse_resource_uri("ferricheck://agent-runs/not-a-uuid/transcript").is_err());
+    assert!(super::parse_resource_uri(&format!("ferricheck://incidents/{id}/extra")).is_err());
+    assert!(super::parse_resource_uri("ferricheck://incidents/not-a-uuid").is_err());
     assert!(super::parse_resource_uri(&format!("ferricheck://runs/{id}/artifacts/../secret")).is_err());
     assert!(super::parse_resource_uri(&format!("ferricheck://runs/{id}/artifacts/a/b.png")).is_err());
     assert!(super::parse_resource_uri(&format!("ferricheck://runs/{id}/artifacts/%2e%2e")).is_err());
@@ -1212,11 +1529,26 @@ mod tests {
     assert!(super::parse_resource_uri("ferricheck://runs/not-a-uuid/context").is_err());
     assert!(super::parse_resource_uri("https://example.com/foo").is_err());
 
+    // All 6 templates are advertised.
+    let templates = super::resource_templates();
+    let uris: Vec<&str> = templates.iter().map(|t| t.uri_template.as_str()).collect();
+    assert_eq!(
+      uris,
+      vec![
+        "ferricheck://runs/{run_id}/context",
+        "ferricheck://runs/{run_id}/network",
+        "ferricheck://runs/{run_id}/artifacts/{name}",
+        "ferricheck://sessions/{session_id}/evidence",
+        "ferricheck://agent-runs/{run_id}/transcript",
+        "ferricheck://incidents/{incident_id}",
+      ]
+    );
+
     // RFC 3986 percent-decoding keeps `+` literal and decodes `%20` to space;
     // path-segment encoding turns spaces into `%20` (never `+`).
     assert_eq!(
       super::parse_resource_uri(&format!("ferricheck://runs/{id}/artifacts/step%201+fail.png")).unwrap(),
-      super::RunResource::Artifact {
+      super::McpResource::RunArtifact {
         run_id: id.to_owned(),
         name: "step 1+fail.png".to_owned(),
       }
@@ -1318,7 +1650,13 @@ mod tests {
     let names: Vec<&str> = listed.iter().map(|p| p.name.as_str()).collect();
     assert_eq!(
       names,
-      vec!["triage-incident", "author-browser-check", "draft-postmortem"]
+      vec![
+        "triage-incident",
+        "author-browser-check",
+        "draft-postmortem",
+        "heal-flaky-suite",
+        "audit-webmcp-site",
+      ]
     );
 
     let triage = super::render_prompt(
@@ -1355,6 +1693,35 @@ mod tests {
     )
     .unwrap();
     assert!(serde_json::to_string(&pm).unwrap().contains("write_postmortem"));
+
+    let heal = super::render_prompt(
+      "heal-flaky-suite",
+      Some(
+        serde_json::json!({ "suite_run_id": "sr-1", "project": "web" })
+          .as_object()
+          .unwrap(),
+      ),
+    )
+    .unwrap();
+    let heal_text = serde_json::to_string(&heal).unwrap();
+    assert!(heal_text.contains("heal-hints"));
+    assert!(heal_text.contains("session_snapshot"));
+    assert!(heal_text.contains("session_run_script"));
+
+    assert!(super::render_prompt("audit-webmcp-site", None).is_err());
+    let audit = super::render_prompt(
+      "audit-webmcp-site",
+      Some(
+        serde_json::json!({ "url": "https://shop.example.com" })
+          .as_object()
+          .unwrap(),
+      ),
+    )
+    .unwrap();
+    let audit_text = serde_json::to_string(&audit).unwrap();
+    assert!(audit_text.contains("session_webmcp_tools"));
+    assert!(audit_text.contains("webmcp"));
+
     assert!(super::render_prompt("does-not-exist", None).is_err());
   }
 
@@ -1465,5 +1832,340 @@ mod tests {
       })
     );
     assert!(super::tools::build_session_command(&base("bogus")).is_err());
+  }
+
+  #[test]
+  fn browser_and_control_plane_tools_have_expected_scopes_and_toolsets() {
+    let sessions = Scopes::of(&[Scope::SessionsRun]);
+    let reader = Scopes::of(&[Scope::ChecksRead]);
+    let writer = Scopes::of(&[Scope::ChecksWrite]);
+    let incidents = Scopes::of(&[Scope::IncidentsWrite]);
+
+    let browser_tools = [
+      "session_snapshot",
+      "session_run_script",
+      "session_screenshot",
+      "session_search_page",
+      "session_diagnostics",
+      "session_webmcp_tools",
+      "session_webmcp_call",
+      "session_run_bdd",
+      "session_extract",
+    ];
+    for name in browser_tools {
+      assert_eq!(super::toolset_of(name), Some("browser"), "{name}");
+      assert!(tool_allowed(name, sessions), "{name} should require sessions:run");
+      assert!(
+        !tool_allowed(name, reader),
+        "{name} must not be allowed for checks:read"
+      );
+      assert!(
+        !tool_allowed(name, writer),
+        "{name} must not be allowed for checks:write"
+      );
+      assert_eq!(
+        super::tool_route(name),
+        Some((
+          &http::Method::POST,
+          "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/mcp"
+        )),
+        "{name}"
+      );
+    }
+
+    assert!(tool_allowed("list_agent_runs", reader));
+    assert!(!tool_allowed("list_agent_runs", Scopes::of(&[Scope::IncidentsRead])));
+    for name in ["cancel_agent_run", "reject_agent_action", "delete_check"] {
+      assert!(tool_allowed(name, writer), "{name} should be allowed for checks:write");
+      assert!(
+        !tool_allowed(name, reader),
+        "{name} must not be allowed for checks:read"
+      );
+    }
+    assert!(tool_allowed("start_incident_agent", incidents));
+    assert!(!tool_allowed("start_incident_agent", reader));
+    for name in [
+      "create_browser_profile",
+      "take_session_control",
+      "release_session_control",
+      "answer_session_human_request",
+    ] {
+      assert!(tool_allowed(name, sessions), "{name} should require sessions:run");
+      assert!(
+        !tool_allowed(name, reader),
+        "{name} must not be allowed for checks:read"
+      );
+    }
+  }
+
+  #[test]
+  fn session_bdd_and_extract_helpers_validate_inputs() {
+    let valid_bdd = super::SessionRunBdd {
+      project: "web".to_owned(),
+      session_id: "01950000-0000-7000-8000-000000000001".to_owned(),
+      feature: Some("Feature: Home\n  Scenario: Title\n    Then title is \"Example\"".to_owned()),
+      features: None,
+      steps: Some(vec!["steps/**/*.ts".to_owned()]),
+      tags: Some("@smoke".to_owned()),
+      grep: None,
+      dry_run: Some(true),
+      fail_fast: None,
+      strict: Some(true),
+      step_timeout_ms: Some(5000),
+      world_parameters: Some(serde_json::json!({ "env": "staging" })),
+    };
+    let built = super::tools::build_session_bdd_args(&valid_bdd).unwrap();
+    assert!(built["gherkin"].as_str().unwrap().contains("Feature: Home"));
+    assert_eq!(built["steps"], serde_json::json!(["steps/**/*.ts"]));
+    assert_eq!(built["step_timeout"], 5000);
+    assert_eq!(built["dry_run"], true);
+
+    let both_bdd = super::SessionRunBdd {
+      features: Some(vec!["features/*.feature".to_owned()]),
+      ..valid_bdd
+    };
+    assert!(super::tools::build_session_bdd_args(&both_bdd).is_err());
+
+    let empty_bdd = super::SessionRunBdd {
+      project: "web".to_owned(),
+      session_id: "01950000-0000-7000-8000-000000000001".to_owned(),
+      feature: None,
+      features: None,
+      steps: None,
+      tags: None,
+      grep: None,
+      dry_run: None,
+      fail_fast: None,
+      strict: None,
+      step_timeout_ms: None,
+      world_parameters: None,
+    };
+    assert!(super::tools::build_session_bdd_args(&empty_bdd).is_err());
+
+    let valid_schema = serde_json::json!({
+      "type": "object",
+      "required": ["title", "price"],
+      "properties": {
+        "title": { "type": "string" },
+        "price": { "type": "number" },
+      },
+    });
+    assert!(super::tools::validate_extraction_schema(&valid_schema).is_ok());
+    assert!(super::tools::validate_extraction_schema(&serde_json::json!("not-an-object")).is_err());
+    assert!(super::tools::validate_extraction_schema(&serde_json::json!({ "type": 123 })).is_err());
+  }
+
+  fn mock_session_mcp_router(init_count: std::sync::Arc<std::sync::atomic::AtomicUsize>) -> axum::Router {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use axum::Router;
+    use axum::body::Body;
+    use axum::http::{HeaderMap, StatusCode, header};
+    use axum::response::Response;
+    use axum::routing::post;
+
+    let call_count = Arc::new(AtomicUsize::new(0));
+    Router::new().route(
+      "/api/v1/orgs/acme/projects/web/sessions/{id}/mcp",
+      post(move |headers: HeaderMap, body: String| {
+        let init_count = init_count.clone();
+        let call_count = call_count.clone();
+        async move {
+          let payload: serde_json::Value = serde_json::from_str(&body).unwrap();
+          match payload["method"].as_str().unwrap_or_default() {
+            "initialize" => {
+              let n = init_count.fetch_add(1, Ordering::SeqCst) + 1;
+              Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("mcp-session-id", format!("sess-{n}"))
+                .body(Body::from(
+                  serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": 0,
+                    "result": { "protocolVersion": "2025-06-18", "capabilities": {} },
+                  })
+                  .to_string(),
+                ))
+                .unwrap()
+            },
+            "notifications/initialized" => Response::builder()
+              .status(StatusCode::ACCEPTED)
+              .body(Body::empty())
+              .unwrap(),
+            "tools/call" => mock_session_tool_response(&headers, &payload, &call_count),
+            _ => Response::builder()
+              .status(StatusCode::BAD_REQUEST)
+              .body(Body::empty())
+              .unwrap(),
+          }
+        }
+      }),
+    )
+  }
+
+  fn mock_session_tool_response(
+    headers: &axum::http::HeaderMap,
+    payload: &serde_json::Value,
+    call_count: &std::sync::atomic::AtomicUsize,
+  ) -> axum::response::Response {
+    use std::sync::atomic::Ordering;
+
+    use axum::body::Body;
+    use axum::http::{StatusCode, header};
+    use axum::response::Response;
+
+    let n = call_count.fetch_add(1, Ordering::SeqCst) + 1;
+    let sid = headers
+      .get("mcp-session-id")
+      .and_then(|v| v.to_str().ok())
+      .unwrap_or_default();
+    if n == 2 && sid == "sess-1" {
+      return Response::builder()
+        .status(StatusCode::NOT_FOUND)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+          serde_json::json!({ "error": { "message": "Session not found" } }).to_string(),
+        ))
+        .unwrap();
+    }
+    let tool_name = payload["params"]["name"].as_str().unwrap_or_default();
+    if tool_name == "screenshot" {
+      let sse = format!(
+        "event: message\ndata: {}\n\n",
+        serde_json::json!({
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              { "type": "text", "text": "Captured viewport" },
+              { "type": "image", "mimeType": "image/png", "data": "iVBORw0KGgo=" },
+            ],
+            "isError": false,
+          },
+        })
+      );
+      return Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "text/event-stream")
+        .body(Body::from(sse))
+        .unwrap();
+    }
+    Response::builder()
+      .status(StatusCode::OK)
+      .header(header::CONTENT_TYPE, "application/json")
+      .body(Body::from(
+        serde_json::json!({
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [{ "type": "text", "text": format!("ok:{tool_name}:{sid}") }],
+            "structuredContent": { "tool": tool_name, "session": sid },
+            "isError": false,
+          },
+        })
+        .to_string(),
+      ))
+      .unwrap()
+  }
+
+  #[tokio::test]
+  async fn call_session_mcp_performs_handshake_handles_sse_and_retries_forgotten_session() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use axum::http::{Request, header};
+
+    let session_id = uuid::Uuid::now_v7().to_string();
+    let init_count = Arc::new(AtomicUsize::new(0));
+    let mcp = Mcp {
+      api: mock_session_mcp_router(init_count.clone()),
+      base: Arc::from("https://example.com"),
+      tool_router: super::TOOL_ROUTER.clone(),
+    };
+    let (parts, ()) = Request::builder()
+      .header(header::AUTHORIZATION, "Bearer fck_test")
+      .body(())
+      .unwrap()
+      .into_parts();
+
+    let first = mcp
+      .call_session_mcp(
+        &parts,
+        "/api/v1/orgs/acme/projects/web",
+        &session_id,
+        "snapshot",
+        serde_json::json!({ "format": "aria" }),
+      )
+      .await
+      .unwrap();
+    assert_eq!(first.text, "ok:snapshot:sess-1");
+    assert_eq!(init_count.load(Ordering::SeqCst), 1);
+
+    let second = mcp
+      .call_session_mcp(
+        &parts,
+        "/api/v1/orgs/acme/projects/web",
+        &session_id,
+        "screenshot",
+        serde_json::json!({ "full_page": true }),
+      )
+      .await
+      .unwrap();
+    assert_eq!(second.text, "Captured viewport");
+    assert_eq!(second.images, vec![("image/png".to_owned(), "iVBORw0KGgo=".to_owned())]);
+    assert_eq!(init_count.load(Ordering::SeqCst), 2);
+
+    // Different caller credential on the same session path must get its own
+    // isolated cache entry and perform its own initialize handshake.
+    let (other_parts, ()) = Request::builder()
+      .header(header::AUTHORIZATION, "Bearer fck_other_caller")
+      .body(())
+      .unwrap()
+      .into_parts();
+    assert_ne!(
+      super::client::session_cache_key(&parts, "/api/v1/orgs/acme/projects/web/sessions/1/mcp"),
+      super::client::session_cache_key(&other_parts, "/api/v1/orgs/acme/projects/web/sessions/1/mcp")
+    );
+    let other = mcp
+      .call_session_mcp(
+        &other_parts,
+        "/api/v1/orgs/acme/projects/web",
+        &session_id,
+        "snapshot",
+        serde_json::json!({ "format": "aria" }),
+      )
+      .await
+      .unwrap();
+    assert_eq!(other.text, "ok:snapshot:sess-3");
+    assert_eq!(init_count.load(Ordering::SeqCst), 3);
+
+    // Forgotten-session retry must NEVER trigger on 401/403, 200 JSON-RPC tool
+    // errors mentioning "session", or Ferricheck API errors carrying error.code.
+    assert!(super::client::is_forgotten_mcp_session(
+      axum::http::StatusCode::NOT_FOUND,
+      &serde_json::json!({ "error": { "message": "Session not found" } })
+    ));
+    assert!(super::client::is_forgotten_mcp_session(
+      axum::http::StatusCode::BAD_REQUEST,
+      &serde_json::json!({ "error": { "message": "Unknown session id" } })
+    ));
+    assert!(!super::client::is_forgotten_mcp_session(
+      axum::http::StatusCode::NOT_FOUND,
+      &serde_json::json!({ "error": { "code": "not_found", "message": "session not found" } })
+    ));
+    assert!(!super::client::is_forgotten_mcp_session(
+      axum::http::StatusCode::FORBIDDEN,
+      &serde_json::json!({ "error": { "message": "session forbidden" } })
+    ));
+    assert!(!super::client::is_forgotten_mcp_session(
+      axum::http::StatusCode::UNAUTHORIZED,
+      &serde_json::json!({ "error": { "message": "session unauthorized" } })
+    ));
+    assert!(!super::client::is_forgotten_mcp_session(
+      axum::http::StatusCode::OK,
+      &serde_json::json!({ "jsonrpc": "2.0", "id": 1, "error": { "message": "page session storage error" } })
+    ));
   }
 }
