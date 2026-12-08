@@ -13,12 +13,10 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as AppRouteImport } from './routes/_app'
 import { Route as AuthRouteImport } from './routes/_auth'
 import { Route as DesignRouteImport } from './routes/[_]design'
-import { Route as SiteRouteImport } from './routes/_site'
 import { Route as DocsRouteImport } from './routes/docs'
 import { Route as LlmsFullDottxtRouteImport } from './routes/llms-full[.]txt'
 import { Route as LlmsDottxtRouteImport } from './routes/llms[.]txt'
 import { Route as RobotsDottxtRouteImport } from './routes/robots[.]txt'
-import { Route as SitemapDotxmlRouteImport } from './routes/sitemap[.]xml'
 import { Route as AppOrgRouteImport } from './routes/_app/$org'
 import { Route as AppAccountRouteRouteImport } from './routes/_app/account/route'
 import { Route as AppAuthorizeRouteImport } from './routes/_app/authorize'
@@ -33,11 +31,6 @@ import { Route as AuthVerifyEmailRouteImport } from './routes/_auth/verify-email
 import { Route as DesignIndexRouteImport } from './routes/[_]design/index'
 import { Route as DesignDefinitionRouteImport } from './routes/[_]design/definition'
 import { Route as DesignLocationsRouteImport } from './routes/[_]design/locations'
-import { Route as SitePricingRouteImport } from './routes/_site/pricing'
-import { Route as SitePrivacyRouteImport } from './routes/_site/privacy'
-import { Route as SiteSecurityRouteImport } from './routes/_site/security'
-import { Route as SiteSelfHostingRouteImport } from './routes/_site/self-hosting'
-import { Route as SiteTermsRouteImport } from './routes/_site/terms'
 import { Route as DocsIndexRouteImport } from './routes/docs/index'
 import { Route as DocsSplatRouteImport } from './routes/docs/$'
 import { Route as DocsLlmsFullDottxtRouteImport } from './routes/docs/llms-full[.]txt'
@@ -70,11 +63,6 @@ import { Route as AppGoToRouteImport } from './routes/_app/go/to'
 import { Route as AppOnboardingIndexRouteImport } from './routes/_app/onboarding/index'
 import { Route as AuthLoginMfaRouteImport } from './routes/_auth/login_.mfa'
 import { Route as AuthRespondTokenRouteImport } from './routes/_auth/respond.$token'
-import { Route as SiteProductAgentsRouteImport } from './routes/_site/product.agents'
-import { Route as SiteProductBrowserSessionsRouteImport } from './routes/_site/product.browser-sessions'
-import { Route as SiteProductIncidentsRouteImport } from './routes/_site/product.incidents'
-import { Route as SiteProductMonitoringRouteImport } from './routes/_site/product.monitoring'
-import { Route as SiteProductTestSuitesRouteImport } from './routes/_site/product.test-suites'
 import { Route as DocsApiIndexRouteImport } from './routes/docs/api/index'
 import { Route as DocsCliIndexRouteImport } from './routes/docs/cli/index'
 import { Route as DocsCliSplatRouteImport } from './routes/docs/cli/$'
@@ -313,10 +301,6 @@ const DesignRoute = DesignRouteImport.update({
   path: '/_design',
   getParentRoute: () => rootRouteImport,
 } as any)
-const SiteRoute = SiteRouteImport.update({
-  id: '/_site',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const DocsRoute = DocsRouteImport.update({
   id: '/docs',
   path: '/docs',
@@ -335,11 +319,6 @@ const LlmsDottxtRoute = LlmsDottxtRouteImport.update({
 const RobotsDottxtRoute = RobotsDottxtRouteImport.update({
   id: '/robots.txt',
   path: '/robots.txt',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const SitemapDotxmlRoute = SitemapDotxmlRouteImport.update({
-  id: '/sitemap.xml',
-  path: '/sitemap.xml',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AppOrgRoute = AppOrgRouteImport.update({
@@ -411,31 +390,6 @@ const DesignLocationsRoute = DesignLocationsRouteImport.update({
   id: '/locations',
   path: '/locations',
   getParentRoute: () => DesignRoute,
-} as any)
-const SitePricingRoute = SitePricingRouteImport.update({
-  id: '/pricing',
-  path: '/pricing',
-  getParentRoute: () => SiteRoute,
-} as any)
-const SitePrivacyRoute = SitePrivacyRouteImport.update({
-  id: '/privacy',
-  path: '/privacy',
-  getParentRoute: () => SiteRoute,
-} as any)
-const SiteSecurityRoute = SiteSecurityRouteImport.update({
-  id: '/security',
-  path: '/security',
-  getParentRoute: () => SiteRoute,
-} as any)
-const SiteSelfHostingRoute = SiteSelfHostingRouteImport.update({
-  id: '/self-hosting',
-  path: '/self-hosting',
-  getParentRoute: () => SiteRoute,
-} as any)
-const SiteTermsRoute = SiteTermsRouteImport.update({
-  id: '/terms',
-  path: '/terms',
-  getParentRoute: () => SiteRoute,
 } as any)
 const DocsIndexRoute = DocsIndexRouteImport.update({
   id: '/',
@@ -596,32 +550,6 @@ const AuthRespondTokenRoute = AuthRespondTokenRouteImport.update({
   id: '/respond/$token',
   path: '/respond/$token',
   getParentRoute: () => AuthRoute,
-} as any)
-const SiteProductAgentsRoute = SiteProductAgentsRouteImport.update({
-  id: '/product/agents',
-  path: '/product/agents',
-  getParentRoute: () => SiteRoute,
-} as any)
-const SiteProductBrowserSessionsRoute =
-  SiteProductBrowserSessionsRouteImport.update({
-    id: '/product/browser-sessions',
-    path: '/product/browser-sessions',
-    getParentRoute: () => SiteRoute,
-  } as any)
-const SiteProductIncidentsRoute = SiteProductIncidentsRouteImport.update({
-  id: '/product/incidents',
-  path: '/product/incidents',
-  getParentRoute: () => SiteRoute,
-} as any)
-const SiteProductMonitoringRoute = SiteProductMonitoringRouteImport.update({
-  id: '/product/monitoring',
-  path: '/product/monitoring',
-  getParentRoute: () => SiteRoute,
-} as any)
-const SiteProductTestSuitesRoute = SiteProductTestSuitesRouteImport.update({
-  id: '/product/test-suites',
-  path: '/product/test-suites',
-  getParentRoute: () => SiteRoute,
 } as any)
 const DocsApiIndexRoute = DocsApiIndexRouteImport.update({
   id: '/api/',
@@ -1882,7 +1810,6 @@ export interface FileRoutesByFullPath {
   '/llms-full.txt': typeof LlmsFullDottxtRoute
   '/llms.txt': typeof LlmsDottxtRoute
   '/robots.txt': typeof RobotsDottxtRoute
-  '/sitemap.xml': typeof SitemapDotxmlRoute
   '/account': typeof AppAccountRouteRouteWithChildren
   '/$org': typeof AppOrgRouteWithChildren
   '/authorize': typeof AppAuthorizeRoute
@@ -1896,11 +1823,6 @@ export interface FileRoutesByFullPath {
   '/verify-email': typeof AuthVerifyEmailRoute
   '/_design/definition': typeof DesignDefinitionRoute
   '/_design/locations': typeof DesignLocationsRoute
-  '/pricing': typeof SitePricingRoute
-  '/privacy': typeof SitePrivacyRoute
-  '/security': typeof SiteSecurityRoute
-  '/self-hosting': typeof SiteSelfHostingRoute
-  '/terms': typeof SiteTermsRoute
   '/docs/$': typeof DocsSplatRoute
   '/docs/llms-full.txt': typeof DocsLlmsFullDottxtRoute
   '/docs/llms.txt': typeof DocsLlmsDottxtRoute
@@ -1931,11 +1853,6 @@ export interface FileRoutesByFullPath {
   '/go/to': typeof AppGoToRoute
   '/login/mfa': typeof AuthLoginMfaRoute
   '/respond/$token': typeof AuthRespondTokenRoute
-  '/product/agents': typeof SiteProductAgentsRoute
-  '/product/browser-sessions': typeof SiteProductBrowserSessionsRoute
-  '/product/incidents': typeof SiteProductIncidentsRoute
-  '/product/monitoring': typeof SiteProductMonitoringRoute
-  '/product/test-suites': typeof SiteProductTestSuitesRoute
   '/docs/cli/$': typeof DocsCliSplatRoute
   '/docs/reference/ferricheck-toml': typeof DocsReferenceFerricheckTomlRoute
   '/docs/server/$': typeof DocsServerSplatRoute
@@ -2147,7 +2064,6 @@ export interface FileRoutesByTo {
   '/llms-full.txt': typeof LlmsFullDottxtRoute
   '/llms.txt': typeof LlmsDottxtRoute
   '/robots.txt': typeof RobotsDottxtRoute
-  '/sitemap.xml': typeof SitemapDotxmlRoute
   '/authorize': typeof AppAuthorizeRoute
   '/device': typeof AppDeviceRoute
   '/network-recovery': typeof AppNetworkRecoveryRoute
@@ -2159,11 +2075,6 @@ export interface FileRoutesByTo {
   '/verify-email': typeof AuthVerifyEmailRoute
   '/_design/definition': typeof DesignDefinitionRoute
   '/_design/locations': typeof DesignLocationsRoute
-  '/pricing': typeof SitePricingRoute
-  '/privacy': typeof SitePrivacyRoute
-  '/security': typeof SiteSecurityRoute
-  '/self-hosting': typeof SiteSelfHostingRoute
-  '/terms': typeof SiteTermsRoute
   '/docs/$': typeof DocsSplatRoute
   '/docs/llms-full.txt': typeof DocsLlmsFullDottxtRoute
   '/docs/llms.txt': typeof DocsLlmsDottxtRoute
@@ -2184,11 +2095,6 @@ export interface FileRoutesByTo {
   '/go/to': typeof AppGoToRoute
   '/login/mfa': typeof AuthLoginMfaRoute
   '/respond/$token': typeof AuthRespondTokenRoute
-  '/product/agents': typeof SiteProductAgentsRoute
-  '/product/browser-sessions': typeof SiteProductBrowserSessionsRoute
-  '/product/incidents': typeof SiteProductIncidentsRoute
-  '/product/monitoring': typeof SiteProductMonitoringRoute
-  '/product/test-suites': typeof SiteProductTestSuitesRoute
   '/docs/cli/$': typeof DocsCliSplatRoute
   '/docs/reference/ferricheck-toml': typeof DocsReferenceFerricheckTomlRoute
   '/docs/server/$': typeof DocsServerSplatRoute
@@ -2370,12 +2276,10 @@ export interface FileRoutesById {
   '/_app': typeof AppRouteWithChildren
   '/_auth': typeof AuthRouteWithChildren
   '/_design': typeof DesignRouteWithChildren
-  '/_site': typeof SiteRouteWithChildren
   '/docs': typeof DocsRouteWithChildren
   '/llms-full.txt': typeof LlmsFullDottxtRoute
   '/llms.txt': typeof LlmsDottxtRoute
   '/robots.txt': typeof RobotsDottxtRoute
-  '/sitemap.xml': typeof SitemapDotxmlRoute
   '/_app/account': typeof AppAccountRouteRouteWithChildren
   '/_app/$org': typeof AppOrgRouteWithChildren
   '/_app/authorize': typeof AppAuthorizeRoute
@@ -2389,11 +2293,6 @@ export interface FileRoutesById {
   '/_auth/verify-email': typeof AuthVerifyEmailRoute
   '/_design/definition': typeof DesignDefinitionRoute
   '/_design/locations': typeof DesignLocationsRoute
-  '/_site/pricing': typeof SitePricingRoute
-  '/_site/privacy': typeof SitePrivacyRoute
-  '/_site/security': typeof SiteSecurityRoute
-  '/_site/self-hosting': typeof SiteSelfHostingRoute
-  '/_site/terms': typeof SiteTermsRoute
   '/docs/$': typeof DocsSplatRoute
   '/docs/llms-full.txt': typeof DocsLlmsFullDottxtRoute
   '/docs/llms.txt': typeof DocsLlmsDottxtRoute
@@ -2424,11 +2323,6 @@ export interface FileRoutesById {
   '/_app/go/to': typeof AppGoToRoute
   '/_auth/login_/mfa': typeof AuthLoginMfaRoute
   '/_auth/respond/$token': typeof AuthRespondTokenRoute
-  '/_site/product/agents': typeof SiteProductAgentsRoute
-  '/_site/product/browser-sessions': typeof SiteProductBrowserSessionsRoute
-  '/_site/product/incidents': typeof SiteProductIncidentsRoute
-  '/_site/product/monitoring': typeof SiteProductMonitoringRoute
-  '/_site/product/test-suites': typeof SiteProductTestSuitesRoute
   '/docs/cli/$': typeof DocsCliSplatRoute
   '/docs/reference/ferricheck-toml': typeof DocsReferenceFerricheckTomlRoute
   '/docs/server/$': typeof DocsServerSplatRoute
@@ -2661,7 +2555,6 @@ export interface FileRouteTypes {
     | '/llms-full.txt'
     | '/llms.txt'
     | '/robots.txt'
-    | '/sitemap.xml'
     | '/account'
     | '/$org'
     | '/authorize'
@@ -2675,11 +2568,6 @@ export interface FileRouteTypes {
     | '/verify-email'
     | '/_design/definition'
     | '/_design/locations'
-    | '/pricing'
-    | '/privacy'
-    | '/security'
-    | '/self-hosting'
-    | '/terms'
     | '/docs/$'
     | '/docs/llms-full.txt'
     | '/docs/llms.txt'
@@ -2710,11 +2598,6 @@ export interface FileRouteTypes {
     | '/go/to'
     | '/login/mfa'
     | '/respond/$token'
-    | '/product/agents'
-    | '/product/browser-sessions'
-    | '/product/incidents'
-    | '/product/monitoring'
-    | '/product/test-suites'
     | '/docs/cli/$'
     | '/docs/reference/ferricheck-toml'
     | '/docs/server/$'
@@ -2926,7 +2809,6 @@ export interface FileRouteTypes {
     | '/llms-full.txt'
     | '/llms.txt'
     | '/robots.txt'
-    | '/sitemap.xml'
     | '/authorize'
     | '/device'
     | '/network-recovery'
@@ -2938,11 +2820,6 @@ export interface FileRouteTypes {
     | '/verify-email'
     | '/_design/definition'
     | '/_design/locations'
-    | '/pricing'
-    | '/privacy'
-    | '/security'
-    | '/self-hosting'
-    | '/terms'
     | '/docs/$'
     | '/docs/llms-full.txt'
     | '/docs/llms.txt'
@@ -2963,11 +2840,6 @@ export interface FileRouteTypes {
     | '/go/to'
     | '/login/mfa'
     | '/respond/$token'
-    | '/product/agents'
-    | '/product/browser-sessions'
-    | '/product/incidents'
-    | '/product/monitoring'
-    | '/product/test-suites'
     | '/docs/cli/$'
     | '/docs/reference/ferricheck-toml'
     | '/docs/server/$'
@@ -3148,12 +3020,10 @@ export interface FileRouteTypes {
     | '/_app'
     | '/_auth'
     | '/_design'
-    | '/_site'
     | '/docs'
     | '/llms-full.txt'
     | '/llms.txt'
     | '/robots.txt'
-    | '/sitemap.xml'
     | '/_app/account'
     | '/_app/$org'
     | '/_app/authorize'
@@ -3167,11 +3037,6 @@ export interface FileRouteTypes {
     | '/_auth/verify-email'
     | '/_design/definition'
     | '/_design/locations'
-    | '/_site/pricing'
-    | '/_site/privacy'
-    | '/_site/security'
-    | '/_site/self-hosting'
-    | '/_site/terms'
     | '/docs/$'
     | '/docs/llms-full.txt'
     | '/docs/llms.txt'
@@ -3202,11 +3067,6 @@ export interface FileRouteTypes {
     | '/_app/go/to'
     | '/_auth/login_/mfa'
     | '/_auth/respond/$token'
-    | '/_site/product/agents'
-    | '/_site/product/browser-sessions'
-    | '/_site/product/incidents'
-    | '/_site/product/monitoring'
-    | '/_site/product/test-suites'
     | '/docs/cli/$'
     | '/docs/reference/ferricheck-toml'
     | '/docs/server/$'
@@ -3436,12 +3296,10 @@ export interface RootRouteChildren {
   AppRoute: typeof AppRouteWithChildren
   AuthRoute: typeof AuthRouteWithChildren
   DesignRoute: typeof DesignRouteWithChildren
-  SiteRoute: typeof SiteRouteWithChildren
   DocsRoute: typeof DocsRouteWithChildren
   LlmsFullDottxtRoute: typeof LlmsFullDottxtRoute
   LlmsDottxtRoute: typeof LlmsDottxtRoute
   RobotsDottxtRoute: typeof RobotsDottxtRoute
-  SitemapDotxmlRoute: typeof SitemapDotxmlRoute
   SharedTokenRoute: typeof SharedTokenRoute
   StatusSlugHistoryRoute: typeof StatusSlugHistoryRoute
   StatusSlugSubscriptionRoute: typeof StatusSlugSubscriptionRoute
@@ -3479,13 +3337,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DesignRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/_site': {
-      id: '/_site'
-      path: ''
-      fullPath: '/'
-      preLoaderRoute: typeof SiteRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/docs': {
       id: '/docs'
       path: '/docs'
@@ -3512,13 +3363,6 @@ declare module '@tanstack/react-router' {
       path: '/robots.txt'
       fullPath: '/robots.txt'
       preLoaderRoute: typeof RobotsDottxtRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/sitemap.xml': {
-      id: '/sitemap.xml'
-      path: '/sitemap.xml'
-      fullPath: '/sitemap.xml'
-      preLoaderRoute: typeof SitemapDotxmlRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_app/$org': {
@@ -3618,41 +3462,6 @@ declare module '@tanstack/react-router' {
       fullPath: '/_design/locations'
       preLoaderRoute: typeof DesignLocationsRouteImport
       parentRoute: typeof DesignRoute
-    }
-    '/_site/pricing': {
-      id: '/_site/pricing'
-      path: '/pricing'
-      fullPath: '/pricing'
-      preLoaderRoute: typeof SitePricingRouteImport
-      parentRoute: typeof SiteRoute
-    }
-    '/_site/privacy': {
-      id: '/_site/privacy'
-      path: '/privacy'
-      fullPath: '/privacy'
-      preLoaderRoute: typeof SitePrivacyRouteImport
-      parentRoute: typeof SiteRoute
-    }
-    '/_site/security': {
-      id: '/_site/security'
-      path: '/security'
-      fullPath: '/security'
-      preLoaderRoute: typeof SiteSecurityRouteImport
-      parentRoute: typeof SiteRoute
-    }
-    '/_site/self-hosting': {
-      id: '/_site/self-hosting'
-      path: '/self-hosting'
-      fullPath: '/self-hosting'
-      preLoaderRoute: typeof SiteSelfHostingRouteImport
-      parentRoute: typeof SiteRoute
-    }
-    '/_site/terms': {
-      id: '/_site/terms'
-      path: '/terms'
-      fullPath: '/terms'
-      preLoaderRoute: typeof SiteTermsRouteImport
-      parentRoute: typeof SiteRoute
     }
     '/docs/': {
       id: '/docs/'
@@ -3877,41 +3686,6 @@ declare module '@tanstack/react-router' {
       fullPath: '/respond/$token'
       preLoaderRoute: typeof AuthRespondTokenRouteImport
       parentRoute: typeof AuthRoute
-    }
-    '/_site/product/agents': {
-      id: '/_site/product/agents'
-      path: '/product/agents'
-      fullPath: '/product/agents'
-      preLoaderRoute: typeof SiteProductAgentsRouteImport
-      parentRoute: typeof SiteRoute
-    }
-    '/_site/product/browser-sessions': {
-      id: '/_site/product/browser-sessions'
-      path: '/product/browser-sessions'
-      fullPath: '/product/browser-sessions'
-      preLoaderRoute: typeof SiteProductBrowserSessionsRouteImport
-      parentRoute: typeof SiteRoute
-    }
-    '/_site/product/incidents': {
-      id: '/_site/product/incidents'
-      path: '/product/incidents'
-      fullPath: '/product/incidents'
-      preLoaderRoute: typeof SiteProductIncidentsRouteImport
-      parentRoute: typeof SiteRoute
-    }
-    '/_site/product/monitoring': {
-      id: '/_site/product/monitoring'
-      path: '/product/monitoring'
-      fullPath: '/product/monitoring'
-      preLoaderRoute: typeof SiteProductMonitoringRouteImport
-      parentRoute: typeof SiteRoute
-    }
-    '/_site/product/test-suites': {
-      id: '/_site/product/test-suites'
-      path: '/product/test-suites'
-      fullPath: '/product/test-suites'
-      preLoaderRoute: typeof SiteProductTestSuitesRouteImport
-      parentRoute: typeof SiteRoute
     }
     '/docs/api/': {
       id: '/docs/api/'
@@ -6748,34 +6522,6 @@ const DesignRouteChildren: DesignRouteChildren = {
 const DesignRouteWithChildren =
   DesignRoute._addFileChildren(DesignRouteChildren)
 
-interface SiteRouteChildren {
-  SitePricingRoute: typeof SitePricingRoute
-  SitePrivacyRoute: typeof SitePrivacyRoute
-  SiteSecurityRoute: typeof SiteSecurityRoute
-  SiteSelfHostingRoute: typeof SiteSelfHostingRoute
-  SiteTermsRoute: typeof SiteTermsRoute
-  SiteProductAgentsRoute: typeof SiteProductAgentsRoute
-  SiteProductBrowserSessionsRoute: typeof SiteProductBrowserSessionsRoute
-  SiteProductIncidentsRoute: typeof SiteProductIncidentsRoute
-  SiteProductMonitoringRoute: typeof SiteProductMonitoringRoute
-  SiteProductTestSuitesRoute: typeof SiteProductTestSuitesRoute
-}
-
-const SiteRouteChildren: SiteRouteChildren = {
-  SitePricingRoute: SitePricingRoute,
-  SitePrivacyRoute: SitePrivacyRoute,
-  SiteSecurityRoute: SiteSecurityRoute,
-  SiteSelfHostingRoute: SiteSelfHostingRoute,
-  SiteTermsRoute: SiteTermsRoute,
-  SiteProductAgentsRoute: SiteProductAgentsRoute,
-  SiteProductBrowserSessionsRoute: SiteProductBrowserSessionsRoute,
-  SiteProductIncidentsRoute: SiteProductIncidentsRoute,
-  SiteProductMonitoringRoute: SiteProductMonitoringRoute,
-  SiteProductTestSuitesRoute: SiteProductTestSuitesRoute,
-}
-
-const SiteRouteWithChildren = SiteRoute._addFileChildren(SiteRouteChildren)
-
 interface DocsRouteChildren {
   DocsSplatRoute: typeof DocsSplatRoute
   DocsLlmsFullDottxtRoute: typeof DocsLlmsFullDottxtRoute
@@ -6813,12 +6559,10 @@ const rootRouteChildren: RootRouteChildren = {
   AppRoute: AppRouteWithChildren,
   AuthRoute: AuthRouteWithChildren,
   DesignRoute: DesignRouteWithChildren,
-  SiteRoute: SiteRouteWithChildren,
   DocsRoute: DocsRouteWithChildren,
   LlmsFullDottxtRoute: LlmsFullDottxtRoute,
   LlmsDottxtRoute: LlmsDottxtRoute,
   RobotsDottxtRoute: RobotsDottxtRoute,
-  SitemapDotxmlRoute: SitemapDotxmlRoute,
   SharedTokenRoute: SharedTokenRoute,
   StatusSlugHistoryRoute: StatusSlugHistoryRoute,
   StatusSlugSubscriptionRoute: StatusSlugSubscriptionRoute,

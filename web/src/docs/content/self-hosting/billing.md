@@ -3,15 +3,13 @@ summary: Selling plans through Stripe, step by step: the meters, the products an
 ---
 
 Commercial plan tiers and Stripe billing are off by default: every
-self-hosted install runs unrestricted with no paywalls, quotas, or browser
-minute metering. `FERRICHECK_PLANS_ENABLED` auto-detects from
-`STRIPE_SECRET_KEY`: leaving Stripe unset keeps plans disabled for
-self-hosting, while setting `STRIPE_SECRET_KEY` (on a binary built with the
-`cloud` feature, included in the default `CARGO_FEATURES=otel,cloud` image)
-automatically enables commercial plans with zero extra configuration. You can
-also override the auto-detection explicitly with `FERRICHECK_PLANS_ENABLED=off`
-or `on`, or build a stripped self-hosted-only binary with
-`--build-arg CARGO_FEATURES=otel` to omit the `cloud` feature altogether.
+self-hosted install runs unrestricted (`FERRICHECK_EDITION=self-hosted`) with
+no paywalls, quotas, or browser minute metering. Set
+`FERRICHECK_EDITION=cloud` (on a binary built with the `cloud` feature,
+included in the default `CARGO_FEATURES=otel,cloud` image) alongside your
+Stripe credentials to enable commercial plans and billing. Build a stripped
+self-hosted-only binary with `--build-arg CARGO_FEATURES=otel` to omit the
+`cloud` feature altogether.
 
 This page turns Stripe billing on for a hosted deployment. Do it in a Stripe
 sandbox first; every step is the same in live mode.
@@ -183,8 +181,8 @@ at the plan they were used on.
 
 1. `curl {public URL}/api/v1/public/plans` lists Pro and Team with the
    prices, included minutes and per-minute price from Stripe, and
-   `"billing": true`. The pricing page (`/pricing`, on a server with
-   `FERRICHECK_SITE=true`) shows the same.
+   `"billing": true`. The standalone marketing site (`site/`, `/pricing`)
+   fetches and displays the same catalogue.
 2. In an organization, Settings, Billing, start a trial of Pro with a
    [test card](https://docs.stripe.com/testing). Back on the billing page
    the plan reads Pro, Trial.

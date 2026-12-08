@@ -1249,13 +1249,6 @@ export const billingQuery = (org: string) =>
     queryFn: () => load(api.GET("/api/v1/orgs/{org}/billing", { params: { path: { org } } })),
   });
 
-/** Whether the organization stored its own Anthropic key, and its last four characters. */
-export const anthropicKeyQuery = (org: string) =>
-  queryOptions({
-    queryKey: [...keys.org(org), "anthropic-key"],
-    queryFn: () => load(api.GET("/api/v1/orgs/{org}/anthropic-key", { params: { path: { org } } })),
-  });
-
 /** The organization's AI provider configuration (Anthropic, OpenAI/compatible, or Amazon Bedrock). */
 export const aiProviderQuery = (org: string) =>
   queryOptions({

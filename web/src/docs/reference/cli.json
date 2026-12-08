@@ -6990,7 +6990,7 @@
               "values": []
             },
             {
-              "default": "main",
+              "default": "0.1.0",
               "env": null,
               "help": "Container image release tag written to `FERRICHECK_VERSION`.",
               "long": "tag",

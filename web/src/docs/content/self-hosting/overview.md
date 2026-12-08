@@ -35,17 +35,15 @@ summary: The pieces of an install: the control plane, embedded or distributed ru
   start without it rather than guess one. Give it `FERRICHECK_PUBLIC_URL` as
   well, the same origin the control plane has, so it can tell its own
   address from a status page's custom domain; without it, custom domains are
-  not served.
-  `FERRICHECK_SITE=true` turns on the hosted product's public site: a landing
-  page at `/` for visitors who are not signed in, product pages,
-  `/sitemap.xml` and `/robots.txt`. Leave it unset on your own install,
-  where `/` goes to sign-in.
+  not served. The web app serves the authenticated dashboard, public status
+  pages, and offline `/docs` portal; the public marketing website lives in its
+  own standalone `site/` package.
 - **Self-hosted vs cloud mode**: every self-hosted install runs unrestricted
-  with no plan limits or paywalls by default. `FERRICHECK_PLANS_ENABLED`
-  auto-detects from `STRIPE_SECRET_KEY` (off when Stripe is unset; on with
-  zero extra config when Stripe is configured on a `cloud`-enabled build).
-  Build with `--build-arg CARGO_FEATURES=otel` to strip the `cloud` billing
-  layer from the binary altogether; see [Billing with Stripe](/docs/self-hosting/billing).
+  with no plan limits or paywalls by default (`FERRICHECK_EDITION=self-hosted`).
+  Setting `FERRICHECK_EDITION=cloud` (on a binary built with the `cloud`
+  feature) turns on commercial plan tiers and Stripe billing. Build with
+  `--build-arg CARGO_FEATURES=otel` to strip the `cloud` billing layer from the
+  binary altogether; see [Billing with Stripe](/docs/self-hosting/billing).
 - The `ferricheck` image holds both binaries and runs `ferricheck-server
   serve` unless told otherwise; runners and tunnel agents run `ferricheck`
   from the same image. The images run browser checks on `linux/amd64` and

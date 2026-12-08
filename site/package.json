@@ -1,0 +1,53 @@
+{
+  "name": "ferricheck-site",
+  "version": "0.1.0",
+  "description": "Standalone marketing website for ferricheck.com",
+  "license": "FSL-1.1-ALv2",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.4.5",
+  "homepage": "https://ferricheck.com",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/salamaashoush/ferricheck.git",
+    "directory": "site"
+  },
+  "imports": {
+    "#/*": "./src/*"
+  },
+  "scripts": {
+    "dev": "vite dev --port 4321",
+    "build": "vite build",
+    "preview": "vite preview --port 4321",
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint --deny-warnings src vite.config.ts",
+    "format": "oxfmt src vite.config.ts",
+    "format:check": "oxfmt --check src vite.config.ts",
+    "check": "bun run typecheck && bun run lint && bun run format:check"
+  },
+  "dependencies": {
+    "@fontsource-variable/geist": "^5.3.1",
+    "@fontsource-variable/geist-mono": "^5.3.1",
+    "@tailwindcss/vite": "^4.3.5",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "cn": "^0.5.2",
+    "lucide-react": "^1.89.0",
+    "radix-ui": "^1.8.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwind-merge": "^3.7.3",
+    "tailwindcss": "^4.3.5",
+    "tw-animate-css": "^1.4.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "oxfmt": "^0.82.0",
+    "oxlint": "^1.97.0",
+    "typescript": "^6.0.3",
+    "vite": "^8.4.2"
+  }
+}

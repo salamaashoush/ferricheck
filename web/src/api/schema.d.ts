@@ -1334,7 +1334,7 @@ export interface paths {
         post?: never;
         /**
          * Remove the organization's AI provider configuration
-         * @description Clears both the multi-provider configuration and any legacy Anthropic key so the organization falls back to the server's AI provider (if configured).
+         * @description Clears the organization's AI provider configuration so the organization falls back to the server's AI provider (if configured).
          */
         delete: operations["organizations_delete_ai_provider"];
         options?: never;
@@ -1397,34 +1397,6 @@ export interface paths {
         post?: never;
         /** Delete an alert route */
         delete: operations["alerting_delete_route"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/anthropic-key": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get the organization's Anthropic key
-         * @description Whether one is stored, and its last four characters; never the key.
-         */
-        get: operations["organizations_get_key"];
-        /**
-         * Store the organization's Anthropic key
-         * @description Replaces any key stored before. From now on the organization's model calls go out with it, and none counts against the plan's explanations or agent credit.
-         */
-        put: operations["organizations_put_key"];
-        post?: never;
-        /**
-         * Remove the organization's Anthropic key
-         * @description Its model calls go out with ferricheck's key again, within the plan.
-         */
-        delete: operations["organizations_delete_key"];
         options?: never;
         head?: never;
         patch?: never;
@@ -8524,18 +8496,6 @@ export interface components {
             /** @description `done` or `gave_up`. */
             answer: components["schemas"]["PersonAnswer"];
         };
-        AnthropicKey: {
-            /** @description Whether the organization stored a key. */
-            set: boolean;
-            /** @description The key's last four characters. */
-            hint?: string | null;
-            /** Format: date-time */
-            setAt?: string | null;
-        };
-        AnthropicKeyInput: {
-            /** @description An Anthropic API key, `sk-ant-…`. */
-            key: string;
-        };
         ApiKey: {
             /** Format: uuid */
             id: string;
@@ -11431,7 +11391,7 @@ export interface components {
          *     type and `Event.type`.
          * @enum {string}
          */
-        EventKind: "run.completed" | "run.diagnosed" | "job.completed" | "incident.opened" | "incident.updated" | "incident.resolved" | "check.updated" | "agent_run.updated" | "session.updated" | "location.updated" | "runner.updated" | "observability.updated" | "config.updated" | "agent.updated" | "suite.updated" | "tunnel.updated" | "visual.updated" | "project.updated" | "access.updated" | "alerting.updated" | "status_page.updated" | "billing.updated";
+        EventKind: "run.completed" | "run.diagnosed" | "job.completed" | "incident.opened" | "incident.updated" | "incident.resolved" | "check.updated" | "agent_run.updated" | "session.updated" | "location.updated" | "runner.updated" | "observability.updated" | "config.updated" | "agent.updated" | "suite.updated" | "tunnel.updated" | "visual.updated" | "project.updated" | "access.updated" | "alerting.updated" | "status_page.updated" | "billing.updated" | "org.updated";
         ExchangeRequest: {
             /** @description The organization's slug. */
             organization: string;
@@ -13540,10 +13500,7 @@ export interface components {
             version: string;
             /** @description Commit SHA this build was produced from (`FERRICHECK_BUILD_SHA`), if set. */
             buildSha?: string | null;
-            /**
-             * @description `"cloud"` when built with the `cloud` feature and plans are enabled,
-             *     otherwise `"self_hosted"`.
-             */
+            /** @description `"cloud"` when `FERRICHECK_EDITION=cloud`, otherwise `"self_hosted"`. */
             edition: string;
             /** @description Whether Stripe billing is configured on this server. */
             billing: boolean;
@@ -13951,7 +13908,7 @@ export interface components {
          * @description Something a caller may do across the organization.
          * @enum {string}
          */
-        OrgAction: "projects.create" | "organization.edit" | "organization.delete" | "members.manage" | "owners.manage" | "keys.manage" | "agents.manage" | "sso.manage" | "billing.manage" | "locations.manage" | "values.edit" | "alerts.read" | "channels.edit" | "alerts.edit" | "status_pages.edit" | "status_reports.post" | "audit.read" | "audit_destinations.manage" | "network.manage";
+        OrgAction: "projects.create" | "organization.edit" | "organization.delete" | "members.manage" | "owners.manage" | "keys.manage" | "agents.manage" | "sso.manage" | "billing.manage" | "ai.manage" | "locations.manage" | "values.edit" | "alerts.read" | "channels.edit" | "alerts.edit" | "status_pages.edit" | "status_reports.post" | "audit.read" | "audit_destinations.manage" | "network.manage";
         OrgAiProvider: {
             source: components["schemas"]["AiProviderSource"];
             provider?: components["schemas"]["AiProvider"] | null;
@@ -29034,269 +28991,6 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description The input is not valid; `field` names the part at fault. */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Too many requests; `Retry-After` says when to try again. */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description The server failed. */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    organizations_get_key: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AnthropicKey"];
-                };
-            };
-            /** @description The request is malformed: its query or body could not be read. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description No credentials, or credentials that are not valid. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description The credentials may not do this. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Nothing is there, or the caller does not reach it. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Too many requests; `Retry-After` says when to try again. */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description The server failed. */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    organizations_put_key: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AnthropicKeyInput"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AnthropicKey"];
-                };
-            };
-            /** @description The request is malformed: its query or body could not be read. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description No credentials, or credentials that are not valid. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description The credentials may not do this. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Nothing is there, or the caller does not reach it. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description The change conflicts with the resource as it is now. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description The input is not valid; `field` names the part at fault. */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Too many requests; `Retry-After` says when to try again. */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description The server failed. */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    organizations_delete_key: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description The request is malformed: its query or body could not be read. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description No credentials, or credentials that are not valid. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description The credentials may not do this. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description No key is stored */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description The change conflicts with the resource as it is now. */
             409: {
                 headers: {
                     [name: string]: unknown;

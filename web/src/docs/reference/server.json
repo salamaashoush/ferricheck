@@ -274,6 +274,32 @@
         },
         {
           "default": null,
+          "env": "FERRICHECK_AI_PROVIDER",
+          "help": "AI provider (`anthropic`, `openai`, or `bedrock`). Unset, inferred from whichever provider credentials or custom base URL are configured.",
+          "long": "ai-provider",
+          "name": "--ai-provider",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "AI_PROVIDER",
+          "values": []
+        },
+        {
+          "default": null,
+          "env": "FERRICHECK_AI_API_KEY",
+          "help": "Generic API key or bearer token for the configured AI provider.",
+          "long": "ai-api-key",
+          "name": "--ai-api-key",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "AI_API_KEY",
+          "values": []
+        },
+        {
+          "default": null,
           "env": "ANTHROPIC_API_KEY",
           "help": null,
           "long": "anthropic-api-key",
@@ -283,6 +309,84 @@
           "required": false,
           "short": null,
           "value": "ANTHROPIC_API_KEY",
+          "values": []
+        },
+        {
+          "default": null,
+          "env": "OPENAI_API_KEY",
+          "help": "API key for `OpenAI` or an `OpenAI`-compatible server AI provider.",
+          "long": "openai-api-key",
+          "name": "--openai-api-key",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "OPENAI_API_KEY",
+          "values": []
+        },
+        {
+          "default": null,
+          "env": "FERRICHECK_BEDROCK_REGION",
+          "help": "AWS region for Amazon Bedrock AI (`us-east-1` unless set). Decoupled from S3 storage's `AWS_*` environment variables.",
+          "long": "bedrock-region",
+          "name": "--bedrock-region",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "BEDROCK_REGION",
+          "values": []
+        },
+        {
+          "default": null,
+          "env": "FERRICHECK_BEDROCK_ACCESS_KEY_ID",
+          "help": "AWS IAM access key ID for Amazon Bedrock `SigV4` signing.",
+          "long": "bedrock-access-key-id",
+          "name": "--bedrock-access-key-id",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "BEDROCK_ACCESS_KEY_ID",
+          "values": []
+        },
+        {
+          "default": null,
+          "env": "FERRICHECK_BEDROCK_SECRET_ACCESS_KEY",
+          "help": "AWS IAM secret access key for Amazon Bedrock `SigV4` signing.",
+          "long": "bedrock-secret-access-key",
+          "name": "--bedrock-secret-access-key",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "BEDROCK_SECRET_ACCESS_KEY",
+          "values": []
+        },
+        {
+          "default": null,
+          "env": "FERRICHECK_BEDROCK_SESSION_TOKEN",
+          "help": "Optional AWS STS session token for Amazon Bedrock `SigV4` signing.",
+          "long": "bedrock-session-token",
+          "name": "--bedrock-session-token",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "BEDROCK_SESSION_TOKEN",
+          "values": []
+        },
+        {
+          "default": null,
+          "env": "AWS_BEARER_TOKEN_BEDROCK",
+          "help": "Amazon Bedrock API bearer token.",
+          "long": "bedrock-bearer-token",
+          "name": "--bedrock-bearer-token",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "BEDROCK_BEARER_TOKEN",
           "values": []
         },
         {
@@ -299,9 +403,22 @@
           "values": []
         },
         {
+          "default": null,
+          "env": "FERRICHECK_AI_BASE_URL",
+          "help": "Custom base URL for the configured AI provider (such as a local Ollama, vLLM, or `LiteLLM` proxy). Takes precedence over `FERRICHECK_AI_URL`.",
+          "long": "ai-base-url",
+          "name": "--ai-base-url",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "AI_BASE_URL",
+          "values": []
+        },
+        {
           "default": "https://api.anthropic.com",
           "env": "FERRICHECK_AI_URL",
-          "help": "The Messages API's base URL (a proxy or gateway in front of it).",
+          "help": "Legacy alias for the Messages API base URL (prefer `FERRICHECK_AI_BASE_URL`).",
           "long": "ai-url",
           "name": "--ai-url",
           "positional": false,
@@ -458,17 +575,26 @@
           "values": []
         },
         {
-          "default": null,
-          "env": "FERRICHECK_PLANS_ENABLED",
-          "help": "Enforce commercial plan tiers and quotas (`true`/`false` or `on`/`off`). Unset, defaults to `true` only when compiled with the `cloud` feature and `STRIPE_SECRET_KEY` is configured; otherwise `false` so self-hosted installs run unrestricted with no paywalls.",
-          "long": "plans-enabled",
-          "name": "--plans-enabled",
+          "default": "self-hosted",
+          "env": "FERRICHECK_EDITION",
+          "help": "Deployment edition: `self-hosted` (default: unrestricted, zero paywalls, billing routes and background loops disabled) or `cloud` (commercial `SaaS` plan tiers, quotas, and optional Stripe billing).",
+          "long": "edition",
+          "name": "--edition",
           "positional": false,
           "repeated": false,
           "required": false,
           "short": null,
-          "value": "PLANS_ENABLED",
-          "values": []
+          "value": "EDITION",
+          "values": [
+            {
+              "help": null,
+              "name": "self-hosted"
+            },
+            {
+              "help": null,
+              "name": "cloud"
+            }
+          ]
         },
         {
           "default": null,
@@ -741,6 +867,58 @@
         },
         {
           "default": null,
+          "env": "FERRICHECK_EGRESS_ALLOW_CIDRS",
+          "help": "Specific private/internal CIDRs (or bare IPs) outbound egress may reach even when `FERRICHECK_ALLOW_PRIVATE_EGRESS` is `false` (comma-separated, e.g. `10.0.0.0/8,172.16.0.0/12`).",
+          "long": "egress-allow-cidrs",
+          "name": "--egress-allow-cidrs",
+          "positional": false,
+          "repeated": true,
+          "required": false,
+          "short": null,
+          "value": "ALLOW_CIDRS",
+          "values": []
+        },
+        {
+          "default": null,
+          "env": "FERRICHECK_EGRESS_ALLOW_HOSTS",
+          "help": "Hostnames or `*.suffix` patterns outbound egress may resolve to private addresses (comma-separated, case-insensitive, e.g. `host.docker.internal,*.corp.internal`).",
+          "long": "egress-allow-hosts",
+          "name": "--egress-allow-hosts",
+          "positional": false,
+          "repeated": true,
+          "required": false,
+          "short": null,
+          "value": "ALLOW_HOSTS",
+          "values": []
+        },
+        {
+          "default": null,
+          "env": "FERRICHECK_EGRESS_DENY_CIDRS",
+          "help": "CIDRs (or bare IPs) always refused for outbound egress, overriding `FERRICHECK_ALLOW_PRIVATE_EGRESS`, `FERRICHECK_EGRESS_ALLOW_CIDRS`, and `FERRICHECK_EGRESS_ALLOW_HOSTS` (comma-separated).",
+          "long": "egress-deny-cidrs",
+          "name": "--egress-deny-cidrs",
+          "positional": false,
+          "repeated": true,
+          "required": false,
+          "short": null,
+          "value": "DENY_CIDRS",
+          "values": []
+        },
+        {
+          "default": null,
+          "env": "FERRICHECK_EGRESS_ALLOW_METADATA",
+          "help": "Allow outbound egress to cloud instance metadata endpoints (IMDS: `169.254.169.254`, `169.254.170.2`, `100.100.100.200`, `fd00:ec2::254`). Defaults to `false`.",
+          "long": "egress-allow-metadata",
+          "name": "--egress-allow-metadata",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": []
+        },
+        {
+          "default": null,
           "env": "FERRICHECK_DNS_RESOLVER",
           "help": "The nameserver (`address` or `address:port`) asked for the TXT records that prove an organization owns an email domain. The system resolver when unset.",
           "long": "dns-resolver",
@@ -941,58 +1119,6 @@
           "required": false,
           "short": null,
           "value": "METRICS_BIND",
-          "values": []
-        },
-        {
-          "default": null,
-          "env": "FERRICHECK_EGRESS_ALLOW_CIDRS",
-          "help": "Specific private/internal CIDRs (or bare IPs) outbound egress may reach even when `FERRICHECK_ALLOW_PRIVATE_EGRESS` is `false` (comma-separated, e.g. `10.0.0.0/8,172.16.0.0/12`).",
-          "long": "egress-allow-cidrs",
-          "name": "--egress-allow-cidrs",
-          "positional": false,
-          "repeated": true,
-          "required": false,
-          "short": null,
-          "value": "ALLOW_CIDRS",
-          "values": []
-        },
-        {
-          "default": null,
-          "env": "FERRICHECK_EGRESS_ALLOW_HOSTS",
-          "help": "Hostnames or `*.suffix` patterns outbound egress may resolve to private addresses (comma-separated, case-insensitive, e.g. `host.docker.internal,*.corp.internal`).",
-          "long": "egress-allow-hosts",
-          "name": "--egress-allow-hosts",
-          "positional": false,
-          "repeated": true,
-          "required": false,
-          "short": null,
-          "value": "ALLOW_HOSTS",
-          "values": []
-        },
-        {
-          "default": null,
-          "env": "FERRICHECK_EGRESS_DENY_CIDRS",
-          "help": "CIDRs (or bare IPs) always refused for outbound egress, overriding `FERRICHECK_ALLOW_PRIVATE_EGRESS`, `FERRICHECK_EGRESS_ALLOW_CIDRS`, and `FERRICHECK_EGRESS_ALLOW_HOSTS` (comma-separated).",
-          "long": "egress-deny-cidrs",
-          "name": "--egress-deny-cidrs",
-          "positional": false,
-          "repeated": true,
-          "required": false,
-          "short": null,
-          "value": "DENY_CIDRS",
-          "values": []
-        },
-        {
-          "default": null,
-          "env": "FERRICHECK_EGRESS_ALLOW_METADATA",
-          "help": "Allow outbound egress to cloud instance metadata endpoints (IMDS: `169.254.169.254`, `169.254.170.2`, `100.100.100.200`, `fd00:ec2::254`). Defaults to `false`.",
-          "long": "egress-allow-metadata",
-          "name": "--egress-allow-metadata",
-          "positional": false,
-          "repeated": false,
-          "required": false,
-          "short": null,
-          "value": null,
           "values": []
         },
         {
@@ -1642,6 +1768,32 @@
         },
         {
           "default": null,
+          "env": "FERRICHECK_AI_PROVIDER",
+          "help": "AI provider (`anthropic`, `openai`, or `bedrock`). Unset, inferred from whichever provider credentials or custom base URL are configured.",
+          "long": "ai-provider",
+          "name": "--ai-provider",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "AI_PROVIDER",
+          "values": []
+        },
+        {
+          "default": null,
+          "env": "FERRICHECK_AI_API_KEY",
+          "help": "Generic API key or bearer token for the configured AI provider.",
+          "long": "ai-api-key",
+          "name": "--ai-api-key",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "AI_API_KEY",
+          "values": []
+        },
+        {
+          "default": null,
           "env": "ANTHROPIC_API_KEY",
           "help": null,
           "long": "anthropic-api-key",
@@ -1651,6 +1803,84 @@
           "required": false,
           "short": null,
           "value": "ANTHROPIC_API_KEY",
+          "values": []
+        },
+        {
+          "default": null,
+          "env": "OPENAI_API_KEY",
+          "help": "API key for `OpenAI` or an `OpenAI`-compatible server AI provider.",
+          "long": "openai-api-key",
+          "name": "--openai-api-key",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "OPENAI_API_KEY",
+          "values": []
+        },
+        {
+          "default": null,
+          "env": "FERRICHECK_BEDROCK_REGION",
+          "help": "AWS region for Amazon Bedrock AI (`us-east-1` unless set). Decoupled from S3 storage's `AWS_*` environment variables.",
+          "long": "bedrock-region",
+          "name": "--bedrock-region",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "BEDROCK_REGION",
+          "values": []
+        },
+        {
+          "default": null,
+          "env": "FERRICHECK_BEDROCK_ACCESS_KEY_ID",
+          "help": "AWS IAM access key ID for Amazon Bedrock `SigV4` signing.",
+          "long": "bedrock-access-key-id",
+          "name": "--bedrock-access-key-id",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "BEDROCK_ACCESS_KEY_ID",
+          "values": []
+        },
+        {
+          "default": null,
+          "env": "FERRICHECK_BEDROCK_SECRET_ACCESS_KEY",
+          "help": "AWS IAM secret access key for Amazon Bedrock `SigV4` signing.",
+          "long": "bedrock-secret-access-key",
+          "name": "--bedrock-secret-access-key",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "BEDROCK_SECRET_ACCESS_KEY",
+          "values": []
+        },
+        {
+          "default": null,
+          "env": "FERRICHECK_BEDROCK_SESSION_TOKEN",
+          "help": "Optional AWS STS session token for Amazon Bedrock `SigV4` signing.",
+          "long": "bedrock-session-token",
+          "name": "--bedrock-session-token",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "BEDROCK_SESSION_TOKEN",
+          "values": []
+        },
+        {
+          "default": null,
+          "env": "AWS_BEARER_TOKEN_BEDROCK",
+          "help": "Amazon Bedrock API bearer token.",
+          "long": "bedrock-bearer-token",
+          "name": "--bedrock-bearer-token",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "BEDROCK_BEARER_TOKEN",
           "values": []
         },
         {
@@ -1667,9 +1897,22 @@
           "values": []
         },
         {
+          "default": null,
+          "env": "FERRICHECK_AI_BASE_URL",
+          "help": "Custom base URL for the configured AI provider (such as a local Ollama, vLLM, or `LiteLLM` proxy). Takes precedence over `FERRICHECK_AI_URL`.",
+          "long": "ai-base-url",
+          "name": "--ai-base-url",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "AI_BASE_URL",
+          "values": []
+        },
+        {
           "default": "https://api.anthropic.com",
           "env": "FERRICHECK_AI_URL",
-          "help": "The Messages API's base URL (a proxy or gateway in front of it).",
+          "help": "Legacy alias for the Messages API base URL (prefer `FERRICHECK_AI_BASE_URL`).",
           "long": "ai-url",
           "name": "--ai-url",
           "positional": false,
@@ -1826,17 +2069,26 @@
           "values": []
         },
         {
-          "default": null,
-          "env": "FERRICHECK_PLANS_ENABLED",
-          "help": "Enforce commercial plan tiers and quotas (`true`/`false` or `on`/`off`). Unset, defaults to `true` only when compiled with the `cloud` feature and `STRIPE_SECRET_KEY` is configured; otherwise `false` so self-hosted installs run unrestricted with no paywalls.",
-          "long": "plans-enabled",
-          "name": "--plans-enabled",
+          "default": "self-hosted",
+          "env": "FERRICHECK_EDITION",
+          "help": "Deployment edition: `self-hosted` (default: unrestricted, zero paywalls, billing routes and background loops disabled) or `cloud` (commercial `SaaS` plan tiers, quotas, and optional Stripe billing).",
+          "long": "edition",
+          "name": "--edition",
           "positional": false,
           "repeated": false,
           "required": false,
           "short": null,
-          "value": "PLANS_ENABLED",
-          "values": []
+          "value": "EDITION",
+          "values": [
+            {
+              "help": null,
+              "name": "self-hosted"
+            },
+            {
+              "help": null,
+              "name": "cloud"
+            }
+          ]
         },
         {
           "default": null,
@@ -2109,6 +2361,58 @@
         },
         {
           "default": null,
+          "env": "FERRICHECK_EGRESS_ALLOW_CIDRS",
+          "help": "Specific private/internal CIDRs (or bare IPs) outbound egress may reach even when `FERRICHECK_ALLOW_PRIVATE_EGRESS` is `false` (comma-separated, e.g. `10.0.0.0/8,172.16.0.0/12`).",
+          "long": "egress-allow-cidrs",
+          "name": "--egress-allow-cidrs",
+          "positional": false,
+          "repeated": true,
+          "required": false,
+          "short": null,
+          "value": "ALLOW_CIDRS",
+          "values": []
+        },
+        {
+          "default": null,
+          "env": "FERRICHECK_EGRESS_ALLOW_HOSTS",
+          "help": "Hostnames or `*.suffix` patterns outbound egress may resolve to private addresses (comma-separated, case-insensitive, e.g. `host.docker.internal,*.corp.internal`).",
+          "long": "egress-allow-hosts",
+          "name": "--egress-allow-hosts",
+          "positional": false,
+          "repeated": true,
+          "required": false,
+          "short": null,
+          "value": "ALLOW_HOSTS",
+          "values": []
+        },
+        {
+          "default": null,
+          "env": "FERRICHECK_EGRESS_DENY_CIDRS",
+          "help": "CIDRs (or bare IPs) always refused for outbound egress, overriding `FERRICHECK_ALLOW_PRIVATE_EGRESS`, `FERRICHECK_EGRESS_ALLOW_CIDRS`, and `FERRICHECK_EGRESS_ALLOW_HOSTS` (comma-separated).",
+          "long": "egress-deny-cidrs",
+          "name": "--egress-deny-cidrs",
+          "positional": false,
+          "repeated": true,
+          "required": false,
+          "short": null,
+          "value": "DENY_CIDRS",
+          "values": []
+        },
+        {
+          "default": null,
+          "env": "FERRICHECK_EGRESS_ALLOW_METADATA",
+          "help": "Allow outbound egress to cloud instance metadata endpoints (IMDS: `169.254.169.254`, `169.254.170.2`, `100.100.100.200`, `fd00:ec2::254`). Defaults to `false`.",
+          "long": "egress-allow-metadata",
+          "name": "--egress-allow-metadata",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": []
+        },
+        {
+          "default": null,
           "env": "FERRICHECK_DNS_RESOLVER",
           "help": "The nameserver (`address` or `address:port`) asked for the TXT records that prove an organization owns an email domain. The system resolver when unset.",
           "long": "dns-resolver",
@@ -2309,58 +2613,6 @@
           "required": false,
           "short": null,
           "value": "METRICS_BIND",
-          "values": []
-        },
-        {
-          "default": null,
-          "env": "FERRICHECK_EGRESS_ALLOW_CIDRS",
-          "help": "Specific private/internal CIDRs (or bare IPs) outbound egress may reach even when `FERRICHECK_ALLOW_PRIVATE_EGRESS` is `false` (comma-separated, e.g. `10.0.0.0/8,172.16.0.0/12`).",
-          "long": "egress-allow-cidrs",
-          "name": "--egress-allow-cidrs",
-          "positional": false,
-          "repeated": true,
-          "required": false,
-          "short": null,
-          "value": "ALLOW_CIDRS",
-          "values": []
-        },
-        {
-          "default": null,
-          "env": "FERRICHECK_EGRESS_ALLOW_HOSTS",
-          "help": "Hostnames or `*.suffix` patterns outbound egress may resolve to private addresses (comma-separated, case-insensitive, e.g. `host.docker.internal,*.corp.internal`).",
-          "long": "egress-allow-hosts",
-          "name": "--egress-allow-hosts",
-          "positional": false,
-          "repeated": true,
-          "required": false,
-          "short": null,
-          "value": "ALLOW_HOSTS",
-          "values": []
-        },
-        {
-          "default": null,
-          "env": "FERRICHECK_EGRESS_DENY_CIDRS",
-          "help": "CIDRs (or bare IPs) always refused for outbound egress, overriding `FERRICHECK_ALLOW_PRIVATE_EGRESS`, `FERRICHECK_EGRESS_ALLOW_CIDRS`, and `FERRICHECK_EGRESS_ALLOW_HOSTS` (comma-separated).",
-          "long": "egress-deny-cidrs",
-          "name": "--egress-deny-cidrs",
-          "positional": false,
-          "repeated": true,
-          "required": false,
-          "short": null,
-          "value": "DENY_CIDRS",
-          "values": []
-        },
-        {
-          "default": null,
-          "env": "FERRICHECK_EGRESS_ALLOW_METADATA",
-          "help": "Allow outbound egress to cloud instance metadata endpoints (IMDS: `169.254.169.254`, `169.254.170.2`, `100.100.100.200`, `fd00:ec2::254`). Defaults to `false`.",
-          "long": "egress-allow-metadata",
-          "name": "--egress-allow-metadata",
-          "positional": false,
-          "repeated": false,
-          "required": false,
-          "short": null,
-          "value": null,
           "values": []
         }
       ],

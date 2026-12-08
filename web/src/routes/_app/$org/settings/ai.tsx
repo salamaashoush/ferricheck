@@ -11,7 +11,7 @@ import { useServerMeta } from "#/lib/meta";
 export const Route = createFileRoute("/_app/$org/settings/ai")({
   loader: async ({ context, params }) => {
     const organization = await context.queryClient.ensureQueryData(orgQuery(params.org));
-    if (organization.can.includes("billing.manage")) {
+    if ((organization.can as readonly string[]).includes("ai.manage")) {
       await context.queryClient.ensureQueryData(aiProviderQuery(params.org));
     }
   },
@@ -45,7 +45,7 @@ function AiSettings() {
   const { org } = Route.useParams();
   const { data: organization } = useSuspenseQuery(orgQuery(org));
   const meta = useServerMeta();
-  const canManage = organization.can.includes("billing.manage");
+  const canManage = (organization.can as readonly string[]).includes("ai.manage");
   return (
     <>
       <PageHeader

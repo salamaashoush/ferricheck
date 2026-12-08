@@ -24,8 +24,8 @@ elsewhere. The control plane image takes `--build-arg PROFILE=release-fast`
 (thin LTO) on a machine without the memory fat LTO needs, and
 `--build-arg CARGO_FEATURES=otel` to strip the `cloud` billing/plan feature
 for a self-hosted-only binary (the default `CARGO_FEATURES=otel,cloud`
-keeps SaaS support available while auto-detecting paywall-free self-hosted
-mode whenever `STRIPE_SECRET_KEY` is unset).
+keeps SaaS support available while defaulting to paywall-free
+`FERRICHECK_EDITION=self-hosted` mode).
 
 ## Quick start: single-box self-hosting
 
@@ -105,8 +105,7 @@ docker compose -f selfhost.yaml up -d
   control plane database (for example,
   `docker compose -f selfhost.yaml exec server ferricheck-server operator grant ops@example.com --staff --verify`).
 - **Unrestricted by default**: self-hosted installs run without commercial
-  plan tiers or paywalls (`FERRICHECK_PLANS_ENABLED` auto-detects from
-  `STRIPE_SECRET_KEY`).
+  plan tiers or paywalls (`FERRICHECK_EDITION=self-hosted` by default).
 
 ## Docker Compose (multi-replica with sandboxed runners)
 

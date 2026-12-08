@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ferricheck · Monitoring your coding agent can operate</title>
+    <meta
+      name="description"
+      content="Synthetic monitoring, on-call and status pages that your coding agent operates end to end: it writes the check, runs it in a real browser on our runners or inside your network, and works the incident."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="ferricheck" />
+    <meta property="og:title" content="ferricheck · Monitoring your coding agent can operate" />
+    <meta
+      property="og:description"
+      content="Synthetic monitoring, on-call and status pages that your coding agent operates end to end: it writes the check, runs it in a real browser on our runners or inside your network, and works the incident."
+    />
+    <meta property="og:url" content="https://ferricheck.com/" />
+    <meta property="og:image" content="https://ferricheck.com/site/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="ferricheck: monitoring, on-call and status pages your coding agent operates"
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="ferricheck · Monitoring your coding agent can operate" />
+    <meta
+      name="twitter:description"
+      content="Synthetic monitoring, on-call and status pages that your coding agent operates end to end: it writes the check, runs it in a real browser on our runners or inside your network, and works the incident."
+    />
+    <meta name="twitter:image" content="https://ferricheck.com/site/og.png" />
+    <link rel="canonical" href="https://ferricheck.com/" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/src/styles.css" />
+    <script>
+      (function () {
+        try {
+          var stored = localStorage.getItem("theme");
+          var prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+          var dark = stored === "dark" || ((stored === "system" || !stored) && prefersDark);
+          document.documentElement.classList.toggle("dark", dark);
+        } catch (_) {}
+      })();
+    </script>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "ferricheck",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "Web, macOS, Linux",
+        "description": "Synthetic monitoring, on-call and status pages that your coding agent operates end to end: it writes the check, runs it in a real browser on our runners or inside your network, and works the incident.",
+        "url": "https://ferricheck.com/",
+        "image": "https://ferricheck.com/site/og.png",
+        "featureList": [
+          "14 check kinds: HTTP, multistep API, heartbeat, browser, performance, accessibility, audit, heap, MCP, LLM, WebMCP, TCP, DNS and SSL certificate checks",
+          "Browser checks and sessions in Chromium, Firefox, WebKit and Lightpanda",
+          "Private locations, outbound tunnels and RFC 9421 Web Bot Auth",
+          "SLOs with multi-window burn-rate alerts, change events, alert routes, escalation policies, SMS/voice paging and on-call schedules",
+          "Incidents with automatic grouping, postmortems and public status pages",
+          "Test suites on hosted workers with flaky test detection, failure clusters and CTRF/SARIF/HTML/JUnit exports",
+          "Hosted browser sessions over CDP and MCP with live view, takeover and replays",
+          "A 129-tool MCP server with 9 in-band session tools, a CLI, a 15-resource Terraform provider and a REST API"
+        ]
+      }
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

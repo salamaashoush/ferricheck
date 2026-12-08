@@ -105,6 +105,12 @@ export function stale(org: string, type: EventKind, data: Payload): QueryKey[] {
         [...keys.org(org), "detail"],
         [...keys.org(org), "data-controls"],
       ];
+    case "org.updated":
+      return [
+        [...keys.org(org), "detail"],
+        [...keys.org(org), "ai-provider"],
+        [...keys.org(org), "usage"],
+      ];
     case "visual.updated":
       return [keys.visual(org), ...check];
     // A batch of results changes the run and its lists; a verdict, a suite's

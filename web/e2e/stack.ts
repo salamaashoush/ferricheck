@@ -28,14 +28,6 @@ export const TWILIO_AUTH_TOKEN = "twilio_e2e";
 export const splunkUrl = `http://127.0.0.1:${Number(mailPort) + 8}`;
 /** The web app, the origin every spec drives and every cookie belongs to. */
 export const webUrl = `http://localhost:${webPort}`;
-/**
- * The same build started a second time with the public site on
- * (`FERRICHECK_SITE=true`), against the same control plane. A browser sends
- * `localhost` cookies to every port, so a session made on `webUrl` is a
- * session here too.
- */
-export const sitePort = String(Number(webPort) + 100);
-export const siteUrl = `http://localhost:${sitePort}`;
 
 /**
  * The database a control plane started here runs on. Deliberately not

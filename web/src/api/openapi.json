@@ -7622,7 +7622,7 @@
           "organizations"
         ],
         "summary": "Remove the organization's AI provider configuration",
-        "description": "Clears both the multi-provider configuration and any legacy Anthropic key so the organization falls back to the server's AI provider (if configured).",
+        "description": "Clears the organization's AI provider configuration so the organization falls back to the server's AI provider (if configured).",
         "operationId": "organizations_delete_ai_provider",
         "parameters": [
           {
@@ -8457,347 +8457,6 @@
           {
             "api_key": [
               "alerting:write"
-            ]
-          },
-          {
-            "session": []
-          }
-        ]
-      }
-    },
-    "/api/v1/orgs/{org}/anthropic-key": {
-      "get": {
-        "tags": [
-          "organizations"
-        ],
-        "summary": "Get the organization's Anthropic key",
-        "description": "Whether one is stored, and its last four characters; never the key.",
-        "operationId": "organizations_get_key",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AnthropicKey"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "The request is malformed: its query or body could not be read.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No credentials, or credentials that are not valid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The credentials may not do this.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Nothing is there, or the caller does not reach it.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Too many requests; `Retry-After` says when to try again.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "The server failed.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "api_key": [
-              "admin"
-            ]
-          },
-          {
-            "session": []
-          }
-        ]
-      },
-      "put": {
-        "tags": [
-          "organizations"
-        ],
-        "summary": "Store the organization's Anthropic key",
-        "description": "Replaces any key stored before. From now on the organization's model calls go out with it, and none counts against the plan's explanations or agent credit.",
-        "operationId": "organizations_put_key",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AnthropicKeyInput"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AnthropicKey"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "The request is malformed: its query or body could not be read.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No credentials, or credentials that are not valid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The credentials may not do this.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Nothing is there, or the caller does not reach it.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The change conflicts with the resource as it is now.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "The input is not valid; `field` names the part at fault.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Too many requests; `Retry-After` says when to try again.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "The server failed.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "api_key": [
-              "admin"
-            ]
-          },
-          {
-            "session": []
-          }
-        ]
-      },
-      "delete": {
-        "tags": [
-          "organizations"
-        ],
-        "summary": "Remove the organization's Anthropic key",
-        "description": "Its model calls go out with ferricheck's key again, within the plan.",
-        "operationId": "organizations_delete_key",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {},
-          "400": {
-            "description": "The request is malformed: its query or body could not be read.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No credentials, or credentials that are not valid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The credentials may not do this.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No key is stored",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The change conflicts with the resource as it is now.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "The input is not valid; `field` names the part at fault.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Too many requests; `Retry-After` says when to try again.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "The server failed.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "api_key": [
-              "admin"
             ]
           },
           {
@@ -40793,7 +40452,7 @@
         "security": [
           {
             "api_key": [
-              "checks:read"
+              "sessions:run"
             ]
           },
           {
@@ -66145,44 +65804,6 @@
           }
         }
       },
-      "AnthropicKey": {
-        "type": "object",
-        "required": [
-          "set"
-        ],
-        "properties": {
-          "set": {
-            "type": "boolean",
-            "description": "Whether the organization stored a key."
-          },
-          "hint": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The key's last four characters."
-          },
-          "setAt": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time"
-          }
-        }
-      },
-      "AnthropicKeyInput": {
-        "type": "object",
-        "required": [
-          "key"
-        ],
-        "properties": {
-          "key": {
-            "type": "string",
-            "description": "An Anthropic API key, `sk-ant-…`."
-          }
-        }
-      },
       "ApiKey": {
         "type": "object",
         "required": [
@@ -74463,7 +74084,8 @@
           "access.updated",
           "alerting.updated",
           "status_page.updated",
-          "billing.updated"
+          "billing.updated",
+          "org.updated"
         ]
       },
       "ExchangeRequest": {
@@ -79689,7 +79311,7 @@
           },
           "edition": {
             "type": "string",
-            "description": "`\"cloud\"` when built with the `cloud` feature and plans are enabled,\notherwise `\"self_hosted\"`."
+            "description": "`\"cloud\"` when `FERRICHECK_EDITION=cloud`, otherwise `\"self_hosted\"`."
           },
           "billing": {
             "type": "boolean",
@@ -80746,6 +80368,7 @@
           "agents.manage",
           "sso.manage",
           "billing.manage",
+          "ai.manage",
           "locations.manage",
           "values.edit",
           "alerts.read",

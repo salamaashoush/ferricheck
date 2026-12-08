@@ -109,7 +109,25 @@ export function OrganizationUsage({ org }: { org: string }) {
   const runs = days.reduce((sum, day) => sum + day.apiRuns + day.browserRuns, 0);
   const browserRuns = days.reduce((sum, day) => sum + day.browserRuns, 0);
   const totalRuns = projects.reduce((sum, p) => sum + p.runs, 0);
-  const publicKinds = metered.byKind.filter((kind) => kind.public);
+  const totalWorkerSeconds = metered.byKind.reduce((sum, kind) => sum + kind.workerSeconds, 0);
+  const kinds = meta.plans
+    ? metered.byKind.filter((kind) => kind.public)
+    : Array.from(
+        metered.byKind
+          .reduce((acc, kind) => {
+            const key = `${kind.kind}-${kind.browser}`;
+            const existing = acc.get(key);
+            if (existing) {
+              existing.jobs += kind.jobs;
+              existing.workerSeconds += kind.workerSeconds;
+              existing.platformJobs += kind.platformJobs;
+            } else {
+              acc.set(key, { ...kind });
+            }
+            return acc;
+          }, new Map<string, Schemas["KindUsage"]>())
+          .values(),
+      );
   const pools = metered.pools.filter((pool) => !pool.public);
   return (
     <Page>
@@ -139,7 +157,7 @@ export function OrganizationUsage({ org }: { org: string }) {
         items={[
           {
             label: meta.plans ? "Worker time on ferricheck" : "Worker time",
-            value: workerTime(metered.publicWorkerSeconds),
+            value: workerTime(meta.plans ? metered.publicWorkerSeconds : totalWorkerSeconds),
             sub: "Every kind of work, counted each hour",
           },
           { label: "Runs", value: count(runs) },
@@ -258,7 +276,7 @@ export function OrganizationUsage({ org }: { org: string }) {
         </Panel>
       </Section>
       <AiSection ai={metered.ai} hasPlans={meta.plans} />
-      {publicKinds.length > 0 && (
+      {kinds.length > 0 && (
         <Section
           id="kinds"
           title="Worker time by kind"
@@ -270,7 +288,7 @@ export function OrganizationUsage({ org }: { org: string }) {
         >
           <DataTable
             label="Worker time by kind"
-            rows={publicKinds}
+            rows={kinds}
             rowKey={(kind) => `${kind.kind}-${kind.browser}`}
             columns={[
               { id: "work", header: "Work", grow: true, cell: (kind) => KINDS[kind.kind] ?? kind.kind },

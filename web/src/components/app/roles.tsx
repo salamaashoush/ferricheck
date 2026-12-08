@@ -16,6 +16,7 @@ export type Role = Schemas["Role"];
 export type ProjectRole = Schemas["ProjectRole"];
 export type CustomRole = Schemas["CustomRoleView"];
 export type OrgAction = Schemas["OrgAction"];
+export type OrgActionOption = OrgAction | "ai.manage";
 export type ProjectAction = Schemas["ProjectAction"];
 
 /**
@@ -128,7 +129,7 @@ export function RolePicker({
 }
 
 /** What each action lets a role do, as the role editor lists them. */
-export const ORG_ACTIONS: { value: OrgAction; text: string; description: string }[] = [
+export const ORG_ACTIONS: { value: OrgActionOption; text: string; description: string }[] = [
   { value: "projects.create", text: "Create projects", description: "Make a project and become its admin." },
   {
     value: "organization.edit",
@@ -146,6 +147,11 @@ export const ORG_ACTIONS: { value: OrgAction; text: string; description: string 
     value: "network.manage",
     text: "Network allowlist",
     description: "The addresses the organization is reached from.",
+  },
+  {
+    value: "ai.manage",
+    text: "AI provider",
+    description: "Configure the organization's AI provider and credentials.",
   },
   { value: "billing.manage", text: "Billing", description: "Plan, payment and spend limit." },
   { value: "locations.manage", text: "Locations", description: "Private locations and their runners." },
@@ -166,6 +172,11 @@ export const ORG_ACTIONS: { value: OrgAction; text: string; description: string 
     description: "Where the audit log is delivered: buckets and Splunk.",
   },
 ];
+
+/** Organization actions available in the custom role picker; hides commercial billing when plans are off. */
+export function orgActionsFor(plans: boolean): { value: OrgActionOption; text: string; description: string }[] {
+  return plans ? ORG_ACTIONS : ORG_ACTIONS.filter((action) => action.value !== "billing.manage");
+}
 
 export const PROJECT_ACTIONS: { value: ProjectAction; text: string; description: string }[] = [
   {

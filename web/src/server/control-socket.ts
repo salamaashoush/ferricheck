@@ -1,5 +1,5 @@
 import { defineWebSocketHandler } from "nitro";
-import { requireApiTarget } from "./api-target";
+import { requireApiTarget, sessionTarget } from "./api-target";
 
 // The production server's proxy for /runner and /tunnel is fetch-based and
 // cannot carry a WebSocket upgrade, so runner and tunnel agent sockets are
@@ -61,7 +61,8 @@ export default defineWebSocketHandler({
       peer.close(1008, "no such socket");
       return;
     }
-    const upstreamUrl = new URL(path, requireApiTarget());
+    const target = path.startsWith("/runner/v1/sessions/") ? sessionTarget() : requireApiTarget();
+    const upstreamUrl = new URL(path, target);
     upstreamUrl.protocol = upstreamUrl.protocol === "https:" ? "wss:" : "ws:";
     const headers: Record<string, string> = {};
     for (const name of ["authorization", "user-agent", "origin", "x-forwarded-for"]) {

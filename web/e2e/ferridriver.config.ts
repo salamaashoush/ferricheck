@@ -8,8 +8,6 @@ import {
   mailUrl,
   modelUrl,
   operatorUrl,
-  sitePort,
-  siteUrl,
   splunkUrl,
   stripeUrl,
   twilioUrl,
@@ -158,17 +156,6 @@ export default {
         // The public URL tells the app's own address from a status page's
         // custom domain.
         env: { PORT: webPort, FERRICHECK_API_URL: apiUrl, FERRICHECK_PUBLIC_URL: webUrl },
-      },
-      {
-        // The build the server above made, with the public site on, for
-        // site.test.ts; every other spec runs against the server without it.
-        name: "site",
-        command: "bun run start",
-        cwd: "..",
-        url: `${siteUrl}/robots.txt`,
-        reuseExistingServer: true,
-        timeout: 60000,
-        env: { PORT: sitePort, FERRICHECK_API_URL: apiUrl, FERRICHECK_PUBLIC_URL: siteUrl, FERRICHECK_SITE: "true" },
       },
     ],
   },

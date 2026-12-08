@@ -10,11 +10,12 @@ import { DialogField, FormDialog } from "#/components/app/dialog";
 import { EmptyState } from "#/components/app/empty-state";
 import { PageHeader } from "#/components/app/page";
 import { RadioCards } from "#/components/app/radio-cards";
-import { ORG_ACTIONS, PROJECT_ACTIONS, PROJECT_ROLES } from "#/components/app/roles";
-import type { CustomRole, OrgAction, ProjectAction } from "#/components/app/roles";
+import { PROJECT_ACTIONS, PROJECT_ROLES, orgActionsFor } from "#/components/app/roles";
+import type { CustomRole, OrgAction, OrgActionOption, ProjectAction } from "#/components/app/roles";
 import { SettingsCard } from "#/components/app/settings";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { useAction } from "#/hooks/use-action";
+import { useServerMeta } from "#/lib/meta";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import { Checkbox } from "#/components/ui/checkbox";
@@ -239,10 +240,11 @@ function RoleDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const meta = useServerMeta();
   const [name, setName] = useState(role?.name ?? "");
   const [description, setDescription] = useState(role?.description ?? "");
   const [base, setBase] = useState<"viewer" | "guest">(role?.base === "guest" ? "guest" : "viewer");
-  const [orgActions, setOrgActions] = useState<OrgAction[]>(role?.orgActions ?? []);
+  const [orgActions, setOrgActions] = useState<OrgActionOption[]>(role?.orgActions ?? []);
   const [projectActions, setProjectActions] = useState<ProjectAction[]>(role?.projectActions ?? []);
   const [seen, setSeen] = useState(role?.id);
   if (open && seen !== role?.id) {
@@ -253,7 +255,7 @@ function RoleDialog({
     setOrgActions(role?.orgActions ?? []);
     setProjectActions(role?.projectActions ?? []);
   }
-  const body = { name, description, base, orgActions, projectActions };
+  const body = { name, description, base, orgActions: orgActions as OrgAction[], projectActions };
   const save = useAction(
     () =>
       role
@@ -330,7 +332,7 @@ function RoleDialog({
           <ActionList
             legend="Across the organization"
             description="Settings and what belongs to no one project."
-            actions={ORG_ACTIONS}
+            actions={orgActionsFor(meta.plans)}
             value={orgActions}
             onChange={setOrgActions}
           />

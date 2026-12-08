@@ -181,7 +181,7 @@ export const ORG_SETTINGS: readonly SettingsGroup[] = [
       { key: "general", label: "General", path: "" },
       { key: "members", label: "Members", path: "members", gate: { org: "members.manage" } },
       { key: "roles", label: "Roles", path: "roles", gate: { org: "members.manage" } },
-      { key: "ai", label: "AI", path: "ai", gate: { org: "billing.manage" } },
+      { key: "ai", label: "AI", path: "ai", gate: { org: "ai.manage" } },
       { key: "billing", label: "Billing", path: "billing", gate: { member: true }, billing: true },
       { key: "observability", label: "Observability", path: "observability", gate: { org: "organization.edit" } },
       { key: "data", label: "Data", path: "data", gate: { org: "organization.edit" } },

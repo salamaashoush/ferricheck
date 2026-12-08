@@ -2,7 +2,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { Cloud, KeyRound, PlugZap, Server, ShieldCheck, Sparkles } from "lucide-react";
 import { useId, useState } from "react";
 import { ApiError, api, errorMessage, unwrap } from "#/api/client";
-import { aiProviderQuery, anthropicKeyQuery, keys } from "#/api/queries";
+import { aiProviderQuery, keys } from "#/api/queries";
 import type {
   AiAuthMode,
   AiProvider,
@@ -339,15 +339,14 @@ function ReadOnlySummary({ stored, hasPlans }: { stored?: OrgAiProvider; hasPlan
           ? "Configure your organization's own AI provider for failure explanations, check authoring, and incident triage. Usage on your own provider is billed directly by your provider and does not count against your plan."
           : "Configure an AI provider for this organization to power failure explanations, check authoring, and incident triage."
       }
-      hint="Only organization admins with billing permissions can manage AI provider settings."
+      hint="Only organization members with AI management permissions can manage AI provider settings."
       readOnly
     >
       {stored ? (
         <StatusBanner stored={stored} />
       ) : (
         <InlineAlert tone="neutral" title="Managed by organization admins">
-          You need billing management permissions to view or configure this organization&apos;s AI provider and
-          credentials.
+          You need AI management permissions to view or configure this organization&apos;s AI provider and credentials.
         </InlineAlert>
       )}
       {stored?.source === "organization" && stored.provider && (
@@ -638,7 +637,7 @@ function AiProviderEditor({ org, stored, hasPlans }: { org: string; stored: OrgA
     return body;
   };
 
-  const invalidates = [aiProviderQuery(org).queryKey, anthropicKeyQuery(org).queryKey, keys.org(org), keys.me];
+  const invalidates = [aiProviderQuery(org).queryKey, keys.org(org), keys.me];
 
   const save = useAction(
     (body: OrgAiProviderInput) =>

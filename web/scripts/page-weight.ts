@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { gzipSync } from "node:zlib";
-import { sitePages } from "../src/components/site/content";
 import { freePort, listening, output, start } from "./built-server";
 
 // Weighs the scripts each public page makes a browser fetch before it runs:
@@ -17,13 +16,10 @@ import { freePort, listening, output, start } from "./built-server";
 
 // About a tenth above what each page loads now, so a new dependency of the
 // root or a layout fails here rather than on every visitor's first load.
-// A page outside the site's product pages loads none of their copy.
-const BUDGETS: { path: string; chunks: number; gzipKb: number; siteCopy: boolean }[] = [
-  { path: "/", chunks: 56, gzipKb: 300, siteCopy: true },
-  { path: "/login", chunks: 73, gzipKb: 335, siteCopy: false },
-  { path: "/docs", chunks: 76, gzipKb: 415, siteCopy: false },
+const BUDGETS: { path: string; chunks: number; gzipKb: number }[] = [
+  { path: "/login", chunks: 73, gzipKb: 335 },
+  { path: "/docs", chunks: 76, gzipKb: 415 },
 ];
-const SITE_TITLES = Object.values(sitePages("")).map((page) => page.title);
 
 const table = process.argv.includes("--table");
 
@@ -53,12 +49,16 @@ const base = `http://127.0.0.1:${port}`;
 const { child, log } = start({
   PORT: String(port),
   FERRICHECK_API_URL: `http://127.0.0.1:${(api.address() as AddressInfo).port}`,
-  FERRICHECK_SITE: "true",
 });
 
 let failures = 0;
 try {
   await listening(base, child, log);
+  const root = await fetch(`${base}/`, { redirect: "manual" });
+  const location = root.headers.get("location") ?? "";
+  if (root.status < 300 || root.status >= 400 || !location.endsWith("/login")) {
+    throw new Error(`/ answered ${root.status} (location: ${location}), expected redirect to /login: ${log()}`);
+  }
   for (const budget of BUDGETS) {
     const response = await fetch(`${base}${budget.path}`, { redirect: "manual" });
     if (response.status !== 200) throw new Error(`${budget.path} answered ${response.status}: ${log()}`);
@@ -66,14 +66,8 @@ try {
     const weights = scripts.map((url) => {
       if (!url.startsWith("/")) throw new Error(`${budget.path} loads ${url} from elsewhere`);
       const code = readFileSync(`${output}public${url}`);
-      const copy = SITE_TITLES.some((title) => code.includes(title));
-      return { url, raw: code.length, gzip: gzipSync(code).length, copy };
+      return { url, raw: code.length, gzip: gzipSync(code).length };
     });
-    const copied = weights.filter(({ copy }) => copy).map(({ url }) => url);
-    if (!budget.siteCopy && copied.length > 0) {
-      failures++;
-      console.log(`FAIL ${budget.path} loads the site's product copy in ${copied.join(", ")}`);
-    }
     const gzipKb = weights.reduce((sum, { gzip }) => sum + gzip, 0) / 1024;
     const rawKb = weights.reduce((sum, { raw }) => sum + raw, 0) / 1024;
     const over = scripts.length > budget.chunks || gzipKb > budget.gzipKb;

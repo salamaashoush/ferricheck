@@ -9,11 +9,12 @@ and cancel there; everyone else reads it. The same summary is
 `GET /api/v1/orgs/{org}/billing`, and the plans with their limits and
 prices are `GET /api/v1/public/plans`, which needs no credentials.
 
-Self-hosted servers without Stripe run unrestricted under **FSL-1.1-ALv2**
-with no plan limits or browser-minute metering unless an operator enables
-plan enforcement with `FERRICHECK_PLANS_ENABLED=on`. On a server with plans
-enabled and no payments configured, the page shows the operator-assigned plan
-and its limits, and browser time is not metered there.
+Self-hosted servers run unrestricted under **FSL-1.1-ALv2** with no plan
+limits or browser-minute metering (`FERRICHECK_EDITION=self-hosted` by
+default). Hosted cloud deployments enable commercial plans with
+`FERRICHECK_EDITION=cloud`. On a server with plans enabled and no payments
+configured, the page shows the operator-assigned plan and its limits, and
+browser time is not metered there.
 
 ## Plans
 
