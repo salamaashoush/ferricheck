@@ -74,8 +74,8 @@ jsonschema = { version = "0.64", default-features = false }
 hkdf = "0.13"
 hmac = "0.13"
 lettre = { version = "0.11", default-features = false, features = ["builder", "hostname", "smtp-transport", "tokio1-rustls", "rustls-native-certs", "ring", "pool"] }
-metrics = "0.24"
-metrics-exporter-prometheus = { version = "0.18", default-features = false }
+metrics = "0.25"
+metrics-exporter-prometheus = { version = "0.19", default-features = false }
 mimalloc = "0.1"
 nix = { version = "0.32", default-features = false, features = ["fs", "hostname", "signal", "user"] }
 parking_lot = "0.13"
@@ -84,7 +84,7 @@ object_store = { version = "0.14", features = ["aws"] }
 # The HTTP client is ours (the egress-checked one), so its own reqwest stays out.
 openidconnect = { version = "4", default-features = false, features = ["accept-string-booleans"] }
 saml-rs = { version = "0.8", default-features = false, features = ["crypto-rustcrypto"] }
-qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+qrcode = { version = "0.15", default-features = false, features = ["svg"] }
 p256 = { version = "0.14", default-features = false, features = ["ecdh", "ecdsa", "std"] }
 rand = "0.10"
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
