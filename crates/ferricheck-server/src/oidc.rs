@@ -322,7 +322,9 @@ mod tests {
       .await
       .unwrap_err();
     assert!(
-      error.to_string().contains("169.254.169.254 is a cloud metadata address"),
+      error
+        .to_string()
+        .contains("169.254.169.254 is a cloud metadata address"),
       "{error}"
     );
   }

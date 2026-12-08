@@ -435,6 +435,7 @@ pub async fn baselines(
         path: row.path,
         digest: row.digest,
         size: u64::try_from(row.size).unwrap_or(0),
+        masks: Vec::new(),
       })
       .collect(),
   )

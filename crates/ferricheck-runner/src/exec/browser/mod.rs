@@ -890,6 +890,7 @@ mod tests {
       platform: "linux-x64".into(),
       managed: true,
       update: Some(ferricheck_core::visual::SnapshotUpdate::Changed),
+      masks: std::collections::BTreeMap::new(),
     };
     let launch = Launch {
       visual: Some(&prepared),
