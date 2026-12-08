@@ -324,7 +324,7 @@ pub async fn run(
   let secrets_path = secrets_dir(ctx, job);
   let _secrets_guard = SecretsDirGuard::new(secrets_path.clone());
   let files = match async {
-    let files = JobFiles::new(&ctx.work_dir, job, &dir).await?;
+    let files = JobFiles::for_ctx(ctx, job, &dir).await?;
     tokio::fs::write(dir.join("webmcp.js"), SCRIPT).await?;
     Ok::<_, std::io::Error>(files)
   }

@@ -11,6 +11,7 @@ deploy/hetzner/*.env.op
 *.pem
 *.key
 .claude/
+.ferridriver/
 .cargo/config.toml
 /data/
 .DS_Store

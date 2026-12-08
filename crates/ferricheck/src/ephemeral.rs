@@ -304,8 +304,8 @@ async fn open_inner(
   };
   let connected = {
     let startup = async {
-      let mut agent = ferricheck_runner::tunnel::start(
-        ferricheck_runner::tunnel::TunnelConfig {
+      let mut agent = ferricheck_tunnel::start(
+        ferricheck_tunnel::TunnelConfig {
           url: remote.base()?,
           key,
           name: Some(name),

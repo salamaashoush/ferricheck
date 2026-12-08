@@ -23,6 +23,7 @@ mod config;
 mod process;
 
 use std::path::{Path, PathBuf};
+#[cfg(test)]
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -36,19 +37,17 @@ use uuid::Uuid;
 use self::artifacts::{assemble, collect, over_budget, prepare};
 #[cfg(test)]
 use self::config::config_json;
+pub use self::config::create_secrets_dir;
 use self::config::{
   BotAuthLaunch, ClientCertLaunch, Launch, RECORDED_HAR, TLS_CA_BUNDLE, TLS_CLIENT_CERT, TLS_CLIENT_KEY,
   WEB_BOT_AUTH_KEY, bot_auth_is_https, check_proxy, client_cert_origins, config_toml, context_extension,
   redact_tls_secrets,
 };
 pub(crate) use self::config::{
-  FERRIDRIVER_CONFIG, SecretsDirGuard, browser_proxy, create_secrets_dir, prepare_bot_auth_config, redact_bot_auth,
-  worker_env_and_secrets,
+  FERRIDRIVER_CONFIG, SecretsDirGuard, browser_proxy, prepare_bot_auth_config, redact_bot_auth, worker_env_and_secrets,
 };
-pub(crate) use self::process::{
-  Ferridriver, Finished, acquire_warm_worker, command, run_child, worker_error_outcome, worker_error_should_fallback,
-  worker_stop_token,
-};
+pub use self::process::{Ferridriver, Finished, command, run_child};
+pub(crate) use self::process::{worker_error_outcome, worker_stop_token};
 use crate::exec::files::JobFiles;
 use crate::exec::http::elapsed_ms;
 use crate::exec::live;
@@ -536,7 +535,10 @@ async fn try_worker_run_test(
   limit: Duration,
   started: Instant,
 ) -> Option<Result<(Streamed, String), Box<Outcome>>> {
-  let worker = acquire_warm_worker(ctx).await?;
+  if ctx.sandbox.is_some() {
+    return None;
+  }
+  let pool = ctx.worker_pool.as_ref()?;
   let (env, secret_vars) = worker_env_and_secrets(secrets);
   let args = crate::worker::JobRunTestArgs {
     work_dir: dir.to_path_buf(),
@@ -548,7 +550,7 @@ async fn try_worker_run_test(
     navigation_policy: None,
     timeout_ms: u64::try_from(limit.as_millis()).unwrap_or(u64::MAX),
   };
-  let (event_tx, mut event_rx) = tokio::sync::mpsc::channel::<crate::worker::WorkerEvent>(256);
+  let (event_tx, mut event_rx) = tokio::sync::mpsc::channel::<serde_json::Value>(256);
   let event_files = files.clone();
   let event_secrets = secrets.clone();
   let collector = tokio::spawn(async move {
@@ -556,9 +558,8 @@ async fn try_worker_run_test(
     let mut steps = live::Steps::default();
     let mut streamed = Streamed::default();
     let has_live = live.is_some();
-    while let Some(event) = event_rx.recv().await {
-      if let crate::worker::WorkerEventPayload::Reporter { data } = event.payload
-        && let Ok(line) = serde_json::to_vec(&data)
+    while let Some(data) = event_rx.recv().await {
+      if let Ok(line) = serde_json::to_vec(&data)
         && apply_stream_line(
           &line,
           &event_files,
@@ -577,28 +578,16 @@ async fn try_worker_run_test(
     streamed
   });
 
-  let call_result = worker
-    .run_test(
-      &args,
-      Arc::new(secrets.clone()),
-      Some(event_tx),
-      limit,
-      worker_stop_token(),
-    )
-    .await;
+  let call_result = pool.run_test(args, secrets, event_tx, limit, worker_stop_token()).await;
   let streamed = collector.await.unwrap_or_default();
 
-  match call_result {
+  match call_result? {
     Ok(value) => {
       let log = value
         .get("log")
         .and_then(serde_json::Value::as_str)
         .map_or_default(|text| secrets.redact(text));
       Some(Ok((streamed, log)))
-    },
-    Err(err) if worker_error_should_fallback(&err) => {
-      tracing::debug!(error = %err, "warm worker run_test failed; falling back to cold CLI");
-      None
     },
     Err(err) => Some(Err(Box::new(worker_error_outcome(err, elapsed_ms(started), secrets)))),
   }
@@ -751,7 +740,7 @@ fn judge(tests: &[TestOutcome], errors: &[String]) -> (RunStatus, Option<String>
   }
 }
 
-pub(crate) async fn allowed_target(url: &str, ctx: &Context) -> Result<(), String> {
+pub async fn allowed_target(url: &str, ctx: &Context) -> Result<(), String> {
   let parsed = url::Url::parse(url).map_err(|e| format!("Invalid URL: {e}"))?;
   let host = parsed
     .host_str()
@@ -781,7 +770,8 @@ fn tail(text: &str, max: usize) -> String {
   format!("…{}", &text[start..])
 }
 
-pub(crate) fn first_lines(text: &str, lines: usize) -> String {
+#[must_use]
+pub fn first_lines(text: &str, lines: usize) -> String {
   text
     .lines()
     .filter(|line| !line.trim().is_empty())
@@ -1431,122 +1421,74 @@ mod tests {
   #[derive(Clone, Copy)]
   enum MockBrowserWorkerMode {
     Pass,
-    Draining,
-    UnknownVerb,
+    Fallback,
   }
 
-  fn mock_browser_frames(
-    cmd: &crate::worker::client::WorkerCommand,
-    mode: MockBrowserWorkerMode,
-  ) -> Vec<crate::worker::client::WorkerFrame> {
-    use crate::worker::client::{
-      WorkerError, WorkerErrorCode, WorkerEvent, WorkerEventPayload, WorkerFrame, WorkerResponse, WorkerVerb,
-    };
+  fn mock_browser_worker_pool(mode: MockBrowserWorkerMode) -> Arc<dyn crate::worker::WarmWorkerPool> {
+    struct MockPool(MockBrowserWorkerMode);
 
-    match (cmd.verb, mode) {
-      (WorkerVerb::RunTest, MockBrowserWorkerMode::Pass) => vec![
-        WorkerFrame::Event(WorkerEvent {
-          id: cmd.id,
-          payload: WorkerEventPayload::Reporter {
-            data: json!({
-              "kind": "run-started",
-              "preamble": { "suite": { "type": "project", "tests": [{
-                "id": "t1", "title": "loads home", "projectName": "chromium",
-                "location": { "file": "check.test.ts", "line": 1, "column": 1 },
-                "titlePath": ["", "chromium", "check.test.ts", "loads home"],
-                "tags": [], "annotations": [], "retries": 0, "timeout": 30000, "repeatEachIndex": 0
-              }] } }
-            }),
-          },
-        }),
-        WorkerFrame::Event(WorkerEvent {
-          id: cmd.id,
-          payload: WorkerEventPayload::Reporter {
-            data: json!({
-              "kind": "test-finished",
-              "outcome": {
-                "test_id": { "file": "check.test.ts", "suite": "check.test.ts", "name": "loads home", "root_path": "check.test.ts" },
-                "status": "passed", "duration_ms": 42, "attempt": 1, "max_attempts": 1, "attachments": []
-              }
-            }),
-          },
-        }),
-        WorkerFrame::Response(WorkerResponse {
-          id: cmd.id,
-          ok: true,
-          result: Some(json!({ "log": "worker ok" })),
-          error: None,
-        }),
-      ],
-      (WorkerVerb::RunTest, MockBrowserWorkerMode::Draining) => vec![WorkerFrame::Response(WorkerResponse {
-        id: cmd.id,
-        ok: false,
-        result: None,
-        error: Some(WorkerError {
-          code: WorkerErrorCode::Draining,
-          message: "draining".to_owned(),
-        }),
-      })],
-      (WorkerVerb::RunTest, MockBrowserWorkerMode::UnknownVerb) => vec![WorkerFrame::Response(WorkerResponse {
-        id: cmd.id,
-        ok: false,
-        result: None,
-        error: Some(WorkerError {
-          code: WorkerErrorCode::UnknownVerb,
-          message: "unknown verb \"job.run_test\"".to_owned(),
-        }),
-      })],
-      _ => vec![WorkerFrame::Response(WorkerResponse {
-        id: cmd.id,
-        ok: true,
-        result: Some(json!({ "ok": true })),
-        error: None,
-      })],
-    }
-  }
-
-  fn mock_browser_worker_pool(mode: MockBrowserWorkerMode) -> Arc<crate::worker::ProcessWorkerPool> {
-    use tokio::io::{AsyncWriteExt as _, BufReader};
-
-    use crate::worker::client::{MAX_FRAME_BYTES, WorkerClient, WorkerCommand, encode_nul_frame, read_nul_frame};
-    use crate::worker::pool::{BoxFuture, ProcessWorkerPool, WorkerFactory, WorkerPoolConfig};
-
-    struct MockFactory(MockBrowserWorkerMode);
-    impl WorkerFactory for MockFactory {
-      fn probe_support(&self) -> BoxFuture<'_, bool> {
-        Box::pin(async { true })
-      }
-      fn spawn(&self, _slot: usize) -> BoxFuture<'_, Result<Arc<WorkerClient>, crate::worker::ClientError>> {
+    impl crate::worker::WarmWorkerPool for MockPool {
+      fn run_test<'a>(
+        &'a self,
+        _args: crate::worker::JobRunTestArgs,
+        _secrets: &'a Secrets,
+        reporter_tx: tokio::sync::mpsc::Sender<serde_json::Value>,
+        _timeout: Duration,
+        _stop: Option<tokio_util::sync::CancellationToken>,
+      ) -> crate::worker::BoxFuture<'a, Option<Result<serde_json::Value, crate::worker::WorkerCallError>>> {
         let mode = self.0;
         Box::pin(async move {
-          let (client_io, server_io) = tokio::io::duplex(64 * 1024);
-          let (client_read, client_write) = tokio::io::split(client_io);
-          let (server_read, mut server_write) = tokio::io::split(server_io);
-          tokio::spawn(async move {
-            let mut reader = BufReader::new(server_read);
-            while let Ok(Some(bytes)) = read_nul_frame(&mut reader, MAX_FRAME_BYTES).await {
-              let cmd: WorkerCommand = serde_json::from_slice(&bytes).unwrap();
-              for frame in mock_browser_frames(&cmd, mode) {
-                let encoded = encode_nul_frame(&frame, MAX_FRAME_BYTES).unwrap();
-                if server_write.write_all(&encoded).await.is_err() {
-                  return;
-                }
-              }
-            }
-          });
-          Ok(WorkerClient::from_streams(client_read, client_write, MAX_FRAME_BYTES))
+          match mode {
+            MockBrowserWorkerMode::Pass => {
+              let _ = reporter_tx
+                .send(json!({
+                  "kind": "run-started",
+                  "preamble": { "suite": { "type": "project", "tests": [{
+                    "id": "t1", "title": "loads home", "projectName": "chromium",
+                    "location": { "file": "check.test.ts", "line": 1, "column": 1 },
+                    "titlePath": ["", "chromium", "check.test.ts", "loads home"],
+                    "tags": [], "annotations": [], "retries": 0, "timeout": 30000, "repeatEachIndex": 0
+                  }] } }
+                }))
+                .await;
+              let _ = reporter_tx
+                .send(json!({
+                  "kind": "test-finished",
+                  "outcome": {
+                    "test_id": { "file": "check.test.ts", "suite": "check.test.ts", "name": "loads home", "root_path": "check.test.ts" },
+                    "status": "passed", "duration_ms": 42, "attempt": 1, "max_attempts": 1, "attachments": []
+                  }
+                }))
+                .await;
+              Some(Ok(json!({ "log": "worker ok" })))
+            },
+            MockBrowserWorkerMode::Fallback => None,
+          }
         })
+      }
+
+      fn audit<'a>(
+        &'a self,
+        _args: crate::worker::JobAuditArgs,
+        _secrets: &'a Secrets,
+        _timeout: Duration,
+        _stop: Option<tokio_util::sync::CancellationToken>,
+      ) -> crate::worker::BoxFuture<'a, Option<Result<serde_json::Value, crate::worker::WorkerCallError>>> {
+        Box::pin(async { None })
+      }
+
+      fn heap_check<'a>(
+        &'a self,
+        _args: crate::worker::JobHeapCheckArgs,
+        _secrets: &'a Secrets,
+        _timeout: Duration,
+        _stop: Option<tokio_util::sync::CancellationToken>,
+      ) -> crate::worker::BoxFuture<'a, Option<Result<serde_json::Value, crate::worker::WorkerCallError>>> {
+        Box::pin(async { None })
       }
     }
 
-    ProcessWorkerPool::with_factory(
-      WorkerPoolConfig {
-        size: 1,
-        health_check_interval: Duration::from_secs(60),
-        ..WorkerPoolConfig::default()
-      },
-      Arc::new(MockFactory(mode)),
-    )
+    Arc::new(MockPool(mode))
   }
 
   #[tokio::test]
@@ -1561,11 +1503,10 @@ mod tests {
 
     // 1. Warm worker path succeeds without touching cold CLI.
     let pool = mock_browser_worker_pool(MockBrowserWorkerMode::Pass);
-    assert!(pool.start().await);
     let mut ctx = crate::exec::testing::ctx(true, crate::exec::net::Proxies::none());
     ctx.work_dir = work.clone();
     ctx.ferridriver = "/nonexistent/ferridriver-must-not-run".into();
-    ctx.worker_pool = Some(pool.clone());
+    ctx.worker_pool = Some(pool);
 
     let outcome = run(
       &config,
@@ -1586,43 +1527,37 @@ mod tests {
     assert_eq!(outcome.status, RunStatus::Passed, "{:?}", outcome.error);
     assert_eq!(outcome.detail.tests.len(), 1);
     assert_eq!(outcome.detail.tests[0].title, "[chromium] loads home");
-    pool.shutdown().await;
 
-    // 2. Draining and UnknownVerb (ferridriver v0.9.0) return None so caller falls back to cold CLI.
-    for mode in [MockBrowserWorkerMode::Draining, MockBrowserWorkerMode::UnknownVerb] {
-      let fallback_pool = mock_browser_worker_pool(mode);
-      assert!(fallback_pool.start().await);
-      ctx.worker_pool = Some(fallback_pool.clone());
-      let job = Uuid::now_v7();
-      let files = prepare(
-        &ctx,
-        job,
-        &secrets_dir(&ctx, job),
-        &config,
-        &Secrets::default(),
-        "",
-        "",
-        &[],
-      )
-      .await
-      .unwrap();
-      let fallback = try_worker_run_test(
-        &ctx,
-        &job_dir(&ctx, job),
-        &config,
-        &Secrets::default(),
-        &files,
-        None,
-        Duration::from_secs(10),
-        Instant::now(),
-      )
-      .await;
-      assert!(
-        fallback.is_none(),
-        "unsupported/draining worker triggers cold CLI fallback"
-      );
-      fallback_pool.shutdown().await;
-    }
+    // 2. Fallback returns None so caller falls back to cold CLI.
+    ctx.worker_pool = Some(mock_browser_worker_pool(MockBrowserWorkerMode::Fallback));
+    let job = Uuid::now_v7();
+    let files = prepare(
+      &ctx,
+      job,
+      &secrets_dir(&ctx, job),
+      &config,
+      &Secrets::default(),
+      "",
+      "",
+      &[],
+    )
+    .await
+    .unwrap();
+    let fallback = try_worker_run_test(
+      &ctx,
+      &job_dir(&ctx, job),
+      &config,
+      &Secrets::default(),
+      &files,
+      None,
+      Duration::from_secs(10),
+      Instant::now(),
+    )
+    .await;
+    assert!(
+      fallback.is_none(),
+      "unsupported/draining worker triggers cold CLI fallback"
+    );
 
     let _ = std::fs::remove_dir_all(&work);
   }

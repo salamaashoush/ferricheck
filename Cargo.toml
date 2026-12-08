@@ -42,8 +42,10 @@ module_name_repetitions = "allow"
 [workspace.dependencies]
 ferricheck-cli-common = { path = "crates/ferricheck-cli-common" }
 ferricheck-core = { path = "crates/ferricheck-core" }
+ferricheck-exec = { path = "crates/ferricheck-exec" }
 ferricheck-server = { path = "crates/ferricheck-server" }
 ferricheck-runner = { path = "crates/ferricheck-runner" }
+ferricheck-tunnel = { path = "crates/ferricheck-tunnel" }
 
 aes-gcm = "0.11"
 anyhow = "1"
@@ -54,6 +56,7 @@ axum-extra = { version = "0.12", features = ["cookie", "query", "typed-header"] 
 base64 = "0.23"
 bytes = "1"
 clap = { version = "4", features = ["derive", "env"] }
+clap_complete = "4"
 ed25519-dalek = { version = "3.0.0", default-features = false, features = ["fast", "zeroize"] }
 # Pinned to the ferridriver release matching Dockerfile, Dockerfile.sandbox,
 # and web/src/lib/ferridriver.ts.
@@ -62,6 +65,7 @@ ferridriver-trace = "=0.9.0"
 ferridriver-types = "=0.9.0"
 ferridriver-viewer = { version = "=0.9.0", default-features = false }
 flate2 = "1"
+tar = "0.4"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 futures = "0.3"
 hex = "0.4"

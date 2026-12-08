@@ -10,10 +10,11 @@ pub mod groups;
 pub mod health;
 pub mod mobile;
 pub mod sandbox;
-pub mod secrets;
 pub mod session;
-pub mod tunnel;
 pub mod worker;
+
+pub use ferricheck_exec::secrets;
+pub use ferricheck_tunnel as tunnel;
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -46,6 +47,27 @@ use crate::sandbox::Mount;
 use crate::secrets::Secrets;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Probes a running runner's HTTP health endpoint (such as `/readyz`),
+/// returning `Ok(status)` on a 2xx response and an error otherwise.
+pub async fn healthcheck(url: &url::Url, timeout: Duration) -> anyhow::Result<u16> {
+  let client = reqwest::Client::builder()
+    .user_agent(concat!("ferricheck-runner/", env!("CARGO_PKG_VERSION")))
+    .timeout(timeout)
+    .build()
+    .context("building HTTP client")?;
+  let response = client
+    .get(url.clone())
+    .send()
+    .await
+    .with_context(|| format!("requesting {url}"))?;
+  let status = response.status();
+  if status.is_success() {
+    Ok(status.as_u16())
+  } else {
+    anyhow::bail!("{url} returned HTTP {}", status.as_u16());
+  }
+}
 
 #[derive(Debug, Clone, clap::Args)]
 pub struct RunnerConfig {
@@ -555,7 +577,11 @@ async fn start(config: &RunnerConfig) -> anyhow::Result<Runner> {
       egress: None,
       sandbox: None,
       session_switches: session_switches.into(),
-      worker_pool: worker_pool.clone(),
+      worker_pool: worker_pool
+        .clone()
+        .map(|pool| -> Arc<dyn ferricheck_exec::worker::WarmWorkerPool> { pool }),
+      process_tracker: Some(Arc::new(groups::GroupTracker)),
+      file_opener: Arc::new(exec::NixFileOpener),
       bot_auth: None,
     },
     slots,
@@ -1123,7 +1149,7 @@ fn take_offer(runner: &Arc<Runner>, offer: &Offer) {
       return;
     };
     match plane.ack(id).await {
-      Ok(job) => run_job(&runner, plane, job, cpu, browser).await,
+      Ok(job) => Box::pin(run_job(&runner, plane, job, cpu, browser)).await,
       Err(error) => {
         tracing::warn!(job = %id, error = %format!("{error:#}"), "offer not taken");
         drop((cpu, browser));
@@ -2160,6 +2186,8 @@ esac
       sandbox: None,
       session_switches: Arc::from([]),
       worker_pool: None,
+      process_tracker: Some(Arc::new(crate::groups::GroupTracker)),
+      file_opener: Arc::new(crate::exec::NixFileOpener),
       bot_auth: None,
     };
     let job_dir = crate::exec::browser::job_dir(&ctx, job_id);

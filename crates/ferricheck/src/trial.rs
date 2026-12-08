@@ -5,16 +5,15 @@
 use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
 use ferricheck_core::capture::CaptureDirective;
 use ferricheck_core::protocol::{CheckSpec, EnvVar, RunDetail, Task};
 use ferricheck_core::{CheckConfig, RunStatus};
-use ferricheck_runner::exec::browser::{Extras, RunFacts};
-use ferricheck_runner::exec::{Context as RunnerContext, Outcome as RunnerOutcome, Policy, STOP, execute, http, net};
-use ferricheck_runner::secrets::Secrets;
+use ferricheck_exec::exec::browser::{Extras, RunFacts};
+use ferricheck_exec::exec::{Context as RunnerContext, Outcome as RunnerOutcome, STOP, execute};
+use ferricheck_exec::secrets::Secrets;
 use reqwest::Method;
 use serde_json::{Map, Value, json};
 
@@ -245,7 +244,7 @@ fn validate_local_environment(requested: Option<&str>, declaration: &Declaration
   );
 }
 
-/// Runs each selected check directly through `ferricheck-runner` on this
+/// Runs each selected check directly through `ferricheck-exec` on this
 /// machine, without contacting a control plane.
 async fn run_local(
   args: &TestArgs,
@@ -258,19 +257,7 @@ async fn run_local(
   tokio::fs::create_dir_all(&work_dir)
     .await
     .with_context(|| format!("creating {}", work_dir.display()))?;
-  let ctx = RunnerContext {
-    policy: Policy { allow_private: true },
-    tls: http::TlsConfigs::new(&[])?,
-    proxies: Arc::new(net::Proxies::from_env()),
-    ferridriver: args.ferridriver.clone(),
-    wlandr: PathBuf::from("wlandr"),
-    work_dir: work_dir.clone(),
-    egress: None,
-    sandbox: None,
-    session_switches: Arc::from([]),
-    worker_pool: None,
-    bot_auth: None,
-  };
+  let ctx = RunnerContext::local(args.ferridriver.clone(), work_dir.clone(), true)?;
   let environment = args.environment.as_deref().or(declaration.environment.as_deref());
   let from_file = declaration.variables_for(environment);
   let deadline = tokio::time::Instant::now() + Duration::from_secs(args.timeout);

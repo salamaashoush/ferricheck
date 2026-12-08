@@ -451,7 +451,7 @@ pub(super) async fn prepare(
     write_secret_file(&secrets_dir.join(WEB_BOT_AUTH_KEY), key_material.as_bytes()).await?;
   }
   tokio::fs::write(dir.join(FERRIDRIVER_CONFIG), config).await?;
-  JobFiles::new(&ctx.work_dir, job, dir).await
+  JobFiles::for_ctx(ctx, job, dir).await
 }
 
 async fn load_traces(tests: &[Collected]) -> Vec<(PathBuf, Option<TraceModel>)> {

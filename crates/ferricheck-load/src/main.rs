@@ -57,9 +57,12 @@ pub struct Args {
   /// The two replicas' ports.
   #[arg(long, value_delimiter = ',', default_values_t = [8095, 8096])]
   ports: Vec<u16>,
-  /// The `ferricheck` binary the runners, agent and CLI run.
+  /// The `ferricheck` CLI binary.
   #[arg(long, default_value = "target/release/ferricheck")]
   ferricheck: PathBuf,
+  /// The `ferricheck-runner` binary the runners and tunnel agent run.
+  #[arg(long, default_value = "target/release/ferricheck-runner")]
+  runner: PathBuf,
   /// The `ferricheck-server` binary the replicas and the gateway run.
   #[arg(long, default_value = "target/release/ferricheck-server")]
   server: PathBuf,

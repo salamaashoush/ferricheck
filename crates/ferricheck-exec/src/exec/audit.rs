@@ -5,6 +5,7 @@
 //! [`AuditConfig::budgets`].
 
 use std::collections::BTreeMap;
+#[cfg(test)]
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -20,9 +21,8 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::exec::browser::{
-  FERRIDRIVER_CONFIG, SecretsDirGuard, acquire_warm_worker, allowed_target, command, first_lines, job_dir,
-  prepare_bot_auth_config, redact_bot_auth, run_child, secrets_dir, worker_error_outcome, worker_error_should_fallback,
-  worker_stop_token,
+  FERRIDRIVER_CONFIG, SecretsDirGuard, allowed_target, command, first_lines, job_dir, prepare_bot_auth_config,
+  redact_bot_auth, run_child, secrets_dir, worker_error_outcome, worker_stop_token,
 };
 use crate::exec::files::JobFiles;
 use crate::exec::http::elapsed_ms;
@@ -200,7 +200,7 @@ pub async fn run(
   let dir = job_dir(ctx, job);
   let secrets_path = secrets_dir(ctx, job);
   let _secrets_guard = SecretsDirGuard::new(secrets_path.clone());
-  let files = match JobFiles::new(&ctx.work_dir, job, &dir).await {
+  let files = match JobFiles::for_ctx(ctx, job, &dir).await {
     Ok(files) => files,
     Err(error) => return Outcome::platform_error(0, format!("Could not prepare the run: {error}")),
   };
@@ -361,7 +361,10 @@ async fn try_worker_audit(
   // does not yet execute browser-level request signing in either CLI or worker
   // mode, so do not bypass the warm worker pool solely because `ctx.bot_auth`
   // is present. Cold fallback still writes `[webBotAuth]` for forward compat.
-  let worker = acquire_warm_worker(ctx).await?;
+  if ctx.sandbox.is_some() {
+    return None;
+  }
+  let pool = ctx.worker_pool.as_ref()?;
   let mut categories = Vec::new();
   for category in &config.categories {
     let token = category.cli_category().to_owned();
@@ -399,15 +402,9 @@ async fn try_worker_audit(
     timeout_ms: Some(u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX)),
     ..JobAuditArgs::default()
   };
-  match worker
-    .audit(
-      &args,
-      Arc::new(secrets.clone()),
-      None,
-      timeout + STARTUP_GRACE,
-      worker_stop_token(),
-    )
-    .await
+  match pool
+    .audit(args, secrets, timeout + STARTUP_GRACE, worker_stop_token())
+    .await?
   {
     Ok(value) => {
       let payload = if value.get("scores").is_none()
@@ -425,10 +422,6 @@ async fn try_worker_audit(
           secrets.redact(&format!("ferridriver worker audit serialization failed: {error}")),
         )))),
       }
-    },
-    Err(err) if worker_error_should_fallback(&err) => {
-      tracing::debug!(error = %err, "warm worker audit failed; falling back to cold CLI");
-      None
     },
     Err(err) => {
       let duration = elapsed_ms(started);
@@ -872,115 +865,83 @@ mod tests {
     assert!(!err.contains("super-secret-value"), "{err}");
   }
 
-  fn mock_audit_pool(supported: bool, mode: MockAuditMode) -> Arc<crate::worker::ProcessWorkerPool> {
-    use tokio::io::{AsyncWriteExt as _, BufReader};
-
-    use crate::worker::client::{
-      MAX_FRAME_BYTES, WorkerClient, WorkerCommand, WorkerError, WorkerErrorCode, WorkerFrame, WorkerResponse,
-      WorkerVerb, encode_nul_frame, read_nul_frame,
-    };
-    use crate::worker::pool::{BoxFuture, WorkerFactory, WorkerPoolConfig};
-
-    struct MockFactory {
-      supported: bool,
-      mode: MockAuditMode,
-    }
-
-    impl WorkerFactory for MockFactory {
-      fn probe_support(&self) -> BoxFuture<'_, bool> {
-        Box::pin(async move { self.supported })
-      }
-      fn spawn(&self, _slot: usize) -> BoxFuture<'_, Result<Arc<WorkerClient>, crate::worker::ClientError>> {
-        let mode = self.mode;
-        Box::pin(async move {
-          let (client_io, server_io) = tokio::io::duplex(64 * 1024);
-          let (client_read, client_write) = tokio::io::split(client_io);
-          let (server_read, mut server_write) = tokio::io::split(server_io);
-          tokio::spawn(async move {
-            let mut reader = BufReader::new(server_read);
-            while let Ok(Some(bytes)) = read_nul_frame(&mut reader, MAX_FRAME_BYTES).await {
-              let cmd: WorkerCommand = serde_json::from_slice(&bytes).unwrap();
-              if cmd.verb == WorkerVerb::Audit && mode == MockAuditMode::DropTransport {
-                break;
-              }
-              let resp = match (cmd.verb, mode) {
-                (WorkerVerb::Audit, MockAuditMode::OkReport) => {
-                  assert_eq!(cmd.args["preset"], "desktop");
-                  assert_eq!(cmd.args["includeCoverage"], true);
-                  assert_eq!(cmd.args["includeSelectorStats"], true);
-                  WorkerResponse {
-                    id: cmd.id,
-                    ok: true,
-                    result: Some(serde_json::json!({
-                      "url": "http://127.0.0.1/",
-                      "scores": { "performance": 96, "accessibility": 98, "bestPractices": 100, "seo": 95, "security": 100 },
-                      "metrics": { "lcpMs": 900.0, "fcpMs": 450.0, "tbtMs": 10.0, "cls": 0.01, "a11yViolations": 0 },
-                      "pageQuality": {
-                        "audits": [
-                          { "id": "csp-xss", "category": "best-practices", "title": "CSP", "passed": true },
-                          { "id": "has-hsts", "category": "best-practices", "title": "HSTS", "passed": true }
-                        ],
-                        "scores": { "seo": 95, "bestPractices": 100, "security": 100 }
-                      }
-                    })),
-                    error: None,
-                  }
-                },
-                (WorkerVerb::Audit, MockAuditMode::Draining) => WorkerResponse {
-                  id: cmd.id,
-                  ok: false,
-                  result: None,
-                  error: Some(WorkerError {
-                    code: WorkerErrorCode::Draining,
-                    message: "worker is draining".to_owned(),
-                  }),
-                },
-                _ => WorkerResponse {
-                  id: cmd.id,
-                  ok: true,
-                  result: Some(serde_json::json!({ "ok": true })),
-                  error: None,
-                },
-              };
-              let frame = encode_nul_frame(&WorkerFrame::Response(resp), MAX_FRAME_BYTES).unwrap();
-              if server_write.write_all(&frame).await.is_err() {
-                break;
-              }
-            }
-          });
-          Ok(WorkerClient::from_streams(client_read, client_write, MAX_FRAME_BYTES))
-        })
-      }
-    }
-
-    crate::worker::ProcessWorkerPool::with_factory(
-      WorkerPoolConfig {
-        size: 1,
-        health_check_interval: Duration::from_secs(60),
-        ..WorkerPoolConfig::default()
-      },
-      Arc::new(MockFactory { supported, mode }),
-    )
-  }
-
   #[derive(Clone, Copy, PartialEq, Eq)]
   enum MockAuditMode {
     OkReport,
-    DropTransport,
-    Draining,
+    Fallback,
+  }
+
+  fn mock_audit_pool(mode: MockAuditMode) -> Arc<dyn crate::worker::WarmWorkerPool> {
+    struct MockPool(MockAuditMode);
+
+    impl crate::worker::WarmWorkerPool for MockPool {
+      fn run_test<'a>(
+        &'a self,
+        _args: crate::worker::JobRunTestArgs,
+        _secrets: &'a Secrets,
+        _reporter_tx: tokio::sync::mpsc::Sender<serde_json::Value>,
+        _timeout: Duration,
+        _stop: Option<tokio_util::sync::CancellationToken>,
+      ) -> crate::worker::BoxFuture<'a, Option<Result<serde_json::Value, crate::worker::WorkerCallError>>> {
+        Box::pin(async { None })
+      }
+
+      fn audit<'a>(
+        &'a self,
+        args: JobAuditArgs,
+        _secrets: &'a Secrets,
+        _timeout: Duration,
+        _stop: Option<tokio_util::sync::CancellationToken>,
+      ) -> crate::worker::BoxFuture<'a, Option<Result<serde_json::Value, crate::worker::WorkerCallError>>> {
+        let mode = self.0;
+        Box::pin(async move {
+          match mode {
+            MockAuditMode::OkReport => {
+              assert_eq!(args.preset, "desktop");
+              assert!(args.include_coverage);
+              assert!(args.include_selector_stats);
+              Some(Ok(serde_json::json!({
+                "url": "http://127.0.0.1/",
+                "scores": { "performance": 96, "accessibility": 98, "bestPractices": 100, "seo": 95, "security": 100 },
+                "metrics": { "lcpMs": 900.0, "fcpMs": 450.0, "tbtMs": 10.0, "cls": 0.01, "a11yViolations": 0 },
+                "pageQuality": {
+                  "audits": [
+                    { "id": "csp-xss", "category": "best-practices", "title": "CSP", "passed": true },
+                    { "id": "has-hsts", "category": "best-practices", "title": "HSTS", "passed": true }
+                  ],
+                  "scores": { "seo": 95, "bestPractices": 100, "security": 100 }
+                }
+              })))
+            },
+            MockAuditMode::Fallback => None,
+          }
+        })
+      }
+
+      fn heap_check<'a>(
+        &'a self,
+        _args: crate::worker::JobHeapCheckArgs,
+        _secrets: &'a Secrets,
+        _timeout: Duration,
+        _stop: Option<tokio_util::sync::CancellationToken>,
+      ) -> crate::worker::BoxFuture<'a, Option<Result<serde_json::Value, crate::worker::WorkerCallError>>> {
+        Box::pin(async { None })
+      }
+    }
+
+    Arc::new(MockPool(mode))
   }
 
   #[tokio::test]
   async fn worker_pool_executes_audit_without_spawning_cold_cli() {
-    let pool = mock_audit_pool(true, MockAuditMode::OkReport);
-    assert!(pool.start().await);
+    let pool = mock_audit_pool(MockAuditMode::OkReport);
 
     let work = std::env::temp_dir().join(format!("ferricheck-audit-worker-{}", Uuid::now_v7()));
     std::fs::create_dir_all(&work).unwrap();
     let mut ctx = crate::exec::testing::ctx(true, crate::exec::net::Proxies::none());
     ctx.work_dir = work.clone();
     ctx.ferridriver = "/nonexistent/ferridriver-must-not-run".into();
-    ctx.worker_pool = Some(pool.clone());
+    ctx.worker_pool = Some(pool);
 
     let mut cfg = sample_config();
     cfg.url = "http://127.0.0.1/".into();
@@ -1006,13 +967,12 @@ mod tests {
     assert_eq!(outcome.files.len(), 1);
     assert_eq!(outcome.files[0].name, REPORT_FILE);
 
-    pool.shutdown().await;
     let _ = std::fs::remove_dir_all(&work);
   }
 
   #[cfg(unix)]
   #[tokio::test]
-  async fn audit_falls_back_to_cold_cli_when_worker_unsupported_or_draining_or_dropped() {
+  async fn audit_falls_back_to_cold_cli_when_worker_unavailable() {
     use std::os::unix::fs::PermissionsExt as _;
 
     let root = std::env::temp_dir().join(format!("ferricheck-audit-fallback-{}", Uuid::now_v7()));
@@ -1033,36 +993,27 @@ EOF
     let mut cfg = sample_config();
     cfg.url = "http://127.0.0.1/".into();
 
-    for (supported, mode) in [
-      (false, MockAuditMode::OkReport),
-      (true, MockAuditMode::Draining),
-      (true, MockAuditMode::DropTransport),
-    ] {
-      let pool = mock_audit_pool(supported, mode);
-      let _ = pool.start().await;
-      let mut ctx = crate::exec::testing::ctx(true, crate::exec::net::Proxies::none());
-      ctx.work_dir = work.clone();
-      ctx.ferridriver = stub.clone();
-      ctx.worker_pool = Some(pool.clone());
+    let mut ctx = crate::exec::testing::ctx(true, crate::exec::net::Proxies::none());
+    ctx.work_dir = work.clone();
+    ctx.ferridriver = stub.clone();
+    ctx.worker_pool = Some(mock_audit_pool(MockAuditMode::Fallback));
 
-      let outcome = run(
-        &cfg,
-        &Secrets::default(),
-        Duration::from_secs(10),
-        &ctx,
-        Uuid::now_v7(),
-        CaptureDirective::default(),
-      )
-      .await;
-      assert_eq!(
-        outcome.status,
-        ferricheck_core::RunStatus::Passed,
-        "{:?}",
-        outcome.error
-      );
-      assert_eq!(outcome.detail.audit.as_ref().unwrap().scores.performance, Some(91));
-      pool.shutdown().await;
-    }
+    let outcome = run(
+      &cfg,
+      &Secrets::default(),
+      Duration::from_secs(10),
+      &ctx,
+      Uuid::now_v7(),
+      CaptureDirective::default(),
+    )
+    .await;
+    assert_eq!(
+      outcome.status,
+      ferricheck_core::RunStatus::Passed,
+      "{:?}",
+      outcome.error
+    );
+    assert_eq!(outcome.detail.audit.as_ref().unwrap().scores.performance, Some(91));
 
     let _ = std::fs::remove_dir_all(&root);
   }

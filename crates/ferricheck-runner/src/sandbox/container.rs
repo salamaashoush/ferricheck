@@ -570,3 +570,27 @@ fn size_of(dir: &Path) -> u64 {
   }
   total
 }
+
+impl ferricheck_exec::hooks::SandboxExec for Container {
+  fn work_dir(&self) -> Option<&Path> {
+    Self::work_dir(self)
+  }
+
+  fn exec(
+    &self,
+    dir: &Path,
+    env: &[(OsString, OsString)],
+    program: &str,
+    args: &[OsString],
+  ) -> std::io::Result<Command> {
+    Self::exec(self, dir, env, program, args)
+  }
+
+  fn reach<'a>(&'a self, endpoint: &'a str) -> ferricheck_exec::hooks::BoxFuture<'a, anyhow::Result<String>> {
+    Box::pin(Self::reach(self, endpoint))
+  }
+
+  fn reach_address<'a>(&'a self, address: &'a str) -> ferricheck_exec::hooks::BoxFuture<'a, anyhow::Result<String>> {
+    Box::pin(Self::reach_address(self, address))
+  }
+}

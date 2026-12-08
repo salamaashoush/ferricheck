@@ -13,6 +13,24 @@ use serde_json::Value;
 
 use crate::credentials::{self, Login, Store};
 
+/// `User-Agent` header sent on every control-plane request from the CLI.
+pub const CLI_USER_AGENT: &str = concat!("ferricheck-cli/", env!("CARGO_PKG_VERSION"));
+/// Header carrying the CLI crate version on every control-plane request.
+pub const CLI_VERSION_HEADER: &str = "x-ferricheck-cli-version";
+
+fn build_client() -> reqwest::Client {
+  let mut headers = reqwest::header::HeaderMap::new();
+  headers.insert(
+    CLI_VERSION_HEADER,
+    reqwest::header::HeaderValue::from_static(env!("CARGO_PKG_VERSION")),
+  );
+  reqwest::Client::builder()
+    .user_agent(CLI_USER_AGENT)
+    .default_headers(headers)
+    .build()
+    .unwrap_or_default()
+}
+
 #[derive(Debug, Clone, clap::Args)]
 pub struct Remote {
   /// The control plane's URL. Left out, the one last signed in to with
@@ -37,7 +55,7 @@ pub struct Remote {
   /// than one.
   #[arg(long, env = "FERRICHECK_TRUST_POLICY")]
   trust_policy: Option<String>,
-  #[arg(skip)]
+  #[arg(skip = build_client())]
   client: reqwest::Client,
   /// Where requests go and with what, decided once.
   #[arg(skip)]
@@ -684,5 +702,46 @@ mod tests {
     assert_ne!(a, b);
     assert!(uuid::Uuid::parse_str(&a).is_ok());
     assert!(uuid::Uuid::parse_str(&b).is_ok());
+  }
+
+  #[tokio::test]
+  async fn remote_client_sends_cli_user_agent_and_version_headers() {
+    use std::sync::Arc;
+
+    use axum::http::HeaderMap;
+    use tokio::sync::Mutex;
+
+    let seen: Arc<Mutex<Option<(String, String)>>> = Arc::new(Mutex::new(None));
+    let capture = seen.clone();
+    let app = axum::Router::new().route(
+      "/probe",
+      axum::routing::get(move |headers: HeaderMap| {
+        let capture = capture.clone();
+        async move {
+          let ua = headers
+            .get(reqwest::header::USER_AGENT)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_owned();
+          let ver = headers
+            .get(super::CLI_VERSION_HEADER)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_owned();
+          *capture.lock().await = Some((ua, ver));
+          "ok"
+        }
+      }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let client = super::build_client();
+    let resp = client.get(format!("http://{addr}/probe")).send().await.unwrap();
+    assert!(resp.status().is_success());
+    let (ua, ver) = seen.lock().await.clone().expect("request captured");
+    assert_eq!(ua, super::CLI_USER_AGENT);
+    assert_eq!(ver, env!("CARGO_PKG_VERSION"));
   }
 }

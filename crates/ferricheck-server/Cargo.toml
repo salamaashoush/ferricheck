@@ -19,7 +19,7 @@ ferricheck-core = { workspace = true, features = ["openapi", "shutdown", "websoc
 # The binary's: its command line, and the runner `serve --embedded-runner`
 # starts in its process.
 ferricheck-cli-common.workspace = true
-ferricheck-runner.workspace = true
+ferricheck-runner = { workspace = true, optional = true }
 mimalloc.workspace = true
 aes-gcm.workspace = true
 hkdf.workspace = true
@@ -83,6 +83,7 @@ webauthn_rp.workspace = true
 webpki-roots.workspace = true
 
 [dev-dependencies]
+ferricheck-runner.workspace = true
 zip.workspace = true
 hex.workspace = true
 hmac.workspace = true
@@ -94,6 +95,9 @@ jsonschema.workspace = true
 rmcp = { workspace = true, features = ["client", "transport-streamable-http-client-reqwest", "auth", "reqwest"] }
 
 [features]
+default = ["embedded-runner"]
+# Include an in-process runner for single-binary self-hosted installs (`serve --embedded-runner`).
+embedded-runner = ["dep:ferricheck-runner"]
 # The control plane's own traces over OTLP, configured by the standard
 # OTEL_EXPORTER_OTLP_* variables.
 otel = ["ferricheck-cli-common/otel"]

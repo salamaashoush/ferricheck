@@ -1,6 +1,8 @@
-//! `ferricheck`: the CLI, for everything done against a control plane over
-//! its API, and the runner and tunnel agent a private location runs. It
-//! links nothing of the control plane (`ferricheck-server`).
+//! `ferricheck`: the developer and CI CLI, for everything done against a
+//! control plane over its API, local check execution (`test --local`), and
+//! ephemeral developer tunnels (`run --tunnel`, `session open --tunnel`). It
+//! links neither the control plane (`ferricheck-server`) nor the operator
+//! runner daemon (`ferricheck-runner`).
 // Every line for stdout goes through `output::print`, which ends quietly
 // when the reader goes away; `println!` panics there.
 #![deny(clippy::print_stdout)]
@@ -12,6 +14,7 @@ mod bot_auth;
 mod change_events;
 mod checks;
 mod ci;
+mod completions;
 mod credentials;
 mod deploy;
 mod ephemeral;
@@ -43,13 +46,13 @@ mod status_pages;
 mod trial;
 mod trigger;
 mod tunnels;
+mod upgrade;
 mod variables;
 mod visual;
 
 use std::process::ExitCode;
 
 use clap::{CommandFactory, Parser, Subcommand};
-use ferricheck_runner::RunnerConfig;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
@@ -70,24 +73,6 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-  /// Run checks for a location, taking work from the control plane.
-  Runner {
-    #[command(flatten)]
-    runner: RunnerConfig,
-  },
-  /// Run a tunnel agent: open connections inside this machine's network
-  /// for jobs that name the tunnel, connecting out to the control plane
-  /// only. The key decides the tunnel. A machine can run a runner and an
-  /// agent side by side, and several agents with the tunnel's keys share
-  /// its traffic.
-  #[command(after_help = "Examples:
-  FERRICHECK_TUNNEL_KEY=fct_... ferricheck tunnel
-  ferricheck tunnel --name office --allow '*.corp.example.com:443 10.0.0.0/8:5432'
-  ferricheck tunnel --health-addr 127.0.0.1:9090")]
-  Tunnel {
-    #[command(flatten)]
-    tunnel: ferricheck_runner::tunnel::TunnelConfig,
-  },
   /// Sign this machine in, to the organizations you tick in your browser,
   /// or with a code on another device where no browser opens. Commands then
   /// use the login when no API key is set, renewing it as it expires.
@@ -341,6 +326,21 @@ enum Command {
   printf %s \"$TOKEN\" | ferricheck variables set API_TOKEN --secret --project storefront
   ferricheck variables usage API_TOKEN --project storefront")]
   Variables(variables::VariablesArgs),
+  /// Generate shell completion scripts for `bash`, `zsh`, `fish`,
+  /// `powershell`, or `elvish`.
+  #[command(after_help = "Examples:
+  ferricheck completions zsh > ~/.zsh/completions/_ferricheck
+  ferricheck completions bash > /etc/bash_completion.d/ferricheck
+  ferricheck completions fish > ~/.config/fish/completions/ferricheck.fish")]
+  Completions(completions::CompletionsArgs),
+  /// Upgrade the `ferricheck` CLI binary in place from GitHub Releases or a
+  /// control plane's `/install.sh`, verifying its SHA-256 checksum first.
+  #[command(after_help = "Examples:
+  ferricheck upgrade --check
+  ferricheck upgrade
+  ferricheck upgrade --version 0.2.0
+  ferricheck upgrade --from https://ferricheck.example.com")]
+  Upgrade(upgrade::UpgradeArgs),
   /// Print what an agent needs to drive ferricheck: the rules, every command
   /// and MCP tool, and recipes, as Markdown.
   #[command(after_help = "Examples:
@@ -373,14 +373,6 @@ fn on_signal() -> CancellationToken {
 
 async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
   match command {
-    Command::Runner { runner } => {
-      ferricheck_runner::run(runner, on_signal()).await?;
-      Ok(Value::Null)
-    },
-    Command::Tunnel { tunnel } => {
-      ferricheck_runner::tunnel::run(tunnel, on_signal()).await?;
-      Ok(Value::Null)
-    },
     Command::Login(args) => login::login(args, out).await,
     Command::Logout(args) => login::logout(args, out).await,
     Command::Whoami(args) => login::whoami(args, out).await,
@@ -418,6 +410,8 @@ async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
     Command::Runners(args) => runners::run(args, out).await,
     Command::Variables(args) => variables::run(args, out).await,
     Command::Tunnels(args) => tunnels::run(args, out).await,
+    Command::Completions(args) => Ok(completions::run(&args, &Cli::command(), out)),
+    Command::Upgrade(args) => upgrade::run(args, out).await,
     Command::Skills(args) => skills::run(&args, &Cli::command(), out),
     Command::Reference(args) => reference::run(&args, &Cli::command()),
   }

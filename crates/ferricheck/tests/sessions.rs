@@ -378,6 +378,19 @@ async fn request(
 
 /// A control plane with its loops, a person signed up with a project and a
 /// location, and a real runner there.
+fn runner_bin() -> std::path::PathBuf {
+  let cli = Path::new(env!("CARGO_BIN_EXE_ferricheck"));
+  let candidate = cli.with_file_name(format!("ferricheck-runner{}", std::env::consts::EXE_SUFFIX));
+  if !candidate.exists() {
+    let status = std::process::Command::new(env!("CARGO"))
+      .args(["build", "--bin", "ferricheck-runner"])
+      .status()
+      .unwrap();
+    assert!(status.success(), "building ferricheck-runner failed");
+  }
+  candidate
+}
+
 struct Stack {
   pool: sqlx::PgPool,
   scratch: std::path::PathBuf,
@@ -455,8 +468,8 @@ impl Stack {
     )
     .await;
     let work_dir = scratch.join("runner");
-    let child = tokio::process::Command::new(env!("CARGO_BIN_EXE_ferricheck"))
-      .arg("runner")
+    let child = tokio::process::Command::new(runner_bin())
+      .arg("run")
       .env("FERRICHECK_URL", &base)
       .env("FERRICHECK_LOCATION_KEY", runner["token"].as_str().unwrap())
       .env("FERRICHECK_RUNNER_NAME", "runner-1")

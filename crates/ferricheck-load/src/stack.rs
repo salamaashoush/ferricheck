@@ -77,6 +77,7 @@ impl Process {
 pub struct Stack {
   pub work: PathBuf,
   pub bin: PathBuf,
+  pub runner_bin: PathBuf,
   server: PathBuf,
   pub ferridriver: PathBuf,
   database_url: String,
@@ -100,6 +101,12 @@ impl Stack {
     std::fs::create_dir_all(work.join("logs"))?;
     let bin = std::path::absolute(&args.ferricheck)?;
     anyhow::ensure!(bin.exists(), "no ferricheck binary at {}", bin.display());
+    let runner_bin = std::path::absolute(&args.runner)?;
+    anyhow::ensure!(
+      runner_bin.exists(),
+      "no ferricheck-runner binary at {}",
+      runner_bin.display()
+    );
     let server = std::path::absolute(&args.server)?;
     anyhow::ensure!(server.exists(), "no ferricheck-server binary at {}", server.display());
     let ferridriver = if args.ferridriver.components().count() > 1 {
@@ -110,6 +117,7 @@ impl Stack {
     let mut stack = Self {
       work,
       bin,
+      runner_bin,
       server,
       ferridriver,
       database_url: args.database_url.clone(),
@@ -237,9 +245,9 @@ impl Stack {
     }
   }
 
-  pub fn spawn(&mut self, name: &str, args: &[&str], env: &[(&str, &str)]) -> anyhow::Result<usize> {
+  pub fn spawn_runner(&mut self, name: &str, args: &[&str], env: &[(&str, &str)]) -> anyhow::Result<usize> {
     let log = std::fs::File::create(self.work.join(format!("logs/{name}.log")))?;
-    let child = Command::new(&self.bin)
+    let child = Command::new(&self.runner_bin)
       .args(args)
       .env_clear()
       .env("PATH", std::env::var("PATH").unwrap_or_default())
@@ -264,9 +272,9 @@ impl Stack {
     let url = self.url().to_string();
     let ferridriver = self.ferridriver.display().to_string();
     let (concurrency, browsers, dir) = (concurrency.to_string(), browsers.to_string(), dir.display().to_string());
-    self.spawn(
+    self.spawn_runner(
       name,
-      &["runner"],
+      &["run"],
       &[
         ("FERRICHECK_URL", &url),
         ("FERRICHECK_LOCATION_KEY", key),

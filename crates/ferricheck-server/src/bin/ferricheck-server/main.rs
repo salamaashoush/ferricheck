@@ -6,19 +6,23 @@
 // when the reader goes away; `println!` panics there.
 #![deny(clippy::print_stdout)]
 
+#[cfg(feature = "embedded-runner")]
 mod embedded;
 mod keys;
 mod operator;
 mod reference;
 
 use std::process::ExitCode;
+use std::time::Duration;
 
 use anyhow::Context;
 use clap::{CommandFactory, Parser, Subcommand};
 use ferricheck_cli_common::output::{self, Output};
+#[cfg(feature = "embedded-runner")]
 use ferricheck_runner::RunnerConfig;
 use ferricheck_server::ServerConfig;
 use serde_json::{Value, json};
+#[cfg(feature = "embedded-runner")]
 use tokio_util::sync::CancellationToken;
 
 #[global_allocator]
@@ -89,6 +93,18 @@ enum Command {
   #[command(after_help = "Examples:
   ferricheck-server openapi > openapi.json")]
   Openapi,
+  /// Probe a running control plane's HTTP health endpoint; exits 0 on 2xx, 1 otherwise.
+  #[command(after_help = "Examples:
+  ferricheck-server healthcheck
+  ferricheck-server healthcheck --url http://127.0.0.1:8080/healthz")]
+  Healthcheck {
+    /// Health endpoint URL to probe.
+    #[arg(long, default_value = "http://127.0.0.1:8080/readyz")]
+    url: url::Url,
+    /// Timeout in seconds.
+    #[arg(long, default_value_t = 5)]
+    timeout: u64,
+  },
   /// Print the commands or the MCP tools as JSON, for the docs' references.
   #[command(hide = true)]
   Reference(reference::ReferenceArgs),
@@ -102,16 +118,20 @@ struct ServeArgs {
   /// `local`: one binary for a small self-hosted install.
   #[arg(long, env = "FERRICHECK_EMBEDDED_RUNNER", default_value_t = false)]
   embedded_runner: bool,
+  #[cfg(feature = "embedded-runner")]
   #[arg(long, env = "FERRICHECK_FERRIDRIVER", default_value = "ferridriver")]
   ferridriver: std::path::PathBuf,
   /// Jobs the embedded runner executes at once.
+  #[cfg(feature = "embedded-runner")]
   #[arg(long, env = "FERRICHECK_RUNNER_CONCURRENCY", default_value_t = 16)]
   runner_concurrency: u32,
   /// Browser jobs the embedded runner executes at once.
+  #[cfg(feature = "embedded-runner")]
   #[arg(long, env = "FERRICHECK_RUNNER_BROWSERS", default_value_t = 2)]
   runner_browsers: u32,
   /// Allow the embedded runner to reach private, loopback, and link-local
   /// addresses (defaults to `true` for self-hosted installs).
+  #[cfg(feature = "embedded-runner")]
   #[arg(
     long,
     env = "FERRICHECK_ALLOW_PRIVATE_TARGETS",
@@ -124,8 +144,10 @@ struct ServeArgs {
   /// The embedded runner's sandbox. Without one, `local` runs every
   /// organization's browser jobs in this process: an install for
   /// organizations its operator trusts.
+  #[cfg(feature = "embedded-runner")]
   #[command(flatten)]
   sandbox: ferricheck_runner::sandbox::SandboxConfig,
+  #[cfg(feature = "embedded-runner")]
   #[command(flatten)]
   sessions: ferricheck_runner::session::SessionConfig,
 }
@@ -137,6 +159,7 @@ async fn main() -> ExitCode {
   out.finish(&run(cli.command, out).await, |_| None)
 }
 
+#[cfg(feature = "embedded-runner")]
 async fn serve(args: ServeArgs) -> anyhow::Result<Value> {
   let ServeArgs {
     mut server,
@@ -199,6 +222,45 @@ async fn serve(args: ServeArgs) -> anyhow::Result<Value> {
   Ok(Value::Null)
 }
 
+#[cfg(not(feature = "embedded-runner"))]
+async fn serve(args: ServeArgs) -> anyhow::Result<Value> {
+  let ServeArgs {
+    mut server,
+    embedded_runner,
+  } = args;
+  if embedded_runner {
+    anyhow::bail!(
+      "this ferricheck-server binary was built without the `embedded-runner` feature; use the `ferricheck-selfhost` image, rebuild with `--features embedded-runner`, or run a standalone `ferricheck-runner`"
+    );
+  }
+  server.runs_jobs = false;
+  let metrics = ferricheck_server::api::health::recorder()
+    .context("configuring the metrics recorder")?
+    .install_recorder()
+    .context("installing the metrics recorder")?;
+  ferricheck_server::serve(server, Some(metrics), None).await?;
+  Ok(Value::Null)
+}
+
+async fn healthcheck(url: &url::Url, timeout: Duration) -> anyhow::Result<u16> {
+  let client = reqwest::Client::builder()
+    .user_agent(concat!("ferricheck-server/", env!("CARGO_PKG_VERSION")))
+    .timeout(timeout)
+    .build()
+    .context("building HTTP client")?;
+  let response = client
+    .get(url.clone())
+    .send()
+    .await
+    .with_context(|| format!("requesting {url}"))?;
+  let status = response.status();
+  if status.is_success() {
+    Ok(status.as_u16())
+  } else {
+    anyhow::bail!("{url} returned HTTP {}", status.as_u16());
+  }
+}
+
 async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
   match command {
     Command::Serve(args) => serve(*args).await,
@@ -236,6 +298,10 @@ async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
       }
       Ok(serde_json::to_value(document)?)
     },
+    Command::Healthcheck { url, timeout } => {
+      let status = healthcheck(&url, Duration::from_secs(timeout)).await?;
+      Ok(json!({ "url": url.as_str(), "status": status }))
+    },
     Command::Reference(args) => reference::run(&args, &Cli::command()),
   }
 }
@@ -244,6 +310,7 @@ async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
 mod tests {
   use super::*;
 
+  #[cfg(feature = "embedded-runner")]
   #[test]
   fn serve_embedded_runner_flags_default_and_override() {
     let base = [
@@ -310,5 +377,30 @@ mod tests {
     assert_eq!(policy.allow_cidrs.len(), 2);
     assert_eq!(policy.allow_hosts, vec!["host.docker.internal", "*.corp.internal"]);
     assert_eq!(policy.deny_cidrs.len(), 1);
+  }
+
+  #[tokio::test]
+  async fn healthcheck_returns_ok_on_2xx_and_err_on_503() {
+    let app = axum::Router::new()
+      .route("/readyz", axum::routing::get(|| async { "ok\n" }))
+      .route(
+        "/down",
+        axum::routing::get(|| async { (http::StatusCode::SERVICE_UNAVAILABLE, "down\n") }),
+      );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let cli = Cli::try_parse_from(["ferricheck-server", "healthcheck"]).unwrap();
+    let Command::Healthcheck { url, timeout } = cli.command else {
+      panic!("expected healthcheck subcommand");
+    };
+    assert_eq!(url.as_str(), "http://127.0.0.1:8080/readyz");
+    assert_eq!(timeout, 5);
+
+    let ok_url: url::Url = format!("http://{addr}/readyz").parse().unwrap();
+    let down_url: url::Url = format!("http://{addr}/down").parse().unwrap();
+    assert_eq!(healthcheck(&ok_url, Duration::from_secs(2)).await.unwrap(), 200);
+    assert!(healthcheck(&down_url, Duration::from_secs(2)).await.is_err());
   }
 }

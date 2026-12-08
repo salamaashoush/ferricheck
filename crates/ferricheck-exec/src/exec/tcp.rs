@@ -353,6 +353,8 @@ mod tests {
       sandbox: None,
       session_switches: std::sync::Arc::default(),
       worker_pool: None,
+      process_tracker: None,
+      file_opener: std::sync::Arc::new(crate::hooks::StdFileOpener),
       bot_auth: None,
     }
   }

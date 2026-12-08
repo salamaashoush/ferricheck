@@ -596,6 +596,134 @@ impl ProcessWorkerPool {
   }
 }
 
+fn should_fallback(err: &ClientError) -> bool {
+  matches!(
+    err,
+    ClientError::Spawn(_)
+      | ClientError::Protocol(_)
+      | ClientError::WorkerExited(_)
+      | ClientError::Remote {
+        code: super::client::WorkerErrorCode::UnknownVerb | super::client::WorkerErrorCode::Draining,
+        ..
+      }
+  )
+}
+
+fn map_worker_error(err: ClientError) -> ferricheck_exec::worker::WorkerCallError {
+  use super::client::WorkerErrorCode;
+  use ferricheck_exec::worker::WorkerCallError;
+  match err {
+    ClientError::Timeout { deadline, .. } => WorkerCallError::Timeout { deadline },
+    ClientError::Cancelled { .. } => WorkerCallError::Cancelled,
+    ClientError::Remote {
+      code: WorkerErrorCode::CompileError,
+      message,
+      ..
+    } => WorkerCallError::CompileError(message),
+    ClientError::Remote {
+      code: WorkerErrorCode::ExecutionError,
+      message,
+      ..
+    } => WorkerCallError::ExecutionError(message),
+    other => WorkerCallError::Platform(other.to_string()),
+  }
+}
+
+impl ferricheck_exec::worker::WarmWorkerPool for ProcessWorkerPool {
+  fn run_test<'a>(
+    &'a self,
+    args: ferricheck_exec::worker::JobRunTestArgs,
+    secrets: &'a crate::secrets::Secrets,
+    reporter_tx: tokio::sync::mpsc::Sender<serde_json::Value>,
+    timeout: Duration,
+    stop: Option<CancellationToken>,
+  ) -> ferricheck_exec::worker::BoxFuture<'a, Option<Result<serde_json::Value, ferricheck_exec::worker::WorkerCallError>>>
+  {
+    Box::pin(async move {
+      if !self.supports_worker().await {
+        return None;
+      }
+      let worker = self.acquire()?;
+      let (event_tx, mut event_rx) = tokio::sync::mpsc::channel::<super::client::WorkerEvent>(256);
+      let forward = tokio::spawn(async move {
+        while let Some(event) = event_rx.recv().await {
+          if let super::client::WorkerEventPayload::Reporter { data } = event.payload
+            && reporter_tx.send(data).await.is_err()
+          {
+            break;
+          }
+        }
+      });
+      let result = worker
+        .run_test(&args, Arc::new(secrets.clone()), Some(event_tx), timeout, stop)
+        .await;
+      let _ = forward.await;
+      match result {
+        Ok(value) => Some(Ok(value)),
+        Err(err) if should_fallback(&err) => {
+          tracing::debug!(error = %err, "warm worker run_test failed; falling back to cold CLI");
+          None
+        },
+        Err(err) => Some(Err(map_worker_error(err))),
+      }
+    })
+  }
+
+  fn audit<'a>(
+    &'a self,
+    args: ferricheck_exec::worker::JobAuditArgs,
+    secrets: &'a crate::secrets::Secrets,
+    timeout: Duration,
+    stop: Option<CancellationToken>,
+  ) -> ferricheck_exec::worker::BoxFuture<'a, Option<Result<serde_json::Value, ferricheck_exec::worker::WorkerCallError>>>
+  {
+    Box::pin(async move {
+      if !self.supports_worker().await {
+        return None;
+      }
+      let worker = self.acquire()?;
+      match worker
+        .audit(&args, Arc::new(secrets.clone()), None, timeout, stop)
+        .await
+      {
+        Ok(value) => Some(Ok(value)),
+        Err(err) if should_fallback(&err) => {
+          tracing::debug!(error = %err, "warm worker audit failed; falling back to cold CLI");
+          None
+        },
+        Err(err) => Some(Err(map_worker_error(err))),
+      }
+    })
+  }
+
+  fn heap_check<'a>(
+    &'a self,
+    args: ferricheck_exec::worker::JobHeapCheckArgs,
+    secrets: &'a crate::secrets::Secrets,
+    timeout: Duration,
+    stop: Option<CancellationToken>,
+  ) -> ferricheck_exec::worker::BoxFuture<'a, Option<Result<serde_json::Value, ferricheck_exec::worker::WorkerCallError>>>
+  {
+    Box::pin(async move {
+      if !self.supports_worker().await {
+        return None;
+      }
+      let worker = self.acquire()?;
+      match worker
+        .heap_check(&args, Arc::new(secrets.clone()), None, timeout, stop)
+        .await
+      {
+        Ok(value) => Some(Ok(value)),
+        Err(err) if should_fallback(&err) => {
+          tracing::debug!(error = %err, "warm worker heap_check failed; falling back to cold CLI");
+          None
+        },
+        Err(err) => Some(Err(map_worker_error(err))),
+      }
+    })
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use std::sync::atomic::AtomicU32;

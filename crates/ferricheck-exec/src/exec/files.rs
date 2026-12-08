@@ -9,8 +9,12 @@
 
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use uuid::Uuid;
+
+use crate::exec::Context;
+use crate::hooks::{FileOpener, StdFileOpener};
 
 /// The most the runner copies out of a job's file; the control plane takes
 /// no artifact larger.
@@ -23,6 +27,8 @@ pub struct JobFiles {
   root: PathBuf,
   /// Not mounted into any sandbox, and written by the runner alone.
   private: PathBuf,
+  /// Strategy for opening files beneath `root`.
+  opener: Arc<dyn FileOpener>,
 }
 
 /// The runner's own directory for `job`, which no sandbox mounts.
@@ -32,14 +38,31 @@ pub fn private_dir(work_dir: &Path, job: Uuid) -> PathBuf {
 }
 
 impl JobFiles {
-  /// For the job whose directory is `root`; creates both directories.
+  /// For the job whose directory is `root`; creates both directories using the
+  /// portable [`StdFileOpener`].
   pub async fn new(work_dir: &Path, job: Uuid, root: &Path) -> std::io::Result<Self> {
+    Self::with_opener(work_dir, job, root, Arc::new(StdFileOpener)).await
+  }
+
+  /// For the job whose directory is `root`, using `ctx.file_opener`.
+  pub async fn for_ctx(ctx: &Context, job: Uuid, root: &Path) -> std::io::Result<Self> {
+    Self::with_opener(&ctx.work_dir, job, root, ctx.file_opener.clone()).await
+  }
+
+  /// For the job whose directory is `root`, using a custom [`FileOpener`].
+  pub async fn with_opener(
+    work_dir: &Path,
+    job: Uuid,
+    root: &Path,
+    opener: Arc<dyn FileOpener>,
+  ) -> std::io::Result<Self> {
     tokio::fs::create_dir_all(root).await?;
     let private = private_dir(work_dir, job);
     tokio::fs::create_dir_all(&private).await?;
     Ok(Self {
       root: tokio::fs::canonicalize(root).await?,
       private,
+      opener,
     })
   }
 
@@ -52,13 +75,13 @@ impl JobFiles {
   /// A copy of the job's file at `path`, as `name` in the runner's own
   /// directory, in its subdirectory `dir` when one is given.
   pub async fn take(&self, path: &Path, dir: Option<&str>, name: &str) -> std::io::Result<PathBuf> {
-    let (root, from) = (self.root.clone(), path.to_path_buf());
+    let (root, from, opener) = (self.root.clone(), path.to_path_buf(), self.opener.clone());
     let parent = dir.map_or_else(|| self.private.clone(), |dir| self.private.join(flat(dir)));
     tokio::fs::create_dir_all(&parent).await?;
     let to = parent.join(flat(name));
     let target = to.clone();
     tokio::task::spawn_blocking(move || {
-      let mut file = open_beneath(&root, &from)?;
+      let mut file = opener.open_beneath(&root, &from)?;
       let mut out = std::fs::OpenOptions::new()
         .write(true)
         .create(true)
@@ -144,9 +167,9 @@ impl JobFiles {
 
   /// The job's file at `path`, read whole.
   pub async fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
-    let (root, from) = (self.root.clone(), path.to_path_buf());
+    let (root, from, opener) = (self.root.clone(), path.to_path_buf(), self.opener.clone());
     tokio::task::spawn_blocking(move || {
-      let file = open_beneath(&root, &from)?;
+      let file = opener.open_beneath(&root, &from)?;
       let mut bytes = Vec::new();
       file.take(MAX_FILE).read_to_end(&mut bytes)?;
       Ok(bytes)
@@ -163,7 +186,7 @@ impl JobFiles {
   /// The job's file at `path`, opened for reading from where a reader left
   /// off.
   pub fn open(&self, path: &Path) -> std::io::Result<std::fs::File> {
-    open_beneath(&self.root, path)
+    self.opener.open_beneath(&self.root, path)
   }
 }
 
@@ -181,49 +204,6 @@ fn flat(name: &str) -> String {
     .collect::<String>()
     .trim_start_matches('.')
     .to_owned()
-}
-
-/// Opens `path` if it is a regular file beneath `root`. The check is made on
-/// the descriptor, after opening: a name checked first could be swapped for
-/// a link before the open. A link as the last component is refused outright,
-/// and an open that would block (a FIFO) returns at once.
-fn open_beneath(root: &Path, path: &Path) -> std::io::Result<std::fs::File> {
-  use std::os::unix::fs::OpenOptionsExt as _;
-  let refused = |why: &str| {
-    std::io::Error::new(
-      std::io::ErrorKind::PermissionDenied,
-      format!("{}: {why}", path.display()),
-    )
-  };
-  let file = std::fs::OpenOptions::new()
-    .read(true)
-    .custom_flags(libc_flags())
-    .open(path)?;
-  if !file.metadata()?.is_file() {
-    return Err(refused("not a regular file"));
-  }
-  if !real_path(&file)?.starts_with(root) {
-    return Err(refused("outside the job's directory"));
-  }
-  Ok(file)
-}
-
-fn libc_flags() -> i32 {
-  (nix::fcntl::OFlag::O_NOFOLLOW | nix::fcntl::OFlag::O_NONBLOCK).bits()
-}
-
-/// Where the open file actually is, links resolved by the kernel.
-#[cfg(target_os = "linux")]
-fn real_path(file: &std::fs::File) -> std::io::Result<PathBuf> {
-  use std::os::fd::AsRawFd as _;
-  std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))
-}
-
-#[cfg(target_vendor = "apple")]
-fn real_path(file: &std::fs::File) -> std::io::Result<PathBuf> {
-  let mut path = PathBuf::new();
-  nix::fcntl::fcntl(file, nix::fcntl::FcntlArg::F_GETPATH(&mut path)).map_err(std::io::Error::from)?;
-  Ok(path)
 }
 
 #[cfg(test)]
@@ -284,23 +264,11 @@ mod tests {
         matches!(
           refused.kind(),
           std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::Other
-        ) || refused.raw_os_error() == Some(nix::libc::ELOOP),
+        ),
         "{} was read: {refused:?}",
         path.display()
       );
     }
-  }
-
-  #[tokio::test]
-  async fn a_fifo_is_refused_without_waiting() {
-    let (_work, files, root) = files().await;
-    let fifo = root.join("fifo");
-    nix::unistd::mkfifo(&fifo, nix::sys::stat::Mode::S_IRWXU).unwrap();
-    let refused = tokio::time::timeout(std::time::Duration::from_secs(5), files.read(&fifo))
-      .await
-      .expect("the read returns")
-      .unwrap_err();
-    assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied);
   }
 
   #[tokio::test]

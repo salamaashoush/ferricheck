@@ -61,7 +61,7 @@ pub(crate) fn worker_env_and_secrets(
 
 /// Creates a private directory for job key/certificate material outside the
 /// script-readable job directory, enforcing mode `0700` on Unix.
-pub(crate) async fn create_secrets_dir(dir: &Path) -> std::io::Result<()> {
+pub async fn create_secrets_dir(dir: &Path) -> std::io::Result<()> {
   tokio::fs::create_dir_all(dir).await?;
   #[cfg(unix)]
   {

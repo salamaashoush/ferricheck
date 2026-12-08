@@ -73,6 +73,35 @@ impl Group {
   }
 }
 
+impl ferricheck_exec::hooks::ProcessGuard for Group {
+  fn terminate(&self) {
+    Group::terminate(self);
+  }
+
+  fn kill(&self) {
+    Group::kill(self);
+  }
+}
+
+/// [`ferricheck_exec::hooks::ProcessTracker`] backed by OS process groups.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct GroupTracker;
+
+impl ferricheck_exec::hooks::ProcessTracker for GroupTracker {
+  fn track(&self, leader: u32) -> Box<dyn ferricheck_exec::hooks::ProcessGuard> {
+    Box::new(Group::track(leader))
+  }
+
+  fn terminate_pid(&self, pid: u32) {
+    #[cfg(unix)]
+    if let Ok(pid) = i32::try_from(pid) {
+      let _ = nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), nix::sys::signal::Signal::SIGTERM);
+    }
+    #[cfg(not(unix))]
+    let _ = pid;
+  }
+}
+
 impl Drop for Group {
   fn drop(&mut self) {
     if let Some(entry) = &self.entry {

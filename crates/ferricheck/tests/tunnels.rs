@@ -245,7 +245,7 @@ async fn tunnels_are_managed_from_the_cli(_: PgPoolOptions, connect: PgConnectOp
     .await;
   assert_eq!(printed.code, 0, "{}", printed.stderr);
   assert!(
-    printed.stdout.contains("FERRICHECK_TUNNEL_KEY=fct_") && printed.stdout.contains("ferricheck tunnel"),
+    printed.stdout.contains("FERRICHECK_TUNNEL_KEY=fct_") && printed.stdout.contains("ferricheck-tunnel"),
     "the agent's command carries the key: {}",
     printed.stdout
   );
@@ -260,8 +260,8 @@ async fn tunnels_are_managed_from_the_cli(_: PgPoolOptions, connect: PgConnectOp
   assert_eq!(names, ["lab", "office"]);
 
   let shutdown = tokio_util::sync::CancellationToken::new();
-  let mut agent = ferricheck_runner::tunnel::start(
-    ferricheck_runner::tunnel::TunnelConfig {
+  let mut agent = ferricheck_tunnel::start(
+    ferricheck_tunnel::TunnelConfig {
       url: base.parse().unwrap(),
       key: first.clone(),
       name: Some("office".to_owned()),

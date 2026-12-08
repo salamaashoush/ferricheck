@@ -555,7 +555,13 @@ async fn suites_run_on_the_grid_through_the_cli(_: PgPoolOptions, connect: PgCon
     let args = ["--location", "office", "--env", "GREETING", "--timeout", "120", "--github-status", "--pr-comment"];
     let ran = cli.run_in_ci(&specs, &args, &in_ci(1)).await;
     assert_eq!(ran.code, 1, "stdout:\n{}\nstderr:\n{}", ran.stdout, ran.stderr);
-    assert!(ran.stdout.contains("github: commit status failure on 4f2c1aa"), "{}", ran.stdout);
+    assert!(
+      ran
+        .stdout
+        .contains("github: commit status failure (ferricheck/acme/web) on 4f2c1aa"),
+      "{}",
+      ran.stdout
+    );
     assert!(ran.stdout.contains("github: commented on pull request #812"), "{}", ran.stdout);
     let attempt_one = run_id(&ran);
     let run = get(api(&format!("/orgs/{org}/projects/web/suite-runs/{attempt_one}"))).await;

@@ -1,6 +1,6 @@
 [package]
 name = "ferricheck"
-description = "CLI, runner, and private-network tunnel agent for ferricheck synthetic monitoring."
+description = "Developer and CI CLI for ferricheck synthetic monitoring and local test execution."
 readme = "README.md"
 version.workspace = true
 edition.workspace = true
@@ -10,23 +10,29 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
-# What a customer installs: the CLI, the runner and the tunnel agent. Nothing
-# of the control plane (ferricheck-server, sqlx) may come back here;
+# What a developer or CI job installs: the CLI, local check execution, and
+# ephemeral tunnels. Nothing of the control plane (ferricheck-server, sqlx)
+# or the operator runner daemon (ferricheck-runner, nix) may come back here;
 # tests/dependencies.rs fails when it does.
 [dependencies]
 ferricheck-cli-common.workspace = true
 ferricheck-core = { workspace = true, features = ["shutdown"] }
-ferricheck-runner.workspace = true
+ferricheck-exec.workspace = true
+ferricheck-tunnel.workspace = true
 anyhow.workspace = true
 axum.workspace = true
 base64.workspace = true
 clap.workspace = true
+clap_complete.workspace = true
+flate2.workspace = true
+hex.workspace = true
 mimalloc.workspace = true
 rand.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+tar.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 toml = { workspace = true, features = ["preserve_order"] }
@@ -36,7 +42,8 @@ uuid.workspace = true
 
 [dev-dependencies]
 chrono.workspace = true
-# The control plane the CLI's tests drive, in the test's own process.
+# The control plane and runner the CLI's tests drive, in the test's own process.
+ferricheck-runner.workspace = true
 ferricheck-server.workspace = true
 openidconnect.workspace = true
 # The stand-in CI provider's signing key, made fresh for each run.

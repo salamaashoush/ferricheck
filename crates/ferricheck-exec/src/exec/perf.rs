@@ -252,7 +252,7 @@ pub async fn run(
   }
   let dir = job_dir(ctx, job);
   let files = match async {
-    let files = JobFiles::new(&ctx.work_dir, job, &dir).await?;
+    let files = JobFiles::for_ctx(ctx, job, &dir).await?;
     tokio::fs::write(dir.join("perf.js"), SCRIPT).await?;
     Ok::<_, std::io::Error>(files)
   }

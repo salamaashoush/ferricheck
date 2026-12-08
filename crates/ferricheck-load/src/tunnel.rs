@@ -206,7 +206,7 @@ pub async fn set_up(
     .ok("creating a tunnel")?;
   let key = tunnel["key"]["token"].as_str().context("tunnel key")?.to_owned();
   let agent_url = agent_url.to_string();
-  stack.spawn(
+  stack.spawn_runner(
     &format!("agent-{name}"),
     &["tunnel"],
     &[

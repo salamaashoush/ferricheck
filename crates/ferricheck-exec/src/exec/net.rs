@@ -55,7 +55,6 @@ impl Proxies {
     Self(Matcher::from_env())
   }
 
-  #[cfg(test)]
   #[must_use]
   pub fn none() -> Self {
     Self(Matcher::builder().build())

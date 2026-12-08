@@ -13,9 +13,9 @@ use tokio::process::Command;
 
 use super::{MAX_LOG, tail};
 use crate::exec::{Context, Outcome, STOP, STOP_GRACE};
-use crate::sandbox::Container;
+use crate::hooks::{ProcessGuard, ProcessTracker, SandboxExec};
 use crate::secrets::Secrets;
-use crate::worker::{ClientError, WorkerClient, WorkerErrorCode};
+use crate::worker::WorkerCallError;
 
 const PROXY_VARIABLES: [&str; 6] = [
   "HTTPS_PROXY",
@@ -28,13 +28,14 @@ const PROXY_VARIABLES: [&str; 6] = [
 
 /// ferridriver as a job runs it: a child of the runner's, or, for a job in a
 /// sandbox, a process in the job's container started through the runtime.
-pub(crate) struct Ferridriver {
+pub struct Ferridriver {
   program: PathBuf,
   dir: PathBuf,
   args: Vec<OsString>,
   env: Vec<(OsString, OsString)>,
   env_removed: Vec<OsString>,
-  sandbox: Option<Arc<Container>>,
+  sandbox: Option<Arc<dyn SandboxExec>>,
+  process_tracker: Option<Arc<dyn ProcessTracker>>,
   /// The process's end of the pipe [`Ferridriver::tie`] made, when it did.
   input: Option<std::io::PipeReader>,
 }
@@ -48,16 +49,17 @@ impl Ferridriver {
       env: Vec::new(),
       env_removed: Vec::new(),
       sandbox: None,
+      process_tracker: None,
       input: None,
     }
   }
 
-  pub(crate) fn arg(&mut self, arg: impl AsRef<OsStr>) -> &mut Self {
+  pub fn arg(&mut self, arg: impl AsRef<OsStr>) -> &mut Self {
     self.args.push(arg.as_ref().to_owned());
     self
   }
 
-  pub(crate) fn args<I, S>(&mut self, args: I) -> &mut Self
+  pub fn args<I, S>(&mut self, args: I) -> &mut Self
   where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
@@ -66,7 +68,7 @@ impl Ferridriver {
     self
   }
 
-  pub(crate) fn env(&mut self, key: impl AsRef<OsStr>, value: impl AsRef<OsStr>) -> &mut Self {
+  pub fn env(&mut self, key: impl AsRef<OsStr>, value: impl AsRef<OsStr>) -> &mut Self {
     let key = key.as_ref().to_owned();
     self.env_removed.retain(|name| *name != key);
     self.env.retain(|(name, _)| *name != key);
@@ -76,7 +78,7 @@ impl Ferridriver {
 
   /// Removes `name` from the child's environment, both for direct processes
   /// and inside a sandbox container (where the image may set it).
-  pub(crate) fn env_remove(&mut self, name: &str) -> &mut Self {
+  pub fn env_remove(&mut self, name: &str) -> &mut Self {
     let key = OsString::from(name);
     self.env.retain(|(existing, _)| *existing != key);
     if !self.env_removed.contains(&key) {
@@ -92,7 +94,7 @@ impl Ferridriver {
   /// In a sandbox nothing is needed, and `None` comes back: the container
   /// ends with the runner, and the sandbox's own input carries the
   /// environment.
-  pub(crate) fn tie(&mut self) -> std::io::Result<Option<std::io::PipeWriter>> {
+  pub fn tie(&mut self) -> std::io::Result<Option<std::io::PipeWriter>> {
     if self.sandbox.is_some() {
       return Ok(None);
     }
@@ -104,7 +106,7 @@ impl Ferridriver {
 
   /// The process to spawn, its output piped and its input closed unless
   /// [`Ferridriver::tie`] gave it a pipe.
-  pub(crate) fn command(&self) -> std::io::Result<Command> {
+  pub fn command(&self) -> std::io::Result<Command> {
     if let Some(container) = &self.sandbox {
       if self.env_removed.is_empty() {
         return container.exec(&self.dir, &self.env, "ferridriver", &self.args);
@@ -147,9 +149,11 @@ impl Ferridriver {
   }
 }
 
-pub(crate) fn command(ctx: &Context, dir: &Path, secrets: &Secrets) -> Ferridriver {
+#[must_use]
+pub fn command(ctx: &Context, dir: &Path, secrets: &Secrets) -> Ferridriver {
   let mut command = Ferridriver::new(&ctx.ferridriver, dir);
   command.sandbox.clone_from(&ctx.sandbox);
+  command.process_tracker.clone_from(&ctx.process_tracker);
   command.env("NO_COLOR", "1").env("FERRIDRIVER_NO_INHERIT", "1");
   // Release Firefox takes ferridriver's dummy remote-settings server only
   // with this set; without it Firefox asks Mozilla's through the job's
@@ -203,19 +207,19 @@ pub(crate) fn command(ctx: &Context, dir: &Path, secrets: &Secrets) -> Ferridriv
   command
 }
 
-pub(crate) struct Finished {
-  pub(crate) success: bool,
+pub struct Finished {
+  pub success: bool,
   /// The exit status; absent when a signal ended the child.
-  pub(crate) code: Option<i32>,
-  pub(crate) stdout: String,
-  pub(crate) stderr: String,
+  pub code: Option<i32>,
+  pub stdout: String,
+  pub stderr: String,
 }
 
 /// Runs ferridriver to the end. A failure to start it or read from it is the
 /// runner's; one that outlives its time limit is the check's, which set it.
 /// A child that overruns, or whose job the control plane takes away, is
 /// asked to stop and killed if it has not within [`STOP_GRACE`].
-pub(crate) async fn run_child(
+pub async fn run_child(
   ferridriver: Ferridriver,
   limit: Duration,
   max_stdout: usize,
@@ -228,7 +232,10 @@ pub(crate) async fn run_child(
   let group = ferridriver
     .sandbox
     .is_none()
-    .then(|| child.id().map(crate::groups::Group::track))
+    .then(|| {
+      let tracker = ferridriver.process_tracker.as_ref()?;
+      child.id().map(|pid| tracker.track(pid))
+    })
     .flatten();
   let mut stdout = child.stdout.take().ok_or_else(|| platform("No stdout".to_owned()))?;
   let mut stderr = child.stderr.take().ok_or_else(|| platform("No stderr".to_owned()))?;
@@ -261,7 +268,7 @@ pub(crate) async fn run_child(
     }),
     Ok((Err(error), _) | (_, Err(error))) => Err(platform(format!("Ferridriver I/O failed: {error}"))),
     Err(cancelled) => {
-      stop_child(&mut child, group.as_ref()).await;
+      stop_child(&mut child, group.as_deref(), ferridriver.process_tracker.as_deref()).await;
       if cancelled {
         Err(platform("The job was taken away before it finished".to_owned()))
       } else {
@@ -276,7 +283,11 @@ pub(crate) async fn run_child(
 
 /// SIGTERM, then SIGKILL once [`STOP_GRACE`] has passed: to the
 /// whole group when there is one, so the browsers go with ferridriver.
-async fn stop_child(child: &mut tokio::process::Child, group: Option<&crate::groups::Group>) {
+async fn stop_child(
+  child: &mut tokio::process::Child,
+  group: Option<&dyn ProcessGuard>,
+  tracker: Option<&dyn ProcessTracker>,
+) {
   if let Some(group) = group {
     group.terminate();
     if tokio::time::timeout(STOP_GRACE, child.wait()).await.is_err() {
@@ -285,43 +296,13 @@ async fn stop_child(child: &mut tokio::process::Child, group: Option<&crate::gro
     }
     return;
   }
-  #[cfg(unix)]
-  if let Some(pid) = child.id().and_then(|pid| i32::try_from(pid).ok()) {
-    let _ = nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), nix::sys::signal::Signal::SIGTERM);
+  if let (Some(tracker), Some(pid)) = (tracker, child.id()) {
+    tracker.terminate_pid(pid);
     if tokio::time::timeout(STOP_GRACE, child.wait()).await.is_ok() {
       return;
     }
   }
   let _ = child.kill().await;
-}
-
-/// Acquires a warm `ferridriver worker` client when running outside a sandbox
-/// and `ctx.worker_pool` is enabled, supported, and has a live worker slot.
-pub(crate) async fn acquire_warm_worker(ctx: &Context) -> Option<Arc<WorkerClient>> {
-  if ctx.sandbox.is_some() {
-    return None;
-  }
-  let pool = ctx.worker_pool.as_ref()?;
-  if !pool.supports_worker().await {
-    return None;
-  }
-  pool.acquire()
-}
-
-/// Returns `true` when `err` is a transport, protocol, unsupported-verb, or
-/// draining error that should transparently fall back to cold `ferridriver`
-/// CLI execution rather than failing the check.
-pub(crate) fn worker_error_should_fallback(err: &ClientError) -> bool {
-  matches!(
-    err,
-    ClientError::Spawn(_)
-      | ClientError::Protocol(_)
-      | ClientError::WorkerExited(_)
-      | ClientError::Remote {
-        code: WorkerErrorCode::UnknownVerb | WorkerErrorCode::Draining,
-        ..
-      }
-  )
 }
 
 /// Reads the current job's cancellation token, when executing inside `STOP`.
@@ -330,30 +311,22 @@ pub(crate) fn worker_stop_token() -> Option<tokio_util::sync::CancellationToken>
 }
 
 /// Maps a terminal (non-fallback) worker error into an executor [`Outcome`].
-pub(crate) fn worker_error_outcome(err: ClientError, duration_ms: u32, secrets: &Secrets) -> Outcome {
+pub(crate) fn worker_error_outcome(err: WorkerCallError, duration_ms: u32, secrets: &Secrets) -> Outcome {
   match err {
-    ClientError::Timeout { deadline, .. } => Outcome::error(
+    WorkerCallError::Timeout { deadline } => Outcome::error(
       duration_ms,
       format!("The browser check did not finish within {} s", deadline.as_secs()),
     ),
-    ClientError::Cancelled { .. } => {
+    WorkerCallError::Cancelled => {
       Outcome::platform_error(duration_ms, "The job was taken away before it finished".to_owned())
     },
-    ClientError::Remote {
-      code: WorkerErrorCode::CompileError,
-      message,
-      ..
-    } => Outcome::error(duration_ms, secrets.redact(&message)),
-    ClientError::Remote {
-      code: WorkerErrorCode::ExecutionError,
-      message,
-      ..
-    } => Outcome::failed(
+    WorkerCallError::CompileError(message) => Outcome::error(duration_ms, secrets.redact(&message)),
+    WorkerCallError::ExecutionError(message) => Outcome::failed(
       duration_ms,
       secrets.redact(&message),
       ferricheck_core::protocol::RunDetail::default(),
     ),
-    other => Outcome::platform_error(duration_ms, secrets.redact(&other.to_string())),
+    WorkerCallError::Platform(message) => Outcome::platform_error(duration_ms, secrets.redact(&message)),
   }
 }
 

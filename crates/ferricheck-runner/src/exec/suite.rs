@@ -1043,6 +1043,8 @@ mod tests {
       sandbox: None,
       session_switches: Arc::from([]),
       worker_pool: None,
+      process_tracker: Some(Arc::new(crate::groups::GroupTracker)),
+      file_opener: Arc::new(crate::exec::NixFileOpener),
       bot_auth: None,
     };
     let cache = Cache::new(&work);

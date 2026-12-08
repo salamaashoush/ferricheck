@@ -1,9 +1,9 @@
-//! Tunnel mode (`ferricheck tunnel`): an agent inside a network that opens
-//! TCP connections there for jobs running elsewhere. It only connects out,
-//! over a few long-lived sockets to the control plane, and the control
-//! plane spreads a tunnel's connections across them and across every agent
-//! running with one of the tunnel's keys. The key decides the tunnel; a
-//! `--name` is only shown beside the agent.
+//! Outbound private-network tunnel agent (`ferricheck-tunnel` / `ferricheck-runner tunnel`):
+//! an agent inside a network that opens TCP connections there for jobs running
+//! elsewhere. It only connects out, over a few long-lived sockets to the control
+//! plane, and the control plane spreads a tunnel's connections across them and
+//! across every agent running with one of the tunnel's keys. The key decides the
+//! tunnel; a `--name` is only shown beside the agent.
 //!
 //! It says goodbye when it is stopped, so the control plane can tell a
 //! stop from a loss, and stops for good when told to: an admin dropped it
@@ -46,6 +46,9 @@ const MAX_BACKOFF: Duration = Duration::from_secs(30);
 /// stops giving them streams once it has it, and those already open finish.
 const DRAIN: Duration = Duration::from_secs(1);
 
+/// Alias for [`TunnelConfig`].
+pub type Config = TunnelConfig;
+
 #[derive(Debug, Clone, clap::Args)]
 pub struct TunnelConfig {
   /// The control plane's base URL.
@@ -86,6 +89,36 @@ pub struct TunnelConfig {
   /// control plane and 503 otherwise. Off unless given.
   #[arg(long, env = "FERRICHECK_TUNNEL_HEALTH_ADDR")]
   pub health_addr: Option<SocketAddr>,
+}
+
+/// Probes an HTTP health endpoint (such as `/readyz`), returning `Ok(status)`
+/// on a 2xx response and an error otherwise.
+pub async fn healthcheck(url: &url::Url, timeout: Duration) -> anyhow::Result<u16> {
+  let client = reqwest::Client::builder()
+    .user_agent(concat!("ferricheck-tunnel/", env!("CARGO_PKG_VERSION")))
+    .timeout(timeout)
+    .build()
+    .context("building HTTP client")?;
+  let response = client
+    .get(url.clone())
+    .send()
+    .await
+    .with_context(|| format!("requesting {url}"))?;
+  let status = response.status();
+  if status.is_success() {
+    Ok(status.as_u16())
+  } else {
+    anyhow::bail!("{url} returned HTTP {}", status.as_u16());
+  }
+}
+
+/// `backoff` and up to half again, so agents reconnecting after a control
+/// plane restart do not all reconnect at the same instant.
+fn jittered(backoff: Duration) -> Duration {
+  let half = u64::try_from(backoff.as_millis() / 2).unwrap_or(u64::MAX);
+  let bytes = Uuid::new_v4().into_bytes();
+  let random = u64::from(u16::from_be_bytes([bytes[0], bytes[1]]));
+  backoff + Duration::from_millis(random % (half + 1))
 }
 
 /// What every connection of the agent shares.
@@ -425,7 +458,7 @@ async fn keep(shared: Arc<Shared>, index: u8) -> anyhow::Result<()> {
     // Spread reconnections so a control plane restarting is not met by
     // every agent's connections at once.
     tokio::select! {
-      () = tokio::time::sleep(crate::jittered(backoff)) => {},
+      () = tokio::time::sleep(jittered(backoff)) => {},
       () = shared.close.cancelled() => return Ok(()),
     }
     backoff = (backoff * 2).min(MAX_BACKOFF);
@@ -698,6 +731,21 @@ mod tests {
     assert_eq!(get("/readyz").await, 200, "ready once a socket is accepted");
     agent.live.fetch_sub(1, Ordering::Relaxed);
     assert_eq!(get("/readyz").await, 503, "not ready once it lost them");
+    agent.close.cancel();
+  }
+
+  #[tokio::test]
+  async fn healthcheck_returns_ok_on_2xx_and_err_on_503() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let agent = Arc::new(shared(None, None));
+    tokio::spawn(serve_health(listener, agent.clone()));
+    let healthz: url::Url = format!("http://{address}/healthz").parse().unwrap();
+    let readyz: url::Url = format!("http://{address}/readyz").parse().unwrap();
+    assert_eq!(healthcheck(&healthz, Duration::from_secs(2)).await.unwrap(), 200);
+    assert!(healthcheck(&readyz, Duration::from_secs(2)).await.is_err());
+    agent.live.fetch_add(1, Ordering::Relaxed);
+    assert_eq!(healthcheck(&readyz, Duration::from_secs(2)).await.unwrap(), 200);
     agent.close.cancel();
   }
 }

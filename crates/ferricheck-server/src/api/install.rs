@@ -80,20 +80,66 @@ exit 1
 "#;
 
 const TEMPLATE: &str = r#"#!/bin/sh
-# Installs the ferricheck CLI @VERSION@, the newest release in the build @ORIGIN@ runs.
+# Installs a ferricheck binary @VERSION@, the newest release in the build @ORIGIN@ runs.
 #   curl -fsSL @ORIGIN@/install.sh | sh
-# FERRICHECK_INSTALL_DIR picks where it goes (default: ~/.local/bin).
+#   curl -fsSL @ORIGIN@/install.sh | sh -s -- --bin ferricheck-runner
+# Flags:
+#   --bin <name>      ferricheck (default), ferricheck-runner, ferricheck-tunnel, ferricheck-server
+#   --version <ver>   override the release version (default: @VERSION@)
+#   --dir <dir>       install directory (default: $FERRICHECK_INSTALL_DIR or ~/.local/bin)
 set -eu
 
 version="@VERSION@"
 releases="@RELEASES@"
 origin="@ORIGIN@"
+bin="${FERRICHECK_INSTALL_BIN:-ferricheck}"
 dir="${FERRICHECK_INSTALL_DIR:-$HOME/.local/bin}"
 
 fail() {
   echo "ferricheck install: $*" >&2
   exit 1
 }
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --bin)
+      [ "$#" -ge 2 ] || fail "--bin requires a binary name"
+      bin="$2"
+      shift 2
+      ;;
+    --bin=*)
+      bin="${1#--bin=}"
+      shift
+      ;;
+    --version)
+      [ "$#" -ge 2 ] || fail "--version requires a version"
+      version="${2#v}"
+      shift 2
+      ;;
+    --version=*)
+      version="${1#--version=}"
+      version="${version#v}"
+      shift
+      ;;
+    --dir)
+      [ "$#" -ge 2 ] || fail "--dir requires a directory"
+      dir="$2"
+      shift 2
+      ;;
+    --dir=*)
+      dir="${1#--dir=}"
+      shift
+      ;;
+    *)
+      fail "unknown option: $1"
+      ;;
+  esac
+done
+
+case "$bin" in
+  ferricheck | ferricheck-runner | ferricheck-tunnel | ferricheck-server) ;;
+  *) fail "unsupported binary '$bin' (expected ferricheck, ferricheck-runner, ferricheck-tunnel, or ferricheck-server)" ;;
+esac
 
 case "$(uname -s)" in
   Linux) os="unknown-linux-musl" ;;
@@ -106,7 +152,7 @@ case "$(uname -m)" in
   *) fail "no release for $(uname -m); build it from source" ;;
 esac
 target="$arch-$os"
-asset="ferricheck-$target.tar.gz"
+asset="$bin-$target.tar.gz"
 url="$releases/v$version/$asset"
 
 if command -v curl >/dev/null 2>&1; then
@@ -126,7 +172,7 @@ fi
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-echo "Downloading ferricheck $version for $target"
+echo "Downloading $bin $version for $target"
 fetch "$url" "$work/$asset" || fail "could not download $url"
 fetch "$url.sha256" "$work/$asset.sha256" || fail "could not download $url.sha256"
 expected="$(cut -d ' ' -f 1 < "$work/$asset.sha256")"
@@ -134,18 +180,31 @@ actual="$(digest "$work/$asset")"
 [ -n "$expected" ] && [ "$expected" = "$actual" ] || fail "$asset does not match its published checksum; nothing was installed"
 
 tar -xzf "$work/$asset" -C "$work"
-[ -f "$work/ferricheck" ] || fail "$asset holds no ferricheck binary"
+[ -f "$work/$bin" ] || fail "$asset holds no $bin binary"
 mkdir -p "$dir"
-install -m 0755 "$work/ferricheck" "$dir/ferricheck" 2>/dev/null || {
-  cp "$work/ferricheck" "$dir/ferricheck" && chmod 0755 "$dir/ferricheck"
-} || fail "could not write $dir/ferricheck"
+install -m 0755 "$work/$bin" "$dir/$bin" 2>/dev/null || {
+  cp "$work/$bin" "$dir/$bin" && chmod 0755 "$dir/$bin"
+} || fail "could not write $dir/$bin"
 
-echo "Installed ferricheck $version in $dir/ferricheck"
+echo "Installed $bin $version in $dir/$bin"
 case ":$PATH:" in
   *":$dir:"*) ;;
   *) echo "Add $dir to your PATH to run it by name." ;;
 esac
-echo "Next: ferricheck login --url $origin"
+case "$bin" in
+  ferricheck)
+    echo "Next: ferricheck login --url $origin"
+    ;;
+  ferricheck-runner)
+    echo "Next: FERRICHECK_URL=$origin FERRICHECK_LOCATION_KEY=fcl_... ferricheck-runner run"
+    ;;
+  ferricheck-tunnel)
+    echo "Next: FERRICHECK_URL=$origin FERRICHECK_TUNNEL_KEY=fct_... ferricheck-tunnel"
+    ;;
+  ferricheck-server)
+    echo "Next: ferricheck-server serve --help"
+    ;;
+esac
 "#;
 
 #[cfg(test)]
@@ -160,6 +219,10 @@ mod tests {
     );
     assert!(script.contains(r#"version="1.2.3""#));
     assert!(script.contains(r#"releases="https://example.com/releases""#));
+    assert!(script.contains("--bin"));
+    assert!(script.contains("ferricheck-runner"));
+    assert!(script.contains("ferricheck-tunnel"));
+    assert!(script.contains("ferricheck-server"));
     assert!(script.contains("Next: ferricheck login --url $origin"));
     assert!(script.contains(r#"origin="https://ferricheck.example.com""#));
     assert!(!script.contains('@'), "every placeholder is filled");

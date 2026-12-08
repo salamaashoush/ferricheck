@@ -6,6 +6,7 @@
 //! DOM, duplicate strings, and dominators/retaining paths, redacts secrets,
 //! saves `heap-report.json`, and judges against [`HeapConfig::budgets`].
 
+#[cfg(test)]
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -21,9 +22,8 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::exec::browser::{
-  FERRIDRIVER_CONFIG, SecretsDirGuard, acquire_warm_worker, allowed_target, command, first_lines, job_dir,
-  prepare_bot_auth_config, redact_bot_auth, run_child, secrets_dir, worker_env_and_secrets, worker_error_outcome,
-  worker_error_should_fallback, worker_stop_token,
+  FERRIDRIVER_CONFIG, SecretsDirGuard, allowed_target, command, first_lines, job_dir, prepare_bot_auth_config,
+  redact_bot_auth, run_child, secrets_dir, worker_env_and_secrets, worker_error_outcome, worker_stop_token,
 };
 use crate::exec::files::JobFiles;
 use crate::exec::http::elapsed_ms;
@@ -469,7 +469,7 @@ pub async fn run(
   let secrets_path = secrets_dir(ctx, job);
   let _secrets_guard = SecretsDirGuard::new(secrets_path.clone());
   let files = match async {
-    let files = JobFiles::new(&ctx.work_dir, job, &dir).await?;
+    let files = JobFiles::for_ctx(ctx, job, &dir).await?;
     tokio::fs::write(dir.join("heap.js"), SCRIPT).await?;
     Ok::<_, std::io::Error>(files)
   }
@@ -572,10 +572,10 @@ async fn try_worker_heap(
   // does not yet execute browser-level request signing in either CLI or worker
   // mode, so do not bypass the warm worker pool solely because `ctx.bot_auth`
   // is present. Device presets still use cold CLI where `devices[...]` runs.
-  if config.device.is_some() {
+  if config.device.is_some() || ctx.sandbox.is_some() {
     return None;
   }
-  let worker = acquire_warm_worker(ctx).await?;
+  let pool = ctx.worker_pool.as_ref()?;
   let (env, secret_vars) = worker_env_and_secrets(secrets);
   let context_options = WireContextOptions {
     viewport: config.viewport.map(|v| WireViewport {
@@ -611,15 +611,9 @@ async fn try_worker_heap(
     timeout_ms: Some(u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX)),
     ..JobHeapCheckArgs::default()
   };
-  match worker
-    .heap_check(
-      &args,
-      Arc::new(secrets.clone()),
-      None,
-      timeout + STARTUP_GRACE,
-      worker_stop_token(),
-    )
-    .await
+  match pool
+    .heap_check(args, secrets, timeout + STARTUP_GRACE, worker_stop_token())
+    .await?
   {
     Ok(value) => {
       let duration = elapsed_ms(started);
@@ -648,10 +642,6 @@ async fn try_worker_heap(
           )),
         )))),
       }
-    },
-    Err(err) if worker_error_should_fallback(&err) => {
-      tracing::debug!(error = %err, "warm worker heap_check failed; falling back to cold CLI");
-      None
     },
     Err(err) => Some(Err(Box::new(worker_error_outcome(err, elapsed_ms(started), secrets)))),
   }
@@ -896,116 +886,84 @@ mod tests {
   #[derive(Clone, Copy, PartialEq, Eq)]
   enum MockHeapMode {
     OkResult,
-    DropTransport,
-    Draining,
+    Fallback,
   }
 
-  fn mock_heap_pool(supported: bool, mode: MockHeapMode) -> Arc<crate::worker::ProcessWorkerPool> {
-    use tokio::io::{AsyncWriteExt as _, BufReader};
+  fn mock_heap_pool(mode: MockHeapMode) -> Arc<dyn crate::worker::WarmWorkerPool> {
+    struct MockPool(MockHeapMode);
 
-    use crate::worker::client::{
-      MAX_FRAME_BYTES, WorkerClient, WorkerCommand, WorkerError, WorkerErrorCode, WorkerFrame, WorkerResponse,
-      WorkerVerb, encode_nul_frame, read_nul_frame,
-    };
-    use crate::worker::pool::{BoxFuture, WorkerFactory, WorkerPoolConfig};
-
-    struct MockFactory {
-      supported: bool,
-      mode: MockHeapMode,
-    }
-
-    impl WorkerFactory for MockFactory {
-      fn probe_support(&self) -> BoxFuture<'_, bool> {
-        Box::pin(async move { self.supported })
+    impl crate::worker::WarmWorkerPool for MockPool {
+      fn run_test<'a>(
+        &'a self,
+        _args: crate::worker::JobRunTestArgs,
+        _secrets: &'a Secrets,
+        _reporter_tx: tokio::sync::mpsc::Sender<serde_json::Value>,
+        _timeout: Duration,
+        _stop: Option<tokio_util::sync::CancellationToken>,
+      ) -> crate::worker::BoxFuture<'a, Option<Result<serde_json::Value, crate::worker::WorkerCallError>>> {
+        Box::pin(async { None })
       }
-      fn spawn(&self, _slot: usize) -> BoxFuture<'_, Result<Arc<WorkerClient>, crate::worker::ClientError>> {
-        let mode = self.mode;
+
+      fn audit<'a>(
+        &'a self,
+        _args: crate::worker::JobAuditArgs,
+        _secrets: &'a Secrets,
+        _timeout: Duration,
+        _stop: Option<tokio_util::sync::CancellationToken>,
+      ) -> crate::worker::BoxFuture<'a, Option<Result<serde_json::Value, crate::worker::WorkerCallError>>> {
+        Box::pin(async { None })
+      }
+
+      fn heap_check<'a>(
+        &'a self,
+        args: JobHeapCheckArgs,
+        _secrets: &'a Secrets,
+        _timeout: Duration,
+        _stop: Option<tokio_util::sync::CancellationToken>,
+      ) -> crate::worker::BoxFuture<'a, Option<Result<serde_json::Value, crate::worker::WorkerCallError>>> {
+        let mode = self.0;
         Box::pin(async move {
-          let (client_io, server_io) = tokio::io::duplex(64 * 1024);
-          let (client_read, client_write) = tokio::io::split(client_io);
-          let (server_read, mut server_write) = tokio::io::split(server_io);
-          tokio::spawn(async move {
-            let mut reader = BufReader::new(server_read);
-            while let Ok(Some(bytes)) = read_nul_frame(&mut reader, MAX_FRAME_BYTES).await {
-              let cmd: WorkerCommand = serde_json::from_slice(&bytes).unwrap();
-              if cmd.verb == WorkerVerb::HeapCheck && mode == MockHeapMode::DropTransport {
-                break;
-              }
-              let resp = match (cmd.verb, mode) {
-                (WorkerVerb::HeapCheck, MockHeapMode::OkResult) => {
-                  assert_eq!(cmd.args["iterations"], 5);
-                  assert_eq!(cmd.args["contextOptions"]["viewport"]["width"], 1280);
-                  WorkerResponse {
-                    id: cmd.id,
-                    ok: true,
-                    result: Some(json!({
-                      "iterations": 5,
-                      "baselineNodeCount": 10_000,
-                      "postNodeCount": 10_200,
-                      "baselineTotalBytes": 1_000_000,
-                      "postTotalBytes": 1_050_000,
-                      "leakReport": {
-                        "v8DeltaBytes": 50_000,
-                        "nativeDeltaBytes": 0,
-                        "totalDeltaBytes": 50_000,
-                        "detachedDomDeltaCount": 0,
-                        "detachedDomDeltaBytes": 0,
-                        "growingClasses": [],
-                        "detachedDom": { "count": 0, "retainedBytes": 0, "topNodes": [] },
-                        "topDuplicateStrings": [{ "value": "dup", "count": 4, "totalSelfSize": 1024, "totalRetainedSize": 1024, "nodes": [], "truncated": false }]
-                      }
-                    })),
-                    error: None,
-                  }
-                },
-                (WorkerVerb::HeapCheck, MockHeapMode::Draining) => WorkerResponse {
-                  id: cmd.id,
-                  ok: false,
-                  result: None,
-                  error: Some(WorkerError {
-                    code: WorkerErrorCode::Draining,
-                    message: "worker draining".to_owned(),
-                  }),
-                },
-                _ => WorkerResponse {
-                  id: cmd.id,
-                  ok: true,
-                  result: Some(json!({ "ok": true })),
-                  error: None,
-                },
-              };
-              let frame = encode_nul_frame(&WorkerFrame::Response(resp), MAX_FRAME_BYTES).unwrap();
-              if server_write.write_all(&frame).await.is_err() {
-                break;
-              }
-            }
-          });
-          Ok(WorkerClient::from_streams(client_read, client_write, MAX_FRAME_BYTES))
+          match mode {
+            MockHeapMode::OkResult => {
+              assert_eq!(args.iterations, 5);
+              assert_eq!(args.context_options.unwrap().viewport.unwrap().width, 1280);
+              Some(Ok(json!({
+                "iterations": 5,
+                "baselineNodeCount": 10_000,
+                "postNodeCount": 10_200,
+                "baselineTotalBytes": 1_000_000,
+                "postTotalBytes": 1_050_000,
+                "leakReport": {
+                  "v8DeltaBytes": 50_000,
+                  "nativeDeltaBytes": 0,
+                  "totalDeltaBytes": 50_000,
+                  "detachedDomDeltaCount": 0,
+                  "detachedDomDeltaBytes": 0,
+                  "growingClasses": [],
+                  "detachedDom": { "count": 0, "retainedBytes": 0, "topNodes": [] },
+                  "topDuplicateStrings": [{ "value": "dup", "count": 4, "totalSelfSize": 1024, "totalRetainedSize": 1024, "nodes": [], "truncated": false }]
+                }
+              })))
+            },
+            MockHeapMode::Fallback => None,
+          }
         })
       }
     }
 
-    crate::worker::ProcessWorkerPool::with_factory(
-      WorkerPoolConfig {
-        size: 1,
-        health_check_interval: Duration::from_secs(60),
-        ..WorkerPoolConfig::default()
-      },
-      Arc::new(MockFactory { supported, mode }),
-    )
+    Arc::new(MockPool(mode))
   }
 
   #[tokio::test]
   async fn worker_pool_executes_heap_check_without_spawning_cold_cli() {
-    let pool = mock_heap_pool(true, MockHeapMode::OkResult);
-    assert!(pool.start().await);
+    let pool = mock_heap_pool(MockHeapMode::OkResult);
 
     let work = std::env::temp_dir().join(format!("ferricheck-heap-worker-{}", Uuid::now_v7()));
     std::fs::create_dir_all(&work).unwrap();
     let mut ctx = crate::exec::testing::ctx(true, crate::exec::net::Proxies::none());
     ctx.work_dir = work.clone();
     ctx.ferridriver = "/nonexistent/ferridriver-must-not-run".into();
-    ctx.worker_pool = Some(pool.clone());
+    ctx.worker_pool = Some(pool);
 
     let mut cfg = sample_config();
     cfg.url = "http://127.0.0.1/app".into();
@@ -1031,13 +989,12 @@ mod tests {
     assert_eq!(outcome.files.len(), 1);
     assert_eq!(outcome.files[0].name, REPORT_FILE);
 
-    pool.shutdown().await;
     let _ = std::fs::remove_dir_all(&work);
   }
 
   #[cfg(unix)]
   #[tokio::test]
-  async fn heap_check_falls_back_to_cold_cli_when_worker_unsupported_or_draining_or_dropped() {
+  async fn heap_check_falls_back_to_cold_cli_when_worker_unavailable() {
     use std::os::unix::fs::PermissionsExt as _;
 
     let root = std::env::temp_dir().join(format!("ferricheck-heap-fallback-{}", Uuid::now_v7()));
@@ -1056,36 +1013,27 @@ echo '{"status":"ok","value":{"status":200,"url":"http://127.0.0.1/app","iterati
     let mut cfg = sample_config();
     cfg.url = "http://127.0.0.1/app".into();
 
-    for (supported, mode) in [
-      (false, MockHeapMode::OkResult),
-      (true, MockHeapMode::Draining),
-      (true, MockHeapMode::DropTransport),
-    ] {
-      let pool = mock_heap_pool(supported, mode);
-      let _ = pool.start().await;
-      let mut ctx = crate::exec::testing::ctx(true, crate::exec::net::Proxies::none());
-      ctx.work_dir = work.clone();
-      ctx.ferridriver = stub.clone();
-      ctx.worker_pool = Some(pool.clone());
+    let mut ctx = crate::exec::testing::ctx(true, crate::exec::net::Proxies::none());
+    ctx.work_dir = work.clone();
+    ctx.ferridriver = stub.clone();
+    ctx.worker_pool = Some(mock_heap_pool(MockHeapMode::Fallback));
 
-      let outcome = run(
-        &cfg,
-        &Secrets::default(),
-        Duration::from_secs(10),
-        &ctx,
-        Uuid::now_v7(),
-        CaptureDirective::default(),
-      )
-      .await;
-      assert_eq!(
-        outcome.status,
-        ferricheck_core::RunStatus::Passed,
-        "{:?}",
-        outcome.error
-      );
-      assert_eq!(outcome.detail.heap.as_ref().unwrap().growth_bytes, 10_000);
-      pool.shutdown().await;
-    }
+    let outcome = run(
+      &cfg,
+      &Secrets::default(),
+      Duration::from_secs(10),
+      &ctx,
+      Uuid::now_v7(),
+      CaptureDirective::default(),
+    )
+    .await;
+    assert_eq!(
+      outcome.status,
+      ferricheck_core::RunStatus::Passed,
+      "{:?}",
+      outcome.error
+    );
+    assert_eq!(outcome.detail.heap.as_ref().unwrap().growth_bytes, 10_000);
 
     let _ = std::fs::remove_dir_all(&root);
   }

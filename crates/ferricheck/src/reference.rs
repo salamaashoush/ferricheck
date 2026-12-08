@@ -11,9 +11,9 @@ use clap::Command;
 use ferricheck_core::tool_doc::ToolDoc;
 use serde_json::Value;
 
-/// Commands that run ferricheck itself rather than drive it; their many
-/// options are listed in full only in the reference.
-pub const OPERATING: [&str; 1] = ["runner"];
+/// Commands that run ferricheck itself rather than drive it; operator daemons
+/// now live in `ferricheck-runner` and `ferricheck-tunnel`.
+pub const OPERATING: [&str; 0] = [];
 
 /// The MCP tools as `ferricheck-server reference mcp` printed them for the
 /// docs, so `ferricheck skills` describes the control plane of its release.
@@ -110,7 +110,9 @@ mod tests {
     let create = find(&reference.commands, &["projects", "create"]);
     assert_eq!(create.path, ["projects", "create"]);
     assert!(create.args.iter().any(|a| a.positional), "the project's name");
-    assert!(find(&reference.commands, &["runner"]).operating);
+    assert!(!deploy.operating);
+    assert!(!find(&reference.commands, &["completions"]).operating);
+    assert!(!find(&reference.commands, &["upgrade"]).operating);
     assert!(
       reference
         .global

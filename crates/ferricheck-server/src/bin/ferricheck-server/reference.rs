@@ -41,7 +41,18 @@ mod tests {
   fn the_operator_reference_names_this_binary() {
     let reference = ferricheck_cli_common::reference::cli_reference(&crate::Cli::command(), &super::OPERATING);
     let names: Vec<&str> = reference.commands.iter().map(|c| c.path[0].as_str()).collect();
-    assert_eq!(names, ["serve", "gateway", "migrate", "keys", "operator", "openapi"]);
+    assert_eq!(
+      names,
+      [
+        "serve",
+        "gateway",
+        "migrate",
+        "keys",
+        "operator",
+        "openapi",
+        "healthcheck"
+      ]
+    );
     let operator = reference.commands.iter().find(|c| c.path == ["operator"]).unwrap();
     for command in std::iter::once(operator).chain(&operator.subcommands) {
       assert!(

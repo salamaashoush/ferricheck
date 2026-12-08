@@ -311,9 +311,10 @@ async fn create_key(args: KeyCreateArgs, out: Output) -> anyhow::Result<Value> {
     .as_str()
     .context("the control plane answered without the key")?;
   out.line(format!(
-    "Created key {} for {}. It is shown once:\n\n  {token}\n\nStart runners with FERRICHECK_LOCATION_KEY set to it.",
+    "Created key {} for {}. It is shown once:\n\n  {token}\n\nStart a runner with:\n\n  FERRICHECK_URL={} FERRICHECK_LOCATION_KEY={token} ferricheck-runner run",
     text(&created["key"]["name"]),
     text(&location["slug"]),
+    args.remote.base()?.as_str().trim_end_matches('/'),
   ));
   Ok(created)
 }

@@ -69,6 +69,8 @@ pub fn ctx(allow_private: bool, proxies: Proxies) -> Context {
     sandbox: None,
     session_switches: Arc::default(),
     worker_pool: None,
+    process_tracker: None,
+    file_opener: Arc::new(crate::hooks::StdFileOpener),
     bot_auth: None,
   }
 }

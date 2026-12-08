@@ -1,6 +1,6 @@
 [package]
 name = "ferricheck-runner"
-description = "Synthetic check execution engine, sandboxed browser runner, and private-network tunnel client."
+description = "Operator runner daemon, sandboxed browser isolation, and session engine for ferricheck."
 readme = "README.md"
 version.workspace = true
 edition.workspace = true
@@ -10,50 +10,56 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "ferricheck-runner"
+path = "src/main.rs"
+
 [dependencies]
+ferricheck-cli-common.workspace = true
+ferricheck-core = { workspace = true, features = ["shutdown", "websocket"] }
+ferricheck-exec.workspace = true
+ferricheck-tunnel.workspace = true
 ferridriver-trace.workspace = true
 ferridriver-types.workspace = true
-ferricheck-core = { workspace = true, features = ["websocket"] }
 anyhow.workspace = true
 axum.workspace = true
 base64.workspace = true
 bytes.workspace = true
 chrono.workspace = true
-ferridriver-perf.workspace = true
-flate2.workspace = true
 clap.workspace = true
+flate2.workspace = true
 futures.workspace = true
-hickory-resolver.workspace = true
 http.workspace = true
-jsonschema.workspace = true
-parking_lot.workspace = true
-rustc-hash.workspace = true
 http-body-util.workspace = true
 hyper = { workspace = true, features = ["server"] }
 hyper-util = { workspace = true, features = ["server"] }
+mimalloc.workspace = true
+parking_lot.workspace = true
 reqwest.workspace = true
+rustc-hash.workspace = true
 rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-rustls.workspace = true
-tokio-util.workspace = true
 tokio-tungstenite.workspace = true
+tokio-util.workspace = true
 toml.workspace = true
 tracing.workspace = true
 url.workspace = true
 uuid.workspace = true
 zip.workspace = true
-webpki-roots.workspace = true
-x509-parser.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 nix.workspace = true
 
 [dev-dependencies]
-regex.workspace = true
 rcgen.workspace = true
+regex.workspace = true
 
 [lints]
 workspace = true

@@ -166,7 +166,8 @@ fn headers(headers: &[ferridriver_trace::model::Header], secrets: &Secrets) -> V
 /// A header's value as a network log keeps it: a credential header's is
 /// always replaced, since it carries the site's credentials whether or not
 /// a secret of ours is in it; any other has the secrets redacted.
-pub(crate) fn redact_header(name: &str, value: &str, secrets: &Secrets) -> String {
+#[must_use]
+pub fn redact_header(name: &str, value: &str, secrets: &Secrets) -> String {
   if CREDENTIAL_HEADERS
     .iter()
     .any(|header| header.eq_ignore_ascii_case(name))
