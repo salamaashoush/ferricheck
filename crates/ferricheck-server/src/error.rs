@@ -232,7 +232,7 @@ impl IntoResponse for ApiError {
     if let Some(seconds) = retry_after {
       response
         .headers_mut()
-        .insert(axum::http::header::RETRY_AFTER, axum::http::HeaderValue::from(seconds));
+        .insert(http::header::RETRY_AFTER, http::HeaderValue::from(seconds));
     }
     response
   }

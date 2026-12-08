@@ -165,7 +165,10 @@ async fn retry_reports(State(state): State<AppState>, auth: Auth) -> ApiResult<J
   }))
 }
 
-#[allow(clippy::struct_excessive_bools)]
+#[expect(
+  clippy::struct_excessive_bools,
+  reason = "public JSON API payload exposing independent instance health and capability flags"
+)]
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct InstanceDiagnostics {

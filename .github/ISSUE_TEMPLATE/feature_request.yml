@@ -1,0 +1,39 @@
+name: Feature Request
+description: Propose a new feature or improvement for ferricheck
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: component
+    attributes:
+      label: Area
+      options:
+        - Control plane / API
+        - Check types & runner
+        - Web application
+        - CLI / MCP
+        - Terraform provider
+        - Helm chart / self-hosting
+        - Documentation
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem statement
+      description: What problem or use case are you trying to solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the feature or behavior you would like to see.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Any workarounds or alternative approaches you considered.
+    validations:
+      required: false

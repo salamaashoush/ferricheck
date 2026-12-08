@@ -28,7 +28,7 @@ async fn serve(router: Router) -> SocketAddr {
 async fn eventually<F, Fut>(what: &str, mut probe: F) -> Value
 where
   F: FnMut() -> Fut,
-  Fut: std::future::Future<Output = Option<Value>>,
+  Fut: Future<Output = Option<Value>>,
 {
   let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
   loop {

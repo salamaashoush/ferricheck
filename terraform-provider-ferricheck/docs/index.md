@@ -15,7 +15,7 @@ Manages a ferricheck organization's checks, alerting, maintenance windows, statu
 terraform {
   required_providers {
     ferricheck = {
-      source = "ferricheck/ferricheck"
+      source = "salamaashoush/ferricheck"
     }
   }
 }

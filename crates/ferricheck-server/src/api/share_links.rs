@@ -122,8 +122,8 @@ impl ShareKind {
 
 /// Whether a request is one a link to `kind` `object` answers: a read of
 /// one of its routes, naming that object.
-fn covers(kind: ShareKind, object: Uuid, method: &axum::http::Method, template: &str, id: Option<&str>) -> bool {
-  let read = *method == axum::http::Method::GET || *method == axum::http::Method::HEAD;
+fn covers(kind: ShareKind, object: Uuid, method: &http::Method, template: &str, id: Option<&str>) -> bool {
+  let read = *method == http::Method::GET || *method == http::Method::HEAD;
   let Some(route) = template.strip_prefix("/api/v1/orgs/{org}/projects/{project}/") else {
     return false;
   };
@@ -133,7 +133,7 @@ fn covers(kind: ShareKind, object: Uuid, method: &axum::http::Method, template: 
 /// The caller a share cookie makes of a request its link covers, and the
 /// link's budget; none when no live link covers it.
 pub(crate) async fn actor(parts: &mut Parts, state: &AppState) -> ApiResult<Option<(Actor, Vec<(String, Quota)>)>> {
-  if parts.method != axum::http::Method::GET && parts.method != axum::http::Method::HEAD {
+  if parts.method != http::Method::GET && parts.method != http::Method::HEAD {
     return Ok(None);
   }
   let jar = CookieJar::from_headers(&parts.headers);

@@ -223,7 +223,7 @@ async fn receive(
     ChannelConfig::Pagerduty { .. } => (pagerduty(secret, &headers, &body), "PagerDuty"),
     ChannelConfig::Jsm { .. } => (jsm(secret, &headers, &body), "Jira Service Management"),
     ChannelConfig::IncidentIo { .. } => (
-      incident_io(secret, &headers, &body, chrono::Utc::now().timestamp()),
+      incident_io(secret, &headers, &body, Utc::now().timestamp()),
       "incident.io",
     ),
     _ => return Err(ApiError::NotFound("channel")),

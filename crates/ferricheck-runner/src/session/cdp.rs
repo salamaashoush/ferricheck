@@ -1364,7 +1364,10 @@ struct WatcherHooks {
   replay_mark: Option<super::evidence::InputMark>,
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+  clippy::too_many_arguments,
+  reason = "CDP session helper passes distinct channel, frame, and state handles directly"
+)]
 async fn run_watcher(
   cdp: Cdp,
   watched: Arc<Mutex<Watched>>,
@@ -1480,7 +1483,10 @@ async fn run_watcher(
   let _ = done.send(Err(ended));
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+  clippy::too_many_arguments,
+  reason = "CDP session helper passes distinct channel, frame, and state handles directly"
+)]
 async fn handle_request(
   request: Request,
   cdp: &Cdp,
@@ -1584,7 +1590,10 @@ struct ScreencastMetadata {
 /// Reads the browser's connection: answers to the watcher's calls, the
 /// watched page's frames (via fast-path borrowed JSON parsing), and the events
 /// the watcher follows tabs by.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+  clippy::too_many_arguments,
+  reason = "CDP session helper passes distinct channel, frame, and state handles directly"
+)]
 async fn read(
   mut stream: futures::stream::SplitStream<tokio_tungstenite::WebSocketStream<reqwest::Upgraded>>,
   cdp: Cdp,
@@ -2228,7 +2237,11 @@ async fn layout_viewport(cdp: &Cdp, session: &str) -> Option<Viewport> {
   })
 }
 
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+#[expect(
+  clippy::cast_possible_truncation,
+  clippy::cast_sign_loss,
+  reason = "value is finite, non-negative, rounded, and clamped to u32::MAX before casting to u32"
+)]
 fn whole_px(value: f64) -> u32 {
   if value.is_finite() && value >= 0.0 {
     value.round().min(f64::from(u32::MAX)) as u32
@@ -2252,7 +2265,10 @@ fn send_ack_now(acks: &mpsc::Sender<Message>, msg: Message) {
 /// `BytesMut` with the 9-byte tagged frame header reserved, passes a zero-copy
 /// `.slice(9..)` to `tap`, updates `frames`, and paces `Page.screencastFrameAck`
 /// so Chromium never burns CPU encoding frames faster than the uplink drains.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+  clippy::too_many_arguments,
+  reason = "CDP session helper passes distinct channel, frame, and state handles directly"
+)]
 fn frame_fast(
   event: &ScreencastFrameEvent<'_>,
   watched: &Mutex<Watched>,
@@ -2595,7 +2611,10 @@ async fn apply_quality_tier(cdp: &Cdp, watched: &Mutex<Watched>, tier: QualityTi
   start_screencast(cdp, &session, page).await;
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+  clippy::too_many_arguments,
+  reason = "CDP session helper passes distinct channel, frame, and state handles directly"
+)]
 async fn on_binding_called(
   cdp: &Cdp,
   watched: &Mutex<Watched>,
@@ -2689,7 +2708,10 @@ async fn on_target_detached(
 /// Follows the tab in use as tabs come, go and are used: the one opened,
 /// navigated or given input last, by anyone. Headless Chromium tells
 /// nobody when a client brings a tab to the front, so use is what shows.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+  clippy::too_many_arguments,
+  reason = "CDP session helper passes distinct channel, frame, and state handles directly"
+)]
 async fn on_event(
   cdp: &Cdp,
   watched: &Mutex<Watched>,

@@ -1110,7 +1110,7 @@ async fn sso_callback(
   State(state): State<AppState>,
   Query(query): Query<CallbackQuery>,
   ip: ClientIp,
-  headers: axum::http::HeaderMap,
+  headers: http::HeaderMap,
   jar: CookieJar,
 ) -> Response {
   let user_agent = headers.get(USER_AGENT).and_then(|v| v.to_str().ok()).map(str::to_owned);
@@ -1243,13 +1243,7 @@ async fn saml_metadata(State(state): State<AppState>, Path(org): Path<String>) -
     .await?
     .metadata()
     .map_err(|error| ApiError::Internal(anyhow::anyhow!("{error}")))?;
-  Ok(
-    (
-      [(axum::http::header::CONTENT_TYPE, "application/samlmetadata+xml")],
-      xml,
-    )
-      .into_response(),
-  )
+  Ok(([(http::header::CONTENT_TYPE, "application/samlmetadata+xml")], xml).into_response())
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -1330,7 +1324,7 @@ async fn saml_finish(
   State(state): State<AppState>,
   Query(query): Query<FinishQuery>,
   ip: ClientIp,
-  headers: axum::http::HeaderMap,
+  headers: http::HeaderMap,
   jar: CookieJar,
 ) -> Response {
   let user_agent = headers.get(USER_AGENT).and_then(|v| v.to_str().ok()).map(str::to_owned);

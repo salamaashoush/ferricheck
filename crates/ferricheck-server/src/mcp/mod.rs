@@ -2006,7 +2006,7 @@ mod tests {
   }
 
   fn mock_session_tool_response(
-    headers: &axum::http::HeaderMap,
+    headers: &http::HeaderMap,
     payload: &serde_json::Value,
     call_count: &std::sync::atomic::AtomicUsize,
   ) -> axum::response::Response {
@@ -2144,27 +2144,27 @@ mod tests {
     // Forgotten-session retry must NEVER trigger on 401/403, 200 JSON-RPC tool
     // errors mentioning "session", or Ferricheck API errors carrying error.code.
     assert!(super::client::is_forgotten_mcp_session(
-      axum::http::StatusCode::NOT_FOUND,
+      http::StatusCode::NOT_FOUND,
       &serde_json::json!({ "error": { "message": "Session not found" } })
     ));
     assert!(super::client::is_forgotten_mcp_session(
-      axum::http::StatusCode::BAD_REQUEST,
+      http::StatusCode::BAD_REQUEST,
       &serde_json::json!({ "error": { "message": "Unknown session id" } })
     ));
     assert!(!super::client::is_forgotten_mcp_session(
-      axum::http::StatusCode::NOT_FOUND,
+      http::StatusCode::NOT_FOUND,
       &serde_json::json!({ "error": { "code": "not_found", "message": "session not found" } })
     ));
     assert!(!super::client::is_forgotten_mcp_session(
-      axum::http::StatusCode::FORBIDDEN,
+      http::StatusCode::FORBIDDEN,
       &serde_json::json!({ "error": { "message": "session forbidden" } })
     ));
     assert!(!super::client::is_forgotten_mcp_session(
-      axum::http::StatusCode::UNAUTHORIZED,
+      http::StatusCode::UNAUTHORIZED,
       &serde_json::json!({ "error": { "message": "session unauthorized" } })
     ));
     assert!(!super::client::is_forgotten_mcp_session(
-      axum::http::StatusCode::OK,
+      http::StatusCode::OK,
       &serde_json::json!({ "jsonrpc": "2.0", "id": 1, "error": { "message": "page session storage error" } })
     ));
   }

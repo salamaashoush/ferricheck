@@ -760,7 +760,7 @@ pub async fn delete_suite_runs_before(state: &AppState, org: Uuid, cutoff: DateT
       return Ok(deleted);
     }
     for run in &runs {
-      let prefix = crate::storage::Storage::suite_prefix(org, *run);
+      let prefix = Storage::suite_prefix(org, *run);
       if let Err(error) = state.storage.delete_prefix(&prefix).await {
         tracing::warn!(%error, prefix, "deleting a suite run's artifacts failed");
       }
@@ -790,7 +790,7 @@ async fn sweep_blobs(state: &AppState) -> anyhow::Result<()> {
     .fetch_all(&state.db)
     .await?;
     for blob in &blobs {
-      let key = crate::storage::Storage::blob_key(blob.org_id, &blob.digest);
+      let key = Storage::blob_key(blob.org_id, &blob.digest);
       if let Err(error) = state.storage.delete(&key).await {
         tracing::warn!(%error, key, "deleting a blob failed");
       }
@@ -804,7 +804,7 @@ async fn sweep_blobs(state: &AppState) -> anyhow::Result<()> {
       .fetch_all(&state.db)
       .await?;
   for manifest in manifests {
-    let key = crate::storage::Storage::manifest_key(manifest.org_id, &manifest.digest);
+    let key = Storage::manifest_key(manifest.org_id, &manifest.digest);
     if let Err(error) = state.storage.delete(&key).await {
       tracing::warn!(%error, key, "deleting a manifest failed");
     }

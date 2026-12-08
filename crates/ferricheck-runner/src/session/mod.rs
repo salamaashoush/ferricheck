@@ -132,7 +132,10 @@ impl TunnelSwap {
 /// Hosts `task` and reports how it ended. `values` are the job's, of which
 /// the session holds the ones its task names for typing and renders any
 /// `{{NAME}}` placeholders in `task.extra_headers`.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+  clippy::too_many_arguments,
+  reason = "session lifecycle helper takes distinct stream, browser, and configuration handles explicitly"
+)]
 pub async fn host(
   ctx: &Context,
   direct_ctx: &Context,
@@ -234,7 +237,10 @@ fn initial_history(initial_emulation: &cdp::AppliedEmulation, has_wland: bool) -
   history
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+  clippy::too_many_arguments,
+  reason = "session lifecycle helper takes distinct stream, browser, and configuration handles explicitly"
+)]
 async fn run(
   ctx: &Context,
   plane: &ControlPlane,
@@ -385,7 +391,10 @@ async fn apply_storage_state(
   Ok(ferricheck_core::browser::storage_state_values(&state.to_string()))
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+  clippy::too_many_arguments,
+  reason = "session lifecycle helper takes distinct stream, browser, and configuration handles explicitly"
+)]
 async fn start_recorder(
   ctx: &Context,
   plane: &ControlPlane,
@@ -1323,7 +1332,10 @@ type Updates = (
 );
 
 impl Live {
-  #[allow(clippy::too_many_arguments)]
+  #[expect(
+    clippy::too_many_arguments,
+    reason = "session lifecycle helper takes distinct stream, browser, and configuration handles explicitly"
+  )]
   fn new(
     task: &SessionTask,
     (frames, pages): (watch::Receiver<Option<Bytes>>, watch::Receiver<PageList>),
@@ -1810,7 +1822,10 @@ fn take_frame(frames: &mut watch::Receiver<Option<Bytes>>, pacer: &cdp::FramePac
   }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+  clippy::too_many_arguments,
+  reason = "session lifecycle helper takes distinct stream, browser, and configuration handles explicitly"
+)]
 async fn next_upload_work(
   frames: &mut watch::Receiver<Option<Bytes>>,
   pages: &mut watch::Receiver<PageList>,
@@ -1895,7 +1910,10 @@ async fn next_upload_work(
 /// batched low-priority `DevTools` console/network events so page-load storms
 /// never freeze the live view. Hands the update queue back when the connection
 /// ends, for the next.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+  clippy::too_many_arguments,
+  reason = "session lifecycle helper takes distinct stream, browser, and configuration handles explicitly"
+)]
 async fn upload(
   mut sink: futures::stream::SplitSink<tokio_tungstenite::WebSocketStream<reqwest::Upgraded>, Message>,
   (mut frames, mut pages): (watch::Receiver<Option<Bytes>>, watch::Receiver<PageList>),

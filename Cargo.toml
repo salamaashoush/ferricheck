@@ -5,12 +5,18 @@ members = ["crates/*"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-license = "UNLICENSED"
+rust-version = "1.99.0"
+authors = ["Salama Ashoush"]
+license = "FSL-1.1-ALv2"
+repository = "https://github.com/salamaashoush/ferricheck"
 publish = false
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
 rust_2018_idioms = { level = "warn", priority = -1 }
+unused_qualifications = "warn"
+trivial_casts = "warn"
+trivial_numeric_casts = "warn"
 
 [workspace.lints.clippy]
 correctness = { level = "deny", priority = -1 }
@@ -21,6 +27,10 @@ complexity = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
 unwrap_used = "warn"
 expect_used = "warn"
+panic = "warn"
+unimplemented = "warn"
+exit = "warn"
+allow_attributes_without_reason = "warn"
 todo = "warn"
 dbg_macro = "warn"
 # An application, not a published library: error and panic sections on
@@ -44,6 +54,7 @@ axum-extra = { version = "0.12", features = ["cookie", "query", "typed-header"] 
 base64 = "0.23"
 bytes = "1"
 clap = { version = "4", features = ["derive", "env"] }
+ed25519-dalek = { version = "3.0.0", default-features = false, features = ["fast", "zeroize"] }
 # Pinned to the ferridriver release matching Dockerfile, Dockerfile.sandbox,
 # and web/src/lib/ferridriver.ts.
 ferridriver-perf = "=0.9.0"
@@ -66,6 +77,7 @@ lettre = { version = "0.11", default-features = false, features = ["builder", "h
 metrics = "0.24"
 metrics-exporter-prometheus = { version = "0.18", default-features = false }
 mimalloc = "0.1"
+nix = { version = "0.31", default-features = false, features = ["fs", "hostname", "signal", "user"] }
 parking_lot = "0.13"
 rustc-hash = "2"
 object_store = { version = "0.14", features = ["aws"] }
@@ -75,6 +87,7 @@ saml-rs = { version = "0.8", default-features = false, features = ["crypto-rustc
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 p256 = { version = "0.14", default-features = false, features = ["ecdh", "ecdsa", "std"] }
 rand = "0.10"
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
 regex = "1"
 rsa = { version = "0.10", features = ["pkcs1v15"] }
 rmcp = { version = "3.10", default-features = false, features = ["server", "macros", "transport-streamable-http-server"] }

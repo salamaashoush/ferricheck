@@ -111,7 +111,7 @@ async fn list_org_runs(
   access: OrgAccess,
   Query(cursor): Query<Cursor>,
   Query(filter): Query<RunFilter>,
-  crate::extract::Query(facet): crate::extract::Query<ProjectFacet>,
+  Query(facet): Query<ProjectFacet>,
 ) -> ApiResult<Json<Page<RunSummary>>> {
   let within = Within::reached(&state, &access, &facet.project).await?;
   Ok(Json(runs(&state, &within, &cursor, &filter).await?))
@@ -415,7 +415,7 @@ async fn artifact_row(state: &AppState, access: &ProjectAccess, run: Uuid, name:
 }
 
 pub(crate) fn live(artifact: Artifact) -> ApiResult<Artifact> {
-  if artifact.expires_at.is_some_and(|at| at <= chrono::Utc::now()) {
+  if artifact.expires_at.is_some_and(|at| at <= Utc::now()) {
     return Err(ApiError::Gone("this artifact has expired".to_owned()));
   }
   Ok(artifact)

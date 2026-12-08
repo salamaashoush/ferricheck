@@ -144,7 +144,7 @@ async fn list_org(
   State(state): State<AppState>,
   access: OrgAccess,
   Query(cursor): Query<Cursor>,
-  crate::extract::Query(facet): crate::extract::Query<ProjectFacet>,
+  Query(facet): Query<ProjectFacet>,
 ) -> ApiResult<Json<Page<BrowserFile>>> {
   let within = Within::reached(&state, &access, &facet.project).await?;
   let limit = cursor.limit();
@@ -432,7 +432,7 @@ async fn delete(
   let users: Vec<String> = sqlx::query_scalar!(
     "SELECT name FROM checks WHERE project_id = $1 AND kind = 'browser' AND config #>> $2::text[] = $3 ORDER BY name",
     project,
-    reference_path(kind) as &str,
+    reference_path(kind) as _,
     name,
   )
   .fetch_all(&mut *tx)

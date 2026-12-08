@@ -9,7 +9,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 
-	"github.com/ferricheck/terraform-provider-ferricheck/internal/provider"
+	"github.com/salamaashoush/ferricheck/terraform-provider-ferricheck/internal/provider"
 )
 
 // Set by the release build.
@@ -22,7 +22,7 @@ func main() {
 	flag.BoolVar(&debug, "debug", false, "serve for a debugger, printing what Terraform needs to attach")
 	flag.Parse()
 	err := providerserver.Serve(context.Background(), provider.New(version), providerserver.ServeOpts{
-		Address: "registry.terraform.io/ferricheck/ferricheck",
+		Address: "registry.terraform.io/salamaashoush/ferricheck",
 		Debug:   debug,
 	})
 	if err != nil {

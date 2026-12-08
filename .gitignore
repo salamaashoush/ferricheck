@@ -1,6 +1,17 @@
 /target
 node_modules/
 .env
+.env.*
+!.env.example
+!.env.*.example
+deploy/compose/.env
+deploy/compose/.env.selfhost
+deploy/hetzner/*.env
+deploy/hetzner/*.env.op
+*.pem
+*.key
+.claude/
+.cargo/config.toml
 /data/
 .DS_Store
 web/.output/
@@ -9,5 +20,7 @@ web/dist/
 web/.nitro/
 web/e2e/test-results/
 web/e2e/.types/
+web-e2e-results.tgz
 /dist/
 rustc-ice-*.txt
+terraform-provider-ferricheck/terraform-provider-ferricheck

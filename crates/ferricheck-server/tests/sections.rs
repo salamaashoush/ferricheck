@@ -489,14 +489,15 @@ async fn sections_page_across_projects(pool: PgPool) {
   let mine = fill(&app, &owner, &org, &alpha, "Alpha").await;
   let theirs = fill(&app, &owner, &org, &beta, "Beta").await;
   let base = format!("/api/v1/orgs/{org}");
-  for (section, of) in [
-    ("runs", (|m| &m.run) as Of),
+  let sections: [(&str, Of); 6] = [
+    ("runs", |m| &m.run),
     ("suite-runs", |m| &m.suite_run),
     ("sessions", |m| &m.session),
     ("agent-runs", |m| &m.draft),
     ("environments", |m| &m.environment),
     ("browser-files", |m| &m.file),
-  ] {
+  ];
+  for (section, of) in sections {
     let first = app.get(&format!("{base}/{section}?limit=1"), &owner).await;
     assert_eq!(first.status, StatusCode::OK, "{section}: {}", first.body);
     assert_eq!(items(&first.body).len(), 1, "{section}: {}", first.body);

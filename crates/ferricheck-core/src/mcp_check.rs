@@ -34,7 +34,10 @@ pub const MAX_REPORTED_UNEXPECTED_TOOLS: usize = 100;
 /// Assertion sources supported for MCP tool call results.
 pub(crate) const MCP_CALL_SOURCES: &[Source] = &[Source::Body, Source::JsonBody, Source::ResponseTime];
 
-#[allow(clippy::trivially_copy_pass_by_ref)] // serde's skip_serializing_if passes a reference
+#[expect(
+  clippy::trivially_copy_pass_by_ref,
+  reason = "serde's skip_serializing_if passes a reference"
+)]
 const fn is_false(value: &bool) -> bool {
   !*value
 }

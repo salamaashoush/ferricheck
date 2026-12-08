@@ -17,7 +17,10 @@ pub fn router() -> OpenApiRouter<AppState> {
   OpenApiRouter::new().routes(routes!(get_meta))
 }
 
-#[allow(clippy::struct_excessive_bools)]
+#[expect(
+  clippy::struct_excessive_bools,
+  reason = "public JSON API payload exposing independent instance capability flags"
+)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MetaResponse {

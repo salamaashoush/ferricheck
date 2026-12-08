@@ -154,7 +154,7 @@ async fn catalogue_view(state: &AppState) -> PlanCatalogue {
 /// cacheable.
 #[utoipa::path(get, path = "/api/v1/public/plans", tag = "organizations",
   responses((status = 200, body = PlanCatalogue)))]
-async fn plans(State(state): State<AppState>) -> ([(axum::http::HeaderName, HeaderValue); 1], Json<PlanCatalogue>) {
+async fn plans(State(state): State<AppState>) -> ([(http::HeaderName, HeaderValue); 1], Json<PlanCatalogue>) {
   (
     [(CACHE_CONTROL, HeaderValue::from_static("public, max-age=300"))],
     Json(catalogue_view(&state).await),

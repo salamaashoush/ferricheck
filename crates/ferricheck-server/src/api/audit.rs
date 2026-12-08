@@ -247,7 +247,7 @@ pub struct AuditEntry {
   pub action: String,
   /// The id or name of what was acted on.
   pub target: String,
-  pub data: serde_json::Value,
+  pub data: Value,
   /// `user`, `api_key`, `agent` (a run of the built-in agent) or `system`.
   pub actor_kind: String,
   /// The user's or the key's id, kept after either is deleted.
@@ -349,7 +349,7 @@ async fn list(
   access: OrgAccess,
   Query(cursor): Query<Cursor>,
   Query(filter): Query<AuditFilter>,
-  crate::extract::Query(projects): crate::extract::Query<AuditProjects>,
+  Query(projects): Query<AuditProjects>,
 ) -> ApiResult<Json<Page<AuditEntry>>> {
   access.require(OrgAction::AuditRead)?;
   let projects = crate::auth::reached_projects(&state, &access, &projects.project).await?;
@@ -435,7 +435,7 @@ async fn export(
   State(state): State<AppState>,
   access: OrgAccess,
   Query(filter): Query<AuditFilter>,
-  crate::extract::Query(projects): crate::extract::Query<AuditProjects>,
+  Query(projects): Query<AuditProjects>,
 ) -> ApiResult<Response> {
   access.require(OrgAction::AuditRead)?;
   let projects = crate::auth::reached_projects(&state, &access, &projects.project).await?;

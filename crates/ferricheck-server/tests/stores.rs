@@ -376,7 +376,7 @@ fn verified(token: &str, jwks: &Value) -> bool {
     |field: &str| BoxedUint::from_be_slice_vartime(&URL_SAFE_NO_PAD.decode(key[field].as_str().unwrap()).unwrap());
   let public = PublicKey::new(number("n"), number("e")).unwrap();
   let signature = Signature::try_from(URL_SAFE_NO_PAD.decode(parts[2]).unwrap().as_slice()).unwrap();
-  VerifyingKey::<rsa::sha2::Sha256>::new(public)
+  VerifyingKey::<sha2::Sha256>::new(public)
     .verify(format!("{}.{}", parts[0], parts[1]).as_bytes(), &signature)
     .is_ok()
 }

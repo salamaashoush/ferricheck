@@ -263,7 +263,7 @@ async fn run_local(
     tls: http::TlsConfigs::new(&[])?,
     proxies: Arc::new(net::Proxies::from_env()),
     ferridriver: args.ferridriver.clone(),
-    wlandr: std::path::PathBuf::from("wlandr"),
+    wlandr: PathBuf::from("wlandr"),
     work_dir: work_dir.clone(),
     egress: None,
     sandbox: None,
@@ -523,7 +523,10 @@ fn summarize_detail(detail: &RunDetail) -> Option<String> {
 fn format_bytes(bytes: u64) -> String {
   const KIB: f64 = 1024.0;
   const MIB: f64 = 1024.0 * 1024.0;
-  #[allow(clippy::cast_precision_loss)]
+  #[expect(
+    clippy::cast_precision_loss,
+    reason = "human-readable byte size formatting only needs single-decimal precision"
+  )]
   let b = bytes as f64;
   if bytes >= 1024 * 1024 {
     format!("{:.1} MB", b / MIB)

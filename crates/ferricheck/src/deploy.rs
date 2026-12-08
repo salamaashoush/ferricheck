@@ -725,7 +725,7 @@ mod tests {
   #[test]
   fn the_file_schema_is_the_file_read_writes() {
     let doc = serde_json::to_value(ferricheck_server::api::openapi()).unwrap();
-    let file = super::file_schema(&doc).unwrap();
+    let file = file_schema(&doc).unwrap();
     let keys: Vec<&str> = file["properties"]
       .as_object()
       .unwrap()
@@ -736,7 +736,7 @@ mod tests {
     assert_eq!(file["required"], serde_json::json!(["project"]));
     assert!(keys.contains(&"check") && !keys.contains(&"checks"), "{keys:?}");
     assert!(keys.contains(&"slo") && !keys.contains(&"slos"), "{keys:?}");
-    for flag in super::REQUEST_ONLY {
+    for flag in REQUEST_ONLY {
       assert!(!keys.contains(&flag), "{flag} is the command's");
     }
     assert!(file["$defs"]["DeployAlerts"]["properties"].get("route").is_some());

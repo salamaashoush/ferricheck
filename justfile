@@ -74,9 +74,26 @@ release-binary binary target:
 sandbox-image tag="ferricheck-job:dev" *args:
   docker buildx build --load -f Dockerfile.sandbox -t {{tag}} {{args}} .
 
-check:
-  cargo clippy --workspace --all-targets -- -D warnings
+# Rust formatting and Clippy across feature combinations.
+check-rust:
   cargo fmt --all --check
+  cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+  cargo clippy -p ferricheck-server --no-default-features --all-targets --locked -- -D warnings
+  cargo check -p ferricheck-core --no-default-features --locked
+
+# Web app typecheck, lint, format check, contrast and unit tests.
+check-web:
+  cd web && bun run check
+
+# Terraform provider formatting, vet, race tests and module tidiness.
+check-terraform:
+  cd terraform-provider-ferricheck && test -z "$(gofmt -l .)"
+  cd terraform-provider-ferricheck && go vet ./...
+  cd terraform-provider-ferricheck && go test -race -count=1 ./...
+  cd terraform-provider-ferricheck && go mod tidy -diff
+
+# Fast static checks across the entire monorepo (Rust, web and Terraform).
+check: check-rust check-web check-terraform
 
 test:
   cargo test --workspace
@@ -110,11 +127,12 @@ load *args:
 ai-eval *scenarios:
   cargo run -q -p ferricheck-server --example ai_eval -- {{scenarios}}
 
-# The Terraform provider (terraform-provider-ferricheck): its build, unit
-# tests and the docs tfplugindocs writes from its schema and examples.
-terraform:
-  cd terraform-provider-ferricheck && go vet ./... && go test ./...
+# Regenerate Terraform provider documentation from its schema and examples.
+terraform-docs:
   cd terraform-provider-ferricheck && go tool tfplugindocs generate --provider-name ferricheck
+
+# The Terraform provider (terraform-provider-ferricheck): checks and docs.
+terraform: check-terraform terraform-docs
 
 # Its acceptance tests against a control plane they start from this
 # workspace's build, on the database FERRICHECK_ACC_DATABASE_URL names,

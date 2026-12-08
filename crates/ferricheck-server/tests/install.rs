@@ -91,7 +91,7 @@ async fn script_of(pool: PgPool, releases: &str, cli_release: Option<&str>) -> S
   let (status, headers, body) = app.raw("/install.sh", "", None).await;
   assert_eq!(status, StatusCode::OK);
   assert!(
-    headers[axum::http::header::CONTENT_TYPE]
+    headers[http::header::CONTENT_TYPE]
       .to_str()
       .unwrap()
       .starts_with("text/x-shellscript")

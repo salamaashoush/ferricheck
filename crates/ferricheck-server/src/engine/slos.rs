@@ -146,7 +146,11 @@ pub fn bucket_samples(samples: &[RunSample], sli: SliKind) -> Vec<MinuteBucket> 
 /// `threshold_ms`. Buckets strictly above `threshold_ms` are counted in full;
 /// the bucket straddling `threshold_ms` is linearly interpolated.
 #[must_use]
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+#[expect(
+  clippy::cast_possible_truncation,
+  clippy::cast_sign_loss,
+  reason = "interpolated count and rounded positive minutes are finite non-negative values cast to u64"
+)]
 pub fn estimate_exceeding_threshold(histogram: &[u32], threshold_ms: u32) -> u64 {
   let target_bucket = bucket_of(threshold_ms);
   let mut exceeding = 0_u64;
@@ -372,7 +376,11 @@ pub const fn route_filter_for_transition(
 
 /// Formats a duration in minutes for human-readable alerts (`45m`, `2h 30m`, `3d 4h`).
 #[must_use]
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+#[expect(
+  clippy::cast_possible_truncation,
+  clippy::cast_sign_loss,
+  reason = "interpolated count and rounded positive minutes are finite non-negative values cast to u64"
+)]
 pub fn format_duration_minutes(minutes: f64) -> String {
   if !minutes.is_finite() || minutes <= 0.0 {
     return "0m".to_owned();
@@ -1090,7 +1098,10 @@ fn expand_route_targets(
 /// notify only the lowest `position` step that resolves to at least one active
 /// recipient, and channels explicitly subscribed to the SLO event are merged.
 #[must_use]
-#[allow(clippy::too_many_arguments)]
+#[expect(
+  clippy::too_many_arguments,
+  reason = "pure SLO recipient resolution takes each pre-fetched lookup table explicitly"
+)]
 pub fn resolve_slo_recipients(
   explicit_routes: &[MatchedAlertRoute],
   fallback_routes: &[MatchedAlertRoute],

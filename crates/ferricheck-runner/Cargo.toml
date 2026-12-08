@@ -1,8 +1,13 @@
 [package]
 name = "ferricheck-runner"
+description = "Synthetic check execution engine, sandboxed browser runner, and private-network tunnel client."
+readme = "README.md"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
 license.workspace = true
+repository.workspace = true
 publish.workspace = true
 
 [dependencies]
@@ -44,11 +49,11 @@ webpki-roots.workspace = true
 x509-parser.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.31", default-features = false, features = ["fs", "hostname", "signal", "user"] }
+nix.workspace = true
 
 [dev-dependencies]
 regex.workspace = true
-rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
+rcgen.workspace = true
 
 [lints]
 workspace = true

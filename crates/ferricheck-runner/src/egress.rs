@@ -351,7 +351,7 @@ impl TunnelSocket {
   /// failure says the agent was gone rather than that the target was down.
   #[must_use]
   pub fn missed_agent(&self) -> bool {
-    self.no_agent.load(std::sync::atomic::Ordering::Relaxed) > 0
+    self.no_agent.load(Ordering::Relaxed) > 0
   }
 
   async fn streams(&self) -> anyhow::Result<Arc<Streams>> {
@@ -410,7 +410,7 @@ impl TunnelSocket {
       )),
     };
     if opened.as_ref().is_err_and(|refusal| refusal.opened == Opened::NoAgent) {
-      self.no_agent.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+      self.no_agent.fetch_add(1, Ordering::Relaxed);
     }
     opened
   }
@@ -1030,7 +1030,7 @@ mod tests {
     let counted = connections.clone();
     tokio::spawn(async move {
       while let Ok((stream, _)) = listener.accept().await {
-        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        counted.fetch_add(1, Ordering::SeqCst);
         tokio::spawn(async move {
           let service = hyper::service::service_fn(|request: Request<Incoming>| async move {
             let host = request
@@ -1140,7 +1140,7 @@ mod tests {
       assert_eq!(body, format!("GET {path} host={site} leaked=false"));
     }
     assert_eq!(
-      connections.load(std::sync::atomic::Ordering::SeqCst),
+      connections.load(Ordering::SeqCst),
       1,
       "the second request reused the upstream connection"
     );
@@ -1149,7 +1149,7 @@ mod tests {
       .build()
       .unwrap();
     let refused = anonymous.get(format!("http://{site}/")).send().await.unwrap();
-    assert_eq!(refused.status(), reqwest::StatusCode::PROXY_AUTHENTICATION_REQUIRED);
+    assert_eq!(refused.status(), StatusCode::PROXY_AUTHENTICATION_REQUIRED);
   }
 
   /// The SOCKS greeting offering credentials, and the credentials: the
@@ -1280,16 +1280,16 @@ mod tests {
       .build()
       .unwrap();
     let refused = client.get(format!("http://{target}/")).send().await.unwrap();
-    assert_eq!(refused.status(), reqwest::StatusCode::FORBIDDEN);
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
     assert!(refused.text().await.unwrap().contains("may not reach"));
   }
 
   /// A customer's HTTP proxy wanting `user:secret`: answers `CONNECT` by
   /// joining the client to the target, and counts what it was asked.
-  async fn http_proxy() -> (SocketAddr, Arc<parking_lot::Mutex<Vec<String>>>) {
+  async fn http_proxy() -> (SocketAddr, Arc<Mutex<Vec<String>>>) {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let address = listener.local_addr().unwrap();
-    let asked = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let asked = Arc::new(Mutex::new(Vec::new()));
     let seen = asked.clone();
     tokio::spawn(async move {
       while let Ok((mut stream, _)) = listener.accept().await {

@@ -285,7 +285,7 @@ impl IntoResponse for ScimError {
     if let Some(retry_after) = self.retry_after {
       response
         .headers_mut()
-        .insert(header::RETRY_AFTER, axum::http::HeaderValue::from(retry_after));
+        .insert(header::RETRY_AFTER, http::HeaderValue::from(retry_after));
     }
     response
   }

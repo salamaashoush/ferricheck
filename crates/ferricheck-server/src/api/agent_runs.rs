@@ -353,7 +353,7 @@ async fn list(
   State(state): State<AppState>,
   access: ProjectAccess,
   Query(cursor): Query<Cursor>,
-  crate::extract::Query(filter): crate::extract::Query<RunFilter>,
+  Query(filter): Query<RunFilter>,
 ) -> ApiResult<Json<Page<AgentRun>>> {
   Ok(Json(
     runs(&state, &Within::project(&access), &cursor, filter.incident).await?,
@@ -370,7 +370,7 @@ async fn list_org(
   State(state): State<AppState>,
   access: OrgAccess,
   Query(cursor): Query<Cursor>,
-  crate::extract::Query(facet): crate::extract::Query<ProjectFacet>,
+  Query(facet): Query<ProjectFacet>,
 ) -> ApiResult<Json<Page<AgentRun>>> {
   let within = Within::reached(&state, &access, &facet.project).await?;
   Ok(Json(runs(&state, &within, &cursor, None).await?))

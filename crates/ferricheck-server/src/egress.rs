@@ -384,7 +384,8 @@ impl Resolve for PolicyResolver {
         };
         return Err(message.into());
       }
-      Ok(Box::new(allowed.into_iter()) as Addrs)
+      let addrs: Addrs = Box::new(allowed.into_iter());
+      Ok(addrs)
     })
   }
 }
@@ -587,12 +588,12 @@ impl RequestBuilder {
   }
 
   #[must_use]
-  pub fn bearer_auth(self, token: impl std::fmt::Display) -> Self {
+  pub fn bearer_auth(self, token: impl fmt::Display) -> Self {
     self.map(|inner| inner.bearer_auth(token))
   }
 
   #[must_use]
-  pub fn basic_auth(self, username: impl std::fmt::Display, password: Option<impl std::fmt::Display>) -> Self {
+  pub fn basic_auth(self, username: impl fmt::Display, password: Option<impl fmt::Display>) -> Self {
     self.map(|inner| inner.basic_auth(username, password))
   }
 

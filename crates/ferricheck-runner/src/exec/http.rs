@@ -861,8 +861,8 @@ struct AcceptAny(Arc<rustls::crypto::CryptoProvider>);
 impl rustls::client::danger::ServerCertVerifier for AcceptAny {
   fn verify_server_cert(
     &self,
-    _end_entity: &rustls::pki_types::CertificateDer<'_>,
-    _intermediates: &[rustls::pki_types::CertificateDer<'_>],
+    _end_entity: &CertificateDer<'_>,
+    _intermediates: &[CertificateDer<'_>],
     _server_name: &ServerName<'_>,
     _ocsp_response: &[u8],
     _now: rustls::pki_types::UnixTime,
@@ -873,7 +873,7 @@ impl rustls::client::danger::ServerCertVerifier for AcceptAny {
   fn verify_tls12_signature(
     &self,
     message: &[u8],
-    cert: &rustls::pki_types::CertificateDer<'_>,
+    cert: &CertificateDer<'_>,
     dss: &rustls::DigitallySignedStruct,
   ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
     rustls::crypto::verify_tls12_signature(message, cert, dss, &self.0.signature_verification_algorithms)
@@ -882,7 +882,7 @@ impl rustls::client::danger::ServerCertVerifier for AcceptAny {
   fn verify_tls13_signature(
     &self,
     message: &[u8],
-    cert: &rustls::pki_types::CertificateDer<'_>,
+    cert: &CertificateDer<'_>,
     dss: &rustls::DigitallySignedStruct,
   ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
     rustls::crypto::verify_tls13_signature(message, cert, dss, &self.0.signature_verification_algorithms)

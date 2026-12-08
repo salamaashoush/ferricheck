@@ -638,7 +638,7 @@ mod live {
   /// ends it: the peer timed out, or its client went.
   pub async fn unless_abandoned<F, T>(receiver: &mut StreamReceiver, open: F) -> Option<Result<T, Refusal>>
   where
-    F: std::future::Future<Output = Result<T, Refusal>>,
+    F: Future<Output = Result<T, Refusal>>,
   {
     tokio::select! {
       opened = open => Some(opened),

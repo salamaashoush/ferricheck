@@ -869,14 +869,14 @@ pub(crate) struct Recorded {
 /// arrives.
 #[derive(Clone)]
 pub(crate) struct Typed {
-  kept: std::sync::Arc<parking_lot::Mutex<Vec<RecordedSecret>>>,
+  kept: Arc<parking_lot::Mutex<Vec<RecordedSecret>>>,
   redact: Option<super::evidence::Redact>,
 }
 
 impl Typed {
   pub(crate) fn new(redact: Option<super::evidence::Redact>) -> Self {
     Self {
-      kept: std::sync::Arc::default(),
+      kept: Arc::default(),
       redact,
     }
   }
@@ -1025,7 +1025,7 @@ mod tests {
 
   /// A session host that lets every connection in, and whose recorder
   /// says its first mode only once `release` fires.
-  async fn host(release: std::sync::Arc<tokio::sync::Notify>) -> String {
+  async fn host(release: Arc<tokio::sync::Notify>) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap().to_string();
     tokio::spawn(async move {
@@ -1061,7 +1061,7 @@ mod tests {
 
   #[tokio::test]
   async fn a_recording_hands_over_its_controls_once_the_recorder_is_in_every_page() {
-    let release = std::sync::Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
     let address = host(release.clone()).await;
     let controls = Connection::open(&address, "token").await.unwrap();
     let stream = Connection::open(&address, "token").await.unwrap();
@@ -1135,10 +1135,10 @@ mod tests {
       assert_eq!(replaces_index, Some(2));
     }
 
-    let redacted = std::sync::Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let redacted = Arc::new(parking_lot::Mutex::new(Vec::new()));
     let typed = Typed::new(Some({
       let redacted = redacted.clone();
-      std::sync::Arc::new(move |name: &str, value: &str| redacted.lock().push((name.to_owned(), value.to_owned())))
+      Arc::new(move |name: &str, value: &str| redacted.lock().push((name.to_owned(), value.to_owned())))
     }));
     typed.keep(RecordedSecret {
       name: "PASSWORD".into(),

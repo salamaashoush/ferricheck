@@ -451,7 +451,7 @@ impl World {
     let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(b"whsec_test").unwrap();
     mac.update(format!("{timestamp}.{body}").as_bytes());
     let signature = format!("t={timestamp},v1={}", hex::encode(mac.finalize().into_bytes()));
-    let request = axum::http::Request::post("/api/v1/billing/webhook")
+    let request = http::Request::post("/api/v1/billing/webhook")
       .header("stripe-signature", signature)
       .header("content-type", "application/json")
       .body(axum::body::Body::from(body))
@@ -779,7 +779,7 @@ async fn a_trial_s_agent_stops_at_its_credit(pool: PgPool) {
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn the_catalogue_reads_its_prices_from_stripe(pool: PgPool) {
   let world = world(pool.clone()).await;
-  let request = axum::http::Request::get("/api/v1/public/plans")
+  let request = http::Request::get("/api/v1/public/plans")
     .body(axum::body::Body::empty())
     .unwrap();
   let response = tower::ServiceExt::oneshot(world.app.router.clone(), request)
@@ -946,7 +946,7 @@ async fn a_webhook_is_trusted_for_its_signature_and_stripes_own_word(pool: PgPoo
     .unwrap()
     .subscriptions
     .insert("sub_1".to_owned(), held);
-  let unsigned = axum::http::Request::post("/api/v1/billing/webhook")
+  let unsigned = http::Request::post("/api/v1/billing/webhook")
     .header("stripe-signature", "t=1,v1=00")
     .header("content-type", "application/json")
     .body(axum::body::Body::from(

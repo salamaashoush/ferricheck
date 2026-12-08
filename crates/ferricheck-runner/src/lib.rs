@@ -394,7 +394,7 @@ impl Runner {
 }
 
 /// The certificates in the runner's CA file.
-fn extra_roots(path: Option<&std::path::Path>) -> anyhow::Result<Vec<CertificateDer<'static>>> {
+fn extra_roots(path: Option<&Path>) -> anyhow::Result<Vec<CertificateDer<'static>>> {
   let Some(path) = path else {
     return Ok(Vec::new());
   };
@@ -1053,12 +1053,7 @@ async fn probe_with(runner: &Arc<Runner>, ctx: &Context) -> bool {
 /// from `dir` with `ctx`) when its last answer no longer stands. Jobs for
 /// the same browser wait for one answer rather than each starting a
 /// browser to ask.
-async fn browser_build(
-  runner: &Runner,
-  ctx: &Context,
-  dir: &std::path::Path,
-  name: BrowserName,
-) -> Option<BrowserBuild> {
+async fn browser_build(runner: &Runner, ctx: &Context, dir: &Path, name: BrowserName) -> Option<BrowserBuild> {
   let mut asked = runner.probed.of(name).lock().await;
   if asked.left().is_zero() {
     let version = environment::browser_version(ctx, dir, name).await;
@@ -1180,7 +1175,7 @@ async fn run_job(
 /// second; a lost update is replaced by the next one, so none is retried.
 async fn post_progress(
   plane: ControlPlane,
-  job: uuid::Uuid,
+  job: Uuid,
   mut steps: tokio::sync::watch::Receiver<Vec<ferricheck_core::protocol::LiveStep>>,
 ) {
   while steps.changed().await.is_ok() {
@@ -1411,7 +1406,7 @@ async fn acquire_sandbox_or_cold<S, F, Fut, T>(
 where
   S: sandbox::StandbySandbox,
   F: FnOnce() -> Fut,
-  Fut: std::future::Future<Output = anyhow::Result<T>>,
+  Fut: Future<Output = anyhow::Result<T>>,
 {
   if eligible
     && let Some(pool) = standby_pool
@@ -1517,7 +1512,7 @@ async fn unstarted(plane: &ControlPlane, job: &Job, error: &str) {
         .listing(
           job.id,
           &ferricheck_core::suite::ListingOutcome {
-            cause: Some(ferricheck_core::ErrorCause::Platform),
+            cause: Some(ErrorCause::Platform),
             error: Some(error.to_owned()),
             ..Default::default()
           },
@@ -1560,7 +1555,7 @@ fn probe_place<'a>(runner: &'a Runner, ctx: &'a Context, job: Uuid) -> (&'a Cont
 /// no screenshots; `None` when they could not be, which is reported.
 async fn baselines(
   runner: &Runner,
-  ctx: &exec::Context,
+  ctx: &Context,
   plane: &ControlPlane,
   job: &Job,
 ) -> Option<Option<exec::visual::Prepared>> {
@@ -1579,7 +1574,7 @@ async fn baselines(
 /// trial's tests are not recorded, so its screenshots are not kept.
 async fn keep_screenshots(
   plane: &ControlPlane,
-  ctx: &exec::Context,
+  ctx: &Context,
   job: &Job,
   visual: Option<&exec::visual::Prepared>,
   results: &mut UnitResults,
@@ -1599,7 +1594,7 @@ async fn keep_screenshots(
 /// tried says the agent was gone, not that the target was down: it is
 /// reported not judged, naming the tunnel. A run that failed otherwise, or
 /// the platform already spoiled, stays as it was.
-fn tunnel_verdict(job: &Job, egress: Option<&egress::Egress>, outcome: &mut exec::Outcome) {
+fn tunnel_verdict(job: &Job, egress: Option<&egress::Egress>, outcome: &mut Outcome) {
   let Some(tunnel) = &job.tunnel else {
     return;
   };
@@ -1619,7 +1614,7 @@ fn tunnel_verdict(job: &Job, egress: Option<&egress::Egress>, outcome: &mut exec
 
 async fn run_check(
   runner: &Runner,
-  ctx: &exec::Context,
+  ctx: &Context,
   plane: &ControlPlane,
   job: &Job,
   egress: Option<&egress::Egress>,
@@ -1734,7 +1729,7 @@ async fn run_check(
 /// worker the run asked for, as far as the runner has them free.
 async fn run_unit(
   runner: &Runner,
-  ctx: &exec::Context,
+  ctx: &Context,
   plane: &ControlPlane,
   job: &Job,
   task: &ferricheck_core::suite::SuiteTask,
@@ -1784,7 +1779,7 @@ async fn run_unit(
 /// has one, and reports the listing.
 async fn run_listing(
   runner: &Runner,
-  ctx: &exec::Context,
+  ctx: &Context,
   plane: &ControlPlane,
   job: &Job,
   task: &ferricheck_core::suite::ListingTask,

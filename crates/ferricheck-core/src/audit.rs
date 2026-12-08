@@ -131,7 +131,10 @@ fn default_categories() -> Vec<AuditCategory> {
   AuditCategory::ALL.to_vec()
 }
 
-#[allow(clippy::trivially_copy_pass_by_ref)] // serde's skip_serializing_if passes a reference
+#[expect(
+  clippy::trivially_copy_pass_by_ref,
+  reason = "serde's skip_serializing_if passes a reference"
+)]
 const fn is_false(value: &bool) -> bool {
   !*value
 }

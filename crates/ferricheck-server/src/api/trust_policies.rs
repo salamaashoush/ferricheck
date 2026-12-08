@@ -642,7 +642,7 @@ struct Candidate {
 
 impl Candidate {
   fn conditions(&self) -> ApiResult<Vec<Condition>> {
-    Ok(<Vec<Condition> as serde::Deserialize>::deserialize(&self.conditions).map_err(anyhow::Error::from)?)
+    Ok(<Vec<Condition> as Deserialize>::deserialize(&self.conditions).map_err(anyhow::Error::from)?)
   }
 
   fn provider(&self) -> CiProvider {
@@ -825,7 +825,7 @@ async fn mint(
     &policy.scopes,
     policy.id,
     Value::Object(claims.clone()),
-    crate::federation::ci_job(policy.id, provider, &claims),
+    federation::ci_job(policy.id, provider, &claims),
   )
   .fetch_one(&mut *tx)
   .await?;

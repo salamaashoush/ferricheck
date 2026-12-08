@@ -161,7 +161,10 @@ impl WindowCounts {
 
   /// Fraction of runs in this window that violated the SLI, in `0.0..=1.0`.
   #[must_use]
-  #[allow(clippy::cast_precision_loss)]
+  #[expect(
+    clippy::cast_precision_loss,
+    reason = "run counts fit well within f64's 53-bit significand for ratio display"
+  )]
   pub fn bad_ratio(self) -> f64 {
     if self.total == 0 {
       return 0.0;

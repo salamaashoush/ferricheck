@@ -458,7 +458,10 @@ pub fn sign_request_at(
 /// Signs an arbitrary ordered list of RFC 9421 components using Ed25519.
 ///
 /// Returns `(signature_input, signature)` header values.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+  clippy::too_many_arguments,
+  reason = "RFC 9421 signing takes each distinct signature parameter explicitly"
+)]
 pub fn sign_components(
   seed: &[u8; 32],
   key_id: &str,

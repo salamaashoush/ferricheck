@@ -784,7 +784,10 @@ impl Holder {
     address: Option<String>,
   ) -> Result<Option<(ProjectRole, ProjectActions, Scopes)>, ApiError> {
     #[derive(sqlx::FromRow)]
-    #[allow(clippy::struct_excessive_bools)]
+    #[expect(
+      clippy::struct_excessive_bools,
+      reason = "mirrors the boolean columns returned by the SQLx standing query"
+    )]
     struct PersonStandingRow {
       role: Option<String>,
       require_mfa: bool,
@@ -2018,7 +2021,7 @@ pub async fn warnings(mut request: axum::extract::Request, next: axum::middlewar
   let mut response = next.run(request).await;
   let noted = noted.0.lock().map_or_default(|list| list.clone());
   for warning in noted {
-    if let Ok(value) = axum::http::HeaderValue::from_str(&warning) {
+    if let Ok(value) = http::HeaderValue::from_str(&warning) {
       response.headers_mut().append(WARNING_HEADER, value);
     }
   }
@@ -2375,7 +2378,7 @@ pub(crate) fn client_ip(parts: &Parts, state: &AppState) -> Option<std::net::IpA
 /// entry, the one it appended. Entries left of it are whatever the client
 /// sent, so a client could name any address there.
 #[must_use]
-pub fn forwarded_for(headers: &axum::http::HeaderMap) -> Option<std::net::IpAddr> {
+pub fn forwarded_for(headers: &http::HeaderMap) -> Option<std::net::IpAddr> {
   headers
     .get_all("x-forwarded-for")
     .iter()

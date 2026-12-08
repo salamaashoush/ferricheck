@@ -170,7 +170,7 @@ async fn explain_candidates(db: &PgPool, location: Uuid) -> (Vec<Scan>, f64) {
   .unwrap();
   let mut scans = Vec::new();
   scans_of_jobs(&plan[0]["Plan"], &mut scans);
-  let started = std::time::Instant::now();
+  let started = Instant::now();
   sqlx::query(
     "SELECT count(*) FROM claim_candidates($1, NULL, ARRAY['run', 'trial'], '{}', '{}', 'sandbox', false, 0, $2, $3, 120)",
   )
@@ -569,7 +569,7 @@ async fn a_claim_answer_counts_no_further_than_it_shows(pool: PgPool) {
                           "capabilities": common::every_job(1) }),
     )
     .await;
-  assert_eq!(answer.status, axum::http::StatusCode::OK, "{}", answer.body);
+  assert_eq!(answer.status, http::StatusCode::OK, "{}", answer.body);
   assert_eq!(
     answer.body["queued"], 1000,
     "late work is not counted, the rest up to 1,000"
@@ -922,7 +922,7 @@ async fn one_organization_s_burst_leaves_a_shared_pool_room_for_the_others(pool:
                               "capabilities": pool_runner(32, free) }),
         )
         .await;
-      assert_eq!(answer.status, axum::http::StatusCode::OK, "{}", answer.body);
+      assert_eq!(answer.status, http::StatusCode::OK, "{}", answer.body);
       answer.body["offers"].as_array().map_or_default(|offers| {
         offers
           .iter()
@@ -1002,7 +1002,7 @@ async fn claim_as(app: &TestApp, token: &str, free: u32, capabilities: Value) ->
                           "capabilities": capabilities }),
     )
     .await;
-  assert_eq!(answer.status, axum::http::StatusCode::OK, "{}", answer.body);
+  assert_eq!(answer.status, http::StatusCode::OK, "{}", answer.body);
   answer.body["offers"].as_array().map_or_default(|offers| {
     offers
       .iter()

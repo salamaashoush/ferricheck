@@ -295,7 +295,7 @@ impl Relay {
       viewers: Mutex::default(),
       view: watch::channel((0, 0)).0,
       next_viewer: std::sync::atomic::AtomicU64::new(0),
-      clients_changed: tokio::sync::Notify::new(),
+      clients_changed: Notify::new(),
       ended: CancellationToken::new(),
     });
     if let Some(previous) = self.sessions.lock().insert(id, session.clone()) {
@@ -409,7 +409,7 @@ pub struct Session {
   view: watch::Sender<(u32, u32)>,
   next_viewer: std::sync::atomic::AtomicU64,
   /// Woken when a viewer comes or goes.
-  pub clients_changed: tokio::sync::Notify,
+  pub clients_changed: Notify,
   /// Cancelled when the runner's connection ends.
   pub ended: CancellationToken,
 }
@@ -467,7 +467,7 @@ impl Session {
   /// returned guard is dropped.
   #[must_use]
   pub fn viewer(self: &Arc<Self>, person: Option<Uuid>, (width, height): (u32, u32)) -> Viewer {
-    let id = self.next_viewer.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let id = self.next_viewer.fetch_add(1, Ordering::Relaxed);
     {
       let mut viewers = self.viewers.lock();
       viewers.push(Watcher {

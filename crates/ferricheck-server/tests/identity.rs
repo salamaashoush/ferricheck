@@ -5378,7 +5378,7 @@ async fn an_event_stream_ends_when_its_recheck_cannot_run(pool: PgPool) {
   let app = TestApp::new(pool.clone());
   tokio::spawn(app.state.hub.clone().run(pool.clone()));
   let (owner, org) = app.signup("salama@example.com", "Acme").await;
-  let org_id: uuid::Uuid = sqlx::query_scalar("SELECT id FROM organizations WHERE slug = $1")
+  let org_id: Uuid = sqlx::query_scalar("SELECT id FROM organizations WHERE slug = $1")
     .bind(&org)
     .fetch_one(&pool)
     .await

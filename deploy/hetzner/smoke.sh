@@ -493,8 +493,8 @@ runaway_capped() {
 check "a runaway web app is stopped at its ceiling, and Postgres keeps running" runaway_capped
 
 echo "== Memory in use"
-docker stats --no-stream --format '{{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' \
-  $(docker ps -q --filter label=com.docker.compose.project=ferricheck --filter label=com.docker.compose.project=ferricheck-runner)
+mapfile -t stats_containers < <(docker ps -q --filter label=com.docker.compose.project=ferricheck --filter label=com.docker.compose.project=ferricheck-runner)
+docker stats --no-stream --format '{{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' "${stats_containers[@]}"
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures of $checks checks failed"

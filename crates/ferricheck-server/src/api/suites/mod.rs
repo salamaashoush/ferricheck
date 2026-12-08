@@ -392,7 +392,7 @@ async fn list_org_suites(
   State(state): State<AppState>,
   access: OrgAccess,
   Query(filter): Query<SuiteFilter>,
-  crate::extract::Query(facet): crate::extract::Query<ProjectFacet>,
+  Query(facet): Query<ProjectFacet>,
 ) -> ApiResult<Json<Page<Suite>>> {
   let within = Within::reached(&state, &access, &facet.project).await?;
   Ok(Json(Page::all(suites(&state, &access, &within, &filter, None).await?)))

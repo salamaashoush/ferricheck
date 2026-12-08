@@ -194,7 +194,7 @@ impl Decision {
       headers.insert("ratelimit", current);
     }
     if !self.allowed {
-      headers.insert(axum::http::header::RETRY_AFTER, HeaderValue::from(self.retry_after));
+      headers.insert(http::header::RETRY_AFTER, HeaderValue::from(self.retry_after));
     }
   }
 }

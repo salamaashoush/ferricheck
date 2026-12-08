@@ -282,8 +282,8 @@ struct CheckRow {
   tunnel_id: Option<Uuid>,
   name: String,
   kind: String,
-  config: serde_json::Value,
-  variables: serde_json::Value,
+  config: Value,
+  variables: Value,
   reads: Vec<String>,
   enabled: bool,
   interval_seconds: i32,
@@ -310,7 +310,7 @@ struct CheckRow {
   updated_at: DateTime<Utc>,
   locations: Vec<Uuid>,
   status: String,
-  states: serde_json::Value,
+  states: Value,
   open_incident: Option<Uuid>,
   uptime_24h: Option<f64>,
   flake_rate_7d: Option<f64>,
@@ -406,7 +406,7 @@ async fn fetch(
        LIMIT $16"#,
     within.projects(),
     id,
-    &kinds as &[&str],
+    kinds.as_slice() as _,
     &filter.tag,
     filter.q,
     filter.environment,
@@ -631,7 +631,7 @@ async fn list_org(
   State(state): State<AppState>,
   access: OrgAccess,
   Query(filter): Query<CheckFilter>,
-  crate::extract::Query(facet): crate::extract::Query<ProjectFacet>,
+  Query(facet): Query<ProjectFacet>,
 ) -> ApiResult<Json<CheckPage>> {
   let within = Within::reached(&state, &access, &facet.project).await?;
   Ok(Json(page(&state, &within, &filter).await?))

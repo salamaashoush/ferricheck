@@ -40,8 +40,8 @@ impl Answer {
   #[must_use]
   pub fn error(&self) -> String {
     match (&self.body["error"]["message"], &self.body) {
-      (serde_json::Value::String(message), _) => message.clone(),
-      (_, serde_json::Value::String(text)) if !text.trim().is_empty() => {
+      (Value::String(message), _) => message.clone(),
+      (_, Value::String(text)) if !text.trim().is_empty() => {
         format!(
           "the API answered {}: {}",
           self.status,

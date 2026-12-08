@@ -63,7 +63,7 @@ async fn signup_login_and_me(pool: PgPool) {
 async fn cookie_writes_need_our_origin(pool: PgPool) {
   let app = TestApp::new(pool);
   let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-  let request = axum::http::Request::builder()
+  let request = http::Request::builder()
     .method(Method::POST)
     .uri(format!("/api/v1/orgs/{org}/projects"))
     .header("cookie", &cookie)
@@ -1069,7 +1069,7 @@ async fn mcp_on(
   session: Option<&str>,
   message: serde_json::Value,
 ) -> (Option<String>, serde_json::Value) {
-  let mut request = axum::http::Request::builder()
+  let mut request = http::Request::builder()
     .method(Method::POST)
     .uri("/mcp")
     .header("host", "ferricheck.example.com")
@@ -1525,7 +1525,7 @@ async fn runner_reports(router: &axum::Router, runner: &str, job: &str, status: 
     } else {
       Method::POST
     };
-    let request = axum::http::Request::builder()
+    let request = http::Request::builder()
       .method(method)
       .uri(path)
       .header("authorization", format!("Bearer {token}"))

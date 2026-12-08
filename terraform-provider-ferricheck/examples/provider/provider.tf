@@ -1,7 +1,7 @@
 terraform {
   required_providers {
     ferricheck = {
-      source = "ferricheck/ferricheck"
+      source = "salamaashoush/ferricheck"
     }
   }
 }

@@ -935,7 +935,10 @@ fn check_env_permissions(dir: &Path) -> DoctorCheck {
     match std::fs::metadata(&env_path) {
       Ok(meta) => {
         let mode = meta.permissions().mode() & 0o777;
-        #[allow(clippy::verbose_bit_mask)]
+        #[expect(
+          clippy::verbose_bit_mask,
+          reason = "octal permission masks are clearer than trailing_zeros for POSIX mode checks"
+        )]
         if (mode & 0o077) == 0 && (mode & 0o400) != 0 {
           DoctorCheck {
             name: "env_permissions".to_owned(),

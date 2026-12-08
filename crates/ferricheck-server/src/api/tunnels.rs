@@ -436,7 +436,7 @@ async fn list_org(
   State(state): State<AppState>,
   access: OrgAccess,
   Query(query): Query<TunnelQuery>,
-  crate::extract::Query(facet): crate::extract::Query<ProjectFacet>,
+  Query(facet): Query<ProjectFacet>,
 ) -> ApiResult<Json<Page<Tunnel>>> {
   let within = Within::reached(&state, &access, &facet.project).await?;
   Ok(Json(Page::all(fetch(&state, &within, None, &query).await?)))

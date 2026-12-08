@@ -213,7 +213,10 @@ fn launch_for<'a>(
   }
 }
 
-#[allow(clippy::too_many_lines)]
+#[expect(
+  clippy::too_many_lines,
+  reason = "browser check execution coordinates setup, run, artifacts, and teardown sequentially"
+)]
 pub async fn run(
   config: &BrowserConfig,
   secrets: &Secrets,
@@ -519,7 +522,10 @@ struct Streamed {
 /// Returns `None` when the worker pool is disabled, unsupported, sandboxed, or
 /// fails with a fallback-eligible transport error so the caller falls back
 /// transparently to cold `ferridriver test` CLI execution.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+  clippy::too_many_arguments,
+  reason = "browser run helper forwards the distinct job and sandbox parameters directly"
+)]
 async fn try_worker_run_test(
   ctx: &Context,
   dir: &Path,
@@ -598,7 +604,10 @@ async fn try_worker_run_test(
   }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+  clippy::too_many_arguments,
+  reason = "browser run helper forwards the distinct job and sandbox parameters directly"
+)]
 async fn run_cold_test(
   ctx: &Context,
   dir: &Path,
@@ -886,7 +895,7 @@ mod tests {
       max_diff_pixels: None,
     };
     let prepared = crate::exec::visual::Prepared {
-      base: std::path::PathBuf::from("/work/job/baselines"),
+      base: PathBuf::from("/work/job/baselines"),
       platform: "linux-x64".into(),
       managed: true,
       update: Some(ferricheck_core::visual::SnapshotUpdate::Changed),

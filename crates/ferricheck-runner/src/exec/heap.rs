@@ -315,7 +315,11 @@ fn de_u64<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u64, D::E
         && f.is_finite()
         && f >= 0.0
       {
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        #[expect(
+          clippy::cast_possible_truncation,
+          clippy::cast_sign_loss,
+          reason = "value is finite, non-negative, rounded, and clamped to MAX_SAFE_INT before casting to u64"
+        )]
         Ok(f.round().min(MAX_SAFE_INT) as u64)
       } else {
         Ok(0)
@@ -336,7 +340,10 @@ fn de_i64<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<i64, D::E
       } else if let Some(f) = n.as_f64()
         && f.is_finite()
       {
-        #[allow(clippy::cast_possible_truncation)]
+        #[expect(
+          clippy::cast_possible_truncation,
+          reason = "value is finite, rounded, and clamped to [-MAX_SAFE_INT, MAX_SAFE_INT] before casting to i64"
+        )]
         Ok(f.round().clamp(-MAX_SAFE_INT, MAX_SAFE_INT) as i64)
       } else {
         Ok(0)

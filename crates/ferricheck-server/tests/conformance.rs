@@ -173,7 +173,7 @@ async fn proxy() -> (SocketAddr, Arc<AtomicUsize>) {
 async fn eventually<F, Fut>(what: &str, mut probe: F) -> Value
 where
   F: FnMut() -> Fut,
-  Fut: std::future::Future<Output = Option<Value>>,
+  Fut: Future<Output = Option<Value>>,
 {
   for _ in 0..600 {
     if let Some(value) = probe().await {
@@ -956,7 +956,7 @@ test('signs in with a one-time code', async ({{ page }}) => {{
 /// One call to the MCP endpoint with an API key, answered as JSON or as an
 /// event stream.
 async fn mcp(app: &TestApp, token: &str, message: Value) -> Value {
-  let request = axum::http::Request::builder()
+  let request = http::Request::builder()
     .method(Method::POST)
     .uri("/mcp")
     .header("host", "ferricheck.example.com")

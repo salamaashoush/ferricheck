@@ -790,7 +790,7 @@ async fn org_follow_ups(
   access: OrgAccess,
   Query(cursor): Query<Cursor>,
   Query(filter): Query<FollowUpFilter>,
-  crate::extract::Query(facet): crate::extract::Query<FollowUpProjects>,
+  Query(facet): Query<FollowUpProjects>,
 ) -> ApiResult<Json<Page<FollowUp>>> {
   let named = reached_projects(&state, &access, &facet.project).await?;
   let projects = named.as_deref().or_else(|| access.reachable());

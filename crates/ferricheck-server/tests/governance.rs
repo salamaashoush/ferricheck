@@ -269,7 +269,7 @@ async fn agents_are_audited_with_their_mcp_client(pool: PgPool) {
   let check = http_check(&app, &cookie, &org, "Backups").await;
   let (token, _) = key(&app, &cookie, &org, "member").await;
   let call = |message: Value| {
-    let request = axum::http::Request::builder()
+    let request = http::Request::builder()
       .method(Method::POST)
       .uri("/mcp")
       .header("host", "ferricheck.example.com")

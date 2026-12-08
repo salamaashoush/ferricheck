@@ -410,10 +410,7 @@ pub struct DomainQuery {
 /// `ask`) calls before it requests one.
 #[utoipa::path(get, path = "/api/v1/public/domains/check", tag = "status-pages", params(DomainQuery),
   responses((status = 200), (status = 404)))]
-async fn domain_check(
-  State(state): State<AppState>,
-  Query(query): Query<DomainQuery>,
-) -> ApiResult<axum::http::StatusCode> {
+async fn domain_check(State(state): State<AppState>, Query(query): Query<DomainQuery>) -> ApiResult<http::StatusCode> {
   let domain = query.domain.trim().trim_end_matches('.').to_ascii_lowercase();
   let served = sqlx::query_scalar!(
     r#"SELECT EXISTS (SELECT 1 FROM status_pages
@@ -423,7 +420,7 @@ async fn domain_check(
   .fetch_one(&state.db)
   .await?;
   if served {
-    Ok(axum::http::StatusCode::OK)
+    Ok(http::StatusCode::OK)
   } else {
     Err(ApiError::NotFound("domain"))
   }

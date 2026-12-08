@@ -319,12 +319,12 @@ async fn serve_health(listener: tokio::net::TcpListener, shared: Arc<Shared>) {
           let sockets = ready.live.load(Ordering::Relaxed);
           if sockets > 0 {
             (
-              axum::http::StatusCode::OK,
+              http::StatusCode::OK,
               format!("ready: {sockets} of {} sockets\n", ready.sockets),
             )
           } else {
             (
-              axum::http::StatusCode::SERVICE_UNAVAILABLE,
+              http::StatusCode::SERVICE_UNAVAILABLE,
               "not ready: no socket to the control plane\n".to_owned(),
             )
           }

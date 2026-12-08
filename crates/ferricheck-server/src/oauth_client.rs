@@ -668,7 +668,7 @@ mod tests {
       .route("/large.json", get(|| std::future::ready(vec![b' '; 6 * 1024])))
       .route(
         "/moved.json",
-        get(|| std::future::ready((axum::http::StatusCode::FOUND, [("location", "/client.json")]))),
+        get(|| std::future::ready((http::StatusCode::FOUND, [("location", "/client.json")]))),
       );
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let http = crate::egress::Egress::new(true).unwrap();

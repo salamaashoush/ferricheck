@@ -40,7 +40,7 @@ impl Org {
     self.app.get(&self.path(rest), &self.cookie).await
   }
 
-  async fn send(&self, method: axum::http::Method, rest: &str, body: Value) -> common::Response {
+  async fn send(&self, method: http::Method, rest: &str, body: Value) -> common::Response {
     self
       .app
       .request(method, &self.path(rest), Some(&self.cookie), Some(body))
@@ -133,7 +133,7 @@ async fn routes_send_to_one_target_and_cover_one_scope(pool: PgPool) {
   let id = created.body["id"].as_str().unwrap();
   let moved = org
     .send(
-      axum::http::Method::PUT,
+      http::Method::PUT,
       &format!("alert-routes/{id}"),
       json!({ "channelId": channel, "events": ["opened", "resolved"] }),
     )
@@ -221,7 +221,7 @@ async fn escalation_policies_keep_their_steps_in_order(pool: PgPool) {
   assert_eq!(taken.body["error"]["field"], "name");
 
   let deleted = org
-    .send(axum::http::Method::DELETE, &format!("channels/{first}"), Value::Null)
+    .send(http::Method::DELETE, &format!("channels/{first}"), Value::Null)
     .await;
   assert_eq!(deleted.status, StatusCode::CONFLICT, "{}", deleted.body);
   assert_eq!(
@@ -236,11 +236,7 @@ async fn escalation_policies_keep_their_steps_in_order(pool: PgPool) {
     .post("alert-routes", json!({ "policyId": id, "tags": ["payments"] }))
     .await;
   let in_use = org
-    .send(
-      axum::http::Method::DELETE,
-      &format!("escalation-policies/{id}"),
-      Value::Null,
-    )
+    .send(http::Method::DELETE, &format!("escalation-policies/{id}"), Value::Null)
     .await;
   assert_eq!(in_use.status, StatusCode::CONFLICT, "{}", in_use.body);
   assert_eq!(
@@ -250,7 +246,7 @@ async fn escalation_policies_keep_their_steps_in_order(pool: PgPool) {
 
   let renamed = org
     .send(
-      axum::http::Method::PUT,
+      http::Method::PUT,
       &format!("escalation-policies/{id}"),
       json!({ "name": "Payments", "steps": [{ "delayMinutes": 5, "targets": [{ "channel": second }] }] }),
     )
@@ -267,7 +263,7 @@ async fn escalation_policies_keep_their_steps_in_order(pool: PgPool) {
   );
 
   let unused = org
-    .send(axum::http::Method::DELETE, &format!("channels/{first}"), Value::Null)
+    .send(http::Method::DELETE, &format!("channels/{first}"), Value::Null)
     .await;
   assert_eq!(unused.status, StatusCode::NO_CONTENT, "{}", unused.body);
   assert_eq!(
@@ -319,7 +315,7 @@ async fn incidents_open_by_hand_and_record_who_changed_what(pool: PgPool) {
 
   let changed = org
     .send(
-      axum::http::Method::PATCH,
+      http::Method::PATCH,
       &format!("incidents/{id}"),
       json!({ "severity": "critical", "assigneeId": null }),
     )
@@ -346,7 +342,7 @@ async fn incidents_open_by_hand_and_record_who_changed_what(pool: PgPool) {
 
   let unchanged = org
     .send(
-      axum::http::Method::PATCH,
+      http::Method::PATCH,
       &format!("incidents/{id}"),
       json!({ "severity": "critical" }),
     )
@@ -380,7 +376,7 @@ async fn a_check_opens_one_incident_by_hand_at_a_time(pool: PgPool) {
   let check = org.check("Checkout", &[]).await;
   let patched = org
     .send(
-      axum::http::Method::PATCH,
+      http::Method::PATCH,
       &format!("checks/{check}"),
       json!({ "severity": "minor" }),
     )
@@ -1005,7 +1001,7 @@ async fn schedules_rotate_stack_and_let_members_take_cover(pool: PgPool) {
   let detail = org.get(&format!("schedules/{schedule}")).await;
   assert_eq!(detail.body["usedBy"][0]["name"], "Payments");
   let refused = org
-    .send(axum::http::Method::DELETE, &format!("schedules/{schedule}"), json!({}))
+    .send(http::Method::DELETE, &format!("schedules/{schedule}"), json!({}))
     .await;
   assert_eq!(
     refused.status,
@@ -1015,21 +1011,21 @@ async fn schedules_rotate_stack_and_let_members_take_cover(pool: PgPool) {
   );
   let removed = org
     .send(
-      axum::http::Method::DELETE,
+      http::Method::DELETE,
       &format!("escalation-policies/{}", policy.body["id"].as_str().unwrap()),
       json!({}),
     )
     .await;
   assert_eq!(removed.status, StatusCode::NO_CONTENT, "{}", removed.body);
   let deleted = org
-    .send(axum::http::Method::DELETE, &format!("schedules/{schedule}"), json!({}))
+    .send(http::Method::DELETE, &format!("schedules/{schedule}"), json!({}))
     .await;
   assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
   let restored = org.post(&format!("schedules/{schedule}/restore"), json!({})).await;
   assert_eq!(restored.status, StatusCode::OK, "{}", restored.body);
 
   let deleted = org
-    .send(axum::http::Method::DELETE, &format!("schedules/{schedule}"), json!({}))
+    .send(http::Method::DELETE, &format!("schedules/{schedule}"), json!({}))
     .await;
   assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
   sqlx::query("UPDATE on_call_schedules SET deleted_at = now() - interval '31 days' WHERE id = $1::uuid")
@@ -1099,7 +1095,7 @@ async fn people_choose_how_they_are_paged_and_subscribe_to_their_shifts(pool: Pg
   let org = Org::new(pool).await;
   let put_rules = |rules: Value| {
     org.app.request(
-      axum::http::Method::PUT,
+      http::Method::PUT,
       "/api/v1/me/paging/rules",
       Some(&org.cookie),
       Some(rules),
@@ -1161,11 +1157,11 @@ async fn people_choose_how_they_are_paged_and_subscribe_to_their_shifts(pool: Pg
   assert_eq!(feed.status, StatusCode::OK, "{}", feed.body);
   let url = feed.body["url"].as_str().unwrap();
   let path = &url[url.find("/api/v1/calendar/").unwrap()..];
-  let calendar = org.app.request(axum::http::Method::GET, path, None, None).await;
+  let calendar = org.app.request(http::Method::GET, path, None, None).await;
   assert_eq!(calendar.status, StatusCode::OK);
   assert_eq!(calendar.headers[header::CONTENT_TYPE], "text/calendar; charset=utf-8");
   let renewed = org.app.post("/api/v1/me/calendar-token", &org.cookie, json!({})).await;
   assert_ne!(renewed.body["url"], feed.body["url"]);
-  let old = org.app.request(axum::http::Method::GET, path, None, None).await;
+  let old = org.app.request(http::Method::GET, path, None, None).await;
   assert_eq!(old.status, StatusCode::NOT_FOUND, "a new feed retires the old one");
 }

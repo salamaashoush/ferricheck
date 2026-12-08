@@ -235,7 +235,10 @@ fn spawn_platform_checks(tasks: &mut BackgroundTasks, state: &AppState) {
 
 /// Starts every background loop. Loops honour `state.shutdown` cooperatively so
 /// an in-flight transaction or delivery finishes cleanly before the task exits.
-#[allow(clippy::must_use_candidate)]
+#[expect(
+  clippy::must_use_candidate,
+  reason = "tests and callers intentionally drop BackgroundTasks when shutdown is driven via state.shutdown"
+)]
 pub fn spawn_all(state: &AppState) -> BackgroundTasks {
   let mut tasks = BackgroundTasks::new();
   tasks.spawn("scheduler", scheduler::run_scheduler(state.clone()));
@@ -393,7 +396,10 @@ fn spawn_health_and_ops_loops(tasks: &mut BackgroundTasks, state: &AppState) {
 
 /// Starts the listener that turns database notifications into events for
 /// this replica, until shutdown.
-#[allow(clippy::must_use_candidate)]
+#[expect(
+  clippy::must_use_candidate,
+  reason = "tests and callers intentionally drop BackgroundTasks when shutdown is driven via state.shutdown"
+)]
 pub fn spawn_hub(state: &AppState) -> BackgroundTasks {
   let mut tasks = BackgroundTasks::new();
   spawn_until_shutdown(&mut tasks, "event_hub", state, state.hub.clone().run(state.db.clone()));

@@ -533,9 +533,9 @@ mod tests {
 
   #[test]
   fn a_job_is_one_run_in_each_provider_s_own_claims() {
-    let claims = |value: serde_json::Value| value.as_object().unwrap().clone();
+    let claims = |value: Value| value.as_object().unwrap().clone();
     let policy = Uuid::now_v7();
-    let job = |provider: CiProvider, value: serde_json::Value| ci_job(policy, provider, &claims(value));
+    let job = |provider: CiProvider, value: Value| ci_job(policy, provider, &claims(value));
     let github = json!({ "repository_id": "1", "run_id": "100", "run_attempt": "1", "check_run_id": "7",
                          "jti": "a", "sub": "repo:acme/web:ref:refs/heads/main" });
     let mut again = github.clone();

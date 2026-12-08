@@ -207,10 +207,10 @@ fn valid_headers(headers: &BTreeMap<String, String>) -> Result<(), ApiError> {
     return Err(ApiError::invalid(field, format!("at most {MAX_HEADERS} headers")));
   }
   for (name, value) in headers {
-    if axum::http::HeaderName::from_bytes(name.as_bytes()).is_err() {
+    if http::HeaderName::from_bytes(name.as_bytes()).is_err() {
       return Err(ApiError::invalid(field, format!("{name} is not a header name")));
     }
-    if value.is_empty() || axum::http::HeaderValue::from_str(value).is_err() {
+    if value.is_empty() || http::HeaderValue::from_str(value).is_err() {
       return Err(ApiError::invalid(
         field,
         format!("the value of {name} is empty or not a header value"),

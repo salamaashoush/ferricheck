@@ -652,7 +652,10 @@ impl TakenRow {
 /// the claim answers with its jobs as JSON. Locking then walks a window of the ranking and
 /// skips rows another claim holds, so concurrent claims share the head of
 /// the queue instead of colliding on it.
-#[allow(clippy::too_many_lines)]
+#[expect(
+  clippy::too_many_lines,
+  reason = "atomic claim SQL query and parameter binding are kept together as one unit"
+)]
 async fn take(state: &AppState, runner: RunnerAuth, capabilities: &Capabilities, room: Room) -> ApiResult<Vec<Taken>> {
   let (tokens, hashes) = job_tokens(room.cpu);
   let (kinds, browsers) = offered_to(capabilities);
@@ -740,18 +743,18 @@ async fn take(state: &AppState, runner: RunnerAuth, capabilities: &Capabilities,
   .bind(runner.location)
   .bind(runner.org)
   .bind(runner.runner)
-  .bind(&kinds as &[&str])
+  .bind(kinds.as_slice())
   .bind(i64::from(room.cpu))
   .bind(i64::from(room.browser.min(room.cpu)))
   .bind(OFFER_TIMEOUT.as_secs_f64())
   .bind(&hashes)
-  .bind(&browsers as &[&str])
+  .bind(browsers.as_slice())
   .bind(&capabilities.labels)
   .bind(capabilities.isolation.as_str())
   .bind(capabilities.slots.browser.total > 0)
   .bind(window)
   .bind(QUEUE_AGING.as_secs_f64())
-  .bind(&caps.plans as &[&str])
+  .bind(caps.plans.as_slice())
   .bind(&caps.cpu)
   .bind(&caps.browser)
   .bind(wland_capable)
@@ -1213,7 +1216,7 @@ async fn unrunnable(state: &AppState, row: &Claimed, error: &anyhow::Error) -> A
   };
   let report = RunReport {
     status: ferricheck_core::RunStatus::Error,
-    started_at: chrono::Utc::now(),
+    started_at: Utc::now(),
     duration_ms: 0,
     error: Some(error.clone()),
     cause: Some(cause),
@@ -2141,7 +2144,7 @@ async fn report(
   }
   settle_artifacts(&state, leased.org_id, &mut report).await?;
   match leased.kind.parse::<JobKind>()? {
-    JobKind::Run => report_run(&state, &token, job, &leased, report).await?,
+    JobKind::Run => Box::pin(report_run(&state, &token, job, &leased, report)).await?,
     JobKind::Session => {
       return Err(ApiError::BadRequest(
         "a session reports how it ended through its finish endpoint".to_owned(),

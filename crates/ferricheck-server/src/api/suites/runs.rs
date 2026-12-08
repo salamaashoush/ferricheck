@@ -1254,7 +1254,7 @@ async fn list_org_suite_runs(
   access: OrgAccess,
   Query(cursor): Query<Cursor>,
   Query(filter): Query<SuiteRunFilter>,
-  crate::extract::Query(facet): crate::extract::Query<ProjectFacet>,
+  Query(facet): Query<ProjectFacet>,
 ) -> ApiResult<Json<Page<SuiteRunSummary>>> {
   let within = Within::reached(&state, &access, &facet.project).await?;
   Ok(Json(suite_runs(&state, &access, &within, &cursor, &filter).await?))
@@ -1988,14 +1988,14 @@ pub struct SuiteRunTestsPage {
 ///
 /// Every test of a run with its attempts, folded into how it ended.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/tests", tag = "suites",
-  params(crate::api::types::Cursor, ("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), TestsQuery),
+  params(Cursor, ("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), TestsQuery),
   responses((status = 200, body = SuiteRunTestsPage)))]
 async fn suite_run_tests(
   State(state): State<AppState>,
   access: ProjectAccess,
   Path(path): Path<(String, String, Uuid)>,
   Query(query): Query<TestsQuery>,
-  crate::extract::Query(cursor): crate::extract::Query<crate::api::types::Cursor>,
+  Query(cursor): Query<Cursor>,
 ) -> ApiResult<Json<SuiteRunTestsPage>> {
   let (_, _, id) = path;
   visible_run(&state, &access, id).await?;
@@ -2482,7 +2482,7 @@ async fn result_artifact(
     .into_iter()
     .flatten()
     .filter(|artifact| artifact["name"] == name.as_str())
-    .find_map(|artifact| <Artifact as serde::Deserialize>::deserialize(artifact).ok())
+    .find_map(|artifact| <Artifact as Deserialize>::deserialize(artifact).ok())
     .ok_or(ApiError::NotFound("artifact"))?;
   crate::api::runs::serve_artifact(&state, artifact, &headers).await
 }
@@ -2805,7 +2805,7 @@ async fn result_heal_hints(
     .as_array()
     .into_iter()
     .flatten()
-    .filter_map(|artifact| <Artifact as serde::Deserialize>::deserialize(artifact).ok())
+    .filter_map(|artifact| <Artifact as Deserialize>::deserialize(artifact).ok())
     .find(|artifact| artifact.kind() == ArtifactKind::Trace)
   else {
     return Ok(Json(HealHintsResponse { hints: Vec::new() }));

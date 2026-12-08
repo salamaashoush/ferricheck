@@ -1,3 +1,4 @@
+#!/bin/sh
 # The two buckets as the runbook makes them: the artifact store (Hetzner
 # Object Storage, reached by its virtual-hosted name) with a key that may
 # write and delete, and the offsite bucket (Backblaze B2) with object lock,

@@ -516,7 +516,7 @@ async fn sessions_are_refused_rather_than_queued(pool: PgPool) {
 
 /// One MCP tool call with an API key: the tool's result.
 async fn tool(app: &TestApp, key: &str, name: &str, arguments: Value) -> Value {
-  let request = axum::http::Request::builder()
+  let request = Request::builder()
     .method("POST")
     .uri("/mcp")
     .header("host", "ferricheck.example.com")
@@ -524,7 +524,7 @@ async fn tool(app: &TestApp, key: &str, name: &str, arguments: Value) -> Value {
     .header("content-type", "application/json")
     .header("accept", "application/json, text/event-stream")
     .header("mcp-protocol-version", "2025-06-18")
-    .body(axum::body::Body::from(
+    .body(Body::from(
       json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
               "params": { "name": name, "arguments": arguments } })
       .to_string(),
@@ -1241,7 +1241,7 @@ async fn an_agent_asks_for_a_person(pool: PgPool) {
       ci.clone(),
     );
     tokio::spawn(async move {
-      let request = axum::http::Request::builder()
+      let request = Request::builder()
         .uri(path)
         .header(header::AUTHORIZATION, format!("Bearer {ci}"))
         .body(Body::empty())

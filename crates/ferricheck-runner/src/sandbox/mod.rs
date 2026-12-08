@@ -695,13 +695,13 @@ mod tests {
     .unwrap();
     assert_eq!(job_limit(&audit), Duration::from_secs(60));
     let fixed: Task = serde_json::from_value(serde_json::json!({
-      "type": "session", "sessionId": uuid::Uuid::nil(), "kind": "ferridriver", "url": "https://example.com",
+      "type": "session", "sessionId": Uuid::nil(), "kind": "ferridriver", "url": "https://example.com",
       "maxSeconds": 60, "idleSeconds": 30,
     }))
     .unwrap();
     assert_eq!(job_limit(&fixed), Duration::from_secs(60));
     let extendable: Task = serde_json::from_value(serde_json::json!({
-      "type": "session", "sessionId": uuid::Uuid::nil(), "kind": "cdp", "maxSeconds": 600, "idleSeconds": 300,
+      "type": "session", "sessionId": Uuid::nil(), "kind": "cdp", "maxSeconds": 600, "idleSeconds": 300,
       "extendableTo": 3600,
     }))
     .unwrap();

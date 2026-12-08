@@ -1032,7 +1032,7 @@ mod tests {
   #[test]
   fn bdd_passes_retries_flag_natively() {
     let work = std::env::temp_dir().join(format!("ferricheck-suite-bdd-{}", Uuid::now_v7()));
-    let ctx = crate::exec::Context {
+    let ctx = Context {
       policy: crate::exec::Policy { allow_private: true },
       tls: crate::exec::http::TlsConfigs::new(&[]).unwrap(),
       proxies: Arc::new(crate::exec::net::Proxies::none()),

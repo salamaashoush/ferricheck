@@ -168,8 +168,8 @@ async fn inbox(
   State(state): State<AppState>,
   access: OrgAccess,
   Query(cursor): Query<Cursor>,
-  crate::extract::Query(filter): crate::extract::Query<IncidentFilter>,
-  crate::extract::Query(inbox): crate::extract::Query<InboxFilter>,
+  Query(filter): Query<IncidentFilter>,
+  Query(inbox): Query<InboxFilter>,
 ) -> ApiResult<Json<Page<Incident>>> {
   let projects = reached_projects(&state, &access, &inbox.project).await?;
   let reach = projects.as_deref().or_else(|| access.reachable());
@@ -186,7 +186,7 @@ async fn list(
   State(state): State<AppState>,
   access: ProjectAccess,
   Query(cursor): Query<Cursor>,
-  crate::extract::Query(filter): crate::extract::Query<IncidentFilter>,
+  Query(filter): Query<IncidentFilter>,
 ) -> ApiResult<Json<Page<Incident>>> {
   Ok(Json(
     page(&state, access.org_id, Some(access.project_id), None, &cursor, &filter).await?,
@@ -299,7 +299,7 @@ pub struct IncidentDetail {
   pub incident: Incident,
   pub events: Vec<IncidentEvent>,
   /// The status reports telling its story, on any page of the organization.
-  pub reports: Vec<crate::api::status::reports::IncidentReport>,
+  pub reports: Vec<status::reports::IncidentReport>,
   /// The incidents attached to it, in projects the caller reaches.
   pub attached: Vec<RelatedIncident>,
   /// The one it is attached to, when the caller reaches its project.
@@ -347,7 +347,7 @@ async fn load(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<I
   .fetch_all(&state.db)
   .await?;
   let can = actions(access, &incident);
-  let reports = crate::api::status::reports::of_incident(state, id).await?;
+  let reports = status::reports::of_incident(state, id).await?;
   let related = sqlx::query_as!(
     RelatedIncident,
     r#"SELECT i.id, i.number, i.title, i.status, p.slug AS project_slug, i.check_id,

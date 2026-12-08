@@ -541,11 +541,11 @@ pub struct Diagnosis {
 pub struct DiagnosisInput<'a> {
   pub check_name: &'a str,
   pub kind: &'a str,
-  pub config: &'a serde_json::Value,
+  pub config: &'a Value,
   pub error: Option<&'a str>,
   pub detail: &'a ferricheck_core::protocol::RunDetail,
   /// The last passing run, if any, for contrast.
-  pub last_pass: Option<&'a serde_json::Value>,
+  pub last_pass: Option<&'a Value>,
   pub recent_statuses: &'a [String],
 }
 

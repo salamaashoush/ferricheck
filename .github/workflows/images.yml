@@ -13,11 +13,11 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
   version:
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
@@ -28,6 +28,9 @@ jobs:
 
   images:
     needs: version
+    permissions:
+      contents: read
+      packages: write
     uses: ./.github/workflows/build-images.yml
     with:
       tags: ${{ needs.version.outputs.version }}

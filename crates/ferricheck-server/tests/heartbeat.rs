@@ -160,7 +160,7 @@ async fn a_passing_scheduled_run_of_the_operator_pings_the_switch(pool: PgPool) 
   // Heartbeats are the operator's, not deliveries of the organization's.
   let session = app
     .request(
-      axum::http::Method::POST,
+      http::Method::POST,
       "/api/v1/auth/login",
       None,
       Some(json!({ "email": "salama@example.com", "password": "correct horse battery" })),

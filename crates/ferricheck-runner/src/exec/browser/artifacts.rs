@@ -400,7 +400,10 @@ fn script_console(collected: &[Collected]) -> Vec<ConsoleEntry> {
     .collect()
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+  clippy::too_many_arguments,
+  reason = "artifact collection takes each distinct check output and upload context explicitly"
+)]
 pub(super) async fn prepare(
   ctx: &Context,
   job: Uuid,

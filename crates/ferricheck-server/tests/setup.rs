@@ -223,7 +223,7 @@ async fn an_agent_reads_what_is_left_to_set_up(pool: PgPool) {
     )
     .await;
   let key = key.body["token"].as_str().unwrap().to_owned();
-  let request = axum::http::Request::builder()
+  let request = http::Request::builder()
     .method("POST")
     .uri("/mcp")
     .header("host", "ferricheck.example.com")

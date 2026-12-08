@@ -1,4 +1,4 @@
-module github.com/ferricheck/terraform-provider-ferricheck
+module github.com/salamaashoush/ferricheck/terraform-provider-ferricheck
 
 go 1.27.4
 

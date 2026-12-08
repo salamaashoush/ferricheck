@@ -358,7 +358,10 @@ pub enum ScriptStyle {
 }
 
 impl ScriptStyle {
-  #[allow(clippy::trivially_copy_pass_by_ref)] // serde's skip_serializing_if passes a reference
+  #[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if passes a reference"
+  )]
   #[must_use]
   pub const fn is_test(&self) -> bool {
     matches!(self, Self::Test)
@@ -604,7 +607,10 @@ pub struct BrowserContext {
   pub proxy: Option<crate::browser::Proxy>,
 }
 
-#[allow(clippy::trivially_copy_pass_by_ref)] // serde's skip_serializing_if passes a reference
+#[expect(
+  clippy::trivially_copy_pass_by_ref,
+  reason = "serde's skip_serializing_if passes a reference"
+)]
 const fn is_false(value: &bool) -> bool {
   !*value
 }

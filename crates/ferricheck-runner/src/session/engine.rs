@@ -688,7 +688,7 @@ async fn spawn_logs_poller(
 /// view runs as long as either handle it answers is held.
 pub(crate) async fn watch(
   mut link: Link,
-  (frames, pages): (watch::Sender<Option<bytes::Bytes>>, watch::Sender<PageList>),
+  (frames, pages): (watch::Sender<Option<Bytes>>, watch::Sender<PageList>),
   watching: Watching<'_>,
   done: oneshot::Sender<anyhow::Result<()>>,
 ) -> anyhow::Result<(Input, Scripts)> {
@@ -769,7 +769,7 @@ pub(crate) async fn watch(
 
 struct View {
   link: Link,
-  frames: watch::Sender<Option<bytes::Bytes>>,
+  frames: watch::Sender<Option<Bytes>>,
   pages: watch::Sender<PageList>,
   tap: Option<FrameTap>,
   observer: Option<Observer>,

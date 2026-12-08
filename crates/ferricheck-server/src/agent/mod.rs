@@ -231,7 +231,7 @@ async fn load_settings(
   let limits = limits_for(&row.plan);
   let ceiling = Budget::ceiling(&limits);
   let budget = |kind: Kind| {
-    <Budget as serde::Deserialize>::deserialize(&row.agent_budgets[kind.as_str()])
+    <Budget as Deserialize>::deserialize(&row.agent_budgets[kind.as_str()])
       .unwrap_or_else(|_| Budget::default_for(kind))
       .within(ceiling)
   };
@@ -282,7 +282,10 @@ pub fn validate_output_data(schema: &Value, data: &Value) -> Result<(), String> 
   ferricheck_core::llm_check::validate_bounded_json_schema(schema, data, MAX_OUTPUT_SCHEMA_BYTES)
 }
 
-#[allow(clippy::trivially_copy_pass_by_ref)]
+#[expect(
+  clippy::trivially_copy_pass_by_ref,
+  reason = "serde's skip_serializing_if passes a reference"
+)]
 const fn is_false(value: &bool) -> bool {
   !*value
 }

@@ -1493,12 +1493,12 @@ pub struct LocationCheck {
 /// This organization's checks that run at the location, the ones with no
 /// other location first.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/locations/{id}/checks", tag = "locations",
-  params(crate::api::types::Cursor, ("org" = String, Path), ("id" = String, Path, description = "The location's ID or slug")), responses((status = 200, body = Page<LocationCheck>)))]
+  params(Cursor, ("org" = String, Path), ("id" = String, Path, description = "The location's ID or slug")), responses((status = 200, body = Page<LocationCheck>)))]
 async fn location_checks(
   State(state): State<AppState>,
   access: OrgAccess,
   Path(path): Path<(String, String)>,
-  crate::extract::Query(cursor): crate::extract::Query<crate::api::types::Cursor>,
+  Query(cursor): Query<Cursor>,
 ) -> ApiResult<Json<Page<LocationCheck>>> {
   let (_, id) = path;
   let id = location_id(&state.db, access.org_id, &id).await?;
@@ -1721,13 +1721,13 @@ pub struct RunnerQuery {
 
 /// List a location's runners.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/locations/{id}/runners", tag = "locations",
-  params(crate::api::types::Cursor, ("org" = String, Path), ("id" = String, Path, description = "The location's ID or slug"), RunnerQuery), responses((status = 200, body = Page<Runner>)))]
+  params(Cursor, ("org" = String, Path), ("id" = String, Path, description = "The location's ID or slug"), RunnerQuery), responses((status = 200, body = Page<Runner>)))]
 async fn list_runners(
   State(state): State<AppState>,
   access: OrgAccess,
   Path(path): Path<(String, String)>,
   Query(query): Query<RunnerQuery>,
-  crate::extract::Query(cursor): crate::extract::Query<crate::api::types::Cursor>,
+  Query(cursor): Query<Cursor>,
 ) -> ApiResult<Json<Page<Runner>>> {
   let (_, id) = path;
   let id = location_id(&state.db, access.org_id, &id).await?;

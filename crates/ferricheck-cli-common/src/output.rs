@@ -19,6 +19,10 @@ use serde_json::{Value, json};
 /// Writes `text` to stdout. A reader that went away (`ferricheck skills |
 /// head`) ends the command quietly and successfully, as it would any other
 /// Unix tool, where `println!` would panic.
+#[expect(
+  clippy::exit,
+  reason = "stdout write failures and broken pipes terminate CLI commands directly with Unix exit codes"
+)]
 pub fn print(text: impl std::fmt::Display) {
   let mut stdout = std::io::stdout().lock();
   let written = write!(stdout, "{text}").and_then(|()| stdout.flush());

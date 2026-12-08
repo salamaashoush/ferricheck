@@ -330,7 +330,7 @@ pub(crate) async fn load(state: &AppState, access: &ProjectAccess) -> ApiResult<
 async fn list(
   State(state): State<AppState>,
   access: OrgAccess,
-  crate::extract::Query(cursor): crate::extract::Query<crate::api::types::Cursor>,
+  Query(cursor): Query<crate::api::types::Cursor>,
 ) -> ApiResult<Json<Page<Project>>> {
   let projects = rows(&state, access.org_id, access.actor.user_id(), access.reachable(), None)
     .await?

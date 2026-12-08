@@ -96,7 +96,7 @@ async fn list_org(
   State(state): State<AppState>,
   access: OrgAccess,
   Query(cursor): Query<Cursor>,
-  crate::extract::Query(facet): crate::extract::Query<ProjectFacet>,
+  Query(facet): Query<ProjectFacet>,
 ) -> ApiResult<Json<Page<Environment>>> {
   let within = Within::reached(&state, &access, &facet.project).await?;
   let limit = cursor.limit();

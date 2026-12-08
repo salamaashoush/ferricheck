@@ -194,6 +194,10 @@ pub async fn insert(
   seqs: &[i64],
   visual: Option<&crate::engine::visual::Context>,
 ) -> sqlx::Result<()> {
+  let started_at: Vec<_> = results.iter().map(|r| r.started_at).collect();
+  let errors: Vec<_> = results.iter().map(|r| r.error.clone()).collect();
+  let stacks: Vec<_> = results.iter().map(|r| r.stack.clone()).collect();
+  let workers: Vec<_> = results.iter().map(|r| r.worker).collect();
   let inserted = sqlx::query!(
     r#"INSERT INTO test_results (org_id, test_id, suite_run_id, suite_unit_id, run_id, first_run_id, seq, delivery,
                                 attempt, final, status, duration_ms, started_at, error, error_stack, steps, artifacts,
@@ -221,12 +225,12 @@ pub async fn insert(
     &results.iter().map(|r| r.is_final).collect::<Vec<_>>(),
     &results.iter().map(|r| r.status.to_owned()).collect::<Vec<_>>(),
     &results.iter().map(|r| r.duration_ms).collect::<Vec<_>>(),
-    &results.iter().map(|r| r.started_at).collect::<Vec<_>>() as &[Option<chrono::DateTime<chrono::Utc>>],
-    &results.iter().map(|r| r.error.clone()).collect::<Vec<_>>() as &[Option<String>],
-    &results.iter().map(|r| r.stack.clone()).collect::<Vec<_>>() as &[Option<String>],
+    started_at.as_slice() as _,
+    errors.as_slice() as _,
+    stacks.as_slice() as _,
     &results.iter().map(|r| r.steps.clone()).collect::<Vec<_>>(),
     &results.iter().map(|r| r.artifacts.clone()).collect::<Vec<_>>(),
-    &results.iter().map(|r| r.worker).collect::<Vec<_>>() as &[Option<i32>],
+    workers.as_slice() as _,
   )
   .fetch_all(&mut *conn)
   .await?;

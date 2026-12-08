@@ -488,8 +488,8 @@ async fn by_project(
   State(state): State<AppState>,
   access: OrgAccess,
   Query(given): Query<Period>,
-  crate::extract::Query(facet): crate::extract::Query<ProjectFacet>,
-  crate::extract::Query(cursor): crate::extract::Query<crate::api::types::Cursor>,
+  Query(facet): Query<ProjectFacet>,
+  Query(cursor): Query<crate::api::types::Cursor>,
 ) -> ApiResult<Json<Page<ProjectUsage>>> {
   let (from, to) = period(&given)?;
   let within = Within::reached(&state, &access, &facet.project).await?;

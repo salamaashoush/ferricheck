@@ -288,7 +288,10 @@ pub struct AgentRunRef {
   pub goal: Option<String>,
 }
 
-#[allow(clippy::struct_excessive_bools)]
+#[expect(
+  clippy::struct_excessive_bools,
+  reason = "public JSON API payload exposing independent browser session state flags"
+)]
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct BrowserSession {
@@ -878,7 +881,7 @@ fn starter(access: &OrgAccess, started_by: Option<&str>) -> ApiResult<Option<Uui
 async fn list(
   State(state): State<AppState>,
   access: ProjectAccess,
-  crate::extract::Query(query): crate::extract::Query<SessionQuery>,
+  Query(query): Query<SessionQuery>,
 ) -> ApiResult<Json<SessionPage>> {
   let (rows, page) = sessions(&state, &access, &Within::project(&access), &query).await?;
   let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
@@ -907,8 +910,8 @@ async fn list(
 async fn list_org(
   State(state): State<AppState>,
   access: OrgAccess,
-  crate::extract::Query(query): crate::extract::Query<SessionQuery>,
-  crate::extract::Query(facet): crate::extract::Query<ProjectFacet>,
+  Query(query): Query<SessionQuery>,
+  Query(facet): Query<ProjectFacet>,
 ) -> ApiResult<Json<SessionPage>> {
   let within = Within::reached(&state, &access, &facet.project).await?;
   let (rows, page) = sessions(&state, &access, &within, &query).await?;

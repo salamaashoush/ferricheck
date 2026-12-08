@@ -1135,7 +1135,7 @@ pub struct SessionInfo {
 async fn list_sessions(
   State(state): State<AppState>,
   auth: Auth,
-  crate::extract::Query(cursor): crate::extract::Query<crate::api::types::Cursor>,
+  Query(cursor): Query<crate::api::types::Cursor>,
 ) -> ApiResult<Json<Page<SessionInfo>>> {
   let user_id = auth.user()?;
   let current = match auth.0 {

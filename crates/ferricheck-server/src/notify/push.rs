@@ -34,7 +34,7 @@ pub struct Keys {
 
 fn hmac(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
   let mut mac =
-    <Hmac<Sha256> as hmac::KeyInit>::new_from_slice(key).unwrap_or_else(|_| unreachable!("HMAC takes any key length"));
+    <Hmac<Sha256> as KeyInit>::new_from_slice(key).unwrap_or_else(|_| unreachable!("HMAC takes any key length"));
   for part in parts {
     mac.update(part);
   }

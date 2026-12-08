@@ -2203,7 +2203,7 @@ async fn wland_local(
   socket: WebSocket,
   session: &std::sync::Arc<Held>,
   viewer: Option<Uuid>,
-  driver_lost: impl std::future::Future<Output = ()>,
+  driver_lost: impl Future<Output = ()>,
 ) {
   // Count the driver in presence with (0, 0) view so CDP JPEG screencast encoding stays off.
   let _counted = session.viewer(viewer, (0, 0));
@@ -2263,7 +2263,7 @@ async fn pump_wland_stream(
   mut stream: Stream,
   sender: ferricheck_core::mux::StreamSender,
   mut receiver: StreamReceiver,
-  driver_lost: impl std::future::Future<Output = ()>,
+  driver_lost: impl Future<Output = ()>,
   ended: &tokio_util::sync::CancellationToken,
   shutdown: &tokio_util::sync::CancellationToken,
 ) -> Option<(u16, String)> {
@@ -2320,7 +2320,7 @@ async fn pipe_wland(
   state: &AppState,
   socket: WebSocket,
   upstream: tokio_tungstenite::WebSocketStream<reqwest::Upgraded>,
-  driver_lost: impl std::future::Future<Output = ()>,
+  driver_lost: impl Future<Output = ()>,
 ) {
   let (mut sink, mut stream) = socket.split();
   let (mut to_holder, mut from_holder) = upstream.split();
@@ -2463,7 +2463,7 @@ async fn mcp(state: AppState, caller: EndpointCaller, id: Uuid, request: Request
   // An event stream lasts; it ends once its holder loses the session.
   let (parts, body) = answer.into_parts();
   let lost = crate::auth::until_revoked(state, holder, needed);
-  let body = axum::body::Body::from_stream(futures::StreamExt::take_until(body.into_data_stream(), lost));
+  let body = Body::from_stream(futures::StreamExt::take_until(body.into_data_stream(), lost));
   Ok(Response::from_parts(parts, body))
 }
 

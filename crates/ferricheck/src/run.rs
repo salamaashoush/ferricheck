@@ -1526,7 +1526,10 @@ async fn post_github_status(
 /// Creates or updates a GitHub Check Run with inline failure annotations pinned
 /// to `file:line`. When `check_run_id` is `Some`, updates that existing Check
 /// Run via `PATCH` instead of creating a duplicate Check Run.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+  clippy::too_many_arguments,
+  reason = "GitHub status and check-run helpers forward the run context directly"
+)]
 async fn post_github_check(
   github: &crate::github::GitHub,
   args: &RunArgs,
@@ -1571,7 +1574,10 @@ async fn post_github_check(
 /// Posts the run to GitHub as `--github-status`, `--github-check`, and
 /// `--pr-comment` ask: a pending status when it starts, then its verdict,
 /// inline check annotations, and the comment once it ends.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+  clippy::too_many_arguments,
+  reason = "GitHub status and check-run helpers forward the run context directly"
+)]
 async fn tell_github(
   github: &crate::github::GitHub,
   args: &RunArgs,

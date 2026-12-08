@@ -446,7 +446,10 @@ mod tests {
   }
 
   #[test]
-  #[allow(clippy::too_many_lines)]
+  #[expect(
+    clippy::too_many_lines,
+    reason = "exhaustively verifies scope mapping across all API routes in one table test"
+  )]
   fn routes_need_the_expected_scope() {
     let need = |method: Method, path: &str| for_route(&method, path);
     assert_eq!(need(Method::GET, "/api/v1/orgs/{org}"), Some(Need::Nothing));

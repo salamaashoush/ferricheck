@@ -65,7 +65,7 @@ async fn site() -> SocketAddr {
 async fn eventually<F, Fut>(what: &str, mut probe: F) -> Value
 where
   F: FnMut() -> Fut,
-  Fut: std::future::Future<Output = Option<Value>>,
+  Fut: Future<Output = Option<Value>>,
 {
   for _ in 0..600 {
     if let Some(value) = probe().await {
@@ -505,7 +505,7 @@ async fn ship_suite(app: &TestApp, org: &str, key: &str, dir: &std::path::Path) 
   pack.extend_from_slice(pack_header(&sha256_hex(&listed.stdout), listed.stdout.len() as u64).as_bytes());
   pack.extend_from_slice(&listed.stdout);
   let send = |method: Method, path: String, content_type: &'static str, body: Vec<u8>| async move {
-    let request = axum::http::Request::builder()
+    let request = http::Request::builder()
       .method(method)
       .uri(path)
       .header("authorization", format!("Bearer {key}"))

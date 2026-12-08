@@ -41,9 +41,9 @@ async fn target(healthy: Arc<AtomicBool>) -> SocketAddr {
       let healthy = healthy.clone();
       async move {
         if healthy.load(Ordering::SeqCst) {
-          (StatusCode::OK, axum::Json(json!({ "status": "ok" })))
+          (StatusCode::OK, Json(json!({ "status": "ok" })))
         } else {
-          (StatusCode::SERVICE_UNAVAILABLE, axum::Json(json!({ "status": "down" })))
+          (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "status": "down" })))
         }
       }
     }),
@@ -70,7 +70,7 @@ async fn webhook_receiver() -> (SocketAddr, mpsc::UnboundedReceiver<(HeaderMap, 
 async fn eventually<F, Fut>(what: &str, mut probe: F) -> Value
 where
   F: FnMut() -> Fut,
-  Fut: std::future::Future<Output = Option<Value>>,
+  Fut: Future<Output = Option<Value>>,
 {
   let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
   loop {
@@ -299,7 +299,7 @@ async fn checks_of_a_binary_body_record_their_runs(_: PgPoolOptions, connect: Pg
     let plane = serve(app.router.clone()).await;
     let site = serve(Router::new().route(
       "/logo.png",
-      get(|| async { ([(axum::http::header::CONTENT_TYPE, "image/png")], PNG) }),
+      get(|| async { ([(http::header::CONTENT_TYPE, "image/png")], PNG) }),
     ))
     .await;
 
@@ -1916,7 +1916,7 @@ async fn fake_github(verified: bool) -> SocketAddr {
 async fn oauth_round_trip(app: &TestApp, tamper: bool) -> (StatusCode, String, Option<String>) {
   let start = tower::ServiceExt::oneshot(
     app.router.clone(),
-    axum::http::Request::get("/api/v1/auth/oauth/github/start?redirect=/acme")
+    http::Request::get("/api/v1/auth/oauth/github/start?redirect=/acme")
       .body(axum::body::Body::empty())
       .unwrap(),
   )
@@ -1940,7 +1940,7 @@ async fn oauth_round_trip(app: &TestApp, tamper: bool) -> (StatusCode, String, O
   };
   let callback = tower::ServiceExt::oneshot(
     app.router.clone(),
-    axum::http::Request::get(format!("/api/v1/auth/oauth/github/callback?code=abc&state={state}"))
+    http::Request::get(format!("/api/v1/auth/oauth/github/callback?code=abc&state={state}"))
       .header("cookie", cookie)
       .body(axum::body::Body::empty())
       .unwrap(),
@@ -2115,15 +2115,15 @@ async fn token_api() -> SocketAddr {
     Router::new()
       .route(
         "/login",
-        post(|| async { axum::Json(json!({ "token": "t0k3n-for-salama" })) }),
+        post(|| async { Json(json!({ "token": "t0k3n-for-salama" })) }),
       )
       .route(
         "/me",
         get(|headers: HeaderMap| async move {
           if headers.get("authorization").and_then(|v| v.to_str().ok()) == Some("Bearer t0k3n-for-salama") {
-            (StatusCode::OK, axum::Json(json!({ "name": "Salama" })))
+            (StatusCode::OK, Json(json!({ "name": "Salama" })))
           } else {
-            (StatusCode::UNAUTHORIZED, axum::Json(json!({ "error": "who are you" })))
+            (StatusCode::UNAUTHORIZED, Json(json!({ "error": "who are you" })))
           }
         }),
       ),
@@ -2261,7 +2261,7 @@ async fn variables_reach_checks_in_clear_while_secrets_stay_redacted(_: PgPoolOp
         .route("/api/cart", get(|| async { StatusCode::OK }))
         .route(
           "/echo",
-          get(|headers: HeaderMap, uri: axum::http::Uri| async move {
+          get(|headers: HeaderMap, uri: http::Uri| async move {
             let auth = headers
               .get("authorization")
               .and_then(|value| value.to_str().ok())
@@ -2695,7 +2695,7 @@ async fn recordings_relay_a_browser_across_replicas_and_become_checks(_: PgPoolO
       .send()
       .await
       .unwrap();
-    assert_eq!(refused.status(), reqwest::StatusCode::FORBIDDEN);
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
 
     let mut viewer = Viewer::connect(second, &org, &id, &cookie, common::ORIGIN).await;
     viewer
@@ -6392,7 +6392,7 @@ async fn ship_suite(app: &TestApp, org: &str, key: &str, dir: &std::path::Path) 
   pack.extend_from_slice(pack_header(&sha256_hex(&listed.stdout), listed.stdout.len() as u64).as_bytes());
   pack.extend_from_slice(&listed.stdout);
   let send = |method: Method, path: String, content_type: &'static str, body: Vec<u8>| async move {
-    let request = axum::http::Request::builder()
+    let request = http::Request::builder()
       .method(method)
       .uri(path)
       .header("authorization", format!("Bearer {key}"))
@@ -8123,7 +8123,7 @@ return await page.textContent('body');";
 
 /// One MCP call with an API key, its result as the tool answered it.
 async fn tool(app: &TestApp, key: &str, name: &str, arguments: Value) -> Value {
-  let request = axum::http::Request::builder()
+  let request = http::Request::builder()
     .method(Method::POST)
     .uri("/mcp")
     .header("host", "ferricheck.example.com")
@@ -8532,7 +8532,7 @@ async fn firefox_and_webkit_mcp_sessions_are_watched_signed_in_and_replayed(
         .await;
       let asked = std::sync::atomic::AtomicU64::new(10);
       eventually("the live view's typing to reach the page", || {
-        let id = asked.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let id = asked.fetch_add(1, Ordering::Relaxed);
         let (mcp, session) = (mcp.clone(), session.clone());
         async move {
           let value = tool_text(

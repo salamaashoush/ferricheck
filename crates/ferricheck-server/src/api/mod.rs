@@ -326,7 +326,7 @@ pub fn router(state: AppState, metrics: Option<PrometheusHandle>) -> Router {
           ),
         )
         .layer(TimeoutLayer::with_status_code(
-          axum::http::StatusCode::REQUEST_TIMEOUT,
+          http::StatusCode::REQUEST_TIMEOUT,
           Duration::from_secs(60),
         )),
     );
@@ -345,7 +345,7 @@ pub fn router(state: AppState, metrics: Option<PrometheusHandle>) -> Router {
   // Artifacts stream in for as long as a large file takes on a slow link,
   // and arrive compressed already.
   let uploads = runner::uploads().layer(TimeoutLayer::with_status_code(
-    axum::http::StatusCode::REQUEST_TIMEOUT,
+    http::StatusCode::REQUEST_TIMEOUT,
     Duration::from_mins(30),
   ));
 
@@ -397,17 +397,15 @@ fn layered(app: Router) -> Router {
         header::COOKIE,
       ]))
       .layer(SetRequestIdLayer::new(REQUEST_ID, MakeRequestUuid))
-      .layer(
-        TraceLayer::new_for_http().make_span_with(|request: &axum::http::Request<_>| {
-          let id = request
-            .headers()
-            .get(REQUEST_ID)
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("");
-          let path = logged_path(request.uri().path());
-          tracing::info_span!("http", method = %request.method(), path = %path, request_id = %id)
-        }),
-      )
+      .layer(TraceLayer::new_for_http().make_span_with(|request: &http::Request<_>| {
+        let id = request
+          .headers()
+          .get(REQUEST_ID)
+          .and_then(|v| v.to_str().ok())
+          .unwrap_or("");
+        let path = logged_path(request.uri().path());
+        tracing::info_span!("http", method = %request.method(), path = %path, request_id = %id)
+      }))
       .layer(PropagateRequestIdLayer::new(REQUEST_ID))
       .layer(CatchPanicLayer::new()),
   )

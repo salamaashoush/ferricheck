@@ -154,8 +154,8 @@ pub(crate) async fn page(
       org,
       cursor.before(),
       limit + 1,
-      some(&filter.status) as Option<&[String]>,
-      some(&filter.kind) as Option<&[String]>,
+      some(&filter.status),
+      some(&filter.kind),
       filter.channel,
       filter.incident,
       projects,
@@ -180,7 +180,7 @@ async fn list_deliveries(
   State(state): State<AppState>,
   access: OrgAccess,
   Query(cursor): Query<Cursor>,
-  crate::extract::Query(filter): crate::extract::Query<DeliveryFilter>,
+  Query(filter): Query<DeliveryFilter>,
 ) -> ApiResult<Json<Page<Delivery>>> {
   check(&filter)?;
   let within = Within::reached(&state, &access, &filter.project).await?;
@@ -207,7 +207,7 @@ async fn list_project_deliveries(
   State(state): State<AppState>,
   access: ProjectAccess,
   Query(cursor): Query<Cursor>,
-  crate::extract::Query(filter): crate::extract::Query<DeliveryFilter>,
+  Query(filter): Query<DeliveryFilter>,
 ) -> ApiResult<Json<Page<Delivery>>> {
   check(&filter)?;
   let projects = [access.project_id];

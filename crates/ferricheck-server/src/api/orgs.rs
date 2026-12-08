@@ -959,8 +959,8 @@ async fn invite(
     row.id,
     access.org_id,
     &ids,
-    &roles as &[&str],
-    &customs as &[Option<Uuid>],
+    roles.as_slice() as _,
+    customs.as_slice() as _,
   )
   .execute(&mut *tx)
   .await?;

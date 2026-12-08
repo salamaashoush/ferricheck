@@ -1658,7 +1658,7 @@ async fn rmcp_client_connects_through_oauth(pool: PgPool) {
     .build()
     .unwrap();
   let parked = browser.get(session.get_authorization_url()).send().await.unwrap();
-  assert_eq!(parked.status(), reqwest::StatusCode::SEE_OTHER);
+  assert_eq!(parked.status(), StatusCode::SEE_OTHER);
   let landing = url::Url::parse(parked.headers()["location"].to_str().unwrap()).unwrap();
   let request = query(&landing, "request").unwrap();
   let approved = send(

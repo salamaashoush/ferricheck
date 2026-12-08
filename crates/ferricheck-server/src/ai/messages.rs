@@ -1343,7 +1343,7 @@ mod tests {
         let auth_log = auth_log.clone();
         async move {
           let auth = headers
-            .get(axum::http::header::AUTHORIZATION)
+            .get(http::header::AUTHORIZATION)
             .and_then(|v| v.to_str().ok())
             .map(str::to_owned);
           auth_log.lock().push(auth);
@@ -1439,7 +1439,7 @@ mod tests {
     let app = axum::Router::new().route(
       "/model/{model_id}/converse",
       axum::routing::post(
-        move |uri: axum::http::Uri, headers: HeaderMap, axum::Json(body): axum::Json<Value>| {
+        move |uri: http::Uri, headers: HeaderMap, axum::Json(body): axum::Json<Value>| {
           let log = log.clone();
           async move {
             let hdr = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).map(str::to_owned);

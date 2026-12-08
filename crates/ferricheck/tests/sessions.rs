@@ -354,7 +354,7 @@ async fn request(
   method: reqwest::Method,
   path: String,
   body: Value,
-) -> (reqwest::StatusCode, Value) {
+) -> (StatusCode, Value) {
   let response = http
     .request(method, format!("{base}/api/v1/orgs/{path}"))
     .header("origin", ORIGIN)
@@ -472,7 +472,7 @@ impl Stack {
   }
 
   /// `path` under the organizations' API, as the person signed up.
-  async fn call(&self, method: reqwest::Method, path: &str, body: Value) -> (reqwest::StatusCode, Value) {
+  async fn call(&self, method: reqwest::Method, path: &str, body: Value) -> (StatusCode, Value) {
     request(&self.http, &self.base, &self.cookie, method, path.to_owned(), body).await
   }
 
@@ -489,7 +489,7 @@ impl Stack {
           body.clone(),
         )
         .await;
-      if status == reqwest::StatusCode::CREATED {
+      if status == StatusCode::CREATED {
         return created["id"].as_str().unwrap().to_owned();
       }
       assert!(tokio::time::Instant::now() < deadline, "{created}");
@@ -653,7 +653,7 @@ async fn a_session_keeps_its_replay_when_its_runner_dies(_: PgPoolOptions, conne
   let (status, replay) = stack
     .call(reqwest::Method::GET, &format!("{sessions}/replay"), Value::Null)
     .await;
-  assert_eq!(status, reqwest::StatusCode::OK, "{replay}");
+  assert_eq!(status, StatusCode::OK, "{replay}");
   assert!(
     replay["pages"]
       .as_array()
@@ -670,12 +670,12 @@ async fn a_session_keeps_its_replay_when_its_runner_dies(_: PgPoolOptions, conne
     .send()
     .await
     .unwrap();
-  assert_eq!(frame.status(), reqwest::StatusCode::OK);
+  assert_eq!(frame.status(), StatusCode::OK);
   assert_eq!(&frame.bytes().await.unwrap()[..2], b"\xff\xd8", "a frame is a JPEG");
   let (status, network) = stack
     .call(reqwest::Method::GET, &format!("{sessions}/network"), Value::Null)
     .await;
-  assert_eq!(status, reqwest::StatusCode::OK, "{network}");
+  assert_eq!(status, StatusCode::OK, "{network}");
   assert!(!network["entries"].as_array().unwrap().is_empty(), "{network}");
   std::fs::remove_dir_all(&stack.scratch).ok();
 }

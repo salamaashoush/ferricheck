@@ -47,7 +47,11 @@ pub const STOP_GRACE: Duration = Duration::from_secs(5);
 /// A time in milliseconds from a trace, rounded to a whole one.
 // The value is clamped to `u32`'s range before the cast, so it can neither
 // truncate nor lose a sign; the lints cannot see the clamp.
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+#[expect(
+  clippy::cast_possible_truncation,
+  clippy::cast_sign_loss,
+  reason = "value is rounded and clamped to 0..=u32::MAX before casting to u32"
+)]
 pub(crate) fn whole_ms(value: f64) -> u32 {
   value.round().clamp(0.0, f64::from(u32::MAX)) as u32
 }

@@ -137,7 +137,7 @@ mod tests {
 
   #[test]
   fn a_secret_inside_a_number_leaves_the_results_whole_and_redacted() {
-    let secrets = Secrets::new(vec![ferricheck_core::protocol::EnvVar {
+    let secrets = Secrets::new(vec![EnvVar {
       name: "PIN".into(),
       value: "1234".into(),
       secret: true,

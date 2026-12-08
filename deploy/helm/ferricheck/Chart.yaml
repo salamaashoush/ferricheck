@@ -5,3 +5,17 @@ type: application
 version: 0.1.0
 appVersion: "0.1.0"
 kubeVersion: ">=1.29.0-0"
+home: https://github.com/salamaashoush/ferricheck
+sources:
+  - https://github.com/salamaashoush/ferricheck
+keywords:
+  - monitoring
+  - synthetic-monitoring
+  - observability
+  - uptime
+  - browser-testing
+  - ferricheck
+  - ferridriver
+maintainers:
+  - name: Salama Ashoush
+    url: https://github.com/salamaashoush

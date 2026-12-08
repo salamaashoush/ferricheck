@@ -115,7 +115,7 @@ async fn mail_whose_link_expired_is_dropped_unsent(pool: PgPool) {
   });
   let signed_up = app
     .request(
-      axum::http::Method::POST,
+      http::Method::POST,
       "/api/v1/auth/signup",
       None,
       Some(json!({ "name": "Salama", "email": "salama@example.com", "password": "correct horse battery" })),

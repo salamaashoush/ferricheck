@@ -963,7 +963,7 @@ async fn list(
   access: OrgAccess,
   Query(cursor): Query<Cursor>,
   Query(filter): Query<VariableFilter>,
-  crate::extract::Query(facet): crate::extract::Query<ProjectFacet>,
+  Query(facet): Query<ProjectFacet>,
 ) -> ApiResult<Json<Page<Variable>>> {
   let within = Within::reached(&state, &access, &facet.project).await?;
   let own = access.org_wide() && facet.project.is_empty();
@@ -1017,13 +1017,13 @@ pub struct EnvironmentView {
 /// specific value of its name applies. With `environment`, only what that
 /// environment's checks read.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/variables", tag = "variables",
-  params(crate::api::types::Cursor, ("org" = String, Path), ("project" = String, Path), EnvironmentView),
+  params(Cursor, ("org" = String, Path), ("project" = String, Path), EnvironmentView),
   responses((status = 200, body = Page<Variable>)))]
 async fn list_project(
   State(state): State<AppState>,
   access: ProjectAccess,
   Query(view): Query<EnvironmentView>,
-  crate::extract::Query(cursor): crate::extract::Query<crate::api::types::Cursor>,
+  Query(cursor): Query<Cursor>,
 ) -> ApiResult<Json<Page<Variable>>> {
   let environment = match view.environment.as_deref().filter(|name| !name.is_empty()) {
     None => None,

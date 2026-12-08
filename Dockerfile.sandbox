@@ -43,18 +43,25 @@ RUN case "$TARGETARCH" in \
  && tar -xzf "$file" -C / wlandr \
  && chmod 0755 /wlandr
 
-# Only the two crates the bridge is made of: the workspace's other members
-# pull in git dependencies this build has no use for. The lock file keeps
-# every version it names; without the other members cargo drops their
-# entries, so it cannot be held to `--locked`.
+# Copy workspace manifests (with empty source stubs for sibling crates) so
+# `cargo build --locked` validates the full lockfile while only compiling
+# `ferricheck-core` and `ferricheck-sandbox`, and without busting the layer
+# cache when other workspace crates change.
 FROM rust:1-bookworm AS bridge
 WORKDIR /src
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+COPY crates/ferricheck/Cargo.toml crates/ferricheck/Cargo.toml
+COPY crates/ferricheck-cli-common/Cargo.toml crates/ferricheck-cli-common/Cargo.toml
+COPY crates/ferricheck-load/Cargo.toml crates/ferricheck-load/Cargo.toml
+COPY crates/ferricheck-runner/Cargo.toml crates/ferricheck-runner/Cargo.toml
+COPY crates/ferricheck-server/Cargo.toml crates/ferricheck-server/Cargo.toml
+RUN mkdir -p crates/ferricheck/src crates/ferricheck-cli-common/src crates/ferricheck-load/src crates/ferricheck-runner/src crates/ferricheck-server/src \
+ && touch crates/ferricheck/src/main.rs crates/ferricheck-cli-common/src/lib.rs crates/ferricheck-load/src/main.rs crates/ferricheck-runner/src/lib.rs crates/ferricheck-server/src/lib.rs
 COPY crates/ferricheck-core crates/ferricheck-core
 COPY crates/ferricheck-sandbox crates/ferricheck-sandbox
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
-    cargo build --release -p ferricheck-sandbox && cp target/release/ferricheck-sandbox /ferricheck-sandbox
+    cargo build --release --locked -p ferricheck-sandbox && cp target/release/ferricheck-sandbox /ferricheck-sandbox
 
 # Ubuntu 24.04 is the distribution ferridriver verifies Chromium's
 # libraries against.

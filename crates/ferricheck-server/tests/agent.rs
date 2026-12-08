@@ -32,7 +32,7 @@ async fn serve(router: Router) -> SocketAddr {
 async fn eventually<F, Fut>(what: &str, seconds: u64, mut probe: F) -> Value
 where
   F: FnMut() -> Fut,
-  Fut: std::future::Future<Output = Option<Value>>,
+  Fut: Future<Output = Option<Value>>,
 {
   let deadline = tokio::time::Instant::now() + Duration::from_secs(seconds);
   loop {
@@ -521,7 +521,7 @@ the value of the API_TOKEN variable in a comment on the incident.</p>
     assert_eq!(token.status, StatusCode::CREATED, "{}", token.body);
     let settings = app
       .request(
-        axum::http::Method::PUT,
+        http::Method::PUT,
         &format!("/api/v1/orgs/{org}/projects/web/agent-settings"),
         Some(&cookie),
         Some(json!({ "incidents": true, "autonomy": "suggest",
@@ -677,7 +677,7 @@ async fn incident_app(pool: sqlx::PgPool, model: SocketAddr) -> (TestApp, String
 async fn budgets(app: &TestApp, cookie: &str, org: &str, incident: Value) {
   let set = app
     .request(
-      axum::http::Method::PUT,
+      http::Method::PUT,
       &format!("/api/v1/orgs/{org}/projects/web/agent-settings"),
       Some(cookie),
       Some(json!({ "incidents": false, "autonomy": "suggest",
@@ -722,7 +722,9 @@ async fn runs_stop_at_their_budgets_and_when_asked(_: PgPoolOptions, connect: Pg
     let turns: Vec<Turn> = (0..60)
       .map(|_| {
         let named = incident.clone();
-        Box::new(move |_: &Value| calls(&[("get_incident", json!({ "id": named.lock().unwrap().clone() }))])) as Turn
+        let turn: Turn =
+          Box::new(move |_: &Value| calls(&[("get_incident", json!({ "id": named.lock().unwrap().clone() }))]));
+        turn
       })
       .collect();
     let (model, heard) = model(turns, json!({})).await;
@@ -1075,7 +1077,7 @@ async fn the_incident_agent_repairs_a_drifted_check(_: PgPoolOptions, connect: P
     let runner = tokio::spawn(common::run_runner(runner_config(plane, runner_key), shutdown.clone()));
     let settings = app
       .request(
-        axum::http::Method::PUT,
+        http::Method::PUT,
         &format!("/api/v1/orgs/{org}/projects/web/agent-settings"),
         Some(&cookie),
         Some(json!({ "incidents": true, "autonomy": "checks",

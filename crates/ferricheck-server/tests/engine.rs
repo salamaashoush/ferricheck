@@ -899,7 +899,7 @@ async fn set_parent(setup: &Setup, incident: Uuid, parent: serde_json::Value) {
   let changed = setup
     .app
     .request(
-      axum::http::Method::PATCH,
+      http::Method::PATCH,
       &format!("/api/v1/orgs/{}/projects/web/incidents/{incident}", setup.slug),
       Some(&setup.cookie),
       Some(json!({ "parentId": parent })),
@@ -1104,7 +1104,7 @@ async fn changing_routes_mid_incident_changes_neither_its_paging_nor_who_hears_i
   let moved = setup
     .app
     .request(
-      axum::http::Method::PUT,
+      http::Method::PUT,
       &format!("/api/v1/orgs/{}/alert-routes/{route}", setup.slug),
       Some(&setup.cookie),
       Some(json!({ "channelId": elsewhere })),
@@ -1117,7 +1117,7 @@ async fn changing_routes_mid_incident_changes_neither_its_paging_nor_who_hears_i
   let deleted = setup
     .app
     .request(
-      axum::http::Method::DELETE,
+      http::Method::DELETE,
       &format!("/api/v1/orgs/{}/alert-routes/{route}", setup.slug),
       Some(&setup.cookie),
       None,
@@ -1198,8 +1198,8 @@ async fn a_policy_pages_whoever_is_on_call_the_way_they_asked(pool: PgPool) {
     .await
     .unwrap();
   let org = |rest: &str| format!("/api/v1/orgs/{}/{rest}", setup.slug);
-  let started = (chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339();
-  let later = (chrono::Utc::now() + chrono::Duration::days(30)).to_rfc3339();
+  let started = (Utc::now() - chrono::Duration::hours(1)).to_rfc3339();
+  let later = (Utc::now() + chrono::Duration::days(30)).to_rfc3339();
   let on_call = setup
     .app
     .post(
@@ -1223,7 +1223,7 @@ async fn a_policy_pages_whoever_is_on_call_the_way_they_asked(pool: PgPool) {
   let rules = setup
     .app
     .request(
-      axum::http::Method::PUT,
+      http::Method::PUT,
       "/api/v1/me/paging/rules",
       Some(&setup.cookie),
       Some(
@@ -1307,7 +1307,7 @@ async fn a_page_waiting_on_its_delay_is_not_sent_once_acknowledged(pool: PgPool)
   let rules = setup
     .app
     .request(
-      axum::http::Method::PUT,
+      http::Method::PUT,
       "/api/v1/me/paging/rules",
       Some(&setup.cookie),
       Some(json!({ "urgent": [{ "method": "email", "afterMinutes": 5 }],
@@ -1390,7 +1390,7 @@ async fn severities_choose_the_route_and_the_fallback_takes_the_rest(pool: PgPoo
   let kept = setup
     .app
     .request(
-      axum::http::Method::DELETE,
+      http::Method::DELETE,
       &format!("/api/v1/orgs/{}/alert-routes/{fallback}", setup.slug),
       Some(&setup.cookie),
       None,
@@ -1400,7 +1400,7 @@ async fn severities_choose_the_route_and_the_fallback_takes_the_rest(pool: PgPoo
   let narrowed = setup
     .app
     .request(
-      axum::http::Method::PUT,
+      http::Method::PUT,
       &format!("/api/v1/orgs/{}/alert-routes/{fallback}", setup.slug),
       Some(&setup.cookie),
       Some(json!({ "channelId": chat, "tags": ["payments"] })),
@@ -1410,7 +1410,7 @@ async fn severities_choose_the_route_and_the_fallback_takes_the_rest(pool: PgPoo
   let pointed = setup
     .app
     .request(
-      axum::http::Method::PUT,
+      http::Method::PUT,
       &format!("/api/v1/orgs/{}/alert-routes/{fallback}", setup.slug),
       Some(&setup.cookie),
       Some(json!({ "channelId": chat })),
@@ -1728,9 +1728,9 @@ async fn an_accessibility_run_that_kept_its_trace_is_the_baseline(pool: PgPool) 
 async fn respond_link(setup: &Setup, path: &str, body: Option<serde_json::Value>) -> common::Response {
   let path = &path[path.find("/respond/").unwrap()..];
   let method = if body.is_some() {
-    axum::http::Method::POST
+    http::Method::POST
   } else {
-    axum::http::Method::GET
+    http::Method::GET
   };
   setup.app.request(method, &format!("/api/v1{path}"), None, body).await
 }
@@ -1866,7 +1866,7 @@ async fn an_incident_tool_acknowledges_and_resolves_what_it_was_sent(pool: PgPoo
 
   let hook = format!("/api/v1/inbound/{channel}");
   let send = |body: Vec<u8>, signature: String| {
-    let request = axum::http::Request::post(&hook)
+    let request = http::Request::post(&hook)
       .header("content-type", "application/json")
       .header("x-pagerduty-signature", signature)
       .body(axum::body::Body::from(body))
@@ -1952,7 +1952,7 @@ async fn waits_in(pool: &PgPool, fragment: &str) -> bool {
 async fn until<F, Fut>(what: &str, mut ready: F)
 where
   F: FnMut() -> Fut,
-  Fut: std::future::Future<Output = bool>,
+  Fut: Future<Output = bool>,
 {
   for _ in 0..200 {
     if ready().await {
@@ -1988,7 +1988,7 @@ async fn editing_a_check_beside_the_scheduler_never_deadlocks(pool: PgPool) {
   let held = "FROM locations WHERE id = ANY($1) FOR SHARE";
   let path = format!("/api/v1/orgs/{}/projects/web/checks/{}", setup.slug, setup.check);
   let edit = setup.app.request(
-    axum::http::Method::PUT,
+    http::Method::PUT,
     &path,
     Some(&setup.cookie),
     Some(json!({ "name": "Health", "kind": "http", "intervalSeconds": 30,
@@ -2048,7 +2048,7 @@ async fn deleting_a_project_beside_the_scheduler_never_deadlocks(pool: PgPool) {
   let path = format!("/api/v1/orgs/{}/projects/web", setup.slug);
   let delete = setup
     .app
-    .request(axum::http::Method::DELETE, &path, Some(&setup.cookie), None);
+    .request(http::Method::DELETE, &path, Some(&setup.cookie), None);
   let scheduled = std::sync::atomic::AtomicBool::new(false);
   let schedule = async {
     until("the deletion waits on the check", || waits_in(&pool, held)).await;

@@ -1,6 +1,9 @@
 #![cfg(test)]
 // Each test binary uses part of these helpers.
-#![allow(dead_code)]
+#![allow(
+  dead_code,
+  reason = "shared test harness; each integration test binary uses a subset of helpers"
+)]
 
 use axum::Router;
 use axum::body::{Body, Bytes};
@@ -190,7 +193,7 @@ pub struct Response {
   pub status: StatusCode,
   pub body: Value,
   pub set_cookie: Option<String>,
-  pub headers: axum::http::HeaderMap,
+  pub headers: http::HeaderMap,
 }
 
 /// Runs `test` against a pool of its own. A test of the whole system has a
@@ -200,7 +203,7 @@ pub struct Response {
 pub async fn system<F, Fut>(connect: PgConnectOptions, test: F)
 where
   F: FnOnce(PgPool) -> Fut,
-  Fut: std::future::Future<Output = ()>,
+  Fut: Future<Output = ()>,
 {
   let pool = PgPoolOptions::new()
     .max_connections(10)
@@ -291,7 +294,7 @@ impl TestApp {
   }
 
   /// A GET whose body is bytes, not JSON: artifacts, frames, ranges.
-  pub async fn raw(&self, path: &str, auth: &str, range: Option<&str>) -> (StatusCode, axum::http::HeaderMap, Bytes) {
+  pub async fn raw(&self, path: &str, auth: &str, range: Option<&str>) -> (StatusCode, http::HeaderMap, Bytes) {
     let mut builder = Request::builder()
       .method(Method::GET)
       .uri(path)
@@ -322,7 +325,7 @@ impl TestApp {
     path: &str,
     auth: &str,
     body: Option<Value>,
-  ) -> (StatusCode, axum::http::HeaderMap, Bytes) {
+  ) -> (StatusCode, http::HeaderMap, Bytes) {
     let mut builder = Request::builder()
       .method(method)
       .uri(path)
@@ -456,7 +459,7 @@ impl TestApp {
   /// A runner from before location keys, added with a token of its own, as
   /// an install that predates them still has.
   pub async fn runner_from_before_keys(&self, location: &str, name: &str) -> String {
-    let token = ferricheck_server::crypto::new_token(ferricheck_server::api::locations::RUNNER_TOKEN_PREFIX);
+    let token = ferricheck_server::crypto::new_token(api::locations::RUNNER_TOKEN_PREFIX);
     sqlx::query("INSERT INTO runners (location_id, name, token_hash) VALUES ($1::uuid, $2, $3)")
       .bind(location)
       .bind(name)

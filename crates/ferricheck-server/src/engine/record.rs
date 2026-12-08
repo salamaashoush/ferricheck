@@ -1249,8 +1249,8 @@ async fn roll_metrics(tx: &mut Transaction<'_, Postgres>, input: &RunInput) -> s
       input.check_id,
       input.location_id,
       input.report.started_at,
-      &names as &[&str],
-      &units as &[Option<&str>],
+      names.as_slice() as _,
+      units.as_slice() as _,
       &values,
     )
     .execute(&mut **tx)

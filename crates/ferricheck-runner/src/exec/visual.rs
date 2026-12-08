@@ -660,7 +660,10 @@ pub(crate) fn compare_png_masked(
     }
   }
   let total_pixels = u64::from(actual.width) * u64::from(actual.height);
-  #[allow(clippy::cast_precision_loss)]
+  #[expect(
+    clippy::cast_precision_loss,
+    reason = "pixel counts fit well within f64's 53-bit significand for visual diff ratios"
+  )]
   let diff_ratio = if total_pixels == 0 {
     0.0
   } else {
@@ -858,7 +861,7 @@ mod tests {
       ],
     });
     files.take_attachments("0", &mut outcome, &[]).await;
-    let (found, images, consumed) = super::records(&prepared(&base, true), files.private(), &outcome).await;
+    let (found, images, consumed) = records(&prepared(&base, true), files.private(), &outcome).await;
     assert_eq!(found.len(), 1, "text snapshots are not visual comparisons");
     let record = &found[0];
     assert_eq!(record.status, VisualStatus::Changed);
@@ -872,7 +875,7 @@ mod tests {
       { "name": "hero.png", "kind": "screenshot", "status": "passed", "snapshot_path": base.join("a.spec.ts/hero.png") },
     ] });
     files.take_attachments("1", &mut passed, &[]).await;
-    let (passing, _, _) = super::records(&prepared(&base, true), files.private(), &passed).await;
+    let (passing, _, _) = records(&prepared(&base, true), files.private(), &passed).await;
     assert_eq!(passing[0].status, VisualStatus::Passed);
     assert_eq!(
       passing[0].expected.as_deref(),
@@ -911,7 +914,7 @@ mod tests {
       ],
     });
     files.take_attachments("0", &mut outcome, &[]).await;
-    let (found, images, _) = super::records(&prepared(&base, true), files.private(), &outcome).await;
+    let (found, images, _) = records(&prepared(&base, true), files.private(), &outcome).await;
     assert!(images.is_empty(), "no host or non-image file may be read: {images:?}");
     for record in &found {
       assert!(record.expected.is_none(), "record {} leaked expected", record.name);
@@ -927,7 +930,7 @@ mod tests {
         { "name": "direct.png", "kind": "screenshot", "status": "passed", "snapshot_file": outside_png },
       ],
     });
-    let (direct_found, direct_images, _) = super::records(&prepared(&base, true), files.private(), &direct).await;
+    let (direct_found, direct_images, _) = records(&prepared(&base, true), files.private(), &direct).await;
     assert_eq!(direct_images.len(), 0);
     assert!(direct_found[0].expected.is_none());
 
@@ -995,7 +998,7 @@ mod tests {
       ],
     });
     files.take_attachments("inside", &mut outcome_inside, &[]).await;
-    let (records_inside, images_inside, _) = super::records(&prep, files.private(), &outcome_inside).await;
+    let (records_inside, images_inside, _) = records(&prep, files.private(), &outcome_inside).await;
     assert_eq!(records_inside.len(), 1);
     assert_eq!(records_inside[0].status, VisualStatus::Passed);
     assert!(!records_inside[0].failed);
@@ -1019,7 +1022,7 @@ mod tests {
       ],
     });
     files.take_attachments("outside", &mut outcome_outside, &[]).await;
-    let (records_outside, _, _) = super::records(&prep, files.private(), &outcome_outside).await;
+    let (records_outside, _, _) = records(&prep, files.private(), &outcome_outside).await;
     assert_eq!(records_outside.len(), 1);
     assert_eq!(records_outside[0].status, VisualStatus::Changed);
     assert!(records_outside[0].failed);

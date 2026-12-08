@@ -841,7 +841,7 @@ async fn delete_check(setup: &Setup, check: Uuid) {
   let deleted = setup
     .app
     .request(
-      axum::http::Method::DELETE,
+      http::Method::DELETE,
       &format!("/api/v1/orgs/{}/projects/web/checks/{check}", setup.slug),
       Some(&setup.cookie),
       None,

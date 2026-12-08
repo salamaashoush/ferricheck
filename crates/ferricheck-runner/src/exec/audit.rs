@@ -274,7 +274,10 @@ pub async fn run(
   outcome
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+  clippy::too_many_arguments,
+  reason = "audit check runner receives each execution context parameter directly"
+)]
 async fn run_cold_audit(
   config: &AuditConfig,
   url: &str,
