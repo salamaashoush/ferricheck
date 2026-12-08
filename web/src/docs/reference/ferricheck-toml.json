@@ -884,6 +884,63 @@
       ],
       "type": "object"
     },
+    "DeclaredSlo": {
+      "description": "A Service Level Objective of the project: `[[slo]]`.",
+      "properties": {
+        "checks": {
+          "description": "Deploy keys of checks declared in the same file; empty covers all project checks.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "latencyThresholdMs": {
+          "description": "Required when `sliKind` is `\"latency_budget\"`; omitted for `\"availability\"`.",
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "minRunsForAlert": {
+          "description": "Minimum judged runs before burn-rate alerts fire (default `10`).",
+          "format": "int32",
+          "type": "integer"
+        },
+        "name": {
+          "description": "Name of the SLO, unique within the declaration.",
+          "type": "string"
+        },
+        "sliKind": {
+          "description": "`\"availability\"` or `\"latency_budget\"`.",
+          "type": "string"
+        },
+        "targetPct": {
+          "description": "Target attainment percentage strictly between `0` and `100` (e.g. `99.9`).",
+          "format": "double",
+          "type": "number"
+        },
+        "windowDays": {
+          "description": "Rolling compliance window in days (`1` to `90`, default `30`).",
+          "format": "int32",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "targetPct"
+      ],
+      "type": "object"
+    },
     "DeployAlerts": {
       "description": "The project's alerting in a deploy file: `[[alerts.route]]`.",
       "properties": {
@@ -2403,6 +2460,13 @@
         "type": "string"
       },
       "type": "object"
+    },
+    "slo": {
+      "description": "One `[[slo]]` table per Service Level Objective.",
+      "items": {
+        "$ref": "#/$defs/DeclaredSlo"
+      },
+      "type": "array"
     },
     "variables": {
       "additionalProperties": {

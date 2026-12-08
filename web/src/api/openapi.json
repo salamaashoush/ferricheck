@@ -102,6 +102,78 @@
         "x-ferricheck-internal": true
       }
     },
+    "/api/v1/admin/diagnostics": {
+      "get": {
+        "tags": [
+          "organizations"
+        ],
+        "summary": "Get instance diagnostics",
+        "description": "Live database latency, applied migration state, fleet and queue metrics, and non-secret deployment configuration flags for staff operators.",
+        "operationId": "organizations_diagnostics",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstanceDiagnostics"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "x-ferricheck-internal": true
+      }
+    },
     "/api/v1/admin/organizations": {
       "get": {
         "tags": [
@@ -9099,6 +9171,146 @@
         ]
       }
     },
+    "/api/v1/orgs/{org}/api-keys/{id}/rotate": {
+      "post": {
+        "tags": [
+          "api-keys"
+        ],
+        "summary": "Rotate an API key",
+        "description": "Creates a replacement key with the same role, scopes, and project memberships, and sets the previous key to expire after the overlap grace window (`graceHours`, default 24, range 1–168) so callers can switch over without downtime.",
+        "operationId": "api_keys_rotate",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RotateKeyInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeyRotated"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "admin"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/orgs/{org}/audit": {
       "get": {
         "tags": [
@@ -9381,7 +9593,7 @@
           "audit"
         ],
         "summary": "Add an audit destination",
-        "description": "From now on every entry of the organization's audit log is delivered there too: to a bucket as one gzipped JSON Lines object an hour, under `{prefix}{yyyy}/{mm}/{dd}/{HH}/`, or to a Splunk HTTP Event Collector in acknowledged batches.",
+        "description": "From now on every entry of the organization's audit log is delivered there too: to a bucket as one gzipped JSON Lines object an hour, under `{prefix}{yyyy}/{mm}/{dd}/{HH}/`, to a Splunk HTTP Event Collector in acknowledged batches, or streamed in batches to a signed webhook, Datadog Logs v2, or Elasticsearch/`OpenSearch` `_bulk`.",
         "operationId": "audit_create_destination",
         "parameters": [
           {
@@ -72369,6 +72581,69 @@
             "items": {
               "$ref": "#/components/schemas/DeployWindow"
             }
+          },
+          "slos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeclaredSlo"
+            }
+          }
+        }
+      },
+      "DeclaredSlo": {
+        "type": "object",
+        "description": "A Service Level Objective of the project: `[[slo]]`.",
+        "required": [
+          "name",
+          "targetPct"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Name of the SLO, unique within the declaration."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sliKind": {
+            "type": "string",
+            "description": "`\"availability\"` or `\"latency_budget\"`."
+          },
+          "latencyThresholdMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Required when `sliKind` is `\"latency_budget\"`; omitted for `\"availability\"`."
+          },
+          "targetPct": {
+            "type": "number",
+            "format": "double",
+            "description": "Target attainment percentage strictly between `0` and `100` (e.g. `99.9`)."
+          },
+          "windowDays": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Rolling compliance window in days (`1` to `90`, default `30`)."
+          },
+          "minRunsForAlert": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Minimum judged runs before burn-rate alerts fire (default `10`)."
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Deploy keys of checks declared in the same file; empty covers all project checks."
           }
         }
       },
@@ -72834,6 +73109,13 @@
             },
             "description": "The project's maintenance windows, by key as `alerts` are."
           },
+          "slos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeclaredSlo"
+            },
+            "description": "The project's Service Level Objectives, created or updated by name."
+          },
           "dryRun": {
             "type": "boolean",
             "description": "Report what would change without changing it."
@@ -72862,6 +73144,7 @@
           "variables",
           "routes",
           "maintenance",
+          "slos",
           "dryRun"
         ],
         "properties": {
@@ -72910,6 +73193,10 @@
           "maintenance": {
             "$ref": "#/components/schemas/Changes",
             "description": "The project's maintenance windows, by key."
+          },
+          "slos": {
+            "$ref": "#/components/schemas/Changes",
+            "description": "The project's Service Level Objectives, by name."
           },
           "dryRun": {
             "type": "boolean"
@@ -73102,6 +73389,78 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "A generic HTTPS webhook receiving HMAC-SHA256 signed NDJSON batches.",
+            "required": [
+              "url",
+              "kind"
+            ],
+            "properties": {
+              "url": {
+                "type": "string",
+                "description": "The webhook endpoint URL."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "webhook"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Datadog Logs HTTP Intake (v2).",
+            "required": [
+              "site",
+              "kind"
+            ],
+            "properties": {
+              "site": {
+                "type": "string",
+                "description": "Datadog site hostname, such as `datadoghq.com` or `datadoghq.eu`."
+              },
+              "service": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Service name attached to each log entry; defaults to `ferricheck`."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "datadog"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Elasticsearch or `OpenSearch` `_bulk` API.",
+            "required": [
+              "url",
+              "index",
+              "kind"
+            ],
+            "properties": {
+              "url": {
+                "type": "string",
+                "description": "The cluster's base URL, such as `https://elastic.example.com:9200`."
+              },
+              "index": {
+                "type": "string",
+                "description": "Target index name for `_bulk` actions."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "elastic"
+                ]
+              }
+            }
           }
         ],
         "description": "Where a destination delivers, without its secret."
@@ -73122,7 +73481,7 @@
           },
           "secret": {
             "type": "string",
-            "description": "The bucket's secret access key, or the collector's HEC token."
+            "description": "The destination's secret: bucket secret access key, Splunk HEC token,\nwebhook HMAC signing secret, Datadog API key, or Elastic API key.\nEncrypted at rest and never returned in responses."
           },
           "enabled": {
             "type": "boolean",
@@ -73155,7 +73514,7 @@
               "string",
               "null"
             ],
-            "description": "A new secret; the one it has stays otherwise. Needed whenever the\nconfig changes where it is sent: a collector's `url`, a bucket's\n`endpoint`, `region`, `bucket` or `pathStyle`."
+            "description": "A new secret; the one it has stays otherwise. Needed whenever the\nconfig changes where it is sent: a collector/webhook/Elastic `url`, a\nDatadog `site`, or a bucket's `endpoint`, `region`, `bucket` or\n`pathStyle`."
           },
           "enabled": {
             "type": [
@@ -76497,6 +76856,129 @@
           }
         }
       },
+      "InstanceDiagnostics": {
+        "type": "object",
+        "required": [
+          "version",
+          "dbLatencyMs",
+          "migrationsApplied",
+          "storageKind",
+          "emailEnabled",
+          "aiConfigured",
+          "signupMode",
+          "allowPrivateEgress",
+          "egressHasCustomPolicy",
+          "runnersTotal",
+          "runnersOnline",
+          "queuedJobs",
+          "runningJobs",
+          "orgsCount",
+          "projectsCount",
+          "checksCount",
+          "slosCount",
+          "openIncidentsCount"
+        ],
+        "properties": {
+          "version": {
+            "type": "string",
+            "description": "Server version (`CARGO_PKG_VERSION`)."
+          },
+          "buildSha": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Commit SHA this build was produced from (`FERRICHECK_BUILD_SHA`), if set."
+          },
+          "dbLatencyMs": {
+            "type": "number",
+            "format": "double",
+            "description": "Live database ping round-trip latency (`SELECT 1`) in milliseconds."
+          },
+          "migrationsApplied": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Count of successfully applied `SQLx` database migrations."
+          },
+          "latestMigrationVersion": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Highest applied `SQLx` migration version, if any."
+          },
+          "storageKind": {
+            "type": "string",
+            "description": "Artifact storage backend kind (`\"s3\"`, `\"file\"`, `\"memory\"`, or `\"other\"`)."
+          },
+          "emailEnabled": {
+            "type": "boolean",
+            "description": "Whether outbound SMTP email delivery is configured."
+          },
+          "aiConfigured": {
+            "type": "boolean",
+            "description": "Whether a server-wide AI provider is configured."
+          },
+          "signupMode": {
+            "type": "string",
+            "description": "Account signup mode (`\"open\"` or `\"invite\"`)."
+          },
+          "allowPrivateEgress": {
+            "type": "boolean",
+            "description": "Whether outbound egress permits private and loopback addresses."
+          },
+          "egressHasCustomPolicy": {
+            "type": "boolean",
+            "description": "Whether custom SSRF egress policy rules are active."
+          },
+          "runnersTotal": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Non-revoked runners registered on this instance."
+          },
+          "runnersOnline": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Non-revoked runners seen within the last 60 seconds."
+          },
+          "queuedJobs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Jobs currently queued and waiting for a runner."
+          },
+          "runningJobs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Jobs currently offered to or leased by a runner."
+          },
+          "orgsCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total organizations on this instance."
+          },
+          "projectsCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Active (non-deleted) projects across all organizations."
+          },
+          "checksCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total checks across all organizations."
+          },
+          "slosCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total Service Level Objectives across all organizations."
+          },
+          "openIncidentsCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Open or acknowledged incidents across all organizations."
+          }
+        }
+      },
       "Invitation": {
         "type": "object",
         "required": [
@@ -76942,6 +77424,32 @@
           }
         },
         "additionalProperties": false
+      },
+      "KeyRotated": {
+        "type": "object",
+        "required": [
+          "key",
+          "token",
+          "previousKeyId",
+          "previousKeyExpiresAt"
+        ],
+        "properties": {
+          "key": {
+            "$ref": "#/components/schemas/ApiKey"
+          },
+          "token": {
+            "type": "string",
+            "description": "Shown once."
+          },
+          "previousKeyId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "previousKeyExpiresAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
       },
       "KeyRotation": {
         "type": "object",
@@ -79155,12 +79663,20 @@
           "needsSetup",
           "email",
           "ai",
+          "aiConfigured",
           "phonePaging"
         ],
         "properties": {
           "version": {
             "type": "string",
             "description": "Server version (`CARGO_PKG_VERSION`)."
+          },
+          "buildSha": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Commit SHA this build was produced from (`FERRICHECK_BUILD_SHA`), if set."
           },
           "edition": {
             "type": "string",
@@ -79188,7 +79704,11 @@
           },
           "ai": {
             "type": "boolean",
-            "description": "Whether a server-wide `ANTHROPIC_API_KEY` is configured."
+            "description": "Whether a server-wide AI provider is configured."
+          },
+          "aiConfigured": {
+            "type": "boolean",
+            "description": "Whether a server-wide AI provider is configured (explicit capability flag)."
           },
           "phonePaging": {
             "type": "boolean",
@@ -91824,6 +92344,20 @@
             "items": {
               "$ref": "#/components/schemas/ProjectAction"
             }
+          }
+        },
+        "additionalProperties": false
+      },
+      "RotateKeyInput": {
+        "type": "object",
+        "properties": {
+          "graceHours": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Hours the previous key remains valid alongside the new key (`1..=168`,\ndefaults to `24`)."
           }
         },
         "additionalProperties": false

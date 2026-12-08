@@ -24,6 +24,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/diagnostics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get instance diagnostics
+         * @description Live database latency, applied migration state, fleet and queue metrics, and non-secret deployment configuration flags for staff operators.
+         */
+        get: operations["organizations_diagnostics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/organizations": {
         parameters: {
             query?: never;
@@ -1445,6 +1465,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/api-keys/{id}/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rotate an API key
+         * @description Creates a replacement key with the same role, scopes, and project memberships, and sets the previous key to expire after the overlap grace window (`graceHours`, default 24, range 1–168) so callers can switch over without downtime.
+         */
+        post: operations["api_keys_rotate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/audit": {
         parameters: {
             query?: never;
@@ -1474,7 +1514,7 @@ export interface paths {
         put?: never;
         /**
          * Add an audit destination
-         * @description From now on every entry of the organization's audit log is delivered there too: to a bucket as one gzipped JSON Lines object an hour, under `{prefix}{yyyy}/{mm}/{dd}/{HH}/`, or to a Splunk HTTP Event Collector in acknowledged batches.
+         * @description From now on every entry of the organization's audit log is delivered there too: to a bucket as one gzipped JSON Lines object an hour, under `{prefix}{yyyy}/{mm}/{dd}/{HH}/`, to a Splunk HTTP Event Collector in acknowledged batches, or streamed in batches to a signed webhook, Datadog Logs v2, or Elasticsearch/`OpenSearch` `_bulk`.
          */
         post: operations["audit_create_destination"];
         delete?: never;
@@ -10677,6 +10717,38 @@ export interface components {
             checks: components["schemas"]["DeployCheck"][];
             alerts?: components["schemas"]["DeployAlerts"];
             maintenance?: components["schemas"]["DeployWindow"][];
+            slos?: components["schemas"]["DeclaredSlo"][];
+        };
+        /** @description A Service Level Objective of the project: `[[slo]]`. */
+        DeclaredSlo: {
+            /** @description Name of the SLO, unique within the declaration. */
+            name: string;
+            description?: string | null;
+            /** @description `"availability"` or `"latency_budget"`. */
+            sliKind?: string;
+            /**
+             * Format: int32
+             * @description Required when `sliKind` is `"latency_budget"`; omitted for `"availability"`.
+             */
+            latencyThresholdMs?: number | null;
+            /**
+             * Format: double
+             * @description Target attainment percentage strictly between `0` and `100` (e.g. `99.9`).
+             */
+            targetPct: number;
+            /**
+             * Format: int32
+             * @description Rolling compliance window in days (`1` to `90`, default `30`).
+             */
+            windowDays?: number;
+            /**
+             * Format: int32
+             * @description Minimum judged runs before burn-rate alerts fire (default `10`).
+             */
+            minRunsForAlert?: number;
+            enabled?: boolean;
+            /** @description Deploy keys of checks declared in the same file; empty covers all project checks. */
+            checks?: string[];
         };
         /**
          * @description What everyone in the organization gets in a project unless given more.
@@ -10863,6 +10935,8 @@ export interface components {
             alerts?: components["schemas"]["DeployAlerts"];
             /** @description The project's maintenance windows, by key as `alerts` are. */
             maintenance?: components["schemas"]["DeployWindow"][];
+            /** @description The project's Service Level Objectives, created or updated by name. */
+            slos?: components["schemas"]["DeclaredSlo"][];
             /** @description Report what would change without changing it. */
             dryRun?: boolean;
             /**
@@ -10892,6 +10966,8 @@ export interface components {
             routes: components["schemas"]["Changes"];
             /** @description The project's maintenance windows, by key. */
             maintenance: components["schemas"]["Changes"];
+            /** @description The project's Service Level Objectives, by name. */
+            slos: components["schemas"]["Changes"];
             dryRun: boolean;
         };
         /**
@@ -10953,11 +11029,34 @@ export interface components {
             sourcetype?: string | null;
             /** @enum {string} */
             kind: "splunk";
+        } | {
+            /** @description The webhook endpoint URL. */
+            url: string;
+            /** @enum {string} */
+            kind: "webhook";
+        } | {
+            /** @description Datadog site hostname, such as `datadoghq.com` or `datadoghq.eu`. */
+            site: string;
+            /** @description Service name attached to each log entry; defaults to `ferricheck`. */
+            service?: string | null;
+            /** @enum {string} */
+            kind: "datadog";
+        } | {
+            /** @description The cluster's base URL, such as `https://elastic.example.com:9200`. */
+            url: string;
+            /** @description Target index name for `_bulk` actions. */
+            index: string;
+            /** @enum {string} */
+            kind: "elastic";
         };
         DestinationInput: {
             name: string;
             config: components["schemas"]["DestinationConfig"];
-            /** @description The bucket's secret access key, or the collector's HEC token. */
+            /**
+             * @description The destination's secret: bucket secret access key, Splunk HEC token,
+             *     webhook HMAC signing secret, Datadog API key, or Elastic API key.
+             *     Encrypted at rest and never returned in responses.
+             */
             secret: string;
             /** @description Off queues nothing for it until it is on. */
             enabled?: boolean;
@@ -10967,8 +11066,9 @@ export interface components {
             config?: components["schemas"]["DestinationConfig"] | null;
             /**
              * @description A new secret; the one it has stays otherwise. Needed whenever the
-             *     config changes where it is sent: a collector's `url`, a bucket's
-             *     `endpoint`, `region`, `bucket` or `pathStyle`.
+             *     config changes where it is sent: a collector/webhook/Elastic `url`, a
+             *     Datadog `site`, or a bucket's `endpoint`, `region`, `bucket` or
+             *     `pathStyle`.
              */
             secret?: string | null;
             /** @description Off queues nothing for it until it is on again. */
@@ -12231,6 +12331,84 @@ export interface components {
              */
             estimatedSavingsBytes?: number | null;
         };
+        InstanceDiagnostics: {
+            /** @description Server version (`CARGO_PKG_VERSION`). */
+            version: string;
+            /** @description Commit SHA this build was produced from (`FERRICHECK_BUILD_SHA`), if set. */
+            buildSha?: string | null;
+            /**
+             * Format: double
+             * @description Live database ping round-trip latency (`SELECT 1`) in milliseconds.
+             */
+            dbLatencyMs: number;
+            /**
+             * Format: int64
+             * @description Count of successfully applied `SQLx` database migrations.
+             */
+            migrationsApplied: number;
+            /**
+             * Format: int64
+             * @description Highest applied `SQLx` migration version, if any.
+             */
+            latestMigrationVersion?: number | null;
+            /** @description Artifact storage backend kind (`"s3"`, `"file"`, `"memory"`, or `"other"`). */
+            storageKind: string;
+            /** @description Whether outbound SMTP email delivery is configured. */
+            emailEnabled: boolean;
+            /** @description Whether a server-wide AI provider is configured. */
+            aiConfigured: boolean;
+            /** @description Account signup mode (`"open"` or `"invite"`). */
+            signupMode: string;
+            /** @description Whether outbound egress permits private and loopback addresses. */
+            allowPrivateEgress: boolean;
+            /** @description Whether custom SSRF egress policy rules are active. */
+            egressHasCustomPolicy: boolean;
+            /**
+             * Format: int64
+             * @description Non-revoked runners registered on this instance.
+             */
+            runnersTotal: number;
+            /**
+             * Format: int64
+             * @description Non-revoked runners seen within the last 60 seconds.
+             */
+            runnersOnline: number;
+            /**
+             * Format: int64
+             * @description Jobs currently queued and waiting for a runner.
+             */
+            queuedJobs: number;
+            /**
+             * Format: int64
+             * @description Jobs currently offered to or leased by a runner.
+             */
+            runningJobs: number;
+            /**
+             * Format: int64
+             * @description Total organizations on this instance.
+             */
+            orgsCount: number;
+            /**
+             * Format: int64
+             * @description Active (non-deleted) projects across all organizations.
+             */
+            projectsCount: number;
+            /**
+             * Format: int64
+             * @description Total checks across all organizations.
+             */
+            checksCount: number;
+            /**
+             * Format: int64
+             * @description Total Service Level Objectives across all organizations.
+             */
+            slosCount: number;
+            /**
+             * Format: int64
+             * @description Open or acknowledged incidents across all organizations.
+             */
+            openIncidentsCount: number;
+        };
         Invitation: {
             /** Format: uuid */
             id: string;
@@ -12384,6 +12562,15 @@ export interface components {
             projects?: components["schemas"]["ProjectGrant"][];
             /** Format: date-time */
             expiresAt?: string | null;
+        };
+        KeyRotated: {
+            key: components["schemas"]["ApiKey"];
+            /** @description Shown once. */
+            token: string;
+            /** Format: uuid */
+            previousKeyId: string;
+            /** Format: date-time */
+            previousKeyExpiresAt: string;
         };
         KeyRotation: {
             /** Format: date-time */
@@ -13346,6 +13533,8 @@ export interface components {
         MetaResponse: {
             /** @description Server version (`CARGO_PKG_VERSION`). */
             version: string;
+            /** @description Commit SHA this build was produced from (`FERRICHECK_BUILD_SHA`), if set. */
+            buildSha?: string | null;
             /**
              * @description `"cloud"` when built with the `cloud` feature and plans are enabled,
              *     otherwise `"self_hosted"`.
@@ -13361,8 +13550,10 @@ export interface components {
             needsSetup: boolean;
             /** @description Whether outbound SMTP email is configured. */
             email: boolean;
-            /** @description Whether a server-wide `ANTHROPIC_API_KEY` is configured. */
+            /** @description Whether a server-wide AI provider is configured. */
             ai: boolean;
+            /** @description Whether a server-wide AI provider is configured (explicit capability flag). */
+            aiConfigured: boolean;
             /** @description Whether Twilio SMS/voice paging is configured. */
             phonePaging: boolean;
         };
@@ -17891,6 +18082,14 @@ export interface components {
             orgActions?: components["schemas"]["OrgAction"][] | null;
             projectActions?: components["schemas"]["ProjectAction"][] | null;
         };
+        RotateKeyInput: {
+            /**
+             * Format: int64
+             * @description Hours the previous key remains valid alongside the new key (`1..=168`,
+             *     defaults to `24`).
+             */
+            graceHours?: number | null;
+        };
         /** @description Optional input for rotating a project's Web Bot Auth signing key. */
         RotateSigningKeyRequest: {
             /**
@@ -21934,6 +22133,70 @@ export interface operations {
             };
             /** @description The input is not valid; `field` names the part at fault. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    organizations_diagnostics: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceDiagnostics"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -29258,6 +29521,104 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The change conflicts with the resource as it is now. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    api_keys_rotate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RotateKeyInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyRotated"];
+                };
             };
             /** @description The request is malformed: its query or body could not be read. */
             400: {

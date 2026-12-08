@@ -27,6 +27,7 @@ mod network;
 mod oidc;
 mod output;
 mod projects;
+mod record;
 mod reference;
 mod remote;
 mod roles;
@@ -122,6 +123,13 @@ enum Command {
   ferricheck migrate playwright --dir ./e2e --write --ci github
   ferricheck migrate playwright --ci gitlab")]
   Migrate(migrate::MigrateArgs),
+  /// Launch `ferridriver codegen` interactively to record a browser check or
+  /// test in TypeScript, Gherkin BDD, or Rust.
+  #[command(after_help = "Examples:
+  ferricheck record https://example.com
+  ferricheck record https://example.com --format bdd --out features/checkout.feature
+  ferricheck record https://example.com --format test --browser firefox --out checks/login.spec.ts")]
+  Record(record::RecordArgs),
   /// Sync the checks, values, alert routes and maintenance windows declared
   /// in a file to a project.
   #[command(after_help = "Examples:
@@ -378,6 +386,7 @@ async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
     Command::Whoami(args) => login::whoami(args, out).await,
     Command::Init(args) => init::run(args, out),
     Command::Migrate(args) => migrate::run(args, out),
+    Command::Record(args) => record::run(args, out).await,
     Command::Deploy(args) => deploy::run(args, out).await,
     Command::Export(args) => deploy::export(args, out).await,
     Command::Test(args) => trial::run(args, out).await,
