@@ -1041,7 +1041,10 @@ async fn the_incident_agent_repairs_a_drifted_check(_: PgPoolOptions, connect: P
         let (ids, repaired) = (ids.clone(), repaired.clone());
         move |_| {
           let (_, check, _) = ids.lock().unwrap().clone();
-          calls(&[("update_check", json!({ "id": check, "config": { "script": repaired } }))])
+          calls(&[(
+            "update_check",
+            json!({ "id": check, "config": { "script": repaired, "style": "script" } }),
+          )])
         }
       }),
       Box::new({

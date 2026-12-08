@@ -2828,7 +2828,7 @@
           "repeated": false,
           "required": false,
           "short": null,
-          "value": "EMAIL",
+          "value": "email_mode",
           "values": [
             {
               "help": null,
@@ -2987,6 +2987,28 @@
               "short": null,
               "value": "PUBLIC_URL",
               "values": []
+            },
+            {
+              "default": "required",
+              "env": "FERRICHECK_EMAIL",
+              "help": "Whether email is enabled on this server (`off` verifies unverified addresses when granting staff/roles).",
+              "long": "email",
+              "name": "--email",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "email_mode",
+              "values": [
+                {
+                  "help": null,
+                  "name": "required"
+                },
+                {
+                  "help": null,
+                  "name": "off"
+                }
+              ]
             }
           ],
           "examples": [
@@ -3108,6 +3130,28 @@
               "short": null,
               "value": "PUBLIC_URL",
               "values": []
+            },
+            {
+              "default": "required",
+              "env": "FERRICHECK_EMAIL",
+              "help": "Whether email is enabled on this server (`off` verifies unverified addresses when granting staff/roles).",
+              "long": "email",
+              "name": "--email",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "email_mode",
+              "values": [
+                {
+                  "help": null,
+                  "name": "required"
+                },
+                {
+                  "help": null,
+                  "name": "off"
+                }
+              ]
             }
           ],
           "examples": [
@@ -3201,7 +3245,7 @@
               "repeated": false,
               "required": false,
               "short": null,
-              "value": "EMAIL",
+              "value": "email_mode",
               "values": [
                 {
                   "help": null,

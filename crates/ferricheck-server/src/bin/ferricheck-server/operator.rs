@@ -41,13 +41,14 @@ pub struct OperatorArgs {
   /// Whether email is enabled on this server (`off` verifies unverified
   /// addresses when granting staff/roles).
   #[arg(
-    long,
+    long = "email",
+    id = "email_mode",
     env = "FERRICHECK_EMAIL",
     value_enum,
     global = true,
     default_value_t = ferricheck_server::config::Email::Required
   )]
-  email: ferricheck_server::config::Email,
+  email_mode: ferricheck_server::config::Email,
   #[command(subcommand)]
   command: OperatorCommand,
 }
@@ -115,7 +116,7 @@ pub async fn run(args: OperatorArgs, out: Output) -> anyhow::Result<Value> {
         staff: grant.staff,
         role: grant.role.as_deref().map(role).transpose()?,
       };
-      let verify = grant.verify || args.email == ferricheck_server::config::Email::Off;
+      let verify = grant.verify || args.email_mode == ferricheck_server::config::Email::Off;
       let loaded_crypto = if change.role.is_some() {
         Some(crypto(args.secret_key.as_deref(), &args.secret_keys_previous)?)
       } else {
@@ -185,5 +186,51 @@ fn describe(operator: &Operator, org: Option<&str>) -> String {
     (Some(role), Some(org)) => format!("{} is {staff}, {role} of {org}.", operator.email),
     (None, Some(org)) => format!("{} is {staff}, with no place in {org}.", operator.email),
     _ => format!("{} is {staff}.", operator.email),
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use clap::Parser;
+
+  #[derive(Debug, Parser)]
+  struct Harness {
+    #[command(flatten)]
+    operator: OperatorArgs,
+  }
+
+  #[test]
+  fn grant_and_revoke_email_positional_do_not_collide_with_email_mode_flag() {
+    let grant = Harness::try_parse_from([
+      "operator",
+      "grant",
+      "ops@example.com",
+      "--staff",
+      "--role",
+      "owner",
+      "--email",
+      "off",
+    ])
+    .expect("operator grant should parse");
+    assert_eq!(grant.operator.email_mode, ferricheck_server::config::Email::Off);
+    match grant.operator.command {
+      OperatorCommand::Grant(g) => {
+        assert_eq!(g.email, "ops@example.com");
+        assert!(g.staff);
+        assert_eq!(g.role.as_deref(), Some("owner"));
+      },
+      other => panic!("unexpected command: {other:?}"),
+    }
+
+    let revoke = Harness::try_parse_from(["operator", "revoke", "ops@example.com", "--staff"])
+      .expect("operator revoke should parse");
+    match revoke.operator.command {
+      OperatorCommand::Revoke(r) => {
+        assert_eq!(r.email, "ops@example.com");
+        assert!(r.staff);
+      },
+      other => panic!("unexpected command: {other:?}"),
+    }
   }
 }
