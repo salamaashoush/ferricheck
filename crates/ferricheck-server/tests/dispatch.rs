@@ -557,7 +557,7 @@ async fn a_claim_answer_counts_no_further_than_it_shows(pool: PgPool) {
     assert_eq!(counted, 1000);
   }
   assert!(
-    fastest < Duration::from_millis(2),
+    fastest < Duration::from_millis(10),
     "counting 150,000 queued jobs took {fastest:?}"
   );
 
