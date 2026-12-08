@@ -20,7 +20,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
-pub use runs::{SuiteCi, SuiteRun, SuiteRunSummary, SuiteRunTestsPage};
+pub use runs::{HealHint, HealHintsResponse, SuiteCi, SuiteRun, SuiteRunSummary, SuiteRunTestsPage};
 pub(crate) use runs::{labels_of, location_for};
 pub(crate) use tests::chain_tests;
 pub use tests::{SuiteAttempt, SuiteTest, TestTriage, TriageCategory, TriageSummary};

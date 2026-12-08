@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 flate2.workspace = true
+ferridriver-trace.workspace = true
 ferridriver-viewer.workspace = true
 ferridriver-types.workspace = true
 ferricheck-core = { workspace = true, features = ["openapi", "shutdown", "websocket"] }

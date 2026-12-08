@@ -15,6 +15,7 @@
 //! and lets the API clear old tool results (snapshots above all) once the
 //! prompt grows, which keeps the transcript append-only on our side.
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock};
@@ -31,7 +32,7 @@ use super::browser::Browser;
 use super::inproc::{Inproc, ToolResult};
 use super::tools::{self, Class, Gate};
 use super::{Autonomy, Kind};
-use crate::ai::messages::{Effort, Raw, StopReason};
+use crate::ai::messages::{Effort, Provider, Raw, StopReason};
 use crate::ai::{Caller, Feature, Recorded};
 use crate::api::audit;
 use crate::events::{EventKind, publish};
@@ -51,6 +52,17 @@ const MAX_RESULT_CHARS: usize = 24_000;
 /// Model calls that fail in a row before the run gives up.
 const MODEL_FAILURES: u32 = 3;
 const CONTEXT_BETA: &str = "context-management-2025-06-27";
+/// Tombstone replacing compacted older `browser_snapshot` / `browser_screenshot`
+/// tool-result payloads in outbound model requests.
+const COMPACTED_SNAPSHOT_TOMBSTONE: &str =
+  "[snapshot omitted to save context; re-call browser_snapshot without track (or with a new track key) if needed]";
+/// Most recent tool results preserved verbatim during client-side compaction.
+const KEEP_RECENT_TOOL_RESULTS: usize = 4;
+/// Serialized char threshold for client-side snapshot compaction on providers
+/// without Anthropic's server-side `context_management` clearing.
+const NON_ANTHROPIC_COMPACT_CHAR_BUDGET: usize = 64_000;
+/// High safety ceiling for Anthropic runs (preserves prompt caching normally).
+const ANTHROPIC_SAFETY_CHAR_BUDGET: usize = 400_000;
 
 /// Starts the loop in this replica.
 pub fn spawn(state: &AppState) {
@@ -565,7 +577,7 @@ impl Driver {
       },
       Err(error) => return Err(error.into()),
     };
-    let request = request(row, self.state.ai.agent_effort);
+    let request = request(row, self.state.ai.agent_effort, key.client.provider());
     let started = Instant::now();
     let reply = match key.client.create_raw(&request, &[CONTEXT_BETA]).await {
       Ok(reply) => {
@@ -1464,16 +1476,110 @@ fn over_budget(row: &Row) -> Option<(&'static str, String)> {
   })
 }
 
+fn serialized_chars(value: &Value) -> usize {
+  serde_json::to_string(value).map_or(0, |text| text.chars().count())
+}
+
+/// Replaces bulky older `browser_snapshot` and `browser_screenshot` tool-result
+/// payloads with a compact tombstone once `messages` exceeds `char_budget`,
+/// while always preserving the most recent `keep_recent_tool_results` tool
+/// results, all error results, and exact `tool_use` / `tool_result` pairing.
+fn compact_old_snapshots(messages: &mut [Value], keep_recent_tool_results: usize, char_budget: usize) {
+  let mut total_chars: usize = messages.iter().map(serialized_chars).sum();
+  if total_chars <= char_budget {
+    return;
+  }
+
+  let mut tool_use_names: HashMap<String, String> = HashMap::new();
+  let mut tool_result_positions: Vec<(usize, usize)> = Vec::new();
+  for (msg_idx, msg) in messages.iter().enumerate() {
+    let Some(blocks) = msg.get("content").and_then(Value::as_array) else {
+      continue;
+    };
+    match msg.get("role").and_then(Value::as_str) {
+      Some("assistant") => {
+        for block in blocks {
+          if block.get("type").and_then(Value::as_str) == Some("tool_use")
+            && let (Some(id), Some(name)) = (
+              block.get("id").and_then(Value::as_str),
+              block.get("name").and_then(Value::as_str),
+            )
+          {
+            tool_use_names.insert(id.to_owned(), name.to_owned());
+          }
+        }
+      },
+      Some("user") => {
+        for (block_idx, block) in blocks.iter().enumerate() {
+          if block.get("type").and_then(Value::as_str) == Some("tool_result") {
+            tool_result_positions.push((msg_idx, block_idx));
+          }
+        }
+      },
+      _ => {},
+    }
+  }
+
+  let compactable_count = tool_result_positions.len().saturating_sub(keep_recent_tool_results);
+  let tombstone_chars = serialized_chars(&Value::String(COMPACTED_SNAPSHOT_TOMBSTONE.to_owned()));
+
+  for &(msg_idx, block_idx) in &tool_result_positions[..compactable_count] {
+    if total_chars <= char_budget {
+      break;
+    }
+    let Some(block) = messages
+      .get_mut(msg_idx)
+      .and_then(|msg| msg.get_mut("content"))
+      .and_then(Value::as_array_mut)
+      .and_then(|blocks| blocks.get_mut(block_idx))
+    else {
+      continue;
+    };
+    if block.get("is_error").and_then(Value::as_bool) == Some(true) {
+      continue;
+    }
+    let Some(tool_name) = block
+      .get("tool_use_id")
+      .and_then(Value::as_str)
+      .and_then(|id| tool_use_names.get(id))
+      .map(String::as_str)
+    else {
+      continue;
+    };
+    if !matches!(tool_name, "browser_snapshot" | "browser_screenshot") {
+      continue;
+    }
+    let Some(content) = block.get_mut("content") else {
+      continue;
+    };
+    if content.as_str() == Some(COMPACTED_SNAPSHOT_TOMBSTONE) {
+      continue;
+    }
+    let before = serialized_chars(content);
+    if before <= tombstone_chars && !content.is_array() {
+      continue;
+    }
+    *content = Value::String(COMPACTED_SNAPSHOT_TOMBSTONE.to_owned());
+    total_chars = total_chars.saturating_sub(before.saturating_sub(tombstone_chars));
+  }
+}
+
 /// One turn's request. The system prompt and the conversation so far are
 /// cached; old tool results are cleared once the conversation grows, all
 /// but those that carry the run's findings and the check it proposes.
-fn request(row: &Row, effort: Effort) -> Value {
+fn request(row: &Row, effort: Effort, provider: Provider) -> Value {
+  let mut messages = row.messages.as_array().cloned().unwrap_or_default();
+  let char_budget = match provider {
+    Provider::Anthropic => ANTHROPIC_SAFETY_CHAR_BUDGET,
+    Provider::OpenAi | Provider::Bedrock => NON_ANTHROPIC_COMPACT_CHAR_BUDGET,
+  };
+  compact_old_snapshots(&mut messages, KEEP_RECENT_TOOL_RESULTS, char_budget);
   json!({
     "model": row.model,
     "max_tokens": MAX_TOKENS,
     "system": [{ "type": "text", "text": row.system, "cache_control": { "type": "ephemeral" } }],
     "tools": row.tools,
-    "messages": row.messages,
+    "messages": messages,
     "cache_control": { "type": "ephemeral" },
     "output_config": { "effort": effort },
     "context_management": { "edits": [{
@@ -1840,5 +1946,145 @@ mod tests {
     }
     assert!(rendered.contains("Release v42"), "{rendered}");
     assert!(rendered.contains("[redacted]"), "{rendered}");
+  }
+
+  fn tool_turn(id: &str, name: &str, result_content: &Value, is_error: bool) -> [Value; 2] {
+    [
+      json!({
+        "role": "assistant",
+        "content": [{ "type": "tool_use", "id": id, "name": name, "input": {} }],
+      }),
+      json!({
+        "role": "user",
+        "content": [{
+          "type": "tool_result",
+          "tool_use_id": id,
+          "content": result_content,
+          "is_error": is_error,
+        }],
+      }),
+    ]
+  }
+
+  #[test]
+  fn compact_old_snapshots_compacts_old_bulky_snapshots_and_preserves_recent_and_pairing() {
+    let bulky = "x".repeat(600);
+    let mut messages = vec![json!({ "role": "user", "content": [{ "type": "text", "text": "start" }] })];
+    // 1: old snapshot (should be compacted)
+    messages.extend(tool_turn("call_1", "browser_snapshot", &json!(bulky), false));
+    // 2: old multimodal screenshot (should be compacted)
+    messages.extend(tool_turn(
+      "call_2",
+      "browser_screenshot",
+      &json!([
+        { "type": "text", "text": "Screenshot captured." },
+        { "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "A".repeat(800) } }
+      ]),
+      false,
+    ));
+    // 3: old non-snapshot tool result (must NOT be compacted)
+    messages.extend(tool_turn("call_3", "get_check", &json!("y".repeat(600)), false));
+    // 4: old error snapshot (must NOT be compacted)
+    messages.extend(tool_turn(
+      "call_4",
+      "browser_snapshot",
+      &json!("err ".repeat(200)),
+      true,
+    ));
+    // 5-8: 4 most recent tool results (must ALL be preserved verbatim)
+    messages.extend(tool_turn(
+      "call_5",
+      "browser_snapshot",
+      &json!("recent-5 ".repeat(80)),
+      false,
+    ));
+    messages.extend(tool_turn("call_6", "browser_run_script", &json!("ok"), false));
+    messages.extend(tool_turn(
+      "call_7",
+      "browser_screenshot",
+      &json!([{ "type": "text", "text": "recent-7" }]),
+      false,
+    ));
+    messages.extend(tool_turn(
+      "call_8",
+      "browser_snapshot",
+      &json!("recent-8 ".repeat(80)),
+      false,
+    ));
+
+    // Under budget: nothing changes.
+    let mut untouched = messages.clone();
+    compact_old_snapshots(&mut untouched, 4, 1_000_000);
+    assert_eq!(untouched, messages);
+
+    // Over budget: only call_1 and call_2 are compacted; pairing & recent 4 stay intact.
+    compact_old_snapshots(&mut messages, 4, 500);
+
+    let result_by_id = |id: &str| -> &Value {
+      messages
+        .iter()
+        .filter(|m| m["role"] == "user")
+        .flat_map(|m| m["content"].as_array().into_iter().flatten())
+        .find(|b| b["type"] == "tool_result" && b["tool_use_id"] == id)
+        .unwrap()
+    };
+
+    assert_eq!(result_by_id("call_1")["content"], json!(COMPACTED_SNAPSHOT_TOMBSTONE));
+    assert_eq!(result_by_id("call_1")["tool_use_id"], json!("call_1"));
+    assert_eq!(result_by_id("call_2")["content"], json!(COMPACTED_SNAPSHOT_TOMBSTONE));
+    assert_eq!(result_by_id("call_2")["tool_use_id"], json!("call_2"));
+    // Non-snapshot and error results untouched.
+    assert_eq!(result_by_id("call_3")["content"], json!("y".repeat(600)));
+    assert_eq!(result_by_id("call_4")["content"], json!("err ".repeat(200)));
+    // Last 4 tool results untouched.
+    assert_eq!(result_by_id("call_5")["content"], json!("recent-5 ".repeat(80)));
+    assert_eq!(result_by_id("call_6")["content"], json!("ok"));
+    assert_eq!(
+      result_by_id("call_7")["content"],
+      json!([{ "type": "text", "text": "recent-7" }])
+    );
+    assert_eq!(result_by_id("call_8")["content"], json!("recent-8 ".repeat(80)));
+
+    // Verify 1:1 tool_use / tool_result pairing is completely intact.
+    let use_ids: Vec<&str> = messages
+      .iter()
+      .filter(|m| m["role"] == "assistant")
+      .flat_map(|m| m["content"].as_array().into_iter().flatten())
+      .filter(|b| b["type"] == "tool_use")
+      .map(|b| b["id"].as_str().unwrap())
+      .collect();
+    let result_ids: Vec<&str> = messages
+      .iter()
+      .filter(|m| m["role"] == "user")
+      .flat_map(|m| m["content"].as_array().into_iter().flatten())
+      .filter(|b| b["type"] == "tool_result")
+      .map(|b| b["tool_use_id"].as_str().unwrap())
+      .collect();
+    assert_eq!(use_ids, result_ids);
+  }
+
+  #[test]
+  fn request_compacts_non_anthropic_earlier_than_anthropic_safety_ceiling() {
+    let huge = "z".repeat(20_000);
+    let mut messages = vec![json!({ "role": "user", "content": [{ "type": "text", "text": "go" }] })];
+    for i in 1..=6 {
+      messages.extend(tool_turn(
+        &format!("call_{i}"),
+        "browser_snapshot",
+        &json!(format!("{i}-{huge}")),
+        false,
+      ));
+    }
+    let mut row = dummy_row(None);
+    row.messages = Value::Array(messages);
+
+    // ~120k chars: exceeds NON_ANTHROPIC_COMPACT_CHAR_BUDGET (64k) but below ANTHROPIC_SAFETY_CHAR_BUDGET (400k).
+    let openai_req = request(&row, Effort::Medium, Provider::OpenAi);
+    let openai_first_result = &openai_req["messages"][2]["content"][0]["content"];
+    assert_eq!(openai_first_result, &json!(COMPACTED_SNAPSHOT_TOMBSTONE));
+
+    let anthropic_req = request(&row, Effort::Medium, Provider::Anthropic);
+    let anthropic_first_result = anthropic_req["messages"][2]["content"][0]["content"].as_str().unwrap();
+    assert!(anthropic_first_result.starts_with("1-"));
   }
 }

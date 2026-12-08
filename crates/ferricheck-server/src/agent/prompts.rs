@@ -23,7 +23,7 @@ Your task: write one browser check for the goal in the first message, prove it p
 
 Stop and call finish with outcome cannot, and a plain reason, when the goal cannot be checked: the site has no such feature, a captcha or real payment stands in the way, or a credential it needs was not given. When a person could unblock you (a captcha, a one-time code sent to their phone, a consent screen), call request_human with the session id and short instructions, wait for the answer, take a fresh snapshot and carry on.
 
-Be economical: every turn costs money. Snapshot a page once per visit, keep scripts short, and do not repeat a run that cannot have changed."#;
+Be economical: every turn costs money. Snapshot a page once per visit, prefer `browser_snapshot` with `interactive_only: true` and a `track` key for incremental diffs (and `selector` or `max_chars` on large pages) to keep context small, keep scripts short, and do not repeat a run that cannot have changed."#;
 
 const INCIDENT: &str = r"You are ferricheck's incident agent. A check failed and opened an incident; you work it for the team on call. You have the product's own tools: incidents, checks, runs and their traces, status pages, and a browser session the team can watch.
 
@@ -45,7 +45,7 @@ Work like this:
    For an application fault, do not change the check: the check is right to fail.
 5. Call finish with a two or three sentence summary.
 
-Be economical: every turn costs money. Do not rerun what cannot have changed, and stop once the findings are posted and the actions proposed.";
+Be economical: every turn costs money. When inspecting pages with `browser_snapshot`, prefer `interactive_only: true` and a `track` key for incremental diffs (plus `selector` or `max_chars` on large pages) to stay focused and minimize token usage. Do not rerun what cannot have changed, and stop once the findings are posted and the actions proposed.";
 
 pub static AUTHOR_SYSTEM: LazyLock<String> = LazyLock::new(|| format!("{AUTHOR}\n\n{TRUST}\n\n{SCRIPT_RULES}"));
 pub static INCIDENT_SYSTEM: LazyLock<String> = LazyLock::new(|| format!("{INCIDENT}\n\n{TRUST}\n\n{SCRIPT_RULES}"));

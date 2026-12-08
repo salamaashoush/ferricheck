@@ -218,11 +218,7 @@ fn browser_definitions() -> Vec<Value> {
       "input_schema": { "type": "object", "properties": {
         "url": { "type": "string", "description": "An http or https URL." } }, "required": ["url"] },
     }),
-    json!({
-      "name": "browser_snapshot",
-      "description": "Reads the page shown as an accessibility tree: every role, name and text, with [ref=eN] handles. Call it before choosing a locator and after any action that changes the page.",
-      "input_schema": { "type": "object", "properties": {} },
-    }),
+    browser_snapshot_definition(),
     json!({
       "name": "browser_run_script",
       "description": "Runs JavaScript against the page with Playwright's API: page, context, request and expect are in scope, top-level await works, and `return` answers a value. Use it for clicks, fills and checks: await page.getByRole('button', { name: 'Sign in' }).click(). Pass values in args, never interpolated into source.",
@@ -289,6 +285,43 @@ fn browser_definitions() -> Vec<Value> {
       },
     }),
   ]
+}
+
+fn browser_snapshot_definition() -> Value {
+  json!({
+    "name": "browser_snapshot",
+    "description": "Reads the page shown as an accessibility tree (`format: \"aria\"`, default) with every role, name, visible text, and [ref=eN] handles, or as readable Markdown (`format: \"markdown\"`). Supports `interactive_only: true`, `track` incremental diffs, `selector` scoping, `depth`, and `max_chars` to save tokens. Call it before choosing a locator and after any action that changes the page.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "format": {
+          "type": "string",
+          "enum": ["aria", "markdown"],
+          "description": "Output format: 'aria' (default, compact accessibility tree) or 'markdown' (readable Markdown extraction)."
+        },
+        "selector": {
+          "type": "string",
+          "description": "CSS selector or landmark to scope the snapshot to (e.g. 'main', '#checkout-form', 'nav')."
+        },
+        "interactive_only": {
+          "type": "boolean",
+          "description": "When true, keep only interactive controls (buttons, links, inputs, tabs, menus, dialogs) and their containing headings/landmarks to reduce token usage."
+        },
+        "depth": {
+          "type": "integer",
+          "description": "Accessibility tree depth limit (-1 or omit for unlimited; 0 = root only)."
+        },
+        "max_chars": {
+          "type": "integer",
+          "description": "Maximum characters to return before truncating cleanly at a UTF-8 char boundary."
+        },
+        "track": {
+          "type": "string",
+          "description": "Track key for incremental snapshots; subsequent calls with the same key return only changed/new nodes."
+        }
+      }
+    },
+  })
 }
 
 fn browser_emulate_definition() -> Value {
@@ -487,7 +520,10 @@ pub fn browser_call(name: &str, input: &Value) -> Option<(&'static str, Value)> 
   let (_, tool) = BROWSER.iter().find(|(wrapper, _)| *wrapper == name)?;
   let arguments = match *tool {
     "navigate" => json!({ "url": input["url"] }),
-    "snapshot" => json!({}),
+    "snapshot" => pick_fields(
+      input,
+      &["format", "selector", "interactive_only", "depth", "max_chars", "track"],
+    ),
     "run_script" => json!({ "source": input["source"], "args": input.get("args").cloned().unwrap_or(json!([])) }),
     "search_page" => {
       json!({ "pattern": input["pattern"], "regex": input.get("regex").cloned().unwrap_or(json!(false)) })
@@ -617,6 +653,47 @@ mod tests {
     );
     assert!(takes_idempotency_key("test_check"));
     assert!(!takes_idempotency_key("get_check"));
+  }
+
+  #[test]
+  fn browser_snapshot_forwards_token_saving_parameters() {
+    let snapshot_def = definitions(Kind::Author)
+      .into_iter()
+      .find(|tool| tool["name"] == "browser_snapshot")
+      .unwrap();
+    let props = snapshot_def["input_schema"]["properties"].as_object().unwrap();
+    for key in ["format", "selector", "interactive_only", "depth", "max_chars", "track"] {
+      assert!(props.contains_key(key), "browser_snapshot schema missing {key}");
+    }
+    assert_eq!(
+      browser_call("browser_snapshot", &json!({})),
+      Some(("snapshot", json!({})))
+    );
+    assert_eq!(
+      browser_call(
+        "browser_snapshot",
+        &json!({
+          "format": "aria",
+          "selector": "main",
+          "interactive_only": true,
+          "depth": 4,
+          "max_chars": 8000,
+          "track": "checkout",
+          "ignored": "nope"
+        })
+      ),
+      Some((
+        "snapshot",
+        json!({
+          "format": "aria",
+          "selector": "main",
+          "interactive_only": true,
+          "depth": 4,
+          "max_chars": 8000,
+          "track": "checkout"
+        })
+      ))
+    );
   }
 
   #[test]

@@ -357,10 +357,17 @@ impl Session {
     self.shut().await;
   }
 
-  /// Run from the registry, which outlives the job's directory: a session
-  /// dropped with its job is closed after that directory is gone.
+  /// Run from the registry on non-sandboxed runs (which outlives the job's
+  /// directory: a session dropped with its job is closed after that directory
+  /// is gone), or from `/tmp` inside a sandbox where the host registry is
+  /// never bind-mounted.
   async fn shut(&self) {
-    let mut command = self.command(&self.registry);
+    let cwd = if self.ctx.sandbox.is_some() {
+      Path::new("/tmp")
+    } else {
+      self.registry.as_path()
+    };
+    let mut command = self.command(cwd);
     command.args(["session", "close", &self.id]);
     let closed = run_child(command, Duration::from_secs(20), MAX_LOG)
       .await

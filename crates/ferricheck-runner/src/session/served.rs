@@ -19,8 +19,9 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-use ferricheck_core::session::{SessionDisplay, SessionTask};
+use ferricheck_core::session::{SessionDisplay, SessionNavigationPolicy, SessionTask};
 use ferricheck_core::{BrowserName, SessionKind};
+use serde_json::json;
 use tokio::io::{AsyncBufReadExt as _, AsyncRead, BufReader};
 use tokio::process::Child;
 use tokio::sync::mpsc;
@@ -242,8 +243,8 @@ pub(crate) fn operator_switches(given: &[String]) -> anyhow::Result<Vec<String>>
 }
 
 /// The Chromium switches the session's browser starts with: the device's
-/// window and user agent, Wayland switches when headed on `wlandr`, then the
-/// operator's.
+/// window and user agent, Wayland switches when headed on `wlandr`, `WebMCP`
+/// when requested or hosting an MCP session, then the operator's.
 fn browser_switches(task: &SessionTask, operator: &[String], wayland: bool) -> Vec<String> {
   let mut switches = Vec::new();
   if let Some(viewport) = task.viewport {
@@ -269,8 +270,97 @@ fn browser_switches(task: &SessionTask, operator: &[String], wayland: bool) -> V
       "--arg=--disable-dev-shm-usage".to_owned(),
     ]);
   }
+  if task.enable_webmcp || task.kind == SessionKind::Mcp {
+    switches.push("--arg=--enable-features=WebMCP".to_owned());
+  }
   switches.extend(operator.iter().map(|switch| format!("--arg={switch}")));
   switches
+}
+
+/// Renders a [`SessionNavigationPolicy`] into the `[mcp.browser.policy]` JSON
+/// table expected by `ferridriver v0.9.0`.
+fn navigation_policy_json(policy: &SessionNavigationPolicy) -> serde_json::Value {
+  json!({
+    "allowNavigate": policy.allow_hosts,
+    "denyNavigate": policy.deny_hosts,
+    "blockPrivateNetworks": policy.block_private_networks,
+  })
+}
+
+/// Optional `mcp.json` config written alongside a Chromium `ferridriver mcp`
+/// process when the session specifies a navigation policy.
+fn chromium_mcp_config(task: &SessionTask) -> Option<serde_json::Value> {
+  task.navigation_policy.as_ref().map(|policy| {
+    json!({
+      "mcp": {
+        "browser": {
+          "policy": navigation_policy_json(policy),
+        },
+      },
+    })
+  })
+}
+
+/// `mcp.json` config written for a non-Chromium (`firefox`/`webkit`) `ferridriver mcp`
+/// process, merging the session's navigation policy when present.
+fn engine_mcp_config(task: &SessionTask, extra_headers: &[(String, String)], headed: bool) -> serde_json::Value {
+  let mut config = super::ferridriver::host_config(task, extra_headers, headed);
+  if let Some(policy) = &task.navigation_policy {
+    config["mcp"]["browser"]["policy"] = navigation_policy_json(policy);
+  }
+  config
+}
+
+/// Exact `ferridriver mcp` arguments for a Chromium session connected to an
+/// already-served browser endpoint, activating `ferridriver v0.9.0` security
+/// hardening (`--sandbox strict`, `--frame-untrusted`, `--remote-artifacts`).
+fn chromium_mcp_args(inside_url: &str, headed: bool, has_config: bool) -> Vec<String> {
+  let mut args = vec!["mcp".to_owned()];
+  if has_config {
+    args.extend(["--config".to_owned(), "mcp.json".to_owned()]);
+  }
+  args.extend([
+    "--no-inherit".to_owned(),
+    "--transport".to_owned(),
+    "http".to_owned(),
+    "--host".to_owned(),
+    "127.0.0.1".to_owned(),
+    "--port".to_owned(),
+    "0".to_owned(),
+    "--sandbox".to_owned(),
+    "strict".to_owned(),
+    "--frame-untrusted".to_owned(),
+    "--remote-artifacts".to_owned(),
+  ]);
+  if !headed {
+    args.push("--headless".to_owned());
+  }
+  args.extend(["--connect".to_owned(), inside_url.to_owned()]);
+  args
+}
+
+/// Exact `ferridriver mcp` arguments for a Firefox or `WebKit` session,
+/// activating `ferridriver v0.9.0` security hardening.
+fn engine_mcp_args(browser: BrowserName, headed: bool) -> Vec<String> {
+  vec![
+    "mcp".to_owned(),
+    "--config".to_owned(),
+    "mcp.json".to_owned(),
+    "--no-inherit".to_owned(),
+    "--transport".to_owned(),
+    "http".to_owned(),
+    "--host".to_owned(),
+    "127.0.0.1".to_owned(),
+    "--port".to_owned(),
+    "0".to_owned(),
+    "--sandbox".to_owned(),
+    "strict".to_owned(),
+    "--frame-untrusted".to_owned(),
+    "--remote-artifacts".to_owned(),
+    if headed { "--headed" } else { "--headless" }.to_owned(),
+    "--browser".to_owned(),
+    browser.as_str().to_owned(),
+  ]
 }
 
 impl Served {
@@ -460,7 +550,7 @@ impl Served {
         });
       },
       SessionKind::Mcp => {
-        self.endpoint = Some(self.launch_chromium_mcp(ctx, dir, wayland_dir.is_some()).await?);
+        self.endpoint = Some(self.launch_chromium_mcp(ctx, dir, task, wayland_dir.is_some()).await?);
       },
       SessionKind::Ferridriver => {},
     }
@@ -482,23 +572,22 @@ impl Served {
   }
 
   /// Connects `ferridriver mcp` over HTTP to the served Chromium instance.
-  async fn launch_chromium_mcp(&mut self, ctx: &Context, dir: &Path, headed: bool) -> anyhow::Result<Endpoint> {
+  async fn launch_chromium_mcp(
+    &mut self,
+    ctx: &Context,
+    dir: &Path,
+    task: &SessionTask,
+    headed: bool,
+  ) -> anyhow::Result<Endpoint> {
     let token = session_token();
-    let mut mcp = command(ctx, dir, &Secrets::default());
-    mcp.env("FERRIDRIVER_MCP_TOKEN", &token).args([
-      "mcp",
-      "--no-inherit",
-      "--transport",
-      "http",
-      "--host",
-      "127.0.0.1",
-      "--port",
-      "0",
-    ]);
-    if !headed {
-      mcp.arg("--headless");
+    let config = chromium_mcp_config(task);
+    if let Some(config) = &config {
+      tokio::fs::write(dir.join("mcp.json"), config.to_string()).await?;
     }
-    mcp.args(["--connect", &self.inside_url]);
+    let mut mcp = command(ctx, dir, &Secrets::default());
+    mcp
+      .env("FERRIDRIVER_MCP_TOKEN", &token)
+      .args(chromium_mcp_args(&self.inside_url, headed, config.is_some()));
     self.ties.extend(mcp.tie()?);
     let mut child = mcp
       .command()
@@ -529,25 +618,13 @@ impl Served {
     let headed = wayland_dir.is_some();
     tokio::fs::write(
       dir.join("mcp.json"),
-      super::ferridriver::host_config(task, extra_headers, headed).to_string(),
+      engine_mcp_config(task, extra_headers, headed).to_string(),
     )
     .await?;
     let mut mcp = command(ctx, dir, &Secrets::default());
-    mcp.env("FERRIDRIVER_MCP_TOKEN", &token).args([
-      "mcp",
-      "--config",
-      "mcp.json",
-      "--no-inherit",
-      "--transport",
-      "http",
-      "--host",
-      "127.0.0.1",
-      "--port",
-      "0",
-      if headed { "--headed" } else { "--headless" },
-      "--browser",
-      task.browser.as_str(),
-    ]);
+    mcp
+      .env("FERRIDRIVER_MCP_TOKEN", &token)
+      .args(engine_mcp_args(task.browser, headed));
     if let Some(runtime_dir) = wayland_dir {
       apply_wayland_env(&mut mcp, runtime_dir);
     }
@@ -794,6 +871,141 @@ mod tests {
     assert!(
       error.contains("--no-sandbox") && error.contains("--site-per-process"),
       "{error}"
+    );
+  }
+
+  #[test]
+  fn mcp_command_args_enable_v090_security_hardening_and_optional_policy_config() {
+    let args = chromium_mcp_args("ws://127.0.0.1:9222/abc", false, false);
+    assert_eq!(
+      args,
+      [
+        "mcp",
+        "--no-inherit",
+        "--transport",
+        "http",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "0",
+        "--sandbox",
+        "strict",
+        "--frame-untrusted",
+        "--remote-artifacts",
+        "--headless",
+        "--connect",
+        "ws://127.0.0.1:9222/abc",
+      ]
+    );
+
+    let headed_with_policy = chromium_mcp_args("ws://127.0.0.1:9222/abc", true, true);
+    assert_eq!(
+      headed_with_policy,
+      [
+        "mcp",
+        "--config",
+        "mcp.json",
+        "--no-inherit",
+        "--transport",
+        "http",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "0",
+        "--sandbox",
+        "strict",
+        "--frame-untrusted",
+        "--remote-artifacts",
+        "--connect",
+        "ws://127.0.0.1:9222/abc",
+      ]
+    );
+
+    let firefox_args = engine_mcp_args(BrowserName::Firefox, false);
+    assert_eq!(
+      firefox_args,
+      [
+        "mcp",
+        "--config",
+        "mcp.json",
+        "--no-inherit",
+        "--transport",
+        "http",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "0",
+        "--sandbox",
+        "strict",
+        "--frame-untrusted",
+        "--remote-artifacts",
+        "--headless",
+        "--browser",
+        "firefox",
+      ]
+    );
+    let webkit_headed = engine_mcp_args(BrowserName::Webkit, true);
+    assert!(webkit_headed.contains(&"--headed".to_owned()));
+    assert!(webkit_headed.contains(&"--sandbox".to_owned()));
+    assert!(webkit_headed.contains(&"strict".to_owned()));
+    assert!(webkit_headed.contains(&"--frame-untrusted".to_owned()));
+    assert!(webkit_headed.contains(&"--remote-artifacts".to_owned()));
+  }
+
+  #[test]
+  fn webmcp_switch_and_navigation_policy_config_match_ferridriver_v090() {
+    let base: SessionTask = serde_json::from_value(serde_json::json!({
+      "sessionId": Uuid::nil(),
+      "kind": "ferridriver",
+      "maxSeconds": 600,
+      "idleSeconds": 120,
+    }))
+    .unwrap();
+    assert!(!browser_switches(&base, &[], false).contains(&"--arg=--enable-features=WebMCP".to_owned()));
+    assert!(chromium_mcp_config(&base).is_none());
+
+    // Explicit enable_webmcp enables the Chromium feature flag on any session kind.
+    let explicit_webmcp = SessionTask {
+      enable_webmcp: true,
+      ..base.clone()
+    };
+    assert!(browser_switches(&explicit_webmcp, &[], false).contains(&"--arg=--enable-features=WebMCP".to_owned()));
+
+    // MCP sessions enable WebMCP automatically on Chromium and emit navigation policy config.
+    let mcp_with_policy = SessionTask {
+      kind: SessionKind::Mcp,
+      navigation_policy: Some(SessionNavigationPolicy {
+        allow_hosts: vec!["shop.example.com".into(), "*.example.com".into()],
+        deny_hosts: vec!["admin.example.com".into()],
+        block_private_networks: true,
+      }),
+      ..base
+    };
+    assert!(browser_switches(&mcp_with_policy, &[], false).contains(&"--arg=--enable-features=WebMCP".to_owned()));
+    let cfg = chromium_mcp_config(&mcp_with_policy).unwrap();
+    assert_eq!(
+      cfg,
+      json!({
+        "mcp": {
+          "browser": {
+            "policy": {
+              "allowNavigate": ["shop.example.com", "*.example.com"],
+              "denyNavigate": ["admin.example.com"],
+              "blockPrivateNetworks": true,
+            }
+          }
+        }
+      })
+    );
+
+    let engine_cfg = engine_mcp_config(&mcp_with_policy, &[], false);
+    assert_eq!(
+      engine_cfg["mcp"]["browser"]["policy"],
+      json!({
+        "allowNavigate": ["shop.example.com", "*.example.com"],
+        "denyNavigate": ["admin.example.com"],
+        "blockPrivateNetworks": true,
+      })
     );
   }
 }
