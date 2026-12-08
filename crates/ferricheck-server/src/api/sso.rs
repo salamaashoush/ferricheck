@@ -1487,7 +1487,7 @@ async fn account_for(state: &AppState, org: Uuid, jit: Jit, identity: &Identity,
   )
   .execute(&mut *tx)
   .await?;
-  join(&mut tx, org, user, jit, identity, client).await?;
+  join(state, &mut tx, org, user, jit, identity, client).await?;
   apply_group_roles(&mut tx, org, user, Some(&identity.groups)).await?;
   // A group holds memberships in projects, so new groups move what the
   // person reaches even when their role stays.
@@ -1559,6 +1559,7 @@ async fn user_for(tx: &mut Transaction<'_, Postgres>, org: Uuid, jit: Jit, ident
 /// else one from a pending invitation, else one in the default role when
 /// the organization provisions just in time.
 async fn join(
+  state: &AppState,
   tx: &mut Transaction<'_, Postgres>,
   org: Uuid,
   user: Uuid,
@@ -1600,7 +1601,7 @@ async fn join(
       ));
     },
   };
-  crate::api::orgs::join(tx, org, user, &role, invitation).await?;
+  crate::api::orgs::join(state, tx, org, user, &role, invitation).await?;
   audit::write(
     &mut **tx,
     audit::Scope::Org(org),

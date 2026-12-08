@@ -65,6 +65,8 @@ pub struct Spec<'a> {
   pub labels: &'a [(&'a str, String)],
   /// A seccomp profile in place of the runtime's default one.
   pub seccomp: Option<&'a Path>,
+  /// Optional OCI runtime passed as `--runtime <name>` (e.g. `runsc` for gVisor).
+  pub docker_runtime: Option<&'a str>,
 }
 
 /// Why a spec cannot be run.
@@ -76,6 +78,8 @@ pub enum SpecError {
   User(String),
   #[error("{0} cannot be mounted: a mount needs an absolute path without commas")]
   Path(String),
+  #[error("{0} is not a valid container runtime name")]
+  Runtime(String),
 }
 
 /// The arguments after the runtime's name that start the job's container.
@@ -85,6 +89,13 @@ pub fn run_args(spec: &Spec<'_>) -> Result<Vec<OsString>, SpecError> {
   let mut args: Vec<OsString> = Vec::new();
   let mut push = |items: &[&str]| args.extend(items.iter().map(OsString::from));
   push(&["run", "--rm", "--interactive", "--init", "--pull", "never"]);
+  if let Some(runtime) = spec.docker_runtime {
+    let runtime = runtime.trim();
+    if runtime.is_empty() || runtime.starts_with('-') || runtime.chars().any(|c| c.is_whitespace() || c.is_control()) {
+      return Err(SpecError::Runtime(runtime.to_owned()));
+    }
+    push(&["--runtime", runtime]);
+  }
   push(&["--name", spec.name]);
   // The bridge's standard output is the job's traffic: a log driver would
   // keep a copy of all of it on the host.
@@ -192,6 +203,7 @@ mod tests {
       deadline: Duration::from_secs(95),
       labels,
       seccomp: None,
+      docker_runtime: None,
     }
   }
 
@@ -244,6 +256,27 @@ mod tests {
       values(&args, "--security-opt"),
       ["no-new-privileges", "seccomp=/etc/ferricheck/seccomp.json"]
     );
+  }
+
+  #[test]
+  fn docker_runtime_passes_runtime_flag_and_rejects_malformed_names() {
+    let default_args = args(&spec(&[], &[]));
+    let empty: [&str; 0] = [];
+    assert_eq!(values(&default_args, "--runtime"), empty);
+
+    let gvisor = Spec {
+      docker_runtime: Some("runsc"),
+      ..spec(&[], &[])
+    };
+    assert_eq!(values(&args(&gvisor), "--runtime"), ["runsc"]);
+
+    for bad in ["", "   ", "--privileged", "run sc"] {
+      let invalid = Spec {
+        docker_runtime: Some(bad),
+        ..spec(&[], &[])
+      };
+      assert!(matches!(run_args(&invalid), Err(SpecError::Runtime(_))), "{bad:?}");
+    }
   }
 
   #[test]

@@ -84,6 +84,8 @@ pub struct Limits {
   /// Where the audit log is delivered besides webhooks: S3-compatible
   /// buckets and Splunk.
   pub max_audit_destinations: i64,
+  /// Service Level Objectives evaluated across the organization's projects.
+  pub max_slos: i64,
 }
 
 /// How far a plan lets a check keep an artifact.
@@ -210,6 +212,7 @@ const FREE: Limits = Limits {
   max_custom_roles: 0,
   max_allowed_networks: 0,
   max_audit_destinations: 0,
+  max_slos: 5,
 };
 
 const PRO: Limits = Limits {
@@ -245,6 +248,7 @@ const PRO: Limits = Limits {
   max_custom_roles: 0,
   max_allowed_networks: 0,
   max_audit_destinations: 0,
+  max_slos: 25,
 };
 
 const TEAM: Limits = Limits {
@@ -280,6 +284,7 @@ const TEAM: Limits = Limits {
   max_custom_roles: 0,
   max_allowed_networks: 0,
   max_audit_destinations: 1,
+  max_slos: 100,
 };
 
 const ENTERPRISE: Limits = Limits {
@@ -315,6 +320,7 @@ const ENTERPRISE: Limits = Limits {
   max_custom_roles: 50,
   max_allowed_networks: 200,
   max_audit_destinations: 5,
+  max_slos: 1_000,
 };
 
 #[must_use]
@@ -505,6 +511,7 @@ impl Limits {
       max_custom_roles: 1_000,
       max_allowed_networks: 1_000,
       max_audit_destinations: 100,
+      max_slos: 10_000,
     }
   }
 
@@ -714,6 +721,7 @@ mod tests {
       assert!(less.max_custom_roles <= more.max_custom_roles, "{pair:?}");
       assert!(less.max_allowed_networks <= more.max_allowed_networks, "{pair:?}");
       assert!(less.max_audit_destinations <= more.max_audit_destinations, "{pair:?}");
+      assert!(less.max_slos < more.max_slos, "{pair:?}");
     }
     assert_eq!(Plan::named("pro"), Some(Plan::Pro));
     assert_eq!(Plan::named("gold"), None);

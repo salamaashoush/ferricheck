@@ -635,7 +635,9 @@ pub async fn apply_org_retention(state: &AppState) -> anyhow::Result<()> {
       .await?;
     }
     let suite_days = limits.retention_days.min(state.config.retention_days);
-    delete_suite_runs_before(state, org.id, Utc::now() - chrono::Days::new(u64::from(suite_days))).await?;
+    let retention_cutoff = Utc::now() - chrono::Days::new(u64::from(suite_days));
+    delete_suite_runs_before(state, org.id, retention_cutoff).await?;
+    delete_change_events_before(state, org.id, retention_cutoff).await?;
     delete_audit_before(
       state,
       org.id,
@@ -810,6 +812,31 @@ async fn sweep_blobs(state: &AppState) -> anyhow::Result<()> {
     }
   }
   Ok(())
+}
+
+async fn delete_change_events_before(state: &AppState, org: Uuid, cutoff: DateTime<Utc>) -> sqlx::Result<u64> {
+  let mut deleted = 0;
+  loop {
+    if state.shutdown.is_cancelled() {
+      return Ok(deleted);
+    }
+    let batch = sqlx::query!(
+      "DELETE FROM change_events WHERE id IN (
+         SELECT id FROM change_events WHERE org_id = $1 AND occurred_at < $2
+         LIMIT $3 FOR UPDATE SKIP LOCKED
+       )",
+      org,
+      cutoff,
+      BATCH,
+    )
+    .execute(&state.db)
+    .await?
+    .rows_affected();
+    deleted += batch;
+    if batch < u64::try_from(BATCH).unwrap_or(u64::MAX) {
+      return Ok(deleted);
+    }
+  }
 }
 
 async fn delete_audit_before(state: &AppState, org: Uuid, cutoff: DateTime<Utc>) -> sqlx::Result<u64> {

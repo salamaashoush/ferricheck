@@ -17,8 +17,7 @@
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, LazyLock};
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
@@ -64,40 +63,46 @@ const NON_ANTHROPIC_COMPACT_CHAR_BUDGET: usize = 64_000;
 /// High safety ceiling for Anthropic runs (preserves prompt caching normally).
 const ANTHROPIC_SAFETY_CHAR_BUDGET: usize = 400_000;
 
-/// Starts the loop in this replica.
-pub fn spawn(state: &AppState) {
+/// Starts the loop in this replica. Returns a handle tracked by
+/// [`crate::engine::BackgroundTasks`] so in-flight agent workers finish their
+/// current step and release their leases cooperatively on shutdown.
+#[must_use]
+pub fn spawn(state: &AppState) -> tokio::task::JoinHandle<()> {
   let state = state.background();
   tokio::spawn(async move {
-    let running = Arc::new(AtomicUsize::new(0));
+    let mut workers = tokio::task::JoinSet::new();
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
       tokio::select! {
-        _ = tick.tick() => {},
-        () = state.shutdown.cancelled() => return,
-      }
-      if state.routes().is_none() {
-        continue;
-      }
-      while running.load(Ordering::SeqCst) < RUNNING {
-        match claim(&state).await {
-          Ok(Some(id)) => {
-            running.fetch_add(1, Ordering::SeqCst);
-            let (state, running) = (state.clone(), running.clone());
-            tokio::spawn(async move {
-              drive(&state, id).await;
-              running.fetch_sub(1, Ordering::SeqCst);
-            });
-          },
-          Ok(None) => break,
-          Err(error) => {
-            tracing::warn!(%error, "could not claim an agent run");
-            break;
-          },
-        }
+        biased;
+        () = state.shutdown.cancelled() => break,
+        Some(_) = workers.join_next(), if !workers.is_empty() => {},
+        _ = tick.tick() => {
+          while workers.try_join_next().is_some() {}
+          if state.routes().is_none() {
+            continue;
+          }
+          while workers.len() < RUNNING && !state.shutdown.is_cancelled() {
+            match claim(&state).await {
+              Ok(Some(id)) => {
+                let state = state.clone();
+                workers.spawn(async move {
+                  drive(&state, id).await;
+                });
+              },
+              Ok(None) => break,
+              Err(error) => {
+                tracing::warn!(%error, "could not claim an agent run");
+                break;
+              },
+            }
+          }
+        },
       }
     }
-  });
+    while workers.join_next().await.is_some() {}
+  })
 }
 
 /// Takes the run that is due longest, if one is.
@@ -159,6 +164,9 @@ async fn drive(state: &AppState, id: Uuid) {
   let outcome: anyhow::Result<()> = async {
     let mut driver = Driver::load(state, id).await?;
     loop {
+      if state.shutdown.is_cancelled() {
+        return Ok(());
+      }
       let next = tokio::select! {
         next = driver.step() => next?,
         () = lost.cancelled() => return Ok(()),

@@ -20,8 +20,19 @@ use crate::crypto::{hash_token, new_token};
 use crate::error::{ApiError, ApiResult};
 use crate::events::EventKind;
 use crate::extract::{Json, Path};
+use crate::limiter::{self, Quota};
 use crate::mail::Mail;
 use crate::state::AppState;
+
+/// Maximum Free-plan organizations one user may own when commercial plans are active.
+pub const MAX_FREE_ORGS_PER_USER: i64 = 2;
+
+/// Organization invitations allowed per organization per hour.
+const INVITE_ORG_QUOTA: Quota = Quota {
+  name: "org-invite",
+  limit: 20,
+  window: std::time::Duration::from_hours(1),
+};
 
 pub fn router() -> OpenApiRouter<AppState> {
   OpenApiRouter::new()
@@ -56,9 +67,11 @@ pub const RESERVED_ORG_SLUGS: &[&str] = &[
   "authorize",
   "device",
   "docs",
+  "dpa",
   "forgot-password",
   "install",
   "invite",
+  "legal",
   "login",
   "mcp",
   "network-recovery",
@@ -66,17 +79,20 @@ pub const RESERVED_ORG_SLUGS: &[&str] = &[
   "orgs",
   "ping",
   "pricing",
+  "privacy",
   "product",
   "reset-password",
   "respond",
   "runner",
   "scim",
+  "security",
   "self-hosting",
   "shared",
   "signup",
   "site",
   "sockets",
   "status",
+  "terms",
   "trace",
   "tunnel",
   "verify-email",
@@ -215,6 +231,33 @@ async fn create(
     })
     .transpose()?;
   let mut tx = state.db.begin().await?;
+  if state.plans_active() {
+    let verified = sqlx::query_scalar!(
+      r#"SELECT email_verified_at IS NOT NULL AS "verified!" FROM users WHERE id = $1 FOR UPDATE"#,
+      user
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    let owned = sqlx::query!(
+      r#"SELECT count(*) AS "total!",
+                count(*) FILTER (WHERE o.plan = 'free') AS "free!"
+         FROM memberships m JOIN organizations o ON o.id = m.org_id
+         WHERE m.user_id = $1 AND m.role = 'owner' AND m.suspended_at IS NULL AND o.deletion_requested_at IS NULL"#,
+      user
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    if state.email_enabled() && owned.total >= 1 && !verified {
+      return Err(ApiError::Forbidden(
+        "verify your email address before creating another organization",
+      ));
+    }
+    if owned.free >= MAX_FREE_ORGS_PER_USER {
+      return Err(ApiError::plan_limit(format!(
+        "you can own at most {MAX_FREE_ORGS_PER_USER} Free-plan organizations; upgrade an existing organization first"
+      )));
+    }
+  }
   let org = create_org(&mut tx, user, &body.name, body.slug.as_deref()).await?;
   let actor = crate::api::auth::person(user, "session", &client);
   audit::write(
@@ -640,16 +683,103 @@ async fn update_member(
   Ok(StatusCode::NO_CONTENT)
 }
 
+/// Requires that the acting user (or an active owner of the organization when
+/// acting via an API key) has verified their email address, whenever commercial
+/// plans and outbound email are both active.
+pub(crate) async fn require_verified_email(state: &AppState, access: &OrgAccess) -> ApiResult<()> {
+  if !state.plans_active() || !state.email_enabled() {
+    return Ok(());
+  }
+  let verified = match access.actor.user_id() {
+    Some(user_id) => {
+      sqlx::query_scalar!(
+        r#"SELECT email_verified_at IS NOT NULL AS "verified!" FROM users WHERE id = $1"#,
+        user_id
+      )
+      .fetch_one(&state.db)
+      .await?
+    },
+    None => {
+      sqlx::query_scalar!(
+        r#"SELECT EXISTS (
+             SELECT 1 FROM memberships m JOIN users u ON u.id = m.user_id
+             WHERE m.org_id = $1 AND m.role = 'owner' AND m.suspended_at IS NULL AND u.email_verified_at IS NOT NULL
+           ) AS "verified!""#,
+        access.org_id
+      )
+      .fetch_one(&state.db)
+      .await?
+    },
+  };
+  if !verified {
+    return Err(ApiError::Forbidden("verify your email address first"));
+  }
+  Ok(())
+}
+
+/// Locks the organization row inside `tx` and refuses adding or inviting a
+/// member when the organization has reached its plan's `max_members` quota.
+pub(crate) async fn ensure_member_capacity(
+  state: &AppState,
+  tx: &mut Transaction<'_, Postgres>,
+  org: Uuid,
+  include_pending_invitations: bool,
+) -> ApiResult<()> {
+  sqlx::query!("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", org)
+    .fetch_one(&mut **tx)
+    .await?;
+  let max = crate::api::data::effective_for(state, &mut **tx, org)
+    .await?
+    .max_members;
+  let active = sqlx::query_scalar!(
+    r#"SELECT count(*) AS "n!" FROM memberships WHERE org_id = $1 AND suspended_at IS NULL"#,
+    org
+  )
+  .fetch_one(&mut **tx)
+  .await?;
+  let pending = if include_pending_invitations {
+    sqlx::query_scalar!(
+      r#"SELECT count(*) AS "n!" FROM invitations
+         WHERE org_id = $1 AND accepted_at IS NULL AND expires_at > now()"#,
+      org
+    )
+    .fetch_one(&mut **tx)
+    .await?
+  } else {
+    0
+  };
+  if active + pending >= max {
+    return Err(ApiError::plan_limit(format!(
+      "your plan allows at most {max} members; upgrade your plan or remove a member first"
+    )));
+  }
+  Ok(())
+}
+
 /// Makes `user` a member of `org` in `role` inside `tx`, with the project
 /// memberships `invitation` carries. A person already a member keeps the
 /// role and memberships they have.
 pub(crate) async fn join(
+  state: &AppState,
   tx: &mut Transaction<'_, Postgres>,
   org: Uuid,
   user: Uuid,
   role: &str,
   invitation: Option<Uuid>,
-) -> sqlx::Result<()> {
+) -> ApiResult<()> {
+  sqlx::query!("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", org)
+    .fetch_one(&mut **tx)
+    .await?;
+  let already_member = sqlx::query_scalar!(
+    r#"SELECT EXISTS (SELECT 1 FROM memberships WHERE org_id = $1 AND user_id = $2) AS "e!""#,
+    org,
+    user
+  )
+  .fetch_one(&mut **tx)
+  .await?;
+  if !already_member {
+    ensure_member_capacity(state, tx, org, false).await?;
+  }
   sqlx::query!(
     "INSERT INTO memberships (org_id, user_id, role, custom_role_id)
      VALUES ($1, $2, $3, (SELECT custom_role_id FROM invitations WHERE id = $4 AND role = $3))
@@ -922,6 +1052,15 @@ async fn invite(
   Json(body): Json<Invite>,
 ) -> ApiResult<(StatusCode, Json<Invitation>)> {
   access.require(OrgAction::MembersManage)?;
+  require_verified_email(&state, &access).await?;
+  let decision = limiter::take(
+    &state.db,
+    &[(format!("org-invite:{}", access.org_id), INVITE_ORG_QUOTA)],
+  )
+  .await?;
+  if !decision.allowed {
+    return Err(ApiError::RateLimited(decision.retry_after));
+  }
   if body.role == Some(Role::Owner) && body.custom_role_id.is_none() {
     return Err(ApiError::Unprocessable(
       "invite as admin, then promote to owner".to_owned(),
@@ -933,6 +1072,7 @@ async fn invite(
     .map_err(|_| ApiError::invalid("email", "that is not an email address"))?;
   let token = new_token("fci");
   let mut tx = state.db.begin().await?;
+  ensure_member_capacity(&state, &mut tx, access.org_id, true).await?;
   let (role, custom) = crate::api::roles::org_role(&mut tx, &access, body.role, body.custom_role_id).await?;
   let custom_id = custom.map(|custom| custom.id);
   let projects = crate::api::projects::valid_grants(&mut tx, &access, &body.projects).await?;

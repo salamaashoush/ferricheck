@@ -134,6 +134,14 @@ impl ApiError {
     }
   }
 
+  /// Refuses an action because the organization has reached a plan quota.
+  pub fn plan_limit(message: impl Into<String>) -> Self {
+    Self::PaymentRequired {
+      code: "plan_limit",
+      message: message.into(),
+    }
+  }
+
   /// Names a refused field inside the object the request sent it in
   /// (`project.slug`), for a request holding two objects' fields.
   #[must_use]

@@ -514,6 +514,7 @@ async fn signup(
   }
   if let Some(invitation) = &invitation {
     crate::api::orgs::join(
+      &state,
       &mut tx,
       invitation.org_id,
       user_id,
@@ -1313,6 +1314,7 @@ async fn accept_invitation(
   .execute(&mut *tx)
   .await?;
   crate::api::orgs::join(
+    &state,
     &mut tx,
     invitation.org_id,
     user_id,

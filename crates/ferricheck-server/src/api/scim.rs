@@ -252,6 +252,7 @@ impl From<ApiError> for ScimError {
       },
       ApiError::Unauthenticated => Self::new(StatusCode::UNAUTHORIZED, None, "a valid SCIM token is required"),
       ApiError::Forbidden(detail) => Self::new(StatusCode::FORBIDDEN, None, detail),
+      ApiError::PaymentRequired { message, .. } => Self::new(StatusCode::PAYMENT_REQUIRED, None, message),
       ApiError::RateLimited(retry_after) => Self::rate_limited(retry_after),
       ApiError::Internal(error) => {
         tracing::error!(error = ?error, "SCIM request failed");
@@ -751,6 +752,9 @@ async fn create_user(State(state): State<AppState>, scim: Scim, Json(body): Json
     .ok_or_else(|| ScimError::invalid("userName is required"))?;
   let mut tx = state.db.begin().await?;
   owned_address(&mut tx, scim.org, &email).await?;
+  sqlx::query!("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", scim.org)
+    .fetch_one(&mut *tx)
+    .await?;
   let existing = sqlx::query_scalar!("SELECT id FROM users WHERE email = $1", email)
     .fetch_optional(&mut *tx)
     .await?;
@@ -769,9 +773,11 @@ async fn create_user(State(state): State<AppState>, scim: Scim, Json(body): Json
         format!("{email} is already a member"),
       ));
     }
+    crate::api::orgs::ensure_member_capacity(&state, &mut tx, scim.org, false).await?;
     crate::api::auth::claim_unproven(&mut tx, user, scim.actor()).await?;
     user
   } else {
+    crate::api::orgs::ensure_member_capacity(&state, &mut tx, scim.org, false).await?;
     let name = fields
       .name
       .clone()
@@ -821,13 +827,19 @@ async fn create_user(State(state): State<AppState>, scim: Scim, Json(body): Json
 /// Applies changes to a provisioned member, suspending or removing access
 /// as `active` says.
 async fn update_user(
+  state: &AppState,
   tx: &mut Transaction<'_, Postgres>,
-  teller: Teller<'_>,
   scim: &Scim,
   user: Uuid,
   fields: UserFields,
 ) -> ScimResult<()> {
-  crate::api::orgs::lock_org(tx, scim.org).await?;
+  if fields.active == Some(true) {
+    sqlx::query!("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", scim.org)
+      .fetch_one(&mut **tx)
+      .await?;
+  } else {
+    crate::api::orgs::lock_org(tx, scim.org).await?;
+  }
   let membership = sqlx::query!(
     r#"SELECT m.suspended_at IS NOT NULL AS "suspended!", m.role, u.email::text AS "email!"
        FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.org_id = $1 AND m.user_id = $2 FOR UPDATE OF m"#,
@@ -868,7 +880,7 @@ async fn update_user(
   match fields.active {
     Some(false) if !membership.suspended => {
       if membership.role == Role::Owner.as_str() {
-        ensure_another_owner(tx, teller, scim.org, user, Departure::ByOther).await?;
+        ensure_another_owner(tx, Teller::of(state), scim.org, user, Departure::ByOther).await?;
       }
       sqlx::query!(
         "UPDATE memberships SET suspended_at = now() WHERE org_id = $1 AND user_id = $2",
@@ -889,6 +901,7 @@ async fn update_user(
       .await?;
     },
     Some(true) if membership.suspended => {
+      crate::api::orgs::ensure_member_capacity(state, tx, scim.org, false).await?;
       sqlx::query!(
         "UPDATE memberships SET suspended_at = NULL WHERE org_id = $1 AND user_id = $2",
         scim.org,
@@ -924,7 +937,7 @@ async fn replace_user(
     fields.external_id = ExternalId::Set(None);
   }
   let mut tx = state.db.begin().await?;
-  update_user(&mut tx, Teller::of(&state), &scim, id, fields).await?;
+  update_user(&state, &mut tx, &scim, id, fields).await?;
   let resource = load_user(&mut tx, &state, scim.org, id).await?;
   tx.commit().await?;
   Ok(scim_ok(resource))
@@ -1004,7 +1017,7 @@ async fn patch_user(
     fields.active = found.active.or(fields.active);
   }
   let mut tx = state.db.begin().await?;
-  update_user(&mut tx, Teller::of(&state), &scim, id, fields).await?;
+  update_user(&state, &mut tx, &scim, id, fields).await?;
   let resource = load_user(&mut tx, &state, scim.org, id).await?;
   tx.commit().await?;
   Ok(scim_ok(resource))

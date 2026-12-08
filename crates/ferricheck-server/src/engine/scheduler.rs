@@ -59,6 +59,7 @@ pub async fn run_scheduler(state: AppState) {
 /// Each job must start within one interval of being queued; one that did
 /// not is about to be recorded as not run and holds up nothing.
 pub async fn schedule_due(state: &AppState) -> sqlx::Result<i64> {
+  let require_verified_owner = state.plans_active() && state.email_enabled();
   let mut tx = state.db.begin().await?;
   let rows = sqlx::query!(
     r#"WITH due AS (
@@ -102,6 +103,15 @@ pub async fn schedule_due(state: &AppState) -> sqlx::Result<i64> {
          AND NOT (m.browser AND EXISTS (
            SELECT 1 FROM organizations o JOIN locations l ON l.id = m.location_id
            WHERE o.id = m.org_id AND o.browser_blocked_until > now() AND l.org_id IS NULL))
+         -- On commercial plans with email enabled, require a verified owner
+         -- email before scheduling browser jobs on public locations.
+         AND NOT ($2 AND m.browser AND EXISTS (
+           SELECT 1 FROM organizations o JOIN locations l ON l.id = m.location_id
+           WHERE o.id = m.org_id AND l.org_id IS NULL
+             AND NOT EXISTS (
+               SELECT 1 FROM memberships mem JOIN users u ON u.id = mem.user_id
+               WHERE mem.org_id = o.id AND mem.role = 'owner' AND mem.suspended_at IS NULL
+                 AND u.email_verified_at IS NOT NULL)))
          AND NOT EXISTS (
          SELECT 1 FROM jobs j
          WHERE j.check_id = m.check_id AND coalesce(j.judged_location_id, j.location_id) = m.location_id
@@ -110,6 +120,7 @@ pub async fn schedule_due(state: &AppState) -> sqlx::Result<i64> {
        )
        RETURNING location_id"#,
     BATCH,
+    require_verified_owner,
   )
   .fetch_all(&mut *tx)
   .await?;

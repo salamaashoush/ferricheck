@@ -793,6 +793,9 @@ async fn test(
     .keys
     .open_json(access.org_id, crate::crypto::Purpose::Channel, &row.config)
     .await?;
+  if matches!(config, ChannelConfig::Email { .. }) {
+    crate::api::orgs::require_verified_email(&state, &access).await?;
+  }
   let message = Message {
     event: "test".to_owned(),
     incident_id: Some(Uuid::nil()),

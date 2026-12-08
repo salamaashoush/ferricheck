@@ -207,6 +207,10 @@ async fn bring_forward(
 /// each with a `type` and the columns it is stored with. Credentials stay
 /// out: channel configurations, secret values, key and runner token hashes,
 /// heartbeat tokens. Artifacts are listed on their runs, not included.
+#[expect(
+  clippy::too_many_lines,
+  reason = "single streaming UNION ALL SQL query exporting every organization table"
+)]
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/data-export", tag = "organizations", params(("org" = String, Path)),
   responses((status = 200, content_type = "application/x-ndjson", body = String)))]
 async fn export(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Response> {
@@ -297,6 +301,23 @@ async fn export(State(state): State<AppState>, access: OrgAccess) -> ApiResult<R
            UNION ALL SELECT (jsonb_build_object('type', 'test') || (to_jsonb(t) - 'org_id'))::text FROM tests t WHERE t.org_id = $1
            UNION ALL SELECT (jsonb_build_object('type', 'test_result') || (to_jsonb(tr) - 'org_id'))::text
            FROM test_results tr WHERE tr.org_id = $1
+           UNION ALL
+           SELECT (jsonb_build_object('type', 'slo') || (to_jsonb(sl) - 'org_id'))::text
+           FROM slos sl WHERE sl.org_id = $1
+           UNION ALL
+           SELECT (jsonb_build_object('type', 'change_event') || (to_jsonb(ce) - 'org_id'))::text
+           FROM change_events ce WHERE ce.org_id = $1
+           UNION ALL
+           SELECT (jsonb_build_object('type', 'change_event_source')
+                   || (to_jsonb(ces) - 'org_id' - 'secret_ciphertext'))::text
+           FROM change_event_sources ces WHERE ces.org_id = $1
+           UNION ALL
+           SELECT (jsonb_build_object('type', 'audit_destination')
+                   || (to_jsonb(ad) - 'org_id' - 'secret'))::text
+           FROM audit_destinations ad WHERE ad.org_id = $1
+           UNION ALL
+           SELECT (jsonb_build_object('type', 'visual_mask') || (to_jsonb(vm) - 'org_id'))::text
+           FROM visual_masks vm WHERE vm.org_id = $1
            UNION ALL
            SELECT (jsonb_build_object('type', 'audit') || audit_entry_json(a))::text
            FROM audit_log a WHERE a.org_id = $1

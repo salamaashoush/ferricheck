@@ -401,8 +401,25 @@ async fn checkout(
   if let Some(agent) = &catalogue.agent {
     form.push(("line_items[2][price]", agent.price.clone()));
   }
-  // One trial an organization: a customer in Stripe has had its own.
-  let trial = org.stripe_customer_id.is_none() && state.billing.trial_days > 0;
+  // One trial per organization and per owner: a customer in Stripe on this
+  // organization, or on another organization the acting user owns, has
+  // already had its trial.
+  let user_had_trial = match access.actor.user_id() {
+    Some(user) => {
+      sqlx::query_scalar!(
+        r#"SELECT EXISTS (
+             SELECT 1 FROM memberships m JOIN organizations o ON o.id = m.org_id
+             WHERE m.user_id = $1 AND m.role = 'owner' AND o.id <> $2 AND o.stripe_customer_id IS NOT NULL
+           ) AS "had!""#,
+        user,
+        access.org_id,
+      )
+      .fetch_one(&state.db)
+      .await?
+    },
+    None => false,
+  };
+  let trial = org.stripe_customer_id.is_none() && !user_had_trial && state.billing.trial_days > 0;
   if trial {
     form.push((
       "subscription_data[trial_period_days]",
@@ -414,7 +431,8 @@ async fn checkout(
     (None, Some(email)) => form.push(("customer_email", email)),
     (None, None) => {},
   }
-  let session = stripe.post("checkout/sessions", &form, None).await?;
+  let idempotency_key = format!("checkout-{}-{}", access.org_id.simple(), uuid::Uuid::new_v4().simple());
+  let session = stripe.post("checkout/sessions", &form, Some(&idempotency_key)).await?;
   let url = session["url"]
     .as_str()
     .ok_or_else(|| ApiError::Unavailable("billing: no checkout URL".to_owned()))?;
@@ -462,8 +480,9 @@ async fn update(
   detail: Value,
 ) -> ApiResult<Json<BillingSummary>> {
   let (stripe, catalogue) = configured(state).await?;
+  let idempotency_key = format!("{action}-{subscription}-{}", uuid::Uuid::new_v4().simple());
   let updated = stripe
-    .post(&format!("subscriptions/{subscription}"), form, None)
+    .post(&format!("subscriptions/{subscription}"), form, Some(&idempotency_key))
     .await?;
   let snapshot = subscription::snapshot(&updated, &catalogue)
     .ok_or_else(|| ApiError::Unavailable("billing: Stripe's subscription could not be read".to_owned()))?;

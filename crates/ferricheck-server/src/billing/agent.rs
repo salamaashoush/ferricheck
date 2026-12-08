@@ -33,6 +33,9 @@ pub async fn credit(state: &AppState, org: Uuid) -> Result<Key, Error> {
   if key.own {
     return Ok(key);
   }
+  if state.plans_active() && state.email_enabled() {
+    state.ai.require_verified_owner(org).await?;
+  }
   let standing = meter::standing(state, org)
     .await?
     .ok_or_else(|| Error::Internal(anyhow::anyhow!("no such organization")))?;

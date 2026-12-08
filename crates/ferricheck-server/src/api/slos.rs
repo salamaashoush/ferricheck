@@ -413,6 +413,20 @@ async fn create_slo(
   .await?;
 
   let mut tx = state.db.begin().await?;
+  if state.plans_active() {
+    let plan = sqlx::query_scalar!("SELECT plan FROM organizations WHERE id = $1 FOR UPDATE", access.org_id)
+      .fetch_one(&mut *tx)
+      .await?;
+    let max = state.effective_limits(&plan).max_slos;
+    let held = sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM slos WHERE org_id = $1"#, access.org_id)
+      .fetch_one(&mut *tx)
+      .await?;
+    if held >= max {
+      return Err(ApiError::plan_limit(format!(
+        "your plan allows at most {max} SLOs; upgrade your plan or delete one first"
+      )));
+    }
+  }
   let row = sqlx::query_as!(
     SloRow,
     "INSERT INTO slos (

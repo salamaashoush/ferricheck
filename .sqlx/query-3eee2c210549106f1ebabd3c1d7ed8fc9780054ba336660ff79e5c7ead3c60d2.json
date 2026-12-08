@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (\n             SELECT 1 FROM memberships m JOIN users u ON u.id = m.user_id\n             WHERE m.org_id = $1 AND m.role = 'owner' AND m.suspended_at IS NULL AND u.email_verified_at IS NOT NULL\n           ) AS \"verified!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "verified!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "3eee2c210549106f1ebabd3c1d7ed8fc9780054ba336660ff79e5c7ead3c60d2"
+}

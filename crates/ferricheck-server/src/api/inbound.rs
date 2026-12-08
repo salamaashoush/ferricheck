@@ -26,8 +26,12 @@ use crate::api::{audit, incidents};
 use crate::error::{ApiError, ApiResult};
 use crate::events::{EventKind, publish};
 use crate::extract::{Json, Path};
+use crate::limiter::{self, Quota};
 use crate::notify::channels::ChannelConfig;
 use crate::state::AppState;
+
+const INBOUND_CHANGES_SOURCE_QUOTA: Quota = Quota::per_minute("inbound-changes-source", 120);
+const INBOUND_CHANGES_ORG_QUOTA: Quota = Quota::per_minute("inbound-changes-org", 120);
 
 pub fn router() -> OpenApiRouter<AppState> {
   OpenApiRouter::new()
@@ -1026,6 +1030,24 @@ async fn receive_change_event(
   .fetch_optional(&state.db)
   .await?
   .ok_or(ApiError::NotFound("change event source"))?;
+
+  let decision = limiter::take(
+    &state.db,
+    &[
+      (
+        format!("inbound-changes-source:{source_id}"),
+        INBOUND_CHANGES_SOURCE_QUOTA,
+      ),
+      (
+        format!("inbound-changes-org:{}", source.org_id),
+        INBOUND_CHANGES_ORG_QUOTA,
+      ),
+    ],
+  )
+  .await?;
+  if !decision.allowed {
+    return Err(ApiError::RateLimited(decision.retry_after));
+  }
 
   let provider = ChangeEventSourceProvider::parse(&source.provider).ok_or(ApiError::NotFound("change event source"))?;
   let secret_bytes = state

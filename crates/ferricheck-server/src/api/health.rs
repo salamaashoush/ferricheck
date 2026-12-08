@@ -131,8 +131,11 @@ async fn render(state: &AppState, handle: &PrometheusHandle) -> String {
   text
 }
 
-/// Ready when the database answers.
+/// Ready when not shutting down and the database answers.
 async fn ready(State(state): State<AppState>) -> (StatusCode, &'static str) {
+  if state.shutdown.is_cancelled() {
+    return (StatusCode::SERVICE_UNAVAILABLE, "shutting down");
+  }
   match crate::engine::encryption::ready(&state.db, &state.crypto).await {
     Ok(true) => (StatusCode::OK, "ready"),
     Ok(false) => (

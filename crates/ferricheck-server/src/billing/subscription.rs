@@ -148,6 +148,43 @@ pub async fn sync(state: &AppState, subscription_id: &str, event: &str) -> ApiRe
   apply(state, org, &snapshot, event).await
 }
 
+/// Enqueues a superseded active Stripe subscription for cancellation so
+/// concurrent Checkout completions can never leave two subscriptions billing
+/// the same organization.
+async fn cancel_superseded(
+  tx: &mut sqlx::PgConnection,
+  org: Uuid,
+  previous: Option<&str>,
+  snapshot: &Snapshot,
+) -> ApiResult<()> {
+  let Some(previous) = previous.filter(|prev| snapshot.entitled() && *prev != snapshot.id) else {
+    return Ok(());
+  };
+  tracing::warn!(
+    org = %org,
+    previous,
+    current = %snapshot.id,
+    "a new Stripe subscription replaced an active one; queuing the previous subscription for cancellation"
+  );
+  sqlx::query!(
+    "INSERT INTO billing_cancellations (subscription, org_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+    previous,
+    org,
+  )
+  .execute(&mut *tx)
+  .await?;
+  audit::write(
+    &mut *tx,
+    audit::Scope::Org(org),
+    audit::Actor::SYSTEM,
+    "billing.cancellation_requested",
+    previous,
+    json!({ "subscription": previous, "replacedBy": snapshot.id, "reason": "superseded subscription" }),
+  )
+  .await?;
+  Ok(())
+}
+
 /// Stores `snapshot` as the organization's billing state. A subscription
 /// that ended after another replaced it changes nothing.
 pub async fn apply(state: &AppState, org: Uuid, snapshot: &Snapshot, event: &str) -> ApiResult<()> {
@@ -168,6 +205,7 @@ pub async fn apply(state: &AppState, org: Uuid, snapshot: &Snapshot, event: &str
   if !entitled && !same && before.stripe_subscription_id.is_some() {
     return Ok(());
   }
+  cancel_superseded(&mut tx, org, before.stripe_subscription_id.as_deref(), snapshot).await?;
   let plan = if entitled {
     snapshot.plan.map(Plan::as_str).or_else(|| {
       tracing::error!(

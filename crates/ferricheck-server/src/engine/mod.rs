@@ -56,6 +56,10 @@ impl BackgroundTasks {
     self.tasks.push((name, tokio::spawn(task)));
   }
 
+  pub fn track(&mut self, name: &'static str, handle: JoinHandle<()>) {
+    self.tasks.push((name, handle));
+  }
+
   pub fn extend(&mut self, other: Self) {
     self.tasks.extend(other.tasks);
   }
@@ -276,7 +280,7 @@ pub fn spawn_all(state: &AppState) -> BackgroundTasks {
     },
   );
   tasks.spawn("notifier", crate::notify::run_notifier(state.clone()));
-  crate::agent::spawn(state);
+  tasks.track("agent", crate::agent::spawn(state));
   tasks
 }
 

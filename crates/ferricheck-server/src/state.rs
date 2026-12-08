@@ -102,12 +102,24 @@ impl AppState {
     ]
   }
 
+  /// Whether commercial plan limits are active on this server.
+  #[must_use]
+  pub fn plans_active(&self) -> bool {
+    self.config.plans_active()
+  }
+
+  /// Whether outbound email delivery is enabled on this server.
+  #[must_use]
+  pub fn email_enabled(&self) -> bool {
+    self.mailer.configured()
+  }
+
   /// The limits in force for an organization on `plan`: unrestricted
   /// self-hosted limits when commercial plans are disabled, otherwise the
   /// plan catalogue's limits.
   #[must_use]
   pub fn effective_limits(&self, plan: &str) -> crate::plans::Limits {
-    if self.config.plans_active() {
+    if self.plans_active() {
       crate::plans::limits(plan)
     } else {
       crate::plans::unrestricted(self.config.retention_days)

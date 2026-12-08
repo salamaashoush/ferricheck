@@ -360,6 +360,7 @@ pub struct Ai {
   diagnosis_effort: Effort,
   pub agent_effort: Effort,
   plans_enabled: bool,
+  email_enabled: bool,
   retention_days: u32,
 }
 
@@ -428,6 +429,8 @@ pub enum Error {
   NotConfigured,
   #[error("AI is not part of this organization's plan")]
   NotInPlan,
+  #[error("an organization owner must verify their email address before using Ferricheck's AI")]
+  EmailVerificationRequired,
   #[error(
     "this organization has used its {allowance} AI explanations for the month; they renew on {renews}, or add the organization's own Anthropic API key in its settings"
   )]
@@ -479,6 +482,9 @@ impl From<Error> for ApiError {
     match error {
       Error::NotConfigured => Self::NotConfigured(error.to_string()),
       Error::NotInPlan => Self::Denied(error.to_string()),
+      Error::EmailVerificationRequired => {
+        Self::Forbidden("an organization owner must verify their email address before using Ferricheck's AI")
+      },
       Error::AllowanceSpent { renews, .. } => {
         let seconds = (renews.and_time(chrono::NaiveTime::MIN).and_utc() - Utc::now()).num_seconds();
         Self::Busy {
@@ -966,6 +972,7 @@ impl Ai {
       diagnosis_effort: config.ai_diagnosis_effort,
       agent_effort: config.ai_agent_effort,
       plans_enabled: config.plans_active(),
+      email_enabled: config.smtp_url.is_some(),
       retention_days: config.retention_days,
     }
   }
@@ -1259,16 +1266,42 @@ impl Ai {
     )
   }
 
+  /// Requires an active organization owner with a verified email address when
+  /// commercial plans and outbound email are both enabled.
+  ///
+  /// # Errors
+  /// [`Error::EmailVerificationRequired`] when no active owner has verified their email.
+  pub async fn require_verified_owner(&self, org: Uuid) -> Result<(), Error> {
+    if !self.plans_enabled || !self.email_enabled {
+      return Ok(());
+    }
+    let verified = sqlx::query_scalar!(
+      r#"SELECT EXISTS (
+           SELECT 1 FROM memberships m JOIN users u ON u.id = m.user_id
+           WHERE m.org_id = $1 AND m.role = 'owner' AND m.suspended_at IS NULL AND u.email_verified_at IS NOT NULL
+         ) AS "verified!""#,
+      org
+    )
+    .fetch_one(&self.db)
+    .await?;
+    if !verified {
+      return Err(Error::EmailVerificationRequired);
+    }
+    Ok(())
+  }
+
   /// Refuses an organization whose month's explanations are used up, when
   /// it calls with the server's key.
   ///
   /// # Errors
-  /// [`Error::NotInPlan`] or [`Error::AllowanceSpent`], or the key's.
+  /// [`Error::NotInPlan`], [`Error::EmailVerificationRequired`] or
+  /// [`Error::AllowanceSpent`], or the key's.
   pub async fn allowance(&self, org: Uuid) -> Result<Key, Error> {
     let key = self.key_for(org).await?;
     if key.own {
       return Ok(key);
     }
+    self.require_verified_owner(org).await?;
     let row = sqlx::query!(
       r#"SELECT o.plan,
                 (SELECT count(*) FROM ai_calls a

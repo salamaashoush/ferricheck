@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM change_events WHERE id IN (\n         SELECT id FROM change_events WHERE org_id = $1 AND occurred_at < $2\n         LIMIT $3 FOR UPDATE SKIP LOCKED\n       )",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "aaf61d21a3676868ba4da3e2f90ae7784aefbd5440454a6e4e09cc3c09018bf9"
+}

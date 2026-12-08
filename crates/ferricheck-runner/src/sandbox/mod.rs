@@ -114,6 +114,11 @@ pub struct SandboxConfig {
   #[arg(long = "sandbox-seccomp", env = "FERRICHECK_SANDBOX_SECCOMP")]
   pub seccomp: Option<PathBuf>,
 
+  /// OCI runtime passed as `--runtime <name>` to `docker run` / `podman run`
+  /// (for example `runsc` for gVisor or `kata-runtime` for Kata Containers).
+  #[arg(long = "sandbox-docker-runtime", env = "FERRICHECK_SANDBOX_DOCKER_RUNTIME")]
+  pub docker_runtime: Option<String>,
+
   #[command(flatten)]
   pub kubernetes: KubernetesConfig,
 
@@ -173,6 +178,7 @@ impl Default for SandboxConfig {
       disk_mb: 2048,
       grace_secs: 60,
       seccomp: None,
+      docker_runtime: None,
       user: None,
       kubernetes: KubernetesConfig {
         network_policy: "ferricheck-sandbox-jobs".to_owned(),
@@ -294,6 +300,7 @@ pub struct Runtime {
   limits: Limits,
   grace: Duration,
   seccomp: Option<PathBuf>,
+  oci_engine: Option<String>,
   owner: String,
 }
 
@@ -345,6 +352,12 @@ impl Runtime {
       },
       grace: Duration::from_secs(config.grace_secs),
       seccomp: config.seccomp.clone(),
+      oci_engine: config
+        .docker_runtime
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned),
       owner,
     };
     runtime
@@ -478,6 +491,7 @@ impl Runtime {
         deadline,
         labels,
         seccomp: self.seccomp.as_deref(),
+        docker_runtime: self.oci_engine.as_deref(),
       })
       .map(container::Launch::Run),
       Backend::Kubernetes(kube) => {

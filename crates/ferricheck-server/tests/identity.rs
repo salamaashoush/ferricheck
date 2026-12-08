@@ -4006,6 +4006,11 @@ async fn sso_signs_in_through_the_organizations_provider_and_refuses_forgeries(p
   let app = TestApp::with(pool, |config| config.dns_resolver = Some(resolver.to_string()));
   let issuer = issuer::Issuer::start(CALLBACK).await;
   let (owner, org) = app.signup("owner@acme.example", "Acme").await;
+  sqlx::query("UPDATE organizations SET assigned_plan = 'team' WHERE slug = $1")
+    .bind(&org)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
   let base = format!("/api/v1/orgs/{org}");
 
   // Prove the domain over DNS.
@@ -4522,6 +4527,11 @@ async fn scim_provisions_members_and_deprovisioning_cuts_them_off(pool: PgPool) 
   tokio::spawn(app.state.hub.clone().run(pool));
   let (owner, org) = app.signup("owner@acme.example", "Acme").await;
   let acme = org_id(&app, &org).await;
+  sqlx::query("UPDATE organizations SET assigned_plan = 'team' WHERE id = $1")
+    .bind(acme)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
   let base = format!("/api/v1/orgs/{org}");
   sqlx::query("INSERT INTO org_domains (org_id, domain, token, verified_at) VALUES ($1, 'acme.example', 't', now())")
     .bind(acme)
