@@ -2,6 +2,7 @@
 //! error translation for MCP tool invocations.
 
 use std::fmt::Write as _;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use axum::body::Body;
@@ -879,6 +880,96 @@ pub(super) const TOOL_ROUTES: &[(&str, Method, &str)] = &[
     Method::POST,
     "/api/v1/orgs/{org}/projects/{project}/bot-auth/keys/{key_id}/revoke",
   ),
+  (
+    "list_agent_runs",
+    Method::GET,
+    "/api/v1/orgs/{org}/projects/{project}/agent-runs",
+  ),
+  (
+    "cancel_agent_run",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/agent-runs/{id}/cancel",
+  ),
+  (
+    "reject_agent_action",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/agent-runs/{id}/actions/{action}/reject",
+  ),
+  (
+    "start_incident_agent",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/agent",
+  ),
+  (
+    "delete_check",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/checks/bulk",
+  ),
+  (
+    "create_browser_profile",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/browser-profiles",
+  ),
+  (
+    "take_session_control",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/control",
+  ),
+  (
+    "release_session_control",
+    Method::DELETE,
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/control",
+  ),
+  (
+    "answer_session_human_request",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/human/{request}/answer",
+  ),
+  (
+    "session_snapshot",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/mcp",
+  ),
+  (
+    "session_run_script",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/mcp",
+  ),
+  (
+    "session_screenshot",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/mcp",
+  ),
+  (
+    "session_search_page",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/mcp",
+  ),
+  (
+    "session_diagnostics",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/mcp",
+  ),
+  (
+    "session_webmcp_tools",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/mcp",
+  ),
+  (
+    "session_webmcp_call",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/mcp",
+  ),
+  (
+    "session_run_bdd",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/mcp",
+  ),
+  (
+    "session_extract",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/mcp",
+  ),
 ];
 
 /// Every non-admin scope a tool needs, in [`Scope::ALL`] order: what the
@@ -1138,11 +1229,18 @@ impl Mcp {
   }
 
   /// Resolves the API project base path (`/api/v1/orgs/{org}/projects/{project}`)
-  /// owning `run_id` for `ferricheck://runs/{run_id}/...` MCP resource reads.
-  pub(super) async fn resolve_run_base(&self, parts: &http::request::Parts, run_id: &str) -> Result<String, Failure> {
-    let parsed = run_id
+  /// owning `id` for `ferricheck://...` MCP resource reads by querying
+  /// `GET /api/v1/orgs/{org}/resolve` across `kinds`.
+  pub(super) async fn resolve_object_base(
+    &self,
+    parts: &http::request::Parts,
+    kinds: &[&str],
+    id: &str,
+    label: &str,
+  ) -> Result<String, Failure> {
+    let parsed = id
       .parse::<uuid::Uuid>()
-      .map_err(|_| Failure::new("invalid", "run_id must be a UUID"))?;
+      .map_err(|_| Failure::new("invalid", format!("{label} id must be a UUID")))?;
     let scope = endpoint(parts).0;
     if let (Some(org), Some(project)) = (scope.org.as_deref(), scope.project.as_deref()) {
       return Ok(format!("/api/v1/orgs/{org}/projects/{project}"));
@@ -1163,25 +1261,238 @@ impl Mcp {
     }
     let mut last_error: Option<Failure> = None;
     for org in orgs {
-      match self
-        .call(
-          parts,
-          Method::GET,
-          &format!("/api/v1/orgs/{org}/resolve?kind=run&id={parsed}"),
-          None,
-        )
-        .await
-      {
-        Ok(resolved) => {
-          if let Some(project) = resolved["projectSlug"].as_str() {
-            return Ok(format!("/api/v1/orgs/{org}/projects/{project}"));
-          }
-        },
-        Err(error) if error.code == "not_found" => {},
-        Err(error) => last_error = Some(error),
+      for kind in kinds {
+        match self
+          .call(
+            parts,
+            Method::GET,
+            &format!("/api/v1/orgs/{org}/resolve?kind={kind}&id={parsed}"),
+            None,
+          )
+          .await
+        {
+          Ok(resolved) => {
+            if let Some(project) = resolved["projectSlug"].as_str() {
+              return Ok(format!("/api/v1/orgs/{org}/projects/{project}"));
+            }
+          },
+          Err(error) if error.code == "not_found" => {},
+          Err(error) => last_error = Some(error),
+        }
       }
     }
-    Err(last_error.unwrap_or_else(|| Failure::new("not_found", format!("no run {parsed} found"))))
+    Err(last_error.unwrap_or_else(|| Failure::new("not_found", format!("no {label} {parsed} found"))))
+  }
+
+  /// Router that can serve live session MCP endpoints (`/sessions/{id}/mcp`).
+  /// In production, `api::router` attaches the full application router (which
+  /// includes `sessions::endpoints()`) via `Extension(Arc<Router>)`; standalone
+  /// unit tests fall back to `self.api`.
+  fn session_router(&self, parts: &http::request::Parts) -> axum::Router {
+    parts
+      .extensions
+      .get::<Arc<axum::Router>>()
+      .map_or_else(|| self.api.clone(), |app| (**app).clone())
+  }
+
+  async fn post_session_mcp(
+    &self,
+    parts: &http::request::Parts,
+    path: &str,
+    mcp_session_id: Option<&str>,
+    body: &Value,
+  ) -> Result<SessionMcpResponse, Failure> {
+    let agent = parts.extensions.get::<crate::auth::AgentKey>().copied();
+    let auth = parts.headers.get(header::AUTHORIZATION).cloned();
+    if agent.is_none() && auth.is_none() {
+      return Err(Failure::new("unauthenticated", "no API key was sent"));
+    }
+    let mut request = Request::builder()
+      .method(Method::POST)
+      .uri(path)
+      .header(header::ACCEPT, "application/json, text/event-stream")
+      .header(header::CONTENT_TYPE, "application/json");
+    if let Some(host) = parts.headers.get(header::HOST) {
+      request = request.header(header::HOST, host.clone());
+    } else {
+      request = request.header(header::HOST, "localhost");
+    }
+    if let Some(auth) = auth {
+      request = request.header(header::AUTHORIZATION, auth);
+    }
+    if let Some(agent) = agent {
+      request = request.extension(agent);
+    }
+    if let Some(session_id) = mcp_session_id {
+      let value =
+        HeaderValue::from_str(session_id).map_err(|_| Failure::new("internal", "invalid mcp-session-id header"))?;
+      request = request.header("mcp-session-id", value);
+    }
+    let client = parts
+      .extensions
+      .get::<crate::auth::McpClient>()
+      .cloned()
+      .unwrap_or(crate::auth::McpClient(None));
+    request = request.extension(client);
+    request = request.extension(endpoint(parts));
+    if let Some(value) = parts.headers.get(header::USER_AGENT) {
+      request = request.header(header::USER_AGENT, value.clone());
+    }
+    if let Some(resolved) = parts.extensions.get::<crate::auth::ResolvedClient>() {
+      request = request.extension(*resolved);
+    }
+    let internal = |error: &dyn std::fmt::Display| Failure::new("internal", error.to_string());
+    let request = request.body(Body::from(body.to_string())).map_err(|e| internal(&e))?;
+    let response = self
+      .session_router(parts)
+      .oneshot(request)
+      .await
+      .map_err(|e| internal(&e))?;
+    let status = response.status();
+    let returned_session = response
+      .headers()
+      .get("mcp-session-id")
+      .and_then(|value| value.to_str().ok())
+      .map(str::to_owned);
+    let is_sse = response
+      .headers()
+      .get(header::CONTENT_TYPE)
+      .and_then(|value| value.to_str().ok())
+      .is_some_and(|kind| kind.starts_with("text/event-stream"));
+    let mut stream = response.into_body();
+    let mut bytes = Vec::new();
+    while let Some(frame) = stream.frame().await {
+      let frame = frame.map_err(|e| internal(&e))?;
+      if let Ok(chunk) = frame.into_data() {
+        if bytes.len().saturating_add(chunk.len()) > MAX_ARTIFACT_BYTES {
+          return Err(Failure::new(
+            "invalid",
+            format!(
+              "session browser response exceeded the {} MiB limit",
+              MAX_ARTIFACT_BYTES / (1024 * 1024)
+            ),
+          ));
+        }
+        bytes.extend_from_slice(&chunk);
+      }
+    }
+    let parsed = if bytes.is_empty() {
+      Value::Null
+    } else if is_sse {
+      crate::agent::inproc::event_stream_answer(&String::from_utf8_lossy(&bytes)).unwrap_or(Value::Null)
+    } else {
+      serde_json::from_slice(&bytes).unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()))
+    };
+    Ok(SessionMcpResponse {
+      status,
+      body: parsed,
+      mcp_session_id: returned_session,
+    })
+  }
+
+  /// Calls one of ferridriver's MCP tools in-band against a live `mcp` browser
+  /// session via `/api/v1/orgs/{org}/projects/{project}/sessions/{id}/mcp`,
+  /// using the JSON-RPC `initialize` + `notifications/initialized` + `tools/call`
+  /// handshake with the caller's own credentials.
+  pub(super) async fn call_session_mcp(
+    &self,
+    parts: &http::request::Parts,
+    base: &str,
+    session_id: &str,
+    tool_name: &str,
+    arguments: Value,
+  ) -> Result<SessionToolOutput, Failure> {
+    let parsed_id = session_id.trim().parse::<uuid::Uuid>().map_err(|_| Failure {
+      field: Some("session_id".to_owned()),
+      ..Failure::new("invalid", "session_id must be a UUID from create_session")
+    })?;
+    let path = format!("{base}/sessions/{parsed_id}/mcp");
+    let cache_key = session_cache_key(parts, &path);
+    for attempt in 0..2 {
+      let mut mcp_session = SESSION_MCP_IDS.lock().get(&cache_key).cloned();
+      let used_cached = mcp_session.is_some();
+      if mcp_session.is_none() {
+        let init = self
+          .post_session_mcp(
+            parts,
+            &path,
+            None,
+            &json!({
+              "jsonrpc": "2.0",
+              "id": 0,
+              "method": "initialize",
+              "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": { "name": "ferricheck-mcp", "version": env!("CARGO_PKG_VERSION") },
+              },
+            }),
+          )
+          .await?;
+        if !init.status.is_success() {
+          return Err(session_http_failure(init.status, &init.body));
+        }
+        if let Some(error) = init.body.get("error") {
+          return Err(Failure::new(
+            "browser_error",
+            error["message"]
+              .as_str()
+              .unwrap_or("the session's MCP server rejected initialize"),
+          ));
+        }
+        if let Some(id) = init.mcp_session_id {
+          let mut cache = SESSION_MCP_IDS.lock();
+          if cache.len() >= MAX_CACHED_SESSION_MCP_IDS {
+            cache.clear();
+          }
+          cache.insert(cache_key.clone(), id.clone());
+          mcp_session = Some(id);
+        }
+        let _ = self
+          .post_session_mcp(
+            parts,
+            &path,
+            mcp_session.as_deref(),
+            &json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+          )
+          .await;
+      }
+      let call = self
+        .post_session_mcp(
+          parts,
+          &path,
+          mcp_session.as_deref(),
+          &json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": { "name": tool_name, "arguments": arguments },
+          }),
+        )
+        .await?;
+      if let Some(id) = &call.mcp_session_id {
+        let mut cache = SESSION_MCP_IDS.lock();
+        if cache.len() >= MAX_CACHED_SESSION_MCP_IDS {
+          cache.clear();
+        }
+        cache.insert(cache_key.clone(), id.clone());
+      }
+      if used_cached && attempt == 0 && is_forgotten_mcp_session(call.status, &call.body) {
+        SESSION_MCP_IDS.lock().remove(&cache_key);
+        continue;
+      }
+      if !call.status.is_success() {
+        if call.status == http::StatusCode::GONE {
+          SESSION_MCP_IDS.lock().remove(&cache_key);
+        }
+        return Err(session_http_failure(call.status, &call.body));
+      }
+      return parse_session_tool_output(&call.body);
+    }
+    Err(Failure::new(
+      "unavailable",
+      "the session's browser MCP server did not answer",
+    ))
   }
 
   /// Ships inline files as content-addressed blobs and a manifest, has a
@@ -1691,4 +2002,155 @@ pub(super) fn for_version(mut result: CallToolResult, version: Option<&ProtocolV
       .retain(|block| !matches!(block, ContentBlock::ResourceLink(_)));
   }
   result
+}
+
+/// Bounded in-process cache of `mcp-session-id` headers returned by live
+/// session ferridriver MCP endpoints, keyed by `(credential_fingerprint, path)`
+/// so separate callers never share stateful `track` diffs or `vars`.
+const MAX_CACHED_SESSION_MCP_IDS: usize = 1024;
+static SESSION_MCP_IDS: LazyLock<parking_lot::Mutex<rustc_hash::FxHashMap<(String, String), String>>> =
+  LazyLock::new(|| parking_lot::Mutex::new(rustc_hash::FxHashMap::default()));
+
+/// Computes a non-reversible credential fingerprint from the caller's auth
+/// header and/or internal `AgentKey` extension so `SESSION_MCP_IDS` entries
+/// stay isolated per caller credential.
+pub(super) fn session_cache_key(parts: &http::request::Parts, path: &str) -> (String, String) {
+  use sha2::{Digest as _, Sha256};
+
+  let mut hasher = Sha256::new();
+  if let Some(auth) = parts.headers.get(header::AUTHORIZATION) {
+    hasher.update(b"auth:");
+    hasher.update(auth.as_bytes());
+    hasher.update(b"\0");
+  }
+  if let Some(agent) = parts.extensions.get::<crate::auth::AgentKey>() {
+    hasher.update(b"agent:");
+    hasher.update(agent.0.as_bytes());
+    hasher.update(b"\0");
+  }
+  let digest = hasher.finalize();
+  let fingerprint = hex::encode(&digest[..16]);
+  (fingerprint, path.to_owned())
+}
+
+/// Whether a response indicates the upstream `ferridriver mcp` forgot our
+/// cached `mcp-session-id`. Restricted strictly to HTTP 404/400 responses that
+/// do NOT carry a Ferricheck API `error.code` (never 401/403 and never 200
+/// JSON-RPC tool execution errors).
+pub(super) fn is_forgotten_mcp_session(status: http::StatusCode, body: &Value) -> bool {
+  if body["error"]["code"].is_string() {
+    return false;
+  }
+  match status {
+    http::StatusCode::NOT_FOUND => true,
+    http::StatusCode::BAD_REQUEST => {
+      let msg = body["error"]["message"]
+        .as_str()
+        .or_else(|| body.as_str())
+        .unwrap_or_default();
+      msg.to_ascii_lowercase().contains("session")
+    },
+    _ => false,
+  }
+}
+
+/// Maximum inline images forwarded from one in-band session browser tool call.
+const MAX_SESSION_IMAGES: usize = 4;
+/// Maximum base64 length per forwarded session image (~6 MiB decoded).
+const MAX_SESSION_IMAGE_BASE64: usize = 8 * 1024 * 1024;
+
+struct SessionMcpResponse {
+  status: http::StatusCode,
+  body: Value,
+  mcp_session_id: Option<String>,
+}
+
+/// Parsed answer from an in-band session ferridriver MCP tool call.
+#[derive(Debug, Clone)]
+pub(super) struct SessionToolOutput {
+  pub(super) text: String,
+  /// Inline base64 images as `(mime_type, base64_data)`.
+  pub(super) images: Vec<(String, String)>,
+  pub(super) structured: Option<Value>,
+}
+
+fn session_http_failure(status: http::StatusCode, body: &Value) -> Failure {
+  if body["error"].is_object() {
+    return Failure::from_api(status, body);
+  }
+  let code = match status.as_u16() {
+    401 => "unauthenticated",
+    403 => "forbidden",
+    404 => "not_found",
+    409 | 410 => "conflict",
+    400 | 422 => "invalid",
+    429 => "rate_limited",
+    502..=504 => "unavailable",
+    _ => "internal",
+  };
+  let message = body
+    .as_str()
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .map_or_else(|| status.to_string(), |s| ferricheck_core::text::clip(s, 500));
+  Failure::new(code, message)
+}
+
+pub(super) fn parse_session_tool_output(body: &Value) -> Result<SessionToolOutput, Failure> {
+  if let Some(error) = body.get("error") {
+    let message = error["message"]
+      .as_str()
+      .unwrap_or("the session browser tool call failed");
+    return Err(Failure::new("browser_error", message));
+  }
+  let result = &body["result"];
+  if result.is_null() {
+    return Err(Failure::new(
+      "unavailable",
+      "the session's MCP server returned no result",
+    ));
+  }
+  let mut texts = Vec::new();
+  let mut images = Vec::new();
+  for block in result["content"].as_array().into_iter().flatten() {
+    match block["type"].as_str() {
+      Some("text") => {
+        if let Some(text) = block["text"].as_str() {
+          texts.push(text.to_owned());
+        }
+      },
+      Some("resource_link") => {
+        if let Some(uri) = block["uri"].as_str() {
+          texts.push(format!("[link] {uri}"));
+        }
+      },
+      Some("image") => {
+        let mime = block["mimeType"].as_str().unwrap_or("image/png");
+        if let Some(data) = block["data"].as_str().filter(|d| !d.is_empty())
+          && mime.to_ascii_lowercase().starts_with("image/")
+        {
+          if data.len() > MAX_SESSION_IMAGE_BASE64 {
+            texts.push("[image omitted: exceeds inline size limit]".to_owned());
+          } else if images.len() < MAX_SESSION_IMAGES {
+            images.push((mime.to_owned(), data.to_owned()));
+          }
+        }
+      },
+      _ => {},
+    }
+  }
+  let text = texts.join("\n");
+  if result["isError"].as_bool() == Some(true) {
+    let message = if text.is_empty() {
+      "the browser tool reported an error".to_owned()
+    } else {
+      text
+    };
+    return Err(Failure::new("browser_error", message));
+  }
+  Ok(SessionToolOutput {
+    text,
+    images,
+    structured: result.get("structuredContent").cloned(),
+  })
 }

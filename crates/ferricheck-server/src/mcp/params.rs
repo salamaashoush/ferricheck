@@ -1223,6 +1223,226 @@ pub struct RevokeBotAuthKey {
   pub key_id: String,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ListAgentRuns {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// Only agent runs for this incident UUID.
+  pub incident_id: Option<String>,
+  /// How many runs to return, newest first (default 50, at most 200).
+  pub limit: Option<u32>,
+  /// The `nextCursor` an earlier page answered, for older runs.
+  pub before: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct RejectAgentAction {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// The agent run's id.
+  pub run_id: String,
+  /// The proposed action's id, from the run's `actions`.
+  pub action_id: String,
+  /// Why the action was rejected; shown to the agent if the run is still active.
+  pub note: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct DeleteCheck {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// The check's UUID, from `list_checks`.
+  pub id: String,
+  /// The token the first call answered with. Pass it only once the user has
+  /// approved the plan that came with it.
+  pub confirmation: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct CreateBrowserProfile {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// Profile name of letters, digits, `-`, `_` and `.` (e.g. `shop-admin`).
+  pub name: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct AnswerSessionHumanRequest {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// The live session's UUID.
+  pub session_id: String,
+  /// The pending human request's UUID, from `get_session` (`humanRequest.id`) or `request_human`.
+  pub request_id: String,
+  /// `done` (the requested action is complete) or `gave_up`.
+  pub answer: String,
+}
+
+// ── In-band browser automation tools (`?toolsets=browser`) ──
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SessionSnapshot {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// The live `mcp` session's UUID, from `create_session`.
+  pub session_id: String,
+  /// Output format: `aria` (default compact accessibility tree) or `markdown` (readable page Markdown).
+  pub format: Option<String>,
+  /// CSS selector or landmark to scope the snapshot to (e.g. `main`, `#checkout-form`).
+  pub selector: Option<String>,
+  /// Keep only interactive elements (buttons, links, inputs, tabs, dialogs) plus containing headings/landmarks.
+  pub interactive_only: Option<bool>,
+  /// Accessibility tree depth limit (`-1` or omit for unlimited, `0` for root only).
+  pub depth: Option<i32>,
+  /// Maximum characters to return before truncating cleanly at a UTF-8 boundary.
+  pub max_chars: Option<u32>,
+  /// Track key for incremental diff snapshots: subsequent calls with the same key return only changed/new nodes.
+  pub track: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SessionRunScript {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// The live `mcp` session's UUID, from `create_session`.
+  pub session_id: String,
+  /// Inline JavaScript source executed with `page`, `context`, `request`, `expect`, `args`, `vars`, and `console` in scope. Top-level `await` and `return <value>` work.
+  pub code: String,
+  /// Positional values bound to the `args` array inside the script (never interpolated into `code`).
+  pub args: Option<Vec<Value>>,
+  /// Per-script wall-clock timeout override in milliseconds.
+  pub timeout_ms: Option<u64>,
+  /// Also return generated test code for actions performed: `ts`, `rust`, or `gherkin`.
+  pub code_language: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SessionScreenshot {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// The live `mcp` session's UUID, from `create_session`.
+  pub session_id: String,
+  /// CSS selector to screenshot a specific element instead of the viewport.
+  pub selector: Option<String>,
+  /// Capture the full scrollable page instead of only the viewport (default false).
+  pub full_page: Option<bool>,
+  /// Image format: `png` (default), `jpeg`, or `webp`.
+  pub format: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SessionSearchPage {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// The live `mcp` session's UUID, from `create_session`.
+  pub session_id: String,
+  /// Text or regular expression pattern to search for in the current page.
+  pub query: String,
+  /// Treat `query` as a regular expression (default false).
+  pub regex: Option<bool>,
+  /// Case-sensitive search (default false).
+  pub case_sensitive: Option<bool>,
+  /// CSS selector to scope the search.
+  pub selector: Option<String>,
+  /// Maximum matches to return (default 25).
+  pub max_results: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SessionDiagnostics {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// The live `mcp` session's UUID, from `create_session`.
+  pub session_id: String,
+  /// Diagnostic view: omit or `summary` for console errors, network summary, and page URL/title; or pass a ferridriver diagnostic type (`console`, `network`, `audit`, `accessibility`, `page_quality`, `heap_summary`, `trace_start`, `trace_stop`, `trace_insight`, `coverage_start`, `coverage_stop`).
+  pub kind: Option<String>,
+  /// For `console`: filter level (`error`, `warn`, `log`, `info`, `debug`, `all`).
+  pub level: Option<String>,
+  /// Case-insensitive substring filter against console message text or network URL.
+  pub filter: Option<String>,
+  /// Maximum entries to return (default 50, at most 200).
+  pub limit: Option<u32>,
+  /// For `audit`: Lighthouse preset (`mobile` or `desktop`).
+  pub preset: Option<String>,
+  /// For `audit`/`accessibility`/`page_quality`: output format (`markdown` or `json`).
+  pub format: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SessionWebMcpTools {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// The live `mcp` session's UUID, from `create_session`.
+  pub session_id: String,
+  /// Milliseconds to wait for the page to answer.
+  pub timeout_ms: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SessionWebMcpCall {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// The live `mcp` session's UUID, from `create_session`.
+  pub session_id: String,
+  /// `WebMCP` tool name, from `session_webmcp_tools`.
+  pub name: String,
+  /// JSON object matching the `WebMCP` tool's `inputSchema` (default `{}`).
+  pub arguments: Option<Map<String, Value>>,
+  /// Frame name or URL when multiple frames register the same tool name.
+  pub frame: Option<String>,
+  /// Tool source: `webmcp` or `devtools_3p`.
+  pub source: Option<String>,
+  /// Milliseconds before canceling the call in the page.
+  pub timeout_ms: Option<u64>,
+  /// Single-use confirmation token returned by a prior `confirmation_required` challenge for consequential `WebMCP` tools.
+  pub confirmation_token: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SessionRunBdd {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// The live `mcp` session's UUID, from `create_session`.
+  pub session_id: String,
+  /// Inline Gherkin `.feature` text to execute on the live page (mutually exclusive with `features`).
+  #[serde(alias = "gherkin")]
+  pub feature: Option<String>,
+  /// Feature file paths or globs on the runner (mutually exclusive with `feature`).
+  pub features: Option<Vec<String>>,
+  /// JS/TS Cucumber step-definition file globs added on top of built-in Rust steps.
+  pub steps: Option<Vec<String>>,
+  /// Cucumber tag filter expression (e.g. `@smoke and not @wip`).
+  pub tags: Option<String>,
+  /// Run only scenarios whose name contains this substring.
+  pub grep: Option<String>,
+  /// Parse and report scenarios without executing steps (default false).
+  pub dry_run: Option<bool>,
+  /// Stop after the first failing scenario (default false).
+  pub fail_fast: Option<bool>,
+  /// Treat undefined or pending steps as failures (default false).
+  pub strict: Option<bool>,
+  /// Per-step timeout in milliseconds.
+  pub step_timeout_ms: Option<u64>,
+  /// JSON object exposed to JS steps as `this.parameters`.
+  pub world_parameters: Option<Value>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SessionExtract {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// The live `mcp` session's UUID, from `create_session`.
+  pub session_id: String,
+  /// Plain-language instruction describing what structured data to extract from the current page.
+  pub instruction: String,
+  /// Optional JSON Schema describing the desired structured JSON output; validated before capturing the page.
+  pub schema: Option<Value>,
+  /// Optional CSS selector or landmark to scope extraction (e.g. `main`, `#pricing`).
+  pub selector: Option<String>,
+  /// Maximum Markdown snapshot characters to capture (default 32000, clamped to 500..=64000).
+  pub max_chars: Option<u32>,
+}
+
 pub(super) const DEFAULT_WAIT_SECONDS: u32 = 30;
 pub(super) const MAX_TOOL_WAIT_SECONDS: u32 = 120;
 /// How long `request_human` waits for a person by default, and at most.
