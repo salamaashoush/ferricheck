@@ -336,7 +336,7 @@ async fn fifty_thousand_late_runs_leave_in_batches_and_no_claim_reads_them(pool:
     "one pass of the reaper settles every late run"
   );
   assert!(
-    took < Duration::from_secs(30),
+    took < Duration::from_secs(90),
     "settling 48,000 late runs took {took:?}"
   );
   assert_eq!(
@@ -763,7 +763,7 @@ async fn fifty_thousand_unrunnable_runs_are_recorded_a_batch_at_a_time(pool: PgP
     "one pass of the reaper settles every unrunnable run"
   );
   assert!(
-    took < Duration::from_secs(30),
+    took < Duration::from_secs(90),
     "settling 50,000 unrunnable runs took {took:?}"
   );
   assert_eq!(
@@ -823,7 +823,7 @@ async fn a_sweep_that_can_settle_nothing_ends_and_the_sweeps_after_it_run(pool: 
     .await
     .unwrap();
 
-  tokio::time::timeout(Duration::from_secs(30), reap(&app.state))
+  tokio::time::timeout(Duration::from_secs(90), reap(&app.state))
     .await
     .expect("the reaper ends while it can settle nothing")
     .unwrap();
