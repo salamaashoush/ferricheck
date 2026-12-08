@@ -1,0 +1,24 @@
+{{- if .Values.storage.persistence.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "ferricheck.fullname" . }}-artifacts
+  labels:
+    {{- include "ferricheck.labels" . | nindent 4 }}
+    app.kubernetes.io/component: storage
+spec:
+  accessModes:
+    {{- range .Values.storage.persistence.accessModes }}
+    - {{ . | quote }}
+    {{- end }}
+  {{- with .Values.storage.persistence.storageClass }}
+  {{- if eq "-" . }}
+  storageClassName: ""
+  {{- else }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.storage.persistence.size | quote }}
+{{- end }}

@@ -31,6 +31,10 @@ spec:
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
+        {{- if .Values.storage.persistence.enabled }}
+        runAsGroup: 10001
+        fsGroup: 10001
+        {{- end }}
         seccompProfile: { type: RuntimeDefault }
       containers:
         - name: controlplane
@@ -46,19 +50,36 @@ spec:
             {{- include "ferricheck.secretEnv" (dict "root" . "name" "FERRICHECK_SMTP_URL" "key" "smtpUrl" "optional" (eq $email "off")) | nindent 12 }}
             - { name: FERRICHECK_EMAIL, value: {{ $email | quote }} }
             {{- include "ferricheck.secretEnv" (dict "root" . "name" "ANTHROPIC_API_KEY" "key" "anthropicApiKey" "optional" true) | nindent 12 }}
+            {{- include "ferricheck.secretEnv" (dict "root" . "name" "OPENAI_API_KEY" "key" "openaiApiKey" "optional" true) | nindent 12 }}
+            {{- include "ferricheck.secretEnv" (dict "root" . "name" "AWS_BEARER_TOKEN_BEDROCK" "key" "bedrockBearerToken" "optional" true) | nindent 12 }}
             {{- include "ferricheck.secretEnv" (dict "root" . "name" "AWS_ACCESS_KEY_ID" "key" "awsAccessKeyId" "optional" true) | nindent 12 }}
             {{- include "ferricheck.secretEnv" (dict "root" . "name" "AWS_SECRET_ACCESS_KEY" "key" "awsSecretAccessKey" "optional" true) | nindent 12 }}
             {{- include "ferricheck.secretEnv" (dict "root" . "name" "FERRICHECK_PUBLIC_LOCATIONS" "key" "publicLocations" "optional" true) | nindent 12 }}
             {{- include "ferricheck.secretEnv" (dict "root" . "name" "FERRICHECK_OPERATOR_API_KEY" "key" "operatorApiKey" "optional" true) | nindent 12 }}
+            {{- with (include "ferricheck.aiEnv" . | trim) }}
+            {{- . | nindent 12 }}
+            {{- end }}
+            {{- with (include "ferricheck.otelEnv" . | trim) }}
+            {{- . | nindent 12 }}
+            {{- end }}
+            {{- with (include "ferricheck.egressEnv" . | trim) }}
+            {{- . | nindent 12 }}
+            {{- end }}
             - { name: FERRICHECK_BIND, value: "0.0.0.0:8080" }
             # /metrics on a port of its own, which only the cluster reaches;
             # the API's port serves none.
             - { name: FERRICHECK_METRICS_BIND, value: "0.0.0.0:9464" }
             - { name: FERRICHECK_PUBLIC_URL, value: {{ .Values.publicUrl | quote }} }
-            - { name: FERRICHECK_STORAGE, value: {{ .Values.storage.url | quote }} }
+            - { name: FERRICHECK_STORAGE, value: {{ include "ferricheck.storageUrl" . | quote }} }
             - { name: FERRICHECK_DATABASE_POOL, value: {{ .Values.controlPlane.databasePool | quote }} }
             - { name: FERRICHECK_DATABASE_BACKGROUND_POOL, value: {{ .Values.controlPlane.databaseBackgroundPool | quote }} }
             - { name: FERRICHECK_TRUST_PROXY, value: {{ .Values.trustProxy | quote }} }
+            {{- if .Values.controlPlane.embeddedRunner.enabled }}
+            - { name: HOME, value: "/tmp" }
+            - { name: FERRICHECK_EMBEDDED_RUNNER, value: "true" }
+            - { name: FERRICHECK_RUNNER_CONCURRENCY, value: {{ .Values.controlPlane.embeddedRunner.concurrency | quote }} }
+            - { name: FERRICHECK_RUNNER_BROWSERS, value: {{ .Values.controlPlane.embeddedRunner.browsers | quote }} }
+            {{- end }}
             {{- if .Values.gateway.enabled }}
             - { name: FERRICHECK_SESSION_URL, value: {{ required "gateway.url names where clients and runners reach the gateway" .Values.gateway.url | quote }} }
             {{- end }}
@@ -71,6 +92,7 @@ spec:
             - { name: AWS_ENDPOINT, value: {{ . | quote }} }
             {{- end }}
             - { name: AWS_ALLOW_HTTP, value: {{ .Values.storage.allowHttp | quote }} }
+            - { name: AWS_VIRTUAL_HOSTED_STYLE_REQUEST, value: {{ .Values.storage.virtualHostedStyle | quote }} }
             # Another replica relays a browser session here. A Deployment's
             # pods have no stable name, and the relay only needs the address
             # while the pod that holds the session lives.
@@ -99,9 +121,23 @@ spec:
             capabilities: { drop: ["ALL"] }
           volumeMounts:
             - { name: tmp, mountPath: /tmp }
+            {{- if .Values.storage.persistence.enabled }}
+            - { name: artifacts, mountPath: {{ .Values.storage.persistence.mountPath | quote }} }
+            {{- end }}
+            {{- with .Values.controlPlane.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
       volumes:
         - name: tmp
           emptyDir: {}
+        {{- if .Values.storage.persistence.enabled }}
+        - name: artifacts
+          persistentVolumeClaim:
+            claimName: {{ include "ferricheck.fullname" . }}-artifacts
+        {{- end }}
+        {{- with .Values.controlPlane.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
       {{- with .Values.controlPlane.nodeSelector }}
       nodeSelector: {{- toYaml . | nindent 8 }}
       {{- end }}

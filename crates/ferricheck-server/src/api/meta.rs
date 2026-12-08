@@ -23,6 +23,8 @@ pub fn router() -> OpenApiRouter<AppState> {
 pub struct MetaResponse {
   /// Server version (`CARGO_PKG_VERSION`).
   pub version: String,
+  /// Commit SHA this build was produced from (`FERRICHECK_BUILD_SHA`), if set.
+  pub build_sha: Option<String>,
   /// `"cloud"` when built with the `cloud` feature and plans are enabled,
   /// otherwise `"self_hosted"`.
   pub edition: &'static str,
@@ -36,8 +38,10 @@ pub struct MetaResponse {
   pub needs_setup: bool,
   /// Whether outbound SMTP email is configured.
   pub email: bool,
-  /// Whether a server-wide `ANTHROPIC_API_KEY` is configured.
+  /// Whether a server-wide AI provider is configured.
   pub ai: bool,
+  /// Whether a server-wide AI provider is configured (explicit capability flag).
+  pub ai_configured: bool,
   /// Whether Twilio SMS/voice paging is configured.
   pub phone_paging: bool,
 }
@@ -56,15 +60,25 @@ impl MetaResponse {
       Signup::Open => "open",
       Signup::Invite => "invite",
     };
+    let build_sha = state
+      .config
+      .build_sha
+      .as_deref()
+      .map(str::trim)
+      .filter(|sha| !sha.is_empty())
+      .map(str::to_owned);
+    let ai_configured = state.ai.has_server_key();
     Self {
       version: env!("CARGO_PKG_VERSION").to_owned(),
+      build_sha,
       edition,
       billing,
       plans,
       signup,
       needs_setup,
       email: state.mailer.configured(),
-      ai: state.ai.has_server_key(),
+      ai: ai_configured,
+      ai_configured,
       phone_paging: state.twilio.is_some(),
     }
   }
@@ -96,13 +110,15 @@ mod tests {
   fn meta_response_serializes_camel_case() {
     let meta = MetaResponse {
       version: "0.1.0".to_owned(),
+      build_sha: Some("deadbeef".to_owned()),
       edition: "self_hosted",
       billing: false,
       plans: false,
       signup: "open",
       needs_setup: true,
       email: false,
-      ai: false,
+      ai: true,
+      ai_configured: true,
       phone_paging: false,
     };
     let value = serde_json::to_value(&meta).unwrap();
@@ -110,13 +126,15 @@ mod tests {
       value,
       serde_json::json!({
         "version": "0.1.0",
+        "buildSha": "deadbeef",
         "edition": "self_hosted",
         "billing": false,
         "plans": false,
         "signup": "open",
         "needsSetup": true,
         "email": false,
-        "ai": false,
+        "ai": true,
+        "aiConfigured": true,
         "phonePaging": false,
       })
     );

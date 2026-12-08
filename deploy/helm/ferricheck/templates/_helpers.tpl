@@ -65,3 +65,74 @@ pods until the key is there.
 {{ include "ferricheck.secretEnv" (dict "root" . "name" "FERRICHECK_SECRET_KEY" "key" "secretKey") }}
 {{ include "ferricheck.secretEnv" (dict "root" . "name" "FERRICHECK_SECRET_KEYS_PREVIOUS" "key" "secretKeysPrevious" "optional" true) }}
 {{- end -}}
+
+{{/* Storage URL: defaults to file://<mountPath> when persistence is enabled and storage.url is empty. */}}
+{{- define "ferricheck.storageUrl" -}}
+{{- if .Values.storage.url -}}
+{{ .Values.storage.url }}
+{{- else if .Values.storage.persistence.enabled -}}
+file://{{ .Values.storage.persistence.mountPath }}
+{{- else -}}
+s3://ferricheck/artifacts
+{{- end -}}
+{{- end -}}
+
+{{/* Formats either a comma-separated string or a YAML list as CSV. */}}
+{{- define "ferricheck.csv" -}}
+{{- if kindIs "slice" . -}}
+{{ join "," . }}
+{{- else if . -}}
+{{ . }}
+{{- end -}}
+{{- end -}}
+
+{{/* Multi-provider BYOK AI configuration for the control plane. */}}
+{{- define "ferricheck.aiEnv" -}}
+{{- with .Values.ai }}
+{{- with .provider }}
+- { name: FERRICHECK_AI_PROVIDER, value: {{ . | quote }} }
+{{- end }}
+{{- with .baseUrl }}
+- { name: FERRICHECK_AI_BASE_URL, value: {{ . | quote }} }
+{{- end }}
+{{- with .model }}
+- { name: FERRICHECK_AI_MODEL, value: {{ . | quote }} }
+{{- end }}
+{{- with .agentModel }}
+- { name: FERRICHECK_AI_AGENT_MODEL, value: {{ . | quote }} }
+{{- end }}
+{{- with .triageModel }}
+- { name: FERRICHECK_AI_TRIAGE_MODEL, value: {{ . | quote }} }
+{{- end }}
+{{- with .awsRegion }}
+- { name: FERRICHECK_AWS_REGION, value: {{ . | quote }} }
+{{- end }}
+{{- end }}
+{{- end -}}
+
+{{/* OpenTelemetry OTLP export settings shared by controlPlane and gateway. */}}
+{{- define "ferricheck.otelEnv" -}}
+{{- with .Values.otel.endpoint }}
+- { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: {{ . | quote }} }
+{{- end }}
+{{- if or .Values.otel.headers .Values.secrets.existingSecret }}
+{{ include "ferricheck.secretEnv" (dict "root" . "name" "OTEL_EXPORTER_OTLP_HEADERS" "key" "otelHeaders" "optional" true) }}
+{{- end }}
+{{- end -}}
+
+{{/* Granular SSRF egress policy shared by controlPlane and gateway. */}}
+{{- define "ferricheck.egressEnv" -}}
+{{- with .Values.egress }}
+- { name: FERRICHECK_ALLOW_PRIVATE_EGRESS, value: {{ .allowPrivate | default false | quote }} }
+{{- with (include "ferricheck.csv" .allowCidrs) }}
+- { name: FERRICHECK_EGRESS_ALLOW_CIDRS, value: {{ . | quote }} }
+{{- end }}
+{{- with (include "ferricheck.csv" .allowHosts) }}
+- { name: FERRICHECK_EGRESS_ALLOW_HOSTS, value: {{ . | quote }} }
+{{- end }}
+{{- with (include "ferricheck.csv" .denyCidrs) }}
+- { name: FERRICHECK_EGRESS_DENY_CIDRS, value: {{ . | quote }} }
+{{- end }}
+- { name: FERRICHECK_EGRESS_ALLOW_METADATA, value: {{ .allowMetadata | default false | quote }} }
+{{- end }}
+{{- end -}}

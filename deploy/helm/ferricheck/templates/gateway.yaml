@@ -33,6 +33,10 @@ spec:
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
+        {{- if .Values.storage.persistence.enabled }}
+        runAsGroup: 10001
+        fsGroup: 10001
+        {{- end }}
         seccompProfile: { type: RuntimeDefault }
       containers:
         - name: gateway
@@ -45,9 +49,15 @@ spec:
             {{- include "ferricheck.controlPlaneEnv" . | nindent 12 }}
             {{- include "ferricheck.secretEnv" (dict "root" . "name" "AWS_ACCESS_KEY_ID" "key" "awsAccessKeyId" "optional" true) | nindent 12 }}
             {{- include "ferricheck.secretEnv" (dict "root" . "name" "AWS_SECRET_ACCESS_KEY" "key" "awsSecretAccessKey" "optional" true) | nindent 12 }}
+            {{- with (include "ferricheck.otelEnv" . | trim) }}
+            {{- . | nindent 12 }}
+            {{- end }}
+            {{- with (include "ferricheck.egressEnv" . | trim) }}
+            {{- . | nindent 12 }}
+            {{- end }}
             - { name: FERRICHECK_BIND, value: "0.0.0.0:8080" }
             - { name: FERRICHECK_PUBLIC_URL, value: {{ .Values.publicUrl | quote }} }
-            - { name: FERRICHECK_STORAGE, value: {{ .Values.storage.url | quote }} }
+            - { name: FERRICHECK_STORAGE, value: {{ include "ferricheck.storageUrl" . | quote }} }
             - { name: FERRICHECK_DATABASE_POOL, value: {{ .Values.gateway.databasePool | quote }} }
             - { name: FERRICHECK_DATABASE_BACKGROUND_POOL, value: {{ .Values.gateway.databaseBackgroundPool | quote }} }
             - { name: FERRICHECK_TRUST_PROXY, value: {{ .Values.trustProxy | quote }} }
@@ -56,6 +66,7 @@ spec:
             - { name: AWS_ENDPOINT, value: {{ . | quote }} }
             {{- end }}
             - { name: AWS_ALLOW_HTTP, value: {{ .Values.storage.allowHttp | quote }} }
+            - { name: AWS_VIRTUAL_HOSTED_STYLE_REQUEST, value: {{ .Values.storage.virtualHostedStyle | quote }} }
             - name: POD_IP
               valueFrom: { fieldRef: { fieldPath: status.podIP } }
             - { name: FERRICHECK_INTERNAL_URL, value: "http://$(POD_IP):8080" }
@@ -78,9 +89,17 @@ spec:
             capabilities: { drop: ["ALL"] }
           volumeMounts:
             - { name: tmp, mountPath: /tmp }
+            {{- if .Values.storage.persistence.enabled }}
+            - { name: artifacts, mountPath: {{ .Values.storage.persistence.mountPath | quote }} }
+            {{- end }}
       volumes:
         - name: tmp
           emptyDir: {}
+        {{- if .Values.storage.persistence.enabled }}
+        - name: artifacts
+          persistentVolumeClaim:
+            claimName: {{ include "ferricheck.fullname" . }}-artifacts
+        {{- end }}
       {{- with .Values.gateway.nodeSelector }}
       nodeSelector: {{- toYaml . | nindent 8 }}
       {{- end }}
