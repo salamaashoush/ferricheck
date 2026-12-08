@@ -12,7 +12,13 @@ This server installs the CLI that matches its own version, for macOS and Linux o
 curl -fsSL {% var "origin" /%}/install.sh | sh
 ```
 
-The script downloads the release, refuses it unless its checksum matches the one published beside it, and installs `ferricheck` into `~/.local/bin`; set `FERRICHECK_INSTALL_DIR` to put it elsewhere.
+Before you have a server running (or to install operator binaries such as `ferricheck-runner`, `ferricheck-tunnel`, or `ferricheck-server` via `--bin`), you can also use the standalone installer from GitHub Releases:
+
+```shell
+curl -fsSL https://raw.githubusercontent.com/salamaashoush/ferricheck/main/install.sh | sh
+```
+
+Both scripts verify the SHA-256 checksum published beside the archive and install `ferricheck` into `~/.local/bin` (override with `--dir` or `FERRICHECK_INSTALL_DIR`). Add shell completions with the `completions` subcommand (`zsh`, `bash`, `fish`, `powershell`, `elvish`) and keep the CLI up to date with the `upgrade` subcommand.
 
 ## Sign in
 

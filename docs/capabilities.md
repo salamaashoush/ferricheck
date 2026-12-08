@@ -225,7 +225,7 @@ own suite. The design is `design/suites.md`.
 | A tunnel's offline alert | Tunnel, Settings, Offline alert | `offlineAlertMinutes` on the tunnel | `tunnels.rs` `the_offline_alert_fires_once_with_checks_and_recovers` |
 | A run whose tunnel had no agent, not judged | none: the run reads Not judged and names the tunnel | `errorCause: tunnel_offline`, `tunnel` and `GET .../runs/{id}/traffic` on a run | `e2e.rs` `a_check_through_a_tunnel_with_no_agent_is_not_judged`, `engine.rs` `a_run_whose_tunnel_had_no_agent_is_never_judged_nor_retried_elsewhere` |
 | Traffic through a tunnel, filtered | Tunnel, Traffic | `GET .../tunnels/{id}/streams?outcome=&kind=&host=&since=` | `web/e2e/tunnels.test.ts` |
-| Health probes on an agent | `--health-addr` on `ferricheck tunnel` | `/healthz`, `/readyz` | `ferricheck-runner` `readyz_flips_on_the_first_accepted_socket` |
+| Health probes on an agent | `--health-addr` on `ferricheck-tunnel` (or `ferricheck-runner tunnel`) | `/healthz`, `/readyz` | `ferricheck-tunnel` `readyz_flips_on_the_first_accepted_socket` |
 | Refusing agents older than a version | `FERRICHECK_MIN_TUNNEL_VERSION` on the control plane | `426` on the agent's socket; `versionStatus` on an agent | `tunnels.rs` `agents_older_than_the_minimum_are_refused` |
 | Tunnels from a terminal | `ferricheck tunnels list\|get\|create\|keys\|allowlist\|delete` | the same routes | `crates/ferricheck/tests/tunnels.rs` |
 | Public pools that take only sandboxed runners | `FERRICHECK_SANDBOX` on the runner; staff make a public pool's keys | `403` on register, claim and heartbeat for a runner without a sandbox | `isolation.rs` `a_public_pool_takes_only_sandboxed_workers`, `a_public_pool_registers_only_sandboxed_runners`, `the_database_keeps_public_pools_sandboxed` |

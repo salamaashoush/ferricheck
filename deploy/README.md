@@ -1,10 +1,20 @@
 # Deploying ferricheck
 
-Production and self-hosted deployment templates for ferricheck, using the published multi-arch (`linux/amd64`, `linux/arm64`) images on GitHub Container Registry:
+Production and self-hosted deployment templates for ferricheck, using the published multi-arch (`linux/amd64`, `linux/arm64`) slim multi-target images on GitHub Container Registry:
 
-- `ghcr.io/salamaashoush/ferricheck` — control plane (`ferricheck-server`), CLI, runner, and tunnel agent (`ferricheck`), bundled with `ferridriver v0.9.0`.
-- `ghcr.io/salamaashoush/ferricheck-web` — TanStack Start SSR web app and `/docs` portal.
-- `ghcr.io/salamaashoush/ferricheck-job` — hardened sandbox image ([`Dockerfile.sandbox`](../Dockerfile.sandbox)) for per-job browser isolation.
+- `ghcr.io/salamaashoush/ferricheck-server` (~45 MB) — slim control plane (`ferricheck-server serve|gateway|migrate|keys|operator|healthcheck`), with no Chromium, ffmpeg, docker, or kubectl.
+- `ghcr.io/salamaashoush/ferricheck-runner` (~220 MB) — sandboxed runner orchestrator (`ferricheck-runner`) with `docker` and `kubectl` CLIs (no Chromium or ffmpeg).
+- `ghcr.io/salamaashoush/ferricheck-tunnel` (~25 MB) — minimal standalone outbound tunnel proxy (`ferricheck-tunnel`).
+- `ghcr.io/salamaashoush/ferricheck-selfhost` (~1.4 GB) — all-in-one single-box server with embedded runner, Chromium, axe-core, ffmpeg, and `ferridriver v0.9.0`.
+- `ghcr.io/salamaashoush/ferricheck-job` — hardened per-job browser sandbox ([`Dockerfile.sandbox`](../Dockerfile.sandbox)) with `ferricheck-sandbox`, `ferridriver v0.9.0`, Chromium, Firefox, WebKit, Lightpanda, and axe-core.
+- `ghcr.io/salamaashoush/ferricheck-web` — TanStack Start SSR web dashboard and offline `/docs` portal (zero marketing bloat).
+- `ghcr.io/salamaashoush/ferricheck-site` — standalone `ferricheck.com` marketing website ([`site/`](../site/README.md)).
+
+To install the lean `ferricheck` CLI (or `ferricheck-runner` / `ferricheck-tunnel` / `ferricheck-server`) directly on a host from GitHub Releases with SHA-256 verification:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/salamaashoush/ferricheck/main/install.sh | sh
+```
 
 ## Deployment Targets
 

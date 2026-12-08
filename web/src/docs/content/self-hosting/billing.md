@@ -3,13 +3,12 @@ summary: Selling plans through Stripe, step by step: the meters, the products an
 ---
 
 Commercial plan tiers and Stripe billing are off by default: every
-self-hosted install runs unrestricted (`FERRICHECK_EDITION=self-hosted`) with
-no paywalls, quotas, or browser minute metering. Set
-`FERRICHECK_EDITION=cloud` (on a binary built with the `cloud` feature,
-included in the default `CARGO_FEATURES=otel,cloud` image) alongside your
-Stripe credentials to enable commercial plans and billing. Build a stripped
-self-hosted-only binary with `--build-arg CARGO_FEATURES=otel` to omit the
-`cloud` feature altogether.
+self-hosted install runs unrestricted under `FSL-1.1-ALv2`
+(`FERRICHECK_EDITION=self-hosted`) with no paywalls, quotas, or browser minute
+metering — billing routes and background reporting loops are disabled, and
+startup refuses to boot if `STRIPE_*` variables are set. Set
+`FERRICHECK_EDITION=cloud` alongside your Stripe credentials to enable
+commercial plans (`organization_billing`) and Stripe billing.
 
 This page turns Stripe billing on for a hosted deployment. Do it in a Stripe
 sandbox first; every step is the same in live mode.

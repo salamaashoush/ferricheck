@@ -4,8 +4,9 @@ summary: Reach hosts only your network can, from a shared location, through an a
 
 A tunnel lets jobs on any location reach hosts only one network can reach,
 a staging app behind a firewall or an app on a developer's laptop, without
-opening anything inbound. It belongs to a project. An agent inside the
-network, `ferricheck tunnel`, connects out to the control plane and opens
+opening anything inbound. It belongs to a project. A lightweight standalone
+agent inside the network, `ferricheck-tunnel` (or `ferricheck-runner tunnel`),
+connects out to the control plane and opens
 connections there for the jobs that name the tunnel: checks (the Tunnel
 field of the check form, `tunnelId` in the API, `tunnel = "office"` in a
 declaration), suite runs (`ferricheck run --tunnel office`) and browser
@@ -16,14 +17,18 @@ office`, or `create_session`'s `tunnel_id` for an agent).
    `POST /api/v1/orgs/{org}/projects/{project}/tunnels`, or
    `ferricheck tunnels create office --allow ...`) with an allowlist. Its
    first key, `default`, is shown once, on the Add an agent page with the
-   commands for Docker, Compose, Kubernetes, a Linux service and the binary.
-2. Start an agent where the hosts are reachable:
+   commands for Docker (`ghcr.io/salamaashoush/ferricheck-tunnel`, ~25 MB),
+   Compose, Kubernetes, a Linux service and the binary.
+2. Install the binary (`curl -fsSL https://raw.githubusercontent.com/salamaashoush/ferricheck/main/install.sh | sh -s -- --bin ferricheck-tunnel`) or run the container where the hosts are reachable:
 
    ```bash
    FERRICHECK_URL=https://ferricheck.example.com \
    FERRICHECK_TUNNEL_KEY=fct_... \
-   ferricheck tunnel --name office
+   ferricheck-tunnel --name office
    ```
+
+   Use `ferricheck-tunnel healthcheck --url http://127.0.0.1:9090/readyz` for
+   container readiness probes without `curl`.
 
    The key decides the tunnel; `--name` is only shown beside the agent, so
    renaming the tunnel keeps its agents working. It keeps

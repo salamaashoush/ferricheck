@@ -217,10 +217,10 @@ A sandboxed runner:
 FERRICHECK_URL=https://ferricheck.example.com \
 FERRICHECK_LOCATION_KEY=fcl_... \
 FERRICHECK_SANDBOX=docker \
-FERRICHECK_SANDBOX_IMAGE=registry.example.com/ferricheck-job@sha256:... \
+FERRICHECK_SANDBOX_IMAGE=ghcr.io/salamaashoush/ferricheck-job@sha256:... \
 FERRICHECK_RUNNER_WORK_DIR=/var/lib/ferricheck \
 FERRICHECK_RUNNER_LISTEN=0.0.0.0:9465 \
-ferricheck runner
+ferricheck-runner run
 ```
 
 | Variable                                                                                                                                                                                           | Purpose                                                                                                                                                                                                                      |
@@ -320,7 +320,7 @@ through the proxy but internal services directly lists those services in
 ```bash
 HTTPS_PROXY=http://proxy.corp.example.com:3128 \
 NO_PROXY=.corp.example.com,10.0.0.0/8 \
-ferricheck runner
+ferricheck-runner run
 ```
 
 TCP and DNS checks connect directly. A check going through the proxy shows
@@ -367,7 +367,7 @@ config = { url = "https://intranet.corp.example.com/health", tls = { caBundle = 
 browser session's browser with extra Chromium switches, comma separated:
 
 ```bash
-FERRICHECK_SESSION_BROWSER_ARGS=--site-per-process ferricheck runner
+FERRICHECK_SESSION_BROWSER_ARGS=--site-per-process ferricheck-runner run
 ```
 
 - `--site-per-process` runs each site in a process of its own, as desktop
@@ -409,7 +409,7 @@ headless Wayland compositor (`wlandr`).
   `FERRICHECK_WLANDR` (`serve --embedded-runner` accepts the same option):
 
   ```bash
-  FERRICHECK_WLANDR=/usr/local/bin/wlandr ferricheck runner
+  FERRICHECK_WLANDR=/usr/local/bin/wlandr ferricheck-runner run
   ```
 
   On sandboxed runners, `wlandr --version` is probed inside the configured

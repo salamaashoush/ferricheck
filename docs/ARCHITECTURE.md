@@ -19,7 +19,7 @@ the run path: a scheduled run is a plain script.
                                               | Postgres (state, queue, LISTEN/NOTIFY)
                                               | object store (artifacts: fs or S3)
             +---------------------------------+----------------------------------------+
-            | runner (ferricheck runner), any number per location                      |
+            | runner (ferricheck-runner run), any number per location                  |
             | claim offers -> ack -> execute -> stream artifacts -> report; heartbeat  |
             +--------------------------------------------------------------------------+
 ```
@@ -39,12 +39,14 @@ in-process with the caller's credential, so any replica answers it.
 Runners only make outbound connections to the control plane (HTTPS
 requests, and a WebSocket while a browser session runs or a job's
 connections go through a tunnel), so a private location is a runner inside
-a customer's network with nothing exposed; a tunnel agent (below) is the
-same binary, forwarding connections rather than running jobs. That binary
-is `ferricheck`, the CLI customers install, which links nothing of the
-control plane; the control plane is `ferricheck-server` (Crates). A
-runner can serve `/healthz`, `/readyz` and `/metrics` on a port of its own
-for the platform it is deployed on; the control plane never calls it.
+a customer's network with nothing exposed. Operators run `ferricheck-runner`
+(`ferricheck-runner run` / `ferricheck-runner tunnel`) for private-location
+execution and sandboxes, or the standalone `ferricheck-tunnel` binary for
+lightweight outbound tunneling without runner dependencies. Developers and CI
+install the lean `ferricheck` CLI, which links neither the control plane
+(`ferricheck-server`) nor the operator runner daemon (`ferricheck-runner`); see
+Crates below. A runner can serve `/healthz`, `/readyz` and `/metrics` on a port
+of its own for the platform it is deployed on; the control plane never calls it.
 
 ## Hot paths and what keeps them fast
 
@@ -1019,20 +1021,34 @@ Usage is kept 400 days and outlives the pool it ran on. Runs a day and the
 admin page's counts read `usage_hourly` too; recording a run writes no
 counter of its own.
 
-### Plans and billing
+### Plans and billing (`src/cloud/` and `FERRICHECK_EDITION`)
 
-The plan catalogue is `plans.rs`: Free, Pro, Team and Enterprise, each with
-its limits, in code. An organization's plan is a generated column: the plan
+Commercial SaaS plan limits, quotas, and Stripe billing live in a dedicated
+`crates/ferricheck-server/src/cloud/` module (`plans.rs`, `api.rs`, `billing/`)
+gated behind one explicit runtime switch: **`FERRICHECK_EDITION=self-hosted|cloud`**
+(default: `self-hosted`). Under `self-hosted`, every feature is unlocked with
+zero paywalls (`FSL-1.1-ALv2`), billing routes and background reporting loops
+are disabled, and startup refuses to boot if `STRIPE_*` variables are set.
+Only under `FERRICHECK_EDITION=cloud` are commercial plans enforced and billing
+routes mounted.
+
+The plan catalogue is `cloud/plans.rs`: Free, Pro, Team and Enterprise, each with
+its limits, in code. Commercial billing state is normalized into the
+`organization_billing` table (separate from `organizations`, introduced in the
+6 squashed Postgres 18 baseline migrations `0001_identity_and_tenancy.sql` …
+`0006_observability_audit_and_billing.sql`). An organization's plan is a
+generated column on `organization_billing`: the plan
 an operator assigned (`assigned_plan`), else the one its Stripe
 subscription pays for (`billing_plan`), else Free, so no path can write a
 plan neither stands behind. What Pro and Team cost is not in code:
-`billing::catalogue` reads each plan's two Stripe prices, a flat base and a
+`cloud::billing::catalogue` reads each plan's two Stripe prices, a flat base and a
 metered price whose first graduated tier is the included browser minutes
 and whose second is a minute's price, and the meter behind them, every ten
-minutes. `GET /api/v1/public/plans` serves the catalogue to the pricing
-page, the billing page and anyone else, so a price is written in Stripe
-only. A server without the Stripe key, the webhook secret and a plan's
-prices has no billing: plans are assigned and nothing below applies.
+minutes. `GET /api/v1/public/plans` serves the catalogue to the marketing site,
+the billing page and anyone else, so a price is written in Stripe
+only. Under `FERRICHECK_EDITION=cloud`, a server without the Stripe key, the
+webhook secret and a plan's prices runs with assigned plans only and disables
+Stripe metering.
 
 **The subscription decides the plan** (`billing::subscription`). Checkout
 makes it, with a trial for an organization's first. Every webhook about a
@@ -1990,9 +2006,13 @@ query or body carries the error envelope with its code.
 
 `agent` is a tool loop over ferricheck's multi-provider AI client (`ai/`),
 supporting Anthropic Messages, OpenAI-compatible endpoints (including local
-Ollama and vLLM via custom base URLs), and Amazon Bedrock — configured either
-server-wide or per-organization via BYOK (`api/ai_provider.rs`, credentials
-envelope-encrypted under the org's data key). A run is a row in `agent_runs`:
+Ollama and vLLM via custom base URLs), and Amazon Bedrock (using dedicated
+`FERRICHECK_BEDROCK_REGION`, `FERRICHECK_BEDROCK_ACCESS_KEY_ID`,
+`FERRICHECK_BEDROCK_SECRET_ACCESS_KEY`, `FERRICHECK_BEDROCK_SESSION_TOKEN`, or
+`AWS_BEARER_TOKEN_BEDROCK` credentials decoupled from S3 `AWS_*` storage
+variables) — configured either server-wide or per-organization via BYOK
+(`/api/v1/orgs/{org}/ai-provider` in `api/ai_provider.rs`, gated by the
+`ai.manage` permission and envelope-encrypted under the org's data key). A run is a row in `agent_runs`:
 its kind (`author` writes a browser check from a goal, `incident` investigates
 an open incident, `task` executes an autonomous goal-driven browser workflow),
 the conversation (`messages`), the tool calls of the last turn not yet done
@@ -2056,9 +2076,11 @@ incident's timeline as the agent.
 A tunnel lets jobs on any location reach hosts only one network can reach.
 It is a row in `tunnels`, owned by a project, with an allowlist and any
 number of named keys (`tunnel_keys`, `fct_`, kept by their SHA-256 hash),
-each of which pins the tunnel. An agent is the same binary in tunnel mode
-(`ferricheck tunnel` with `FERRICHECK_TUNNEL_KEY`, code in
-`ferricheck-runner`'s `tunnel` module); it only connects out, keeping a few
+each of which pins the tunnel. An operator runs the standalone
+`ferricheck-tunnel` binary (or `ferricheck-runner tunnel`) with
+`FERRICHECK_TUNNEL_KEY` (implemented in the `ferricheck-tunnel` crate, which
+also powers ephemeral CLI tunnels via `ferricheck run --tunnel` and
+`ferricheck session open --tunnel`); it only connects out, keeping a few
 WebSockets to `/tunnel/v1/socket` (three by default), and every agent with
 one of the tunnel's keys shares its traffic. Checks (`checks.tunnel_id`,
 held against deletion like an environment), suite runs and sessions name a
@@ -2697,51 +2719,90 @@ the project's rows (`docs/design/projects.md`, Lifecycle).
 
 ## Crates
 
-- `ferricheck-core`: domain types shared by server, runner and CLI (all 14
+The workspace is split into **9 Rust crates** producing **6 binaries** (`ferricheck`, `ferricheck-runner`, `ferricheck-tunnel`, `ferricheck-server`, `ferricheck-sandbox`, and `ferricheck-load`):
+
+- `ferricheck-core`: domain types shared by server, runner, tunnel, and CLI (all 14
   check configs, SLOs, Web Bot Auth RFC 9421 signing, visual masks), the
   runner wire protocol, the stream multiplexer of sessions and tunnels,
   tunnel allowlists, assertion evaluation, the shutdown signal and the MCP
   tools' documented shape.
-- `ferricheck-server`: database, API, scheduler, engine, notifier, storage,
-  multi-provider BYOK AI, 129-tool `/mcp` server, SIEM audit streaming, Staff
-  Instance Admin, and the operator's binary, `ferricheck-server` (`src/bin`):
-  `serve` (with `--embedded-runner`, a runner in its process for a small
-  install), `gateway`, `migrate`, `keys`, `operator`, `openapi`, and the
+- `ferricheck-exec`: check execution engine (all 14 check kinds via native Rust
+  clients and `ferridriver v0.9.0`) and secret redactor shared by the developer
+  CLI (`ferricheck test --local`) and the operator runner daemon
+  (`ferricheck-runner`), with lightweight trait hooks so the CLI never pulls
+  daemon or sandbox dependencies.
+- `ferricheck-tunnel`: lightweight standalone outbound tunnel agent binary
+  (`ferricheck-tunnel`, `ferricheck-tunnel healthcheck`) and shared client library
+  powering both operator tunnel agents and ephemeral CLI tunnels (`ferricheck run
+  --tunnel`, `ferricheck session open --tunnel`).
+- `ferricheck-runner`: operator private-location runner & tunnel daemon binary
+  (`ferricheck-runner run`, `ferricheck-runner tunnel`, `ferricheck-runner
+  healthcheck`) and library: job claiming, per-job egress proxy, Docker/Podman/
+  Kubernetes sandboxes with `StandbyPool` pre-booted containers, and browser
+  sessions.
+- `ferricheck-server`: database (6 squashed domain baseline Postgres 18
+  migrations: `0001_identity_and_tenancy.sql` … `0006_observability_audit_and_billing.sql`),
+  API, scheduler, engine, notifier, storage, multi-provider BYOK AI (`ai.manage`
+  on `/ai-provider`, decoupled `FERRICHECK_BEDROCK_*` credentials), 129-tool
+  `/mcp` server, SIEM audit streaming, Staff Instance Admin, `src/cloud/`
+  commercial SaaS gating (`FERRICHECK_EDITION=self-hosted|cloud`), and the
+  operator's binary, `ferricheck-server` (`src/bin`): `serve` (with
+  `--embedded-runner` when compiled with the `embedded-runner` feature),
+  `gateway`, `migrate`, `keys`, `operator`, `openapi`, `healthcheck`, and the
   hidden `reference` that prints its commands and the MCP tools for the docs.
-  Optional Cargo features: `cloud` (default, commercial SaaS billing/Stripe;
-  omit with `--no-default-features` for a stripped self-hosted-only binary)
-  and `otel` (control-plane OTLP trace export).
-- `ferricheck-runner`: the runner agent and its executors powered by
-  `ferridriver v0.9.0`, a job's egress proxy, Docker/Podman/Kubernetes
-  sandboxes with `StandbyPool` pre-booted containers, browser sessions, and
-  the tunnel agent.
-- `ferricheck-sandbox`: the program inside a job's sandbox (`Dockerfile.sandbox`),
-  the bridge to the runner and the `exec` that starts `ferridriver`; built
-  into the job image only.
-- `ferricheck`: the CLI customers install (`/install.sh`), which drives a
-  control plane over its API (`login`, `selfhost`, `init`, `migrate`,
-  `record`, `deploy`, `export`, `test`, `trigger`, `run`, `session`, `agent`,
-  `checks`, `runs`, `slos`, `change-events`, `bot-auth`, `incidents`,
-  `status-pages`, `visual`, `locations`, `runners`, `tunnels`, `variables`,
-  `audit-destinations`, `skills`, each with `--output json`) and runs a
-  private location's `runner` and `tunnel` agent. It links nothing of the
-  control plane: no `ferricheck-server`, no sqlx, no mail or billing, and
-  `tests/dependencies.rs` fails when one comes back. `skills` describes the
-  MCP tools from the reference `ferricheck-server reference mcp` writes into
-  the docs, which a test holds equal to the server's.
-- `ferricheck-cli-common`: what both binaries' command lines share: the
+  Optional Cargo features: `embedded-runner` (default; omit with
+  `--no-default-features` for a slim control-plane-only binary) and `otel`
+  (control-plane OTLP trace export).
+- `ferricheck-sandbox`: the minimal loopback bridge and `exec` wrapper inside a
+  job's sandbox (`Dockerfile.sandbox`, `ghcr.io/salamaashoush/ferricheck-job`);
+  built into the job image only.
+- `ferricheck`: the lean developer & CI CLI installed via the root `install.sh`
+  (GitHub Releases, SHA-256 verified) or `<your-server>/install.sh`. Drives a
+  control plane over its API (`login`, `selfhost`, `init`, `migrate playwright`,
+  `record`, `deploy`, `export`, `test --local`, `trigger`, `run` w/ `--tunnel`,
+  `session`, `agent`, `checks`, `runs`, `slos`, `change-events`, `bot-auth`,
+  `incidents`, `status-pages`, `visual`, `locations`, `runners`, `tunnels`,
+  `variables`, `audit-destinations`, `completions`, `upgrade`, `skills`, each
+  with `--output json`). It links neither the control plane (`ferricheck-server`)
+  nor the operator runner daemon (`ferricheck-runner`): no sqlx, no mail, no
+  sandbox orchestrator, and `tests/dependencies.rs` fails when one comes back.
+  `skills` describes the MCP tools from the reference `ferricheck-server
+  reference mcp` writes into the docs, which a test holds equal to the server's.
+- `ferricheck-cli-common`: what the CLI and operator binaries share: the
   options every command takes (`--output`, `--log-json`), logging and the
   `otel` feature, the `{ ok, data, error }` envelope, and the command
   reference the docs render.
 - `ferricheck-load`: load and soak test harness (`just load`) that spins up
-  two release `ferricheck-server` replicas, real `ferricheck runner`
-  processes, and a tunnel agent to benchmark suite scale, concurrent
+  two release `ferricheck-server` replicas, real `ferricheck-runner`
+  processes, and a `ferricheck-tunnel` agent to benchmark suite scale, concurrent
   sessions, tunnel throughput, replica/runner failover, monitor isolation,
   traffic interference, and multi-tenant dispatch latency.
 
-The web app (`web/`) is TanStack Start with shadcn/ui, talking to `/api/v1`.
-Its navigation is one declaration, `web/src/lib/navigation.ts`: the
-sidebar's sections (with the routed tabs of Alerts and Variables), Usage
-and Settings at its foot, and the settings menus, which hold only how the
-organization or project is configured. The sidebar, Find, the project
-switcher and the end-to-end specs all read it (docs/design/DESIGN.md).
+### Web App, Marketing Site, and Container Images
+
+- **Web app (`web/`, `ghcr.io/salamaashoush/ferricheck-web`)**: TanStack Start
+  (React 19 + SSR + shadcn/ui) dashboard and offline Markdoc `/docs` portal
+  talking to `/api/v1`. Contains zero marketing-site code, so self-hosters get a
+  clean app bundle and top-level org slugs (`security`, `product`, `legal`,
+  `pricing`, etc.) are never reserved. Its navigation is one declaration,
+  `web/src/lib/navigation.ts`: the sidebar's sections (with the routed tabs of
+  Alerts and Variables), Usage and Settings at its foot, and the settings menus,
+  which hold only how the organization or project is configured. The sidebar,
+  Find, the project switcher and the end-to-end specs all read it
+  (`docs/design/DESIGN.md`).
+- **Marketing site (`site/`, `ghcr.io/salamaashoush/ferricheck-site`)**:
+  standalone Vite + React static website for `ferricheck.com`, completely
+  decoupled from `web/` (no `FERRICHECK_SITE` mode toggle).
+- **Slim multi-target GHCR images**:
+  - `ghcr.io/salamaashoush/ferricheck-server` (~45 MB): slim control plane /
+    gateway / migrate (no Chromium, ffmpeg, docker, or kubectl).
+  - `ghcr.io/salamaashoush/ferricheck-runner` (~220 MB): sandboxed orchestrator
+    with `docker`/`kubectl` (no Chromium or ffmpeg).
+  - `ghcr.io/salamaashoush/ferricheck-tunnel` (~25 MB): minimal outbound tunnel
+    proxy.
+  - `ghcr.io/salamaashoush/ferricheck-selfhost` (~1.4 GB): all-in-one single-box
+    server with embedded runner, Chromium, axe-core, ffmpeg, and
+    `ferridriver v0.9.0`.
+  - `ghcr.io/salamaashoush/ferricheck-job`: per-job browser sandbox
+    (`Dockerfile.sandbox`) with `ferricheck-sandbox`, `ferridriver v0.9.0`,
+    Chromium, Firefox, WebKit, Lightpanda, and axe-core.

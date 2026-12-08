@@ -287,9 +287,12 @@ once.
 
 ## Deploying
 
-CI publishes the three images for every commit on main once every check
-on it passed (lint, the tests, the web app, the deploy files and the
-smoke test below), for both architectures and tagged with the commit's
+CI publishes the slim multi-target images (`ferricheck-server`,
+`ferricheck-runner`, `ferricheck-tunnel`, `ferricheck-selfhost`,
+`ferricheck-job`, `ferricheck-web`, and `ferricheck-site`) for every commit on
+main once every check
+on it passed (lint, the tests, the web app, the marketing site, the deploy files
+and the smoke test below), for both architectures and tagged with the commit's
 full SHA and `main`; a version tag publishes a release the same way. A
 deploy names one of those:
 
@@ -298,7 +301,7 @@ deploy/hetzner/deploy ferricheck-1 <sha or release> controlplane.env.op backup.e
 ```
 
 1. The version's own `ferricheck-host published` asks the registry, with
-   the host's login, for each of the three images under that tag for
+   the host's login, for each required image under that tag for
    linux/amd64 and linux/arm64, and stops if one is missing, before
    anything on the host changes.
 2. `op inject` renders each template and the output goes over SSH into
@@ -679,7 +682,7 @@ bucket, the heartbeat, each backup, every restore above, and a runaway
 service stopped at its ceiling. It removes everything when it ends:
 
 ```bash
-sudo deploy/hetzner/smoke.sh <tag>   # images ferricheck:<tag>, ferricheck-web:<tag>, ferricheck-job:<tag>
+sudo deploy/hetzner/smoke.sh <tag>   # images ferricheck-server:<tag>, ferricheck-runner:<tag>, ferricheck-web:<tag>, ferricheck-job:<tag>
 ```
 
 CI runs it on every push (the `smoke` job) on a GitHub-hosted Ubuntu

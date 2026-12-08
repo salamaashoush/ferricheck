@@ -30,6 +30,7 @@ Under {% app path="/[org]/settings/members" %}Settings, then Members{% /app %}, 
 
 ## Next
 
+- Install the lean `ferricheck` CLI from GitHub Releases (`curl -fsSL https://raw.githubusercontent.com/salamaashoush/ferricheck/main/install.sh | sh`) or from this server's `/install.sh` — see [Monitoring from code](/docs/get-started/from-code). Enable shell completions with the `completions` subcommand (`zsh`, `bash`, `fish`, `powershell`, `elvish`) and keep the CLI up to date with `upgrade`.
 - Build a check by hand with **New check**, which offers every kind and lets you run it before you save it.
 - Record a journey in a browser with **Record a journey**, or describe one in a sentence with **Write a check with AI** and watch [the agent](/docs/monitor/agent) write it.
 - Give an agent ferricheck's tools: [Quickstart with an agent](/docs/get-started/with-an-agent).

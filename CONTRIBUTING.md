@@ -16,19 +16,19 @@ ferricheck is a Rust + TypeScript (Bun) + Go monorepo.
 ## Local Development
 
 1. Copy `.env.example` to `.env` and adjust any local settings if needed.
-2. Start PostgreSQL and Mailpit:
+2. Start PostgreSQL 18 and Mailpit:
 
    ```sh
    just up
    ```
 
-3. Run database migrations:
+3. Run the 6 baseline Postgres 18 database migrations (`migrations/0001_identity_and_tenancy.sql` … `0006_observability_audit_and_billing.sql`):
 
    ```sh
    just migrate
    ```
 
-4. Start the control plane with an embedded runner on `http://localhost:8080`:
+4. Start the control plane with an embedded runner on `http://localhost:8080` (defaults to `FERRICHECK_EDITION=self-hosted`):
 
    ```sh
    just serve
@@ -41,13 +41,13 @@ ferricheck is a Rust + TypeScript (Bun) + Go monorepo.
    bun run dev
    ```
 
-   (Or `just web` after installing web dependencies.)
+   (Or `just web` after installing web dependencies. To work on the standalone marketing website, run `cd site && bun install && bun run dev` on `http://localhost:4321`.)
 
 ## Verification & Code Generation
 
 Run these commands before opening a pull request:
 
-- **`just check`** — Runs fast static checks across the entire monorepo: Rust (`fmt`, `clippy --all-features`, `clippy --no-default-features` on `ferricheck-server`, `check --no-default-features` on `ferricheck-core`), web (`typecheck`, `lint`, `format:check`), and Terraform (`gofmt`, `go vet`, `go test -race`, `go mod tidy -diff`).
+- **`just check`** — Runs fast static checks across the entire monorepo: Rust (`fmt`, `clippy --all-features`, `clippy --no-default-features` on `ferricheck-server`, `check --no-default-features` on `ferricheck-core`), web (`typecheck`, `lint`, `format:check`, contrast, unit tests), standalone marketing site (`site/` `typecheck`, `lint`, `format:check`), and Terraform (`gofmt`, `go vet`, `go test -race`, `go mod tidy -diff`).
 - **`just test`** — Runs the Rust workspace test suite (`cargo test --workspace`).
 - **`just prepare`** — Regenerates `.sqlx/` offline query metadata whenever SQL queries or migrations change.
 - **`just generate`** — Regenerates `web/src/api/openapi.json`, CLI/server/MCP/config JSON references under `web/src/docs/reference/`, and TypeScript API types (`web/src/api/schema.d.ts`).

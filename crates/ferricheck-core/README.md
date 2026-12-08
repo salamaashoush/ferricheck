@@ -1,6 +1,6 @@
 # `ferricheck-core`
 
-Shared domain types, validation, assertion evaluation, wire protocols, and multiplexing primitives used across `ferricheck-server`, `ferricheck-runner`, `ferricheck`, `ferricheck-sandbox`, and `ferricheck-load`.
+Shared domain types, validation, assertion evaluation, wire protocols, and multiplexing primitives used across `ferricheck-server`, `ferricheck-runner`, `ferricheck-tunnel`, `ferricheck-exec`, `ferricheck`, `ferricheck-sandbox`, and `ferricheck-load`.
 
 ## Modules
 

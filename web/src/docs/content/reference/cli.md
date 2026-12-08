@@ -2,7 +2,9 @@
 summary: Every command of the ferricheck CLI, with its options and examples, read from the CLI itself.
 ---
 
-`ferricheck` drives an organization from a terminal or a CI job: it deploys checks declared in a `ferricheck.toml`, runs them, runs test suites on a location's workers, and works incidents. The same binary runs a private location's runners (`ferricheck runner`) and tunnel agents (`ferricheck tunnel`); a self-hosted control plane is [ferricheck-server](/docs/server).
+`ferricheck` is the lean developer and CI CLI for driving an organization from a terminal or CI job: it scaffolds and manages single-box self-hosting (`ferricheck selfhost`), deploys checks declared in a `ferricheck.toml`, runs checks locally (`ferricheck test --local`), runs test suites on a location's workers (`ferricheck run` with optional ephemeral `--tunnel`), records journeys (`ferricheck record`), migrates Playwright suites (`ferricheck migrate playwright`), manages SLOs, change events, and Web Bot Auth keys, works incidents, generates shell completions (`completions`), and updates itself in place (`upgrade`). It links neither the control plane nor the operator runner daemon.
+
+For operator processes, install `ferricheck-runner` (`ferricheck-runner run`, `ferricheck-runner tunnel`, `ferricheck-runner healthcheck`), `ferricheck-tunnel` (lightweight standalone outbound tunnel agent), or [ferricheck-server](/docs/server) (`serve`, `gateway`, `migrate`, `keys`, `operator`, `openapi`, `healthcheck`).
 
 ## Signing in
 

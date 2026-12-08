@@ -1,10 +1,10 @@
 # `ferricheck-cli-common`
 
-Shared command-line infrastructure used by both the customer [`ferricheck`](../ferricheck/README.md) binary and the operator [`ferricheck-server`](../ferricheck-server/README.md) binary.
+Shared command-line infrastructure used across the [`ferricheck`](../ferricheck/README.md), [`ferricheck-runner`](../ferricheck-runner/README.md), [`ferricheck-tunnel`](../ferricheck-tunnel/README.md), and [`ferricheck-server`](../ferricheck-server/README.md) binaries.
 
 ## What It Provides
 
-- **Global CLI Flags (`Global`)** — flattened into every command of both binaries:
+- **Global CLI Flags (`Global`)** — flattened into every command across all binaries:
   - `--output human|json` (`FERRICHECK_OUTPUT`): switches between human-readable tables/lines and a single machine-readable `{ ok, data, error }` JSON document on `stdout` (routing logs to `stderr`).
   - `--log-json` (`FERRICHECK_LOG_JSON`): emits structured JSON log lines for log shippers.
 - **Output Envelope (`output.rs`)** — safe `stdout` writer (handles broken pipes cleanly without panicking) and structured exit-code/error formatting.

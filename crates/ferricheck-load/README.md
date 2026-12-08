@@ -1,6 +1,6 @@
 # `ferricheck-load`
 
-Multi-replica load, soak, and failover test harness. Spins up two release `ferricheck-server` replicas (and an optional dedicated session `gateway`) over a dedicated Postgres 18 database, real `ferricheck runner` processes, and a real `ferricheck tunnel` agent, drives them over the public API and CLI, and writes a structured JSON benchmark report.
+Multi-replica load, soak, and failover test harness. Spins up two release `ferricheck-server` replicas (and an optional dedicated session `gateway`) over a dedicated Postgres 18 database, real `ferricheck-runner` processes, and a real `ferricheck-tunnel` agent, drives them over the public API and CLI, and writes a structured JSON benchmark report.
 
 Measured numbers and capacity planning guidance are documented in [`web/src/docs/content/self-hosting/capacity.md`](../../web/src/docs/content/self-hosting/capacity.md).
 

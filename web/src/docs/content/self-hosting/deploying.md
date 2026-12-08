@@ -2,40 +2,52 @@
 summary: Run ferricheck with Docker Compose or Kubernetes, with sandboxed runners.
 ---
 
-Three images make a deployment, each built by `.github/workflows/images.yml`
-for a version tag: `ferricheck` (the control plane as `ferricheck-server`,
-and runners and tunnel agents as `ferricheck`; it carries ferridriver,
-Chromium, axe-core, `docker` and `kubectl`, and runs `ferricheck-server
-serve` unless given another command), `ferricheck-web`, and
-`ferricheck-job`, the job image a
-sandboxed runner starts one container or pod of per browser job. Built by
-hand:
+Slim multi-target images make a deployment, each built by
+`.github/workflows/images.yml` for a version tag on `linux/amd64` and
+`linux/arm64`:
+
+- `ghcr.io/salamaashoush/ferricheck-server` (~45 MB): slim control plane (`ferricheck-server` running `serve`, `gateway`, `migrate`, `keys`, `operator`, `healthcheck`, built without `embedded-runner` — no Chromium, ffmpeg, docker, or kubectl).
+- `ghcr.io/salamaashoush/ferricheck-runner` (~220 MB): sandboxed runner orchestrator (`ferricheck-runner`) with `docker` and `kubectl` CLIs (no Chromium or ffmpeg).
+- `ghcr.io/salamaashoush/ferricheck-tunnel` (~25 MB): minimal standalone outbound tunnel proxy (`ferricheck-tunnel`).
+- `ghcr.io/salamaashoush/ferricheck-selfhost` (~1.4 GB): all-in-one single-box server with `--embedded-runner`, Chromium, axe-core, ffmpeg, and `ferridriver v0.9.0`.
+- `ghcr.io/salamaashoush/ferricheck-job`: per-job browser sandbox (`Dockerfile.sandbox`) with `ferricheck-sandbox`, `ferridriver v0.9.0`, Chromium, Firefox, WebKit, Lightpanda, and axe-core.
+- `ghcr.io/salamaashoush/ferricheck-web`: TanStack Start SSR dashboard and offline `/docs` portal (zero marketing bloat).
+- `ghcr.io/salamaashoush/ferricheck-site`: standalone `ferricheck.com` marketing website (`site/`).
+
+Built by hand:
 
 ```bash
-docker build -t registry.example.com/ferricheck:0.1.0 .
+docker build --target server   -t registry.example.com/ferricheck-server:0.1.0 .
+docker build --target runner   -t registry.example.com/ferricheck-runner:0.1.0 .
+docker build --target tunnel   -t registry.example.com/ferricheck-tunnel:0.1.0 .
+docker build --target selfhost -t registry.example.com/ferricheck-selfhost:0.1.0 .
 docker build -t registry.example.com/ferricheck-web:0.1.0 web
 docker build -f Dockerfile.sandbox -t registry.example.com/ferricheck-job:0.1.0 .
 ```
 
-Both Rust images download the ferridriver release the workspace pins (the
-statically linked Linux CLI, checked against its published checksum) and
-take `--build-context ferridriver=<dir holding ferridriver>` for one built
-elsewhere. The control plane image takes `--build-arg PROFILE=release-fast`
-(thin LTO) on a machine without the memory fat LTO needs, and
-`--build-arg CARGO_FEATURES=otel` to strip the `cloud` billing/plan feature
-for a self-hosted-only binary (the default `CARGO_FEATURES=otel,cloud`
-keeps SaaS support available while defaulting to paywall-free
-`FERRICHECK_EDITION=self-hosted` mode).
+The browser-carrying Rust images (`selfhost` and `Dockerfile.sandbox`) download
+the `ferridriver v0.9.0` release the workspace pins (the statically linked Linux
+CLI, checked against its published checksum) and take
+`--build-context ferridriver=<dir holding ferridriver>` for one built elsewhere.
+The Rust targets take `--build-arg PROFILE=release-fast` (thin LTO) on a machine
+without the memory fat LTO needs. All server builds default at runtime to
+paywall-free `FERRICHECK_EDITION=self-hosted`.
 
 ## Quick start: single-box self-hosting
 
-For a fast, single-host install without S3/RustFS or an SMTP server, run
-`ferricheck selfhost init --up` in any empty directory. It writes both the
-single-box Compose file (`selfhost.yaml`, with memory limits for Postgres, the
-control plane + embedded runner, and `web`) and a `0600` `.env` file with
-cryptographically generated secrets, then starts the stack:
+For a fast, single-host install without S3/RustFS or an SMTP server, install the
+lean `ferricheck` CLI via the standalone GitHub Releases installer (SHA-256
+verified) and run `ferricheck selfhost init --up` in any empty directory. It
+writes both the single-box Compose file (`selfhost.yaml`, using
+`ghcr.io/salamaashoush/ferricheck-selfhost` and `ghcr.io/salamaashoush/ferricheck-web`
+with memory limits for Postgres, the server + embedded runner, and `web`) and a
+mode-`0600` `.env` file with cryptographically generated secrets,
+`FERRICHECK_VERSION` pinned to the CLI release, and `FERRICHECK_SIGNUP=invite`
+(the first user is always allowed and granted staff Instance Admin privileges,
+preventing drive-by public signups when exposing TLS), then starts the stack:
 
 ```bash
+curl -fsSL https://raw.githubusercontent.com/salamaashoush/ferricheck/main/install.sh | sh
 mkdir -p ~/ferricheck && cd ~/ferricheck
 ferricheck selfhost init --up
 ```
@@ -44,7 +56,7 @@ Open `http://localhost:3000` (or the port set in `FERRICHECK_PORT`). To pass a
 public URL or pin a release tag:
 
 ```bash
-ferricheck selfhost init --url https://monitor.example.com --tag v0.9.0 --up
+ferricheck selfhost init --url https://monitor.example.com --tag v0.1.0 --up
 ```
 
 If you prefer to start from a git checkout manually instead of using the CLI:
@@ -214,11 +226,13 @@ helm install ferricheck deploy/helm/ferricheck \
   page custom domains need a proxy that issues certificates on demand
   (Caddy, as in the compose file); an Ingress serves only the names it
   lists.
-- **Runners** (`runner.enabled`): a Deployment joining the location whose
+- **Runners** (`runner.enabled`): a `ghcr.io/salamaashoush/ferricheck-runner`
+  (`ferricheck-runner run`) Deployment joining the location whose
   key `runner.locationKeySecret` holds. With `runner.autoscaling.enabled`,
   KEDA scales it on `max(ferricheck_pool_desired_workers{pool_slug=...})`
   from Prometheus, one replica per desired worker, from zero.
-- **Tunnel agent** (`tunnel.enabled`): `ferricheck tunnel` with the key in
+- **Tunnel agent** (`tunnel.enabled`): a `ghcr.io/salamaashoush/ferricheck-tunnel`
+  (`ferricheck-tunnel`) Deployment with the key in
   `tunnel.keySecret`, ready once the control plane accepts its sockets.
 - **Monitoring**: each control plane pod serves `/metrics` on port 9464
   (`FERRICHECK_METRICS_BIND`), not on the API's port, and
@@ -234,9 +248,12 @@ helm install ferricheck deploy/helm/ferricheck \
 - **BYOK AI providers (`ai.*`)**: configure server-wide failure diagnosis and
   built-in agent models via `ai.provider` (`anthropic`, `openai` for
   OpenAI-compatible / Ollama / vLLM, or `bedrock`), `ai.baseUrl`, `ai.model`,
-  `ai.agentModel`, `ai.triageModel`, and `ai.awsRegion`, pairing with
-  `secrets.anthropicApiKey`, `secrets.openaiApiKey`, or
-  `secrets.bedrockBearerToken` (or AWS IAM/SigV4).
+  `ai.agentModel`, `ai.triageModel`, and `ai.bedrockRegion`
+  (`FERRICHECK_BEDROCK_REGION`), pairing with `secrets.anthropicApiKey`,
+  `secrets.openaiApiKey`, `secrets.bedrockBearerToken`
+  (`AWS_BEARER_TOKEN_BEDROCK`), or dedicated `FERRICHECK_BEDROCK_ACCESS_KEY_ID`
+  / `FERRICHECK_BEDROCK_SECRET_ACCESS_KEY` IAM credentials (decoupled from S3
+  `AWS_*` storage credentials).
 - **OpenTelemetry trace export (`otel.*`)**: export control plane and session
   gateway traces to your collector with `otel.endpoint`
   (`OTEL_EXPORTER_OTLP_ENDPOINT`) and optional `otel.headers`

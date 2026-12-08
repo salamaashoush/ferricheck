@@ -1,6 +1,6 @@
 # ferricheck web
 
-The web application and `/docs` documentation portal: TanStack Start (React 19, file routes, SSR), Bun, and shadcn/ui.
+The web dashboard and offline `/docs` documentation portal (`ghcr.io/salamaashoush/ferricheck-web`): TanStack Start (React 19, file routes, SSR), Bun, and shadcn/ui. Completely decoupled from the standalone `ferricheck.com` marketing website ([`site/`](../site/README.md)) — zero marketing-site bloat, no `FERRICHECK_SITE` toggle, and top-level organization slugs like `security`, `product`, `legal`, and `pricing` remain free for self-hosters.
 
 ## Commands
 

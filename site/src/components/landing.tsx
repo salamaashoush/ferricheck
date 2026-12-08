@@ -353,7 +353,7 @@ function Differences({ origin }: { origin: string }) {
           by scopes you tick at sign-in. A change that deletes checks answers with a plan and waits for you.
         </Cell>
         <Cell
-          title="One binary, no Node"
+          title="Native CLI, no Node"
           className="lg:border-l"
           more={<MoreLink path="/docs/get-started/from-code">Quickstart from code</MoreLink>}
           artefact={
@@ -365,8 +365,9 @@ function Differences({ origin }: { origin: string }) {
             />
           }
         >
-          <C>ferricheck</C> is the CLI, the runner and the tunnel agent in one file. Suites run on ferridriver, which
-          runs TypeScript specs and Cucumber features natively, without a Node runtime.
+          <C>ferricheck</C> is a single static developer CLI with dedicated <C>ferricheck-runner</C> and{" "}
+          <C>ferricheck-tunnel</C> daemons for operators. Suites run on ferridriver, which runs TypeScript specs and
+          Cucumber features natively, without a Node runtime.
         </Cell>
         <Cell
           title="Four browser engines, one check"
@@ -385,7 +386,7 @@ function Differences({ origin }: { origin: string }) {
               title="Inside your network"
               language="shell"
               prompt
-              code={`FERRICHECK_TUNNEL_KEY=fct_... ferricheck tunnel --name office\nferricheck run --tunnel office`}
+              code={`FERRICHECK_TUNNEL_KEY=fct_... ferricheck-tunnel --name office\nferricheck run --tunnel office`}
             />
           }
         >

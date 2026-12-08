@@ -6,7 +6,7 @@
 [![License: FSL-1.1-ALv2](https://img.shields.io/badge/license-FSL--1.1--ALv2-blue.svg)](LICENSE)
 [![Rust 2024 | MSRV 1.99](https://img.shields.io/badge/rust-2024%20%7C%20MSRV%201.99-orange.svg)](Cargo.toml)
 [![ferridriver v0.9.0](https://img.shields.io/badge/ferridriver-v0.9.0-teal.svg)](https://github.com/salamaashoush/ferridriver/releases/tag/v0.9.0)
-[![GHCR Images](https://img.shields.io/badge/ghcr.io-ferricheck-2496ed.svg?logo=docker&logoColor=white)](https://github.com/salamaashoush/ferricheck/pkgs/container/ferricheck)
+[![GHCR Images](https://img.shields.io/badge/ghcr.io-ferricheck-2496ed.svg?logo=docker&logoColor=white)](https://github.com/salamaashoush/ferricheck/pkgs/container/ferricheck-server)
 
 ---
 
@@ -14,15 +14,21 @@ ferricheck runs scheduled checks and CI browser suites from public or private lo
 
 ## 60-Second Self-Host Quickstart
 
-Run the complete single-box stack (Postgres 18, `ferricheck-server` with an embedded runner, and the web app — no S3 or SMTP server required) with zero feature paywalls:
+Run the complete single-box stack (Postgres 18, `ghcr.io/salamaashoush/ferricheck-selfhost` with an embedded runner, and `ghcr.io/salamaashoush/ferricheck-web` — no S3 or SMTP server required) with zero feature paywalls (`FERRICHECK_EDITION=self-hosted`):
 
-### Option A: One command with the `ferricheck` CLI
+### Option A: Install the `ferricheck` CLI and launch in one command
 
 ```bash
+# Install the lean ferricheck CLI from GitHub Releases (SHA-256 verified)
+curl -fsSL https://raw.githubusercontent.com/salamaashoush/ferricheck/main/install.sh | sh
+
+# Generate selfhost.yaml + mode-0600 .env (pinned to the CLI release, FERRICHECK_SIGNUP=invite) and start the stack
 ferricheck selfhost init --up
 # Opens http://localhost:3000 — Day-2 helpers:
 #   ferricheck selfhost doctor | backup | restore | upgrade
 ```
+
+`install.sh` also installs operator binaries via `--bin ferricheck|ferricheck-runner|ferricheck-tunnel|ferricheck-server`, supports `--version` and `--dir`, and verifies SHA-256 checksums. Once a control plane is running, every instance also serves `<your-server>/install.sh` pinned to that server's exact release.
 
 ### Option B: Directly with Docker Compose
 
@@ -35,7 +41,7 @@ docker compose -f selfhost.yaml up -d
 # docker compose -f selfhost.yaml --profile tls up -d
 ```
 
-Open `http://localhost:3000` to create the first account (automatically granted staff Instance Admin privileges). See [`deploy/README.md`](deploy/README.md) for HA Docker Compose, Kubernetes Helm, and Hetzner Cloud deployments.
+Open `http://localhost:3000` to create the first account (always allowed even with `FERRICHECK_SIGNUP=invite`, and automatically granted staff Instance Admin privileges). Subsequent signups require an invite by default so exposing TLS never opens drive-by public registration. See [`deploy/README.md`](deploy/README.md) for HA Docker Compose, Kubernetes Helm, and Hetzner Cloud deployments.
 
 ## Architecture
 
@@ -48,14 +54,14 @@ flowchart LR
     Browser["Users & Status Pages"]
   end
 
-  Web["Web UI (TanStack Start + Bun)"]
+  Web["Web App & /docs (ferricheck-web)"]
   CP["Control Plane (ferricheck-server)"]
   PG[("Postgres 18")]
   Obj[("Object Store (Local FS / S3)")]
 
   subgraph Execution["Public & Private Locations"]
-    Runner["Runner & Sandbox Pool (ferricheck + ferridriver v0.9.0)"]
-    Tunnel["Tunnel Agent (ferricheck tunnel)"]
+    Runner["Runner & Sandbox Pool (ferricheck-runner + ferridriver v0.9.0)"]
+    Tunnel["Tunnel Agent (ferricheck-tunnel)"]
   end
 
   Browser --> Web
@@ -107,46 +113,58 @@ just serve                             # ferricheck-server + embedded runner on 
 cd web && bun install && bun run dev   # web app on :3000 (proxies /api to :8080)
 ```
 
-For AI check authoring, diagnosis, and autonomous tasks, configure any supported BYOK provider in `.env` (or per organization in **Settings → AI provider**):
+For AI check authoring, diagnosis, and autonomous tasks, configure any supported BYOK provider in `.env` (or per organization in **Settings → AI provider**, controlled by the `ai.manage` permission):
 
 - **Anthropic**: `ANTHROPIC_API_KEY=...`
 - **OpenAI / OpenAI-compatible (Ollama, vLLM, gateways)**: `FERRICHECK_AI_PROVIDER=openai`, `OPENAI_API_KEY=...`, optional `FERRICHECK_AI_BASE_URL=...`
-- **Amazon Bedrock**: `FERRICHECK_AI_PROVIDER=bedrock`, `FERRICHECK_AWS_REGION=...`, and `AWS_BEARER_TOKEN_BEDROCK` (or standard AWS SigV4 credentials)
+- **Amazon Bedrock**: `FERRICHECK_AI_PROVIDER=bedrock`, `FERRICHECK_BEDROCK_REGION=...`, and `AWS_BEARER_TOKEN_BEDROCK` (or dedicated `FERRICHECK_BEDROCK_ACCESS_KEY_ID` / `FERRICHECK_BEDROCK_SECRET_ACCESS_KEY`, decoupled from S3 `AWS_*` storage credentials)
 
 ### Verify & Test
 
 ```bash
-just check                             # clippy (-D warnings) + rustfmt check
+just check                             # Rust (clippy/fmt) + Web + Site + Terraform static checks
 just test                              # workspace unit & integration tests
 just generate                          # regenerate OpenAPI, CLI/MCP/TOML refs, web schema types
 just audit                             # cargo-deny + bun audit
 cd web && bun run check                # typecheck, lint, format:check, contrast, unit tests
+cd site && bun run check               # marketing site typecheck, lint, format:check
 just terraform                         # Go vet, unit tests, and tfplugindocs
 ```
 
 ## Monorepo Layout
 
+The workspace comprises **9 Rust crates** producing **6 binaries** (`ferricheck`, `ferricheck-runner`, `ferricheck-tunnel`, `ferricheck-server`, `ferricheck-sandbox`, and the `ferricheck-load` benchmark harness), alongside the web app, standalone marketing site, Terraform provider, and deployment templates:
+
 | Path | Description |
 |---|---|
-| [`crates/ferricheck/`](crates/ferricheck/README.md) | Customer-facing `ferricheck` binary: CLI (`selfhost`, `init`, `record`, `migrate`, `deploy`, `run`, `session`, `agent`, `slos`, `change-events`, `bot-auth`, ...), private-location `runner`, and outbound `tunnel` agent. |
-| [`crates/ferricheck-server/`](crates/ferricheck-server/README.md) | Operator `ferricheck-server` binary & library: axum REST API, 129-tool `/mcp`, Postgres 18 scheduler/engine/notifier, session `gateway`, multi-provider AI, SIEM streaming, and `migrate`/`keys`/`operator`/`openapi` commands. |
-| [`crates/ferricheck-runner/`](crates/ferricheck-runner/README.md) | Execution engine powered by `ferridriver v0.9.0`, egress proxy, Docker/Podman/Kubernetes sandboxes with `StandbyPool`, browser sessions, and tunnel client. |
+| [`crates/ferricheck/`](crates/ferricheck/README.md) | Lean developer & CI `ferricheck` CLI (`init`, `selfhost`, `deploy`, `test --local`, `run` w/ `--tunnel`, `record`, `migrate playwright`, `session`, `agent`, `slos`, `change-events`, `bot-auth`, `completions`, `upgrade`; zero daemon/runner or control-plane deps). |
+| [`crates/ferricheck-runner/`](crates/ferricheck-runner/README.md) | Operator private-location runner & tunnel daemon (`ferricheck-runner run`, `ferricheck-runner tunnel`, `ferricheck-runner healthcheck`): Docker/Podman/Kubernetes sandboxes with `StandbyPool`, egress proxy, and browser sessions. |
+| [`crates/ferricheck-tunnel/`](crates/ferricheck-tunnel/README.md) | Lightweight standalone outbound tunnel agent (`ferricheck-tunnel`, `ferricheck-tunnel healthcheck`) and shared client library for ephemeral CLI tunnels. |
+| [`crates/ferricheck-server/`](crates/ferricheck-server/README.md) | Control-plane `ferricheck-server` binary & library (`serve`, `gateway`, `migrate`, `keys`, `operator`, `openapi`, `healthcheck`; optional `--features embedded-runner` + `otel`): axum REST API, 129-tool `/mcp`, Postgres 18 scheduler/engine/notifier, multi-provider AI, SIEM streaming, and `FERRICHECK_EDITION=self-hosted\|cloud`. |
+| [`crates/ferricheck-sandbox/`](crates/ferricheck-sandbox/README.md) | Minimal in-container sandbox loopback bridge (`ferricheck-sandbox`) built into `Dockerfile.sandbox` (`ferricheck-job`). |
+| [`crates/ferricheck-exec/`](crates/ferricheck-exec/README.md) | Shared check execution engine (all 14 check kinds via native Rust & `ferridriver v0.9.0`) and secret redactor used by both `ferricheck test --local` and `ferricheck-runner`. |
 | [`crates/ferricheck-core/`](crates/ferricheck-core/README.md) | Shared domain models (all 14 check kinds, SLOs, RFC 9421 Web Bot Auth), runner wire protocol, stream multiplexer, and assertion engine. |
-| [`crates/ferricheck-sandbox/`](crates/ferricheck-sandbox/README.md) | Minimal container-side bridge & `exec` wrapper built into `Dockerfile.sandbox` (`ferricheck-job`). |
 | [`crates/ferricheck-cli-common/`](crates/ferricheck-cli-common/README.md) | Shared CLI flags (`--output json`, `--log-json`), `{ ok, data, error }` envelope, logging, and optional OTLP tracing. |
 | [`crates/ferricheck-load/`](crates/ferricheck-load/README.md) | Multi-replica load & soak test harness (`just load`) for suite scale, sessions, tunnels, failover, and dispatch latency. |
-| [`web/`](web/README.md) | TanStack Start (React 19 + SSR + shadcn/ui) web application, Markdoc `/docs` portal, and `ferridriver` end-to-end specs. |
+| [`web/`](web/README.md) | TanStack Start (React 19 + SSR + shadcn/ui) web dashboard, offline Markdoc `/docs` portal, and `ferridriver` end-to-end specs (zero marketing-site bloat). |
+| [`site/`](site/README.md) | Standalone Vite + React marketing website for `ferricheck.com`, fully decoupled from `web/`. |
 | [`deploy/`](deploy/README.md) | Production deployment templates: [Docker Compose](deploy/compose/README.md), [Kubernetes Helm](deploy/helm/ferricheck/README.md), and [Hetzner Cloud](deploy/hetzner/README.md). |
 | [`terraform-provider-ferricheck/`](terraform-provider-ferricheck/README.md) | Official Go Terraform provider (15 resources, 3 data sources) built on `terraform-plugin-framework`. |
 | [`docs/`](docs/README.md) | Engineering documentation: [`ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`capabilities.md`](docs/capabilities.md), and historical [`design/`](docs/design/README.md) notes. |
 
 ## Container Images
 
-Published multi-arch (`linux/amd64`, `linux/arm64`) images on GitHub Container Registry:
+Published multi-arch (`linux/amd64`, `linux/arm64`) slim multi-target images on GitHub Container Registry:
 
-- `ghcr.io/salamaashoush/ferricheck` — control plane (`ferricheck-server`), CLI/runner/tunnel (`ferricheck`), and `ferridriver v0.9.0` with Chromium & axe-core.
-- `ghcr.io/salamaashoush/ferricheck-web` — SSR web UI and `/docs` portal.
-- `ghcr.io/salamaashoush/ferricheck-job` — hardened per-job sandbox image (`Dockerfile.sandbox`) with `ferricheck-sandbox`, `ferridriver v0.9.0`, Chromium, Firefox, WebKit, Lightpanda, and axe-core.
+| Image | Approx. Size | Role |
+|---|---|---|
+| `ghcr.io/salamaashoush/ferricheck-server` | ~45 MB | Slim control plane (`serve`, `gateway`, `migrate`, `keys`, `operator`, `healthcheck`) — no Chromium, ffmpeg, docker, or kubectl. |
+| `ghcr.io/salamaashoush/ferricheck-runner` | ~220 MB | Sandboxed runner orchestrator (`ferricheck-runner`) with `docker` and `kubectl` CLIs — no Chromium or ffmpeg. |
+| `ghcr.io/salamaashoush/ferricheck-tunnel` | ~25 MB | Minimal standalone outbound tunnel proxy (`ferricheck-tunnel`). |
+| `ghcr.io/salamaashoush/ferricheck-selfhost` | ~1.4 GB | All-in-one single-box server with embedded runner, Chromium, axe-core, ffmpeg, and `ferridriver v0.9.0`. |
+| `ghcr.io/salamaashoush/ferricheck-job` | — | Hardened per-job browser sandbox (`Dockerfile.sandbox`) with `ferricheck-sandbox`, `ferridriver v0.9.0`, Chromium, Firefox, WebKit, Lightpanda, and axe-core. |
+| `ghcr.io/salamaashoush/ferricheck-web` | — | TanStack Start SSR dashboard and offline `/docs` portal (zero marketing bloat). |
+| `ghcr.io/salamaashoush/ferricheck-site` | — | Standalone static marketing website (`site/`, `ferricheck.com`). |
 
 ## License
 

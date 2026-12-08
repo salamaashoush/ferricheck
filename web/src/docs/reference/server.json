@@ -3240,6 +3240,48 @@
       ],
       "subcommands": [],
       "usage": "ferricheck-server openapi [OPTIONS]"
+    },
+    {
+      "about": "Probe a running control plane's HTTP health endpoint; exits 0 on 2xx, 1 otherwise.",
+      "args": [
+        {
+          "default": "http://127.0.0.1:8080/readyz",
+          "env": null,
+          "help": "Health endpoint URL to probe.",
+          "long": "url",
+          "name": "--url",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "URL",
+          "values": []
+        },
+        {
+          "default": "5",
+          "env": null,
+          "help": "Timeout in seconds.",
+          "long": "timeout",
+          "name": "--timeout",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "TIMEOUT",
+          "values": []
+        }
+      ],
+      "examples": [
+        "ferricheck-server healthcheck",
+        "ferricheck-server healthcheck --url http://127.0.0.1:8080/healthz"
+      ],
+      "longAbout": null,
+      "operating": false,
+      "path": [
+        "healthcheck"
+      ],
+      "subcommands": [],
+      "usage": "ferricheck-server healthcheck [OPTIONS]"
     }
   ],
   "global": [

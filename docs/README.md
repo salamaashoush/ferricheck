@@ -6,7 +6,7 @@ This directory holds engineering architecture documentation, the test-backed cap
 
 | Document | Purpose |
 |---|---|
-| [`ARCHITECTURE.md`](ARCHITECTURE.md) | System architecture: processes, Postgres hot paths, all 14 check kinds, execution & sandboxes, suites, visual regression, SLOs, Change Events, Web Bot Auth, sessions, built-in agent, tunnels, alerting, SIEM audit streaming, Staff Instance Admin, and workspace crates. |
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | System architecture: processes, Postgres 18 hot paths & 6 baseline migrations, all 14 check kinds, execution & sandboxes, suites, visual regression, SLOs, Change Events, Web Bot Auth, sessions, built-in agent, tunnels, alerting, SIEM audit streaming, Staff Instance Admin, `FERRICHECK_EDITION`, slim images, and all 9 workspace crates. |
 | [`capabilities.md`](capabilities.md) | Every shipped capability across the check form, REST API, `ferricheck.toml`, CLI, Terraform, `/mcp`, and `ferridriver v0.9.0`, paired with the integration test that verifies it. |
 | [`design/`](design/README.md) | Historical architecture decision records, subsystem designs, and research notes from development. |
 

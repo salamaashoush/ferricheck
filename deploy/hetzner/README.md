@@ -1,6 +1,6 @@
 # Hetzner Cloud Deployment
 
-Opinionated, production-hardened VPS deployment for running ferricheck on Hetzner Cloud with encrypted continuous Postgres backups (pgBackRest -> Hetzner Storage Box), Hetzner Object Storage for artifacts, 1Password secret injection, zero-downtime release rollouts, and a full end-to-end smoke harness.
+Opinionated, production-hardened VPS deployment for running ferricheck on Hetzner Cloud using the slim multi-target GHCR images (`ferricheck-server`, `ferricheck-runner`, `ferricheck-job`, `ferricheck-web`) with encrypted continuous Postgres backups (pgBackRest -> Hetzner Storage Box), Hetzner Object Storage for artifacts, 1Password secret injection, zero-downtime release rollouts, and a full end-to-end smoke harness. Defaults to `FERRICHECK_EDITION=self-hosted` (set `FERRICHECK_EDITION=cloud` in `controlplane.env.op` when operating a commercial SaaS instance).
 
 See the complete walkthrough in [`web/src/docs/content/self-hosting/hetzner.md`](../../web/src/docs/content/self-hosting/hetzner.md).
 

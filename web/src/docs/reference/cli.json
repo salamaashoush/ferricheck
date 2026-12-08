@@ -1,582 +1,6 @@
 {
   "commands": [
     {
-      "about": "Run checks for a location, taking work from the control plane.",
-      "args": [
-        {
-          "default": "http://localhost:8080",
-          "env": "FERRICHECK_URL",
-          "help": "The control plane's base URL.",
-          "long": "url",
-          "name": "--url",
-          "positional": false,
-          "repeated": false,
-          "required": false,
-          "short": null,
-          "value": "URL",
-          "values": []
-        },
-        {
-          "default": null,
-          "env": "FERRICHECK_LOCATION_KEY",
-          "help": "The location key from the location's Runners page. Each process started with it registers as a runner of its own, kept across restarts by an id in the work directory.",
-          "long": "location-key",
-          "name": "--location-key",
-          "positional": false,
-          "repeated": false,
-          "required": false,
-          "short": null,
-          "value": "LOCATION_KEY",
-          "values": []
-        },
-        {
-          "default": null,
-          "env": "FERRICHECK_RUNNER_TOKEN",
-          "help": "A runner token (`fcr_`) from before location keys, which every process started with it shares.",
-          "long": "token",
-          "name": "--token",
-          "positional": false,
-          "repeated": false,
-          "required": false,
-          "short": null,
-          "value": "TOKEN",
-          "values": []
-        },
-        {
-          "default": null,
-          "env": "FERRICHECK_RUNNER_NAME",
-          "help": "What a runner that registers with a location key is called when it is new; its hostname when unset.",
-          "long": "name",
-          "name": "--name",
-          "positional": false,
-          "repeated": false,
-          "required": false,
-          "short": null,
-          "value": "NAME",
-          "values": []
-        },
-        {
-          "default": "16",
-          "env": "FERRICHECK_RUNNER_CONCURRENCY",
-          "help": "Jobs run at once.",
-          "long": "concurrency",
-          "name": "--concurrency",
-          "positional": false,
-          "repeated": false,
-          "required": false,
-          "short": null,
-          "value": "CONCURRENCY",
-          "values": []
-        },
-        {
-          "default": "2",
-          "env": "FERRICHECK_RUNNER_BROWSERS",
-          "help": "Browser checks run at once; each holds a browser.",
-          "long": "browsers",
-          "name": "--browsers",
-          "positional": false,
-          "repeated": false,
-          "required": false,
-          "short": null,
-          "value": "BROWSERS",
-          "values": []
-        },
-        {
-          "default": "ferridriver",
-          "env": "FERRICHECK_FERRIDRIVER",
-          "help": "The `ferridriver` binary for browser checks.",
-          "long": "ferridriver",
-          "name": "--ferridriver",
-          "positional": false,
-          "repeated": false,
-          "required": false,
-          "short": null,
-          "value": "FERRIDRIVER",
-          "values": []
-        },
-        {
-          "default": null,
-          "env": "FERRICHECK_RUNNER_WORK_DIR",
-          "help": null,
-          "long": "work-dir",
-          "name": "--work-dir",
-          "positional": false,
-          "repeated": false,
-          "required": false,
-          "short": null,
-          "value": "WORK_DIR",
-          "values": []
-        },
-        {
-          "default": null,
-          "env": "FERRICHECK_ALLOW_PRIVATE_TARGETS",
-          "help": "Let checks reach private and loopback addresses. Set it for a runner in a private location, whose whole point is reaching an internal network; leave it off for a public one.",
-          "long": "allow-private-targets",
-          "name": "--allow-private-targets",
-          "positional": false,
-          "repeated": false,
-          "required": false,
-          "short": null,
-          "value": null,
-          "values": []
-        },
-        {
-          "default": null,
-          "env": "FERRICHECK_CA_FILE",
-          "help": "PEM certificates trusted beside the public roots, by the connection to the control plane and by HTTP, multistep and SSL checks: the CA of a proxy that inspects TLS, or of a company's internal services.",
-          "long": "ca-file",
-          "name": "--ca-file",
-          "positional": false,
-          "repeated": false,
-          "required": false,
-          "short": null,
-          "value": "CA_FILE",
-          "values": []
-        },
-        {
-          "default": null,
-          "env": "FERRICHECK_RUNNER_LISTEN",
-          "help": "Where to serve `/healthz`, `/readyz` and `/metrics`, such as `0.0.0.0:9465`. Nothing is served without it.",
-          "long": "listen",
-          "name": "--listen",
-          "positional": false,
-          "repeated": false,
-          "required": false,
-          "short": null,
-          "value": "LISTEN",
-          "values": []
-        },
-        {
-          "default": null,
-          "env": "FERRICHECK_RUNNER_LABELS",
-          "help": "What this runner offers beyond its browsers, comma-separated (`gpu,region:eu,network:corp`). Work that asks for labels goes only to runners carrying all of them.",
-          "long": "labels",
-          "name": "--labels",
-          "positional": false,
-          "repeated": true,
-          "required": false,
-          "short": null,
-          "value": "LABELS",
-          "values": []
-        },
-        {
-          "default": null,
-          "env": "FERRICHECK_EGRESS_PROXY",
-          "help": "Send every browser job's connections through a proxy of the job's own that refuses private, loopback and link-local addresses (unless `FERRICHECK_ALLOW_PRIVATE_TARGETS` is set), so a page cannot reach the runner's network by name or by address. Jobs naming a tunnel always leave through the tunnel instead.",
-          "long": "egress-proxy",
-          "name": "--egress-proxy",
-          "positional": false,
-          "repeated": false,
-          "required": false,
-          "short": null,
-          "value": null,
-          "values": []
-        },
-        {
-          "default": null,
-          "env": "FERRICHECK_SESSION_BROWSER_ARGS",
-          "help": "Chromium switches every browser session's browser starts with, comma-separated: `--site-per-process` runs each site in a process of its own, as desktop Chrome does. No other switch is accepted, so none can undo the browser's containment; any other stops the runner at start. A draft's look at a page is a session and gets them; browser checks and suites do not.",
-          "long": "session-browser-args",
-          "name": "--session-browser-args",
-          "positional": false,
-          "repeated": true,
-          "required": false,
-          "short": null,
-          "value": "SWITCH",
-          "values": []
-        },
-        {
-          "default": "wlandr",
-          "env": "FERRICHECK_WLANDR",
-          "help": "The `wlandr` headless Wayland compositor binary for headed live-view sessions on Linux.",
-          "long": "wlandr",
-          "name": "--wlandr",
-          "positional": false,
-          "repeated": false,
-          "required": false,
-          "short": null,
-          "value": "WLANDR",
-          "values": []
-        },
-        {
-          "default": null,
-          "env": "FERRICHECK_SANDBOX",
-          "help": "Run every browser job in a fresh container of `--sandbox-image`, made through this runtime: `docker`, `podman`, or `kubernetes` for a pod per job made through `kubectl`. The runner then advertises `sandbox` isolation, which public pools require for work that runs customer code. Without it, jobs run as processes of the runner.",
-          "long": "sandbox",
-          "name": "--sandbox",
-          "positional": false,
-          "repeated": false,
-          "required": false,
-          "short": null,
-          "value": "RUNTIME",
-          "values": [
-            {
-              "help": null,
-              "name": "docker"
-            },
-            {
-              "help": null,
-              "name": "podman"
-            },
-            {
-              "help": null,
-              "name": "kubernetes"
-            }
-          ]
-        },
-        {
-          "default": null,
-          "env": "FERRICHECK_SANDBOX_CLI",
-          "help": "The runtime's command, when it is not `docker`, `podman` or `kubectl` on `PATH`.",
-          "long": "sandbox-cli",
-          "name": "--sandbox-cli",
-          "positional": false,
-          "repeated": false,
-          "required": false,
-          "short": null,
-          "value": "CLI",
-          "values": []
-        },
-        {
-          "default": null,
-          "env": "FERRICHECK_SANDBOX_IMAGE",
-          "help": "The job image, pinned by digest: `registry.example.com/ferricheck-job@sha256:…`. It must already be on the machine or pullable; jobs never pull it.",
-          "long": "sandbox-image",
-          "name": "--sandbox-image",
-          "positional": false,
-          "repeated": false,
-          "required": false,
-          "short": null,
-          "value": "IMAGE",
-          "values": []
-        },
-        {
-          "default": "2",
-          "env": "FERRICHECK_SANDBOX_CPUS",
-          "help": "CPUs per job; a suite unit with several workers gets this many each.",
-          "long": "sandbox-cpus",
-          "name": "--sandbox-cpus",
-          "positional": false,
-          "repeated": false,
-          "required": false,
-          "short": null,
-          "value": "CPUS",
-          "values": []
-        },
-        {
-          "default": "2048",
-          "env": "FERRICHECK_SANDBOX_MEMORY_MB",
-          "help": "Memory per job in MiB, swap included.",
-          "long": "sandbox-memory-mb",
-          "name": "--sandbox-memory-mb",
-          "positional": false,
-          "repeated": false,
-          "required": false,
-          "short": null,
-          "value": "MEMORY_MB",
-          "values": []
-        },
-        {
-          "default": "1024",
-          "env": "FERRICHECK_SANDBOX_PIDS",
-          "help": "Processes and threads per job.",
-          "long": "sandbox-pids",
-          "name": "--sandbox-pids",
-          "positional": false,
-          "repeated": false,
-          "required": false,
-          "short": null,
-          "value": "PIDS",
-          "values": []
-        },
-        {
-          "default": "2048",
-          "env": "FERRICHECK_SANDBOX_DISK_MB",
-          "help": "Disk per job in MiB: the size of the container's scratch space, and what the job may write to its directory before its container is killed.",
-          "long": "sandbox-disk-mb",
-          "name": "--sandbox-disk-mb",
-          "positional": false,
-          "repeated": false,
-          "required": false,
-          "short": null,
-          "value": "DISK_MB",
-          "values": []
-        },
-        {
-          "default": "60",
-          "env": "FERRICHECK_SANDBOX_GRACE",
-          "help": "Seconds a job may run past its own time limit (the check's timeout, the unit's, the session's) before its container is killed. ferridriver starting and listing the tests come out of it.",
-          "long": "sandbox-grace",
-          "name": "--sandbox-grace",
-          "positional": false,
-          "repeated": false,
-          "required": false,
-          "short": null,
-          "value": "GRACE_SECS",
-          "values": []
-        },
-        {
-          "default": null,
-          "env": "FERRICHECK_SANDBOX_SECCOMP",
-          "help": "A seccomp profile to use instead of the runtime's default one. On Kubernetes, a path under the kubelet's seccomp directory.",
-          "long": "sandbox-seccomp",
-          "name": "--sandbox-seccomp",
-          "positional": false,
-          "repeated": false,
-          "required": false,
-          "short": null,
-          "value": "SECCOMP",
-          "values": []
-        },
-        {
-          "default": null,
-          "env": "FERRICHECK_SANDBOX_DOCKER_RUNTIME",
-          "help": "OCI runtime passed as `--runtime <name>` to `docker run` / `podman run` (for example `runsc` for gVisor or `kata-runtime` for Kata Containers).",
-          "long": "sandbox-docker-runtime",
-          "name": "--sandbox-docker-runtime",
-          "positional": false,
-          "repeated": false,
-          "required": false,
-          "short": null,
-          "value": "DOCKER_RUNTIME",
-          "values": []
-        },
-        {
-          "default": null,
-          "env": "FERRICHECK_SANDBOX_NAMESPACE",
-          "help": "The namespace job pods are made in; the runner's own by default.",
-          "long": "sandbox-namespace",
-          "name": "--sandbox-namespace",
-          "positional": false,
-          "repeated": false,
-          "required": false,
-          "short": null,
-          "value": "NAMESPACE",
-          "values": []
-        },
-        {
-          "default": null,
-          "env": "FERRICHECK_SANDBOX_RUNTIME_CLASS",
-          "help": "The `RuntimeClass` job pods run in: `gvisor`, `kata`, or whatever the cluster calls its sandboxed runtime. Required: it is the isolation.",
-          "long": "sandbox-runtime-class",
-          "name": "--sandbox-runtime-class",
-          "positional": false,
-          "repeated": false,
-          "required": false,
-          "short": null,
-          "value": "RUNTIME_CLASS",
-          "values": []
-        },
-        {
-          "default": null,
-          "env": "FERRICHECK_SANDBOX_NODE",
-          "help": "The node this runner runs on (`spec.nodeName`), where job pods run so they can share its work directory.",
-          "long": "sandbox-node",
-          "name": "--sandbox-node",
-          "positional": false,
-          "repeated": false,
-          "required": false,
-          "short": null,
-          "value": "NODE",
-          "values": []
-        },
-        {
-          "default": null,
-          "env": "FERRICHECK_SANDBOX_OWNER_POD",
-          "help": "This runner's pod (`metadata.name`), which owns its job pods.",
-          "long": "sandbox-owner-pod",
-          "name": "--sandbox-owner-pod",
-          "positional": false,
-          "repeated": false,
-          "required": false,
-          "short": null,
-          "value": "OWNER_POD",
-          "values": []
-        },
-        {
-          "default": null,
-          "env": "FERRICHECK_SANDBOX_OWNER_UID",
-          "help": "This runner's pod's `metadata.uid`.",
-          "long": "sandbox-owner-uid",
-          "name": "--sandbox-owner-uid",
-          "positional": false,
-          "repeated": false,
-          "required": false,
-          "short": null,
-          "value": "OWNER_UID",
-          "values": []
-        },
-        {
-          "default": "ferricheck-sandbox-jobs",
-          "env": "FERRICHECK_SANDBOX_NETWORK_POLICY",
-          "help": "The network policy that must shut job pods in before any is made.",
-          "long": "sandbox-network-policy",
-          "name": "--sandbox-network-policy",
-          "positional": false,
-          "repeated": false,
-          "required": false,
-          "short": null,
-          "value": "NETWORK_POLICY",
-          "values": []
-        },
-        {
-          "default": null,
-          "env": "FERRICHECK_SANDBOX_USER",
-          "help": "The `uid:gid` jobs run as. The runner's own by default, so the job's directory is writable from both sides; never root.",
-          "long": "sandbox-user",
-          "name": "--sandbox-user",
-          "positional": false,
-          "repeated": false,
-          "required": false,
-          "short": null,
-          "value": "USER",
-          "values": []
-        },
-        {
-          "default": "0",
-          "env": "FERRICHECK_SANDBOX_WARM_STANDBY",
-          "help": "Number of pre-booted empty sandbox containers kept ready for single-use handoff. `0` disables pre-warming (default cold-start behavior).",
-          "long": "sandbox-warm-standby",
-          "name": "--sandbox-warm-standby",
-          "positional": false,
-          "repeated": false,
-          "required": false,
-          "short": null,
-          "value": "WARM_STANDBY",
-          "values": []
-        },
-        {
-          "default": "300",
-          "env": "FERRICHECK_SANDBOX_STANDBY_TTL_SECS",
-          "help": "Maximum seconds an unclaimed empty standby container may wait before the idle TTL reaper destroys and replaces it.",
-          "long": "sandbox-standby-ttl-secs",
-          "name": "--sandbox-standby-ttl-secs",
-          "positional": false,
-          "repeated": false,
-          "required": false,
-          "short": null,
-          "value": "IDLE_TTL_SECS",
-          "values": []
-        }
-      ],
-      "examples": [],
-      "longAbout": null,
-      "operating": true,
-      "path": [
-        "runner"
-      ],
-      "subcommands": [],
-      "usage": "ferricheck runner [OPTIONS]"
-    },
-    {
-      "about": "Run a tunnel agent: open connections inside this machine's network for jobs that name the tunnel, connecting out to the control plane only. The key decides the tunnel. A machine can run a runner and an agent side by side, and several agents with the tunnel's keys share its traffic.",
-      "args": [
-        {
-          "default": "http://localhost:8080",
-          "env": "FERRICHECK_URL",
-          "help": "The control plane's base URL.",
-          "long": "url",
-          "name": "--url",
-          "positional": false,
-          "repeated": false,
-          "required": false,
-          "short": null,
-          "value": "URL",
-          "values": []
-        },
-        {
-          "default": null,
-          "env": "FERRICHECK_TUNNEL_KEY",
-          "help": "One of the tunnel's keys (`fct_…`), shown once when it was created. It decides the tunnel this agent serves.",
-          "long": "key",
-          "name": "--key",
-          "positional": false,
-          "repeated": false,
-          "required": true,
-          "short": null,
-          "value": "KEY",
-          "values": []
-        },
-        {
-          "default": null,
-          "env": "FERRICHECK_TUNNEL_NAME",
-          "help": "What to call this agent's tunnel in its logs and beside it in the web app. The key decides the tunnel, so after a rename the agent keeps working and the page shows the name it was started with.",
-          "long": "name",
-          "name": "--name",
-          "positional": false,
-          "repeated": false,
-          "required": false,
-          "short": null,
-          "value": "NAME",
-          "values": []
-        },
-        {
-          "default": "3",
-          "env": "FERRICHECK_TUNNEL_CONNECTIONS",
-          "help": "Sockets kept to the control plane; the tunnel's traffic is spread across them, and fewer than this reads degraded.",
-          "long": "connections",
-          "name": "--connections",
-          "positional": false,
-          "repeated": false,
-          "required": false,
-          "short": null,
-          "value": "CONNECTIONS",
-          "values": []
-        },
-        {
-          "default": null,
-          "env": "FERRICHECK_TUNNEL_ALLOW",
-          "help": "What this agent reaches whatever the control plane says, as allowlist entries (`localhost:3000`, `*.corp.example.com:443`, `10.0.0.0/8:*`), repeated or space-separated. Without it, the tunnel's allowlist alone decides.",
-          "long": "allow",
-          "name": "--allow",
-          "positional": false,
-          "repeated": true,
-          "required": false,
-          "short": null,
-          "value": "ALLOW",
-          "values": []
-        },
-        {
-          "default": null,
-          "env": "FERRICHECK_CA_FILE",
-          "help": "PEM certificates trusted beside the public roots for the connection to the control plane: the CA of a proxy that inspects TLS.",
-          "long": "ca-file",
-          "name": "--ca-file",
-          "positional": false,
-          "repeated": false,
-          "required": false,
-          "short": null,
-          "value": "CA_FILE",
-          "values": []
-        },
-        {
-          "default": null,
-          "env": "FERRICHECK_TUNNEL_HEALTH_ADDR",
-          "help": "Where to answer health probes, such as `127.0.0.1:9090`: `/healthz` while the agent runs, `/readyz` 200 while it holds a socket to the control plane and 503 otherwise. Off unless given.",
-          "long": "health-addr",
-          "name": "--health-addr",
-          "positional": false,
-          "repeated": false,
-          "required": false,
-          "short": null,
-          "value": "HEALTH_ADDR",
-          "values": []
-        }
-      ],
-      "examples": [
-        "FERRICHECK_TUNNEL_KEY=fct_... ferricheck tunnel",
-        "ferricheck tunnel --name office --allow '*.corp.example.com:443 10.0.0.0/8:5432'",
-        "ferricheck tunnel --health-addr 127.0.0.1:9090"
-      ],
-      "longAbout": null,
-      "operating": false,
-      "path": [
-        "tunnel"
-      ],
-      "subcommands": [],
-      "usage": "ferricheck tunnel [OPTIONS] --key <KEY>"
-    },
-    {
       "about": "Sign this machine in, to the organizations you tick in your browser, or with a code on another device where no browser opens. Commands then use the login when no API key is set, renewing it as it expires.",
       "args": [
         {
@@ -16712,6 +16136,101 @@
         }
       ],
       "usage": "ferricheck variables [OPTIONS] <COMMAND>"
+    },
+    {
+      "about": "Generate shell completion scripts for `bash`, `zsh`, `fish`, `powershell`, or `elvish`.",
+      "args": [
+        {
+          "default": null,
+          "env": null,
+          "help": "Target shell to generate completions for.",
+          "long": null,
+          "name": "<SHELL>",
+          "positional": true,
+          "repeated": false,
+          "required": true,
+          "short": null,
+          "value": "SHELL",
+          "values": [
+            {
+              "help": null,
+              "name": "bash"
+            },
+            {
+              "help": null,
+              "name": "elvish"
+            },
+            {
+              "help": null,
+              "name": "fish"
+            },
+            {
+              "help": null,
+              "name": "powershell"
+            },
+            {
+              "help": null,
+              "name": "zsh"
+            }
+          ]
+        }
+      ],
+      "examples": [
+        "ferricheck completions zsh > ~/.zsh/completions/_ferricheck",
+        "ferricheck completions bash > /etc/bash_completion.d/ferricheck",
+        "ferricheck completions fish > ~/.config/fish/completions/ferricheck.fish"
+      ],
+      "longAbout": null,
+      "operating": false,
+      "path": [
+        "completions"
+      ],
+      "subcommands": [],
+      "usage": "ferricheck completions [OPTIONS] <SHELL>"
+    },
+    {
+      "about": "Upgrade the `ferricheck` CLI binary in place from GitHub Releases or a control plane's `/install.sh`, verifying its SHA-256 checksum first.",
+      "args": [
+        {
+          "default": null,
+          "env": null,
+          "help": "Control plane URL whose `/install.sh` picks the matching release version and asset base URL (for example `https://ferricheck.example.com`).",
+          "long": "from",
+          "name": "--from",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "URL",
+          "values": []
+        },
+        {
+          "default": null,
+          "env": null,
+          "help": "Check whether a newer version is available without modifying the binary.",
+          "long": "check",
+          "name": "--check",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": []
+        }
+      ],
+      "examples": [
+        "ferricheck upgrade --check",
+        "ferricheck upgrade",
+        "ferricheck upgrade --version 0.2.0",
+        "ferricheck upgrade --from https://ferricheck.example.com"
+      ],
+      "longAbout": null,
+      "operating": false,
+      "path": [
+        "upgrade"
+      ],
+      "subcommands": [],
+      "usage": "ferricheck upgrade [OPTIONS]"
     },
     {
       "about": "Print what an agent needs to drive ferricheck: the rules, every command and MCP tool, and recipes, as Markdown.",

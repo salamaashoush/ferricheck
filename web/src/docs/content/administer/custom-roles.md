@@ -18,7 +18,9 @@ has a name, a description, what it reads as, and its actions:
   projects it is given, through project memberships.
 - **Organization actions** are taken across the organization: creating
   projects, settings, members and roles, API keys, single sign-on, the
-  network allowlist, billing, locations, organization variables, alerting,
+  network allowlist, billing (`billing.manage`), BYOK AI provider settings
+  (`ai.manage`, kept separate from billing so teams can delegate `/ai-provider`
+  without billing privileges), locations, organization variables, alerting,
   status pages and reports, the audit log and its destinations. Deleting
   the organization and managing its owners stay with owners.
 - **Project actions** are taken in every project the holder reaches:

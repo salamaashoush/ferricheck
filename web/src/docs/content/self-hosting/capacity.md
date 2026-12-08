@@ -4,8 +4,8 @@ summary: What one control plane and one runner carry, as measured, and how to lo
 
 Measured with `just load` (`crates/ferricheck-load`), which starts two
 release replicas of `ferricheck-server serve` on one database behind a TCP
-balancer, real `ferricheck runner` processes and a real tunnel agent, and
-drives them through the API and `ferricheck run` as customers do. Each
+balancer, real `ferricheck-runner` processes and a real `ferricheck-tunnel`
+agent, and drives them through the API and `ferricheck run` as customers do. Each
 scenario signs up an organization of its own; the JSON report lands in
 `data/load/report.json`. Give it a database of its own:
 

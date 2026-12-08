@@ -1,14 +1,14 @@
 # `ferricheck`
 
-The customer-facing `ferricheck` binary: the CLI for driving any ferricheck control plane over its REST API, plus the private-location `runner` and outbound `tunnel` agent.
+The developer and CI `ferricheck` binary: the CLI for driving any ferricheck control plane over its REST API, running checks locally (`test --local`), and opening ephemeral tunnels (`run --tunnel`, `session open --tunnel`).
 
-`ferricheck` links **nothing** of the control plane (`ferricheck-server`, `sqlx`, mail, or billing) — enforced automatically by [`tests/dependencies.rs`](tests/dependencies.rs). Every command supports `--output json` (returning a single `{ ok, data, error }` envelope) and `--log-json`.
+`ferricheck` links **nothing** of the control plane (`ferricheck-server`, `sqlx`, mail, or billing) or the operator runner daemon (`ferricheck-runner`, `nix`) — enforced automatically by [`tests/dependencies.rs`](tests/dependencies.rs). Every command supports `--output json` (returning a single `{ ok, data, error }` envelope) and `--log-json`.
 
 ## Key Commands
 
 ### Self-Hosting & Onboarding
 
-- `ferricheck selfhost init [--up]`, `doctor`, `backup`, `restore`, `upgrade` — single-box self-hosting setup (writes `selfhost.yaml` and `0600` `.env` with cryptographic secrets) and Day-2 lifecycle management.
+- `ferricheck selfhost init [--up]`, `doctor`, `backup`, `restore`, `upgrade` — single-box self-hosting setup (writes `selfhost.yaml` pinned to the CLI release and a mode-`0600` `.env` with cryptographic secrets and `FERRICHECK_SIGNUP=invite`) and Day-2 lifecycle management.
 - `ferricheck login`, `logout`, `whoami` — interactive OAuth browser or device-code sign-in with automatic token renewal (no API key needed locally).
 - `ferricheck init` — scaffold a `ferricheck.toml` project declaration.
 - `ferricheck record <url> [--format test|bdd|rust] [--browser chromium|firefox|webkit]` — launch `ferridriver codegen` interactively to record TypeScript specs, Gherkin BDD features, or Rust tests.
@@ -37,14 +37,23 @@ The customer-facing `ferricheck` binary: the CLI for driving any ferricheck cont
 - `ferricheck projects`, `variables`, `roles`, `network`, `audit-destinations`, `share`, `locations`, `runners`, `tunnels` — workspace governance and fleet management.
 - `ferricheck skills` — print agent-ready Markdown rules, CLI/MCP references, and recipes.
 
-### Execution Daemons
+### CLI Ergonomics & Maintenance
 
-- `ferricheck runner` — join a location with `FERRICHECK_LOCATION_KEY` (`fcl_...`) and execute checks, suites, and sessions (powered by [`ferricheck-runner`](../ferricheck-runner/README.md)).
-- `ferricheck tunnel` — run an outbound-only private-network tunnel agent (`FERRICHECK_TUNNEL_KEY=fct_...`) with host/CIDR allowlists and `/healthz`/`/readyz` probes.
+- `ferricheck completions <shell>` — generate shell completion scripts for `bash`, `zsh`, `fish`, `powershell`, and `elvish`.
+- `ferricheck upgrade [--version <ver> | --from <server-url>] [--check]` — download, SHA-256 verify, and atomically replace the CLI binary from GitHub Releases or a control plane's `/install.sh`.
 
-## Build & Test
+For operator daemons, see [`ferricheck-runner`](../ferricheck-runner/README.md) (`ferricheck-runner run`, `ferricheck-runner tunnel`, `ferricheck-runner healthcheck`) and [`ferricheck-tunnel`](../ferricheck-tunnel/README.md) (`ferricheck-tunnel`).
+
+## Install, Build & Test
 
 ```bash
+# Install the prebuilt CLI from GitHub Releases (SHA-256 verified)
+curl -fsSL https://raw.githubusercontent.com/salamaashoush/ferricheck/main/install.sh | sh
+
+# Or install the release pinned to an existing ferricheck server
+curl -fsSL https://your-ferricheck.example.com/install.sh | sh
+
+# Build and test from source
 cargo build --release -p ferricheck
 cargo test -p ferricheck
 ```

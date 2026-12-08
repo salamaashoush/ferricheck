@@ -95,10 +95,10 @@ export function sitePages(origin: string): Record<string, SitePage> {
 FERRICHECK_LOCATION_KEY=fcl_... \\
 FERRICHECK_RUNNER_WORK_DIR=/var/lib/ferricheck \\
 FERRICHECK_ALLOW_PRIVATE_TARGETS=true \\
-ferricheck runner`;
+ferricheck-runner run`;
   const tunnel = `FERRICHECK_URL=${origin} \\
 FERRICHECK_TUNNEL_KEY=fct_... \\
-ferricheck tunnel --name office`;
+ferricheck-tunnel --name office`;
   const mcpAdd = `claude mcp add --transport http ferricheck ${origin}/mcp`;
 
   const pages: SitePage[] = [
@@ -892,9 +892,10 @@ ferricheck tunnel --name office`;
                 as you like and shares background work between them. Runners make only outbound HTTPS requests.
               </p>
               <p>
-                It needs Postgres 18 or newer, and an S3-compatible bucket or a volume for artifacts. One binary,{" "}
-                <C>ferricheck-server</C>, is the control plane, with a runner in its own process for a small install.
-                Runners and tunnel agents are <C>ferricheck</C>, the CLI your team installs.
+                It needs Postgres 18 or newer, and an S3-compatible bucket or a volume for artifacts. Separate slim
+                binaries and images run each role — <C>ferricheck-server</C> for the control plane,{" "}
+                <C>ferricheck-runner</C> for private locations, and <C>ferricheck-tunnel</C> for outbound tunnels — with
+                a combined <C>ferricheck-selfhost</C> image for single-box installs.
               </p>
             </>
           ),
@@ -903,7 +904,7 @@ ferricheck tunnel --name office`;
               title: "Public ghcr.io images",
               language: "shell",
               prompt: true,
-              code: `docker pull ghcr.io/salamaashoush/ferricheck:latest\ndocker pull ghcr.io/salamaashoush/ferricheck-web:latest\ndocker pull ghcr.io/salamaashoush/ferricheck-job:latest`,
+              code: `docker pull ghcr.io/salamaashoush/ferricheck-server:latest\ndocker pull ghcr.io/salamaashoush/ferricheck-runner:latest\ndocker pull ghcr.io/salamaashoush/ferricheck-tunnel:latest\ndocker pull ghcr.io/salamaashoush/ferricheck-web:latest\ndocker pull ghcr.io/salamaashoush/ferricheck-job:latest`,
             },
           },
           more: { path: "/docs/self-hosting/overview", label: "Overview" },

@@ -10,11 +10,10 @@ control plane, over HTTPS, so nothing needs to be opened inbound.
    Docker, Compose, Kubernetes, a Linux service and the binary with it
    filled in, then names the runner that joins with it. Set
    `FERRICHECK_RUNNER_IMAGE` on the control plane (for example
-   `registry.example.com/ferricheck:0.9.0`) so those commands name your
-   image, and `FERRICHECK_SANDBOX_IMAGE` so a sandboxed location's commands
-   carry the job image.
-2. Start runners where they can reach the services to watch, as many as
-   you like with one key:
+   `ghcr.io/salamaashoush/ferricheck-runner:0.1.0`) so those commands name your
+   runner image, and `FERRICHECK_SANDBOX_IMAGE` so a sandboxed location's
+   commands carry the job image (`ghcr.io/salamaashoush/ferricheck-job`).
+2. Install the operator runner binary (`curl -fsSL https://raw.githubusercontent.com/salamaashoush/ferricheck/main/install.sh | sh -s -- --bin ferricheck-runner`) or run the `ghcr.io/salamaashoush/ferricheck-runner` container where it can reach the services to watch, as many as you like with one key:
 
    ```bash
    FERRICHECK_URL=https://ferricheck.example.com \
@@ -22,7 +21,7 @@ control plane, over HTTPS, so nothing needs to be opened inbound.
    FERRICHECK_RUNNER_WORK_DIR=/var/lib/ferricheck \
    FERRICHECK_ALLOW_PRIVATE_TARGETS=true \
    FERRICHECK_RUNNER_LISTEN=0.0.0.0:9465 \
-   ferricheck runner
+   ferricheck-runner run
    ```
 
    Each process registers as a runner of its own, named after its host
