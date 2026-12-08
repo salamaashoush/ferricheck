@@ -483,7 +483,7 @@ runaway_capped() {
   local before after code
   before=$(psql_ "SELECT pg_postmaster_start_time()")
   code=0
-  docker exec ferricheck-web-1 node -e 'const held = []; for (;;) held.push(Buffer.alloc(64 << 20, 1))' || code=$?
+  docker exec ferricheck-web-1 bun -e 'const held = []; for (;;) held.push(Buffer.alloc(64 << 20, 1))' || code=$?
   echo "the runaway exited $code"
   after=$(psql_ "SELECT pg_postmaster_start_time()")
   [ "$code" = 137 ] && [ "$before" = "$after" ] &&

@@ -211,7 +211,7 @@ func bootstrap(base string) (string, string, string, string, error) {
 		if err != nil {
 			return err
 		}
-		defer response.Body.Close()
+		defer func() { _ = response.Body.Close() }()
 		if response.StatusCode > 299 {
 			var text bytes.Buffer
 			_, _ = text.ReadFrom(response.Body)

@@ -24,9 +24,8 @@ RUN case "$TARGETARCH" in \
  && sha256sum -c "$file.sha256" \
  && tar -xzf "$file" -C / ferridriver
 
-ARG WLAND_VERSION=0.1.0-261125-0023837
 FROM alpine:3 AS wlandr
-ARG WLAND_VERSION
+ARG WLAND_VERSION=0.1.0-261125-0023837
 ARG TARGETARCH
 RUN case "$TARGETARCH" in \
       amd64) arch=x64; sum=6e4a225d530ea4ae60c5a99914239dfdf6ecc3a478b14d49afe55fd674b7966d ;; \

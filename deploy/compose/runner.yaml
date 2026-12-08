@@ -36,12 +36,21 @@ services:
       FERRICHECK_RUNNER_LISTEN: 0.0.0.0:9465
       FERRICHECK_SANDBOX: docker
       # Set to fit the host's memory: browsers at once, and each one's cap.
+      FERRICHECK_RUNNER_CONCURRENCY:
       FERRICHECK_RUNNER_BROWSERS:
+      FERRICHECK_RUNNER_LABELS:
+      FERRICHECK_SANDBOX_CPUS:
       FERRICHECK_SANDBOX_MEMORY_MB:
+      FERRICHECK_SANDBOX_PIDS:
+      FERRICHECK_SANDBOX_DISK_MB:
+      FERRICHECK_SANDBOX_WARM_STANDBY:
+      FERRICHECK_SANDBOX_STANDBY_TTL_SECS:
+      FERRICHECK_SANDBOX_DOCKER_RUNTIME:
       FERRICHECK_SANDBOX_IMAGE: ${FERRICHECK_JOB_IMAGE:-ghcr.io/salamaashoush/ferricheck-job}:${FERRICHECK_VERSION}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /var/lib/ferricheck-runner:/var/lib/ferricheck-runner
+    stop_grace_period: 120s
     # 80 MiB idle and 200 MiB holding two browser jobs and their uploads.
     # The jobs' own containers are capped at FERRICHECK_SANDBOX_MEMORY_MB
     # each and are the first the kernel stops; the runner, holding them
@@ -51,3 +60,9 @@ services:
       resources:
         limits:
           memory: 512m
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:9465/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s

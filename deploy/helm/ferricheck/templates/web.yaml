@@ -40,6 +40,12 @@ spec:
             {{- if .Values.gateway.enabled }}
             - { name: FERRICHECK_GATEWAY_URL, value: "http://{{ include "ferricheck.fullname" . }}-gateway:8080" }
             {{- end }}
+            {{- if .Values.web.site }}
+            - { name: FERRICHECK_SITE, value: "true" }
+            {{- end }}
+            {{- with .Values.web.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           readinessProbe:
             httpGet: { path: /login, port: http }
             periodSeconds: 5

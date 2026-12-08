@@ -203,6 +203,9 @@ migrations:
 
 web:
   replicas: 2
+  # Serve the marketing site at / (FERRICHECK_SITE=true).
+  site: false
+  extraEnv: []
   resources:
     requests: { cpu: 100m, memory: 192Mi }
     limits: { memory: 512Mi }

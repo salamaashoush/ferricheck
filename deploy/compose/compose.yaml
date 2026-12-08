@@ -65,6 +65,29 @@ x-control-plane: &control-plane
     # Caddy is the only way in, and it sets X-Forwarded-For.
     FERRICHECK_TRUST_PROXY: "true"
     FERRICHECK_RUNNER_IMAGE: ${FERRICHECK_IMAGE:-ghcr.io/salamaashoush/ferricheck}:${FERRICHECK_VERSION}
+    FERRICHECK_SANDBOX_IMAGE:
+    FERRICHECK_MIN_RUNNER_VERSION:
+    FERRICHECK_MIN_TUNNEL_VERSION:
+    FERRICHECK_RETENTION_DAYS:
+    FERRICHECK_RUN_DETAIL_DAYS:
+    # SaaS billing (Stripe), plans, social OAuth, and SMS alerts (Twilio).
+    STRIPE_SECRET_KEY:
+    STRIPE_WEBHOOK_SECRET:
+    STRIPE_PRO_PRICE:
+    STRIPE_PRO_USAGE_PRICE:
+    STRIPE_TEAM_PRICE:
+    STRIPE_TEAM_USAGE_PRICE:
+    STRIPE_AGENT_PRICE:
+    STRIPE_TRIAL_DAYS:
+    FERRICHECK_PLANS_ENABLED:
+    FERRICHECK_SALES_CONTACT:
+    FERRICHECK_GITHUB_CLIENT_ID:
+    FERRICHECK_GITHUB_CLIENT_SECRET:
+    FERRICHECK_GOOGLE_CLIENT_ID:
+    FERRICHECK_GOOGLE_CLIENT_SECRET:
+    TWILIO_ACCOUNT_SID:
+    TWILIO_AUTH_TOKEN:
+    TWILIO_FROM_NUMBER:
     ANTHROPIC_API_KEY:
     OPENAI_API_KEY:
     FERRICHECK_AI_PROVIDER:
@@ -82,6 +105,7 @@ x-control-plane: &control-plane
     OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-ferricheck}
     # Caddy sends this domain's session paths to the gateway below.
     FERRICHECK_SESSION_URL: ${FERRICHECK_PUBLIC_URL:-https://${FERRICHECK_DOMAIN}}
+  stop_grace_period: 35s
   # 90 to 120 MiB idle and under a burst of browser checks and a suite;
   # 190 MiB in a 30-minute tunnel load test (Capacity).
   deploy:
@@ -210,12 +234,20 @@ services:
       FERRICHECK_API_URL: http://caddy:8080
       FERRICHECK_GATEWAY_URL: http://gateway:8080
       FERRICHECK_PUBLIC_URL: ${FERRICHECK_PUBLIC_URL:-https://${FERRICHECK_DOMAIN}}
+      FERRICHECK_SITE:
+    stop_grace_period: 35s
     # 50 to 75 MiB measured.
     oom_score_adj: 200
     deploy:
       resources:
         limits:
           memory: 512m
+    healthcheck:
+      test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:3000/login').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
 
   caddy:
     image: caddy:${CADDY_VERSION:-2.11.9}

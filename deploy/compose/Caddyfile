@@ -6,7 +6,7 @@
 	# A certificate for a status page's custom domain is requested only once
 	# ferricheck says the domain is verified for a published page.
 	on_demand_tls {
-		ask http://web:3000/api/v1/public/domains/check
+		ask http://127.0.0.1:8080/api/v1/public/domains/check
 	}
 	# The internal listener hears the web app, which passes on the
 	# X-Forwarded-For a public site below set; its first entry is the client.
@@ -48,9 +48,13 @@
 	}
 }
 
+www.{$FERRICHECK_DOMAIN} {
+	redir https://{$FERRICHECK_DOMAIN}{uri} 308
+}
+
 {$FERRICHECK_DOMAIN} {
 	encode zstd gzip
-	@sessions path_regexp ^/(api/v1/orgs/[^/]+/projects/[^/]+/sessions/[^/]+/(cdp|mcp|socket)|runner/v1/sessions/[^/]+/socket)$
+	@sessions path_regexp ^/(api/v1/orgs/[^/]+/projects/[^/]+/sessions/[^/]+/(cdp|mcp|socket|wland)|runner/v1/sessions/[^/]+/socket)$
 	handle @sessions {
 		import to-gateway
 	}
@@ -71,6 +75,7 @@ https:// {
 	tls {
 		on_demand
 	}
+	encode zstd gzip
 	import to-web
 }
 

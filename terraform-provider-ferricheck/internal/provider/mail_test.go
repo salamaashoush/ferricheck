@@ -35,7 +35,7 @@ func startMailSink() (*mailSink, error) {
 }
 
 func (s *mailSink) serve(conn net.Conn) {
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	reader := bufio.NewReader(conn)
 	reply := func(line string) { _, _ = conn.Write([]byte(line + "\r\n")) }
 	reply("220 acceptance mail sink")
